@@ -28,6 +28,9 @@ pub fn Speaker.play<G>(mut s: Speaker, mut h: Headless<G>) needs { Offscreen } {
 pub fn Speaker.pause(mut s: Speaker) needs { Offscreen } { s.device.pause(true) }
 pub fn Speaker.resume(mut s: Speaker) needs { Offscreen } { s.device.pause(false) }
 
+/// The game goes on, but is not heard until this is called with `false`: a tool may want to play something else.
+pub fn Speaker.mute(mut s: Speaker, muted: bool) needs { Offscreen } { s.device.mute(muted) }
+
 /// Whether there is a sound device, and something has been played on it.
 pub fn Speaker.is_heard(s: Speaker) -> bool needs { Offscreen } { s.device.is_heard() }
 

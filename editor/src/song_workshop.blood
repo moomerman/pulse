@@ -1,0 +1,66 @@
+/// The part of a turn that songs need: files and two speakers, one for the song and one for the note that is written into it.
+namespace editor
+
+/// Does what has been asked for, saves, and plays. True if the window has to be drawn again. `looked` if it is time to look at files.
+fn Workshop.turn_songs(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs, pulse.Offscreen } {
+    let new = false
+    let now = std.perf.now_ns()
+    if std.mem.replace(mut e.creating_song, false) {
+        new = true
+        if e.new_sound.take() is .Some(form) {
+            try { w.add_song(mut e, create_song(w.library, form.name)?) } catch { NoDoc { why } => { e.new_sound = .Some(NewSound { trouble: why, ..form }) } }
+        }
+    }
+    for i in 0..e.songs.len() {
+        let before = (e.songs[i].saves, e.songs[i].trouble.clone(), e.songs[i].rev)
+        save_song(w.library, mut e.songs[i], now)
+        if looked { follow_song(w.library, mut e.songs[i]) }
+        if before != (e.songs[i].saves, e.songs[i].trouble.clone(), e.songs[i].rev) { new = true }
+    }
+    e.hear_song_changes(now)
+    if e.hall.ask.take() is .Some(what) {
+        w.perform(mut e, what, now)
+        new = true
+    }
+    if e.hall.note.take() is .Some(n) { if e.song_front is .Some(i) {
+        let s = e.songs[i].note_alone(n)
+        let why = w.keys.play_song(e.songs[i].name, s, band_of(w.library, s, e.songs[i].name), 0.0, now)
+        if why != "" { e.songs[i].trouble = "Not heard: $why." }
+        e.hall.played += 1
+        new = true
+    } }
+    let _ = w.stage.turn(now)
+    let _ = w.keys.turn(now)
+    let was: Option<(u64, u64)> = if e.song() is .Some(d) { e.played_place(d) } else { .None }
+    e.hall.at = if e.song() is .Some(d) { w.stage.place(d.name, now) } else { .None }
+    e.follow_song_play()
+    let is: Option<(u64, u64)> = if e.song() is .Some(d) { e.played_place(d) } else { .None }
+    new || was != is
+}
+
+fn Workshop.add_song(mut w: Workshop, mut e: Editor, move d: SongDoc) {
+    e.refused = ""
+    e.songs.push(move d)
+    e.go_to_song(e.songs.len() - 1)
+}
+
+priv fn Workshop.perform(mut w: Workshop, mut e: Editor, what: Performance, now: u64) needs { std.sys.Fs, pulse.Offscreen } {
+    let .Some(i) = e.song_front else {
+        w.stage.stop()
+        w.keys.stop()
+        return
+    }
+    let .From(at) = what else {
+        w.stage.stop()
+        return
+    }
+    let d = e.songs[i]
+    let s = if e.hall.alone == "" { d.file.clone() } else { pulse.SongFile { order: [e.hall.alone.clone()], loops: true, ..d.file.clone() } }
+    let whole = std.f64.max(s.seconds(), 0.001)
+    // What is taken away may have been where it was.
+    let from = if at < whole { at } else if s.loops { std.f64.rem_euclid(at, whole) } else { 0.0 }
+    let why = w.stage.play_song(d.name, s, band_of(w.library, s, d.name), from, now)
+    e.songs[i].trouble = if why == "" { "" } else { "Not heard: $why." }
+    e.hall.rev = e.songs[i].rev
+    e.hall.played += 1
+}

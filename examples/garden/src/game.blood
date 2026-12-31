@@ -7,6 +7,7 @@ namespace garden
 pub const ASSETS: Vec<pulse.Asset> = [
     .{ name: "bee.sprite" }, .{ name: "flower.sprite" }
     .{ name: "plant.sound" }, .{ name: "nectar.sound" }, .{ name: "wind.sound" }
+    .{ name: "meadow.song" }
 ]
 
 const MEADOW: u32 = 0x2c5a34
@@ -23,6 +24,7 @@ pub struct Garden {
     flower: pulse.Sprite
     plant: pulse.Sound
     nectar: pulse.Sound
+    meadow: pulse.Sound
     pub state: State
 }
 
@@ -47,7 +49,7 @@ pub fn Garden.new(mut assets: pulse.Assets) -> Garden fails { pulse.Error } {
     assets.sounds.play(wind)
     Garden {
         bee: assets.sprite("bee.sprite")?, flower: assets.sprite("flower.sprite")?
-        plant: assets.sound("plant.sound")?, nectar: assets.sound("nectar.sound")?
+        plant: assets.sound("plant.sound")?, nectar: assets.sound("nectar.sound")?, meadow: assets.song("meadow.song")?
         state: State {}
     }
 }
@@ -57,6 +59,8 @@ pub fn Garden.load(mut g: Garden, text: str) fails { std.json.Bad } { g.state = 
 
 pub fn Garden.update(mut g: Garden, mut w: pulse.Window, dt: f32) {
     if w.keys.pressed(.Escape) { w.quit() }
+    // It goes on if it is playing already.
+    w.sounds.music(g.meadow)
     let s = g.state
     s.time = w.time()
     let way = pulse.Vec2.ZERO

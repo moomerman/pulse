@@ -92,6 +92,13 @@ pub fn SpeakerBox.pause(b: SpeakerBox, paused: bool) needs { pulse.Offscreen } {
     std.hot.box_put(b.handle, move speaker)
 }
 
+/// `pulse.Speaker.mute`.
+pub fn SpeakerBox.mute(b: SpeakerBox, muted: bool) needs { pulse.Offscreen } {
+    let .Some(speaker) = std.hot.try_box_take<pulse.Speaker>(b.handle) else { return }
+    speaker.mute(muted)
+    std.hot.box_put(b.handle, move speaker)
+}
+
 /// Why a build did not do what it was asked. `Show` writes the message.
 @derive(Eq)
 pub struct Error { pub kind: Error.Kind, pub message: str }
