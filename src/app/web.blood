@@ -1,0 +1,16 @@
+/// The demo in a browser. Every `pulse` game needs these three exports, in this namespace; the others are
+/// in src/web.
+///
+///     blood build web.open --target wasm32-unknown-unknown --emit cdylib -o web/scene.wasm
+namespace web
+
+@export("web_open")
+pub fn open() -> u64 { open_game(app.Demo.new()) }
+
+@export("web_frame")
+pub fn frame(page: u64, time: f64, width: f32, height: f32, scale: f32, mut out: FrameInfo) -> bool {
+    run_frame<app.Demo>(page, time, width, height, scale, mut out)
+}
+
+@export("web_close")
+pub fn close(page: u64) -> bool { close_game<app.Demo>(page) }

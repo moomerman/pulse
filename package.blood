@@ -1,14 +1,16 @@
-/// A basic 2D scene drawn with wgpu-native in a GLFW window.
+/// A small 2D game library, `pulse`, drawn with wgpu-native in a GLFW window or a browser.
 /// The static libraries in `vendor/<os>/lib` come from tools/fetch_native.sh.
 Package {
-    name: "wgpu"
+    name: "pulse"
     version: "0.1.0"
     entry: "app.main"
     ffi: Ffi {
         symbols: [
             "wgpu*",
             "blood_wgpu_*",
-            // exports of src/web, for the browser build
+            // callbacks of src/pulse/window.blood
+            "blood_pulse_*",
+            // exports for the browser build, in src/web and src/app/web.blood
             "web_*",
             "glfw*",
             // libc, for wgpu.Mem and the callbacks

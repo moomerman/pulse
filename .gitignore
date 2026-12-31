@@ -6,7 +6,7 @@
 *.exp
 *.o
 *.obj
-/wgpu
+/pulse
 # wgpu-native and GLFW; fetch with tools/fetch_native.sh
 /vendor/
 # rendered snapshots

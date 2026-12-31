@@ -1,0 +1,91 @@
+namespace pulse
+
+priv fn at(x: f32, y: f32) -> draw2d.Vec2 { draw2d.Vec2 { x, y } }
+
+test "a key goes down once, is held, and goes up once" {
+    let i = Input.new()
+    assert !i.key_is_held(.Space) && !i.key_went_down(.Space)
+    i.begin_frame([.Key { key: .Space, down: true }])
+    assert i.key_went_down(.Space) && i.key_is_held(.Space) && !i.key_went_up(.Space)
+    assert !i.key_is_held(.A)
+    i.begin_frame([])
+    assert !i.key_went_down(.Space) && i.key_is_held(.Space) && !i.key_went_up(.Space)
+    i.begin_frame([.Key { key: .Space, down: false }])
+    assert !i.key_went_down(.Space) && !i.key_is_held(.Space) && i.key_went_up(.Space)
+    i.begin_frame([])
+    assert !i.key_went_down(.Space) && !i.key_is_held(.Space) && !i.key_went_up(.Space)
+}
+
+test "a tap between two frames is held for one frame" {
+    let i = Input.new()
+    let tap: Vec<Event> = [.Button { button: .Left, down: true }, .Button { button: .Left, down: false }]
+    i.begin_frame(tap)
+    assert i.mouse_button_went_down(.Left) && i.mouse_button_is_held(.Left) && !i.mouse_button_went_up(.Left)
+    // The second tap begins in the frame in which the first one ends.
+    i.begin_frame(tap)
+    assert i.mouse_button_went_down(.Left) && i.mouse_button_is_held(.Left) && i.mouse_button_went_up(.Left)
+    i.begin_frame([])
+    assert !i.mouse_button_went_down(.Left) && !i.mouse_button_is_held(.Left) && i.mouse_button_went_up(.Left)
+    i.begin_frame([])
+    assert !i.mouse_button_went_up(.Left)
+}
+
+test "a held key let go and pressed again within a frame stays held" {
+    let i = Input.new()
+    i.begin_frame([.Key { key: .W, down: true }])
+    i.begin_frame([.Key { key: .W, down: false }, .Key { key: .W, down: true }])
+    assert i.key_went_up(.W) && i.key_went_down(.W) && i.key_is_held(.W)
+    i.begin_frame([])
+    assert i.key_is_held(.W) && !i.key_went_up(.W) && !i.key_went_down(.W)
+}
+
+test "mouse and scroll deltas add up within a frame and start again in the next" {
+    let i = Input.new()
+    i.begin_frame([.MouseMove { to: at(100.0, 50.0) }])
+    assert i.mouse_position() == at(100.0, 50.0)
+    // Where the mouse was first seen is not a movement.
+    assert i.mouse_delta() == at(0.0, 0.0)
+    i.begin_frame([.MouseMove { to: at(110.0, 50.0) }, .Scroll { by: at(0.0, 1.0) }, .MouseMove { to: at(115.0, 45.0) }, .Scroll { by: at(0.5, 1.0) }])
+    assert i.mouse_position() == at(115.0, 45.0) && i.mouse_delta() == at(15.0, -5.0)
+    assert i.scroll_delta() == at(0.5, 2.0)
+    i.begin_frame([])
+    assert i.mouse_position() == at(115.0, 45.0)
+    assert i.mouse_delta() == at(0.0, 0.0) && i.scroll_delta() == at(0.0, 0.0)
+}
+
+test "text is what was typed, without control and private characters" {
+    let i = Input.new()
+    i.begin_frame([.Char { char: 0x48 }, .Char { char: 0x0d }, .Char { char: 0xf700 }, .Char { char: 0xd800 }, .Char { char: 0x1f600 }, .Char { char: 0x110000 }])
+    assert i.text() == "H😀"
+    i.begin_frame([])
+    assert i.text() == ""
+}
+
+test "losing the focus releases everything" {
+    let i = Input.new()
+    i.begin_frame([.Key { key: .LeftShift, down: true }, .Button { button: .Right, down: true }])
+    i.begin_frame([.FocusLost])
+    assert i.key_went_up(.LeftShift) && !i.key_is_held(.LeftShift)
+    assert i.mouse_button_went_up(.Right) && !i.mouse_button_is_held(.Right)
+    assert !i.key_went_up(.RightShift)
+}
+
+test "GLFW's numbers and DOM names lead to the same keys" {
+    let known: u64 = 0
+    for code in -1..400i32 {
+        if Key.from_code(code) is .Some(k) {
+            assert k.code().to_i32() == code && k.code() < 348
+            known += 1
+        }
+    }
+    assert known == 83
+    assert Key.from_dom("KeyQ") == .Some(.Q) && Key.from_dom("Digit7") == .Some(.Digit7)
+    assert Key.from_dom("ArrowLeft") == .Some(.Left) && Key.from_dom("MetaRight") == .Some(.RightSuper)
+    assert Key.from_dom("BracketLeft") == .Some(.LeftBracket) && Key.from_dom("q").is_none()
+    for b in 0..5i32 {
+        let .Some(button) = MouseButton.from_code(b) else { return }
+        assert button.code().to_i32() == b
+    }
+    assert MouseButton.from_code(5).is_none() && MouseButton.from_code(-1).is_none()
+    assert MouseButton.from_dom(1) == .Some(.Middle) && MouseButton.from_dom(2) == .Some(.Right)
+}

@@ -1,10 +1,11 @@
-/// The scene as a WebAssembly module, for web/host.js to draw with the browser's WebGPU.
+/// Runs a `pulse` game in a browser page: the exports that web/host.js calls. The module imports nothing.
+/// The host passes on the page's input, asks for a frame, reads how big it is, and has it copied into
+/// buffers that the host allocated with `blood_alloc`. Tests can do the same natively.
 ///
-/// The module imports nothing. The host asks for a frame, reads how big it is, and has it copied into
-/// buffers the host allocated with `blood_alloc`. So one `package.blood` serves both builds, and tests
-/// can call the exports natively.
-///
-///     blood build web.open --target wasm32-unknown-unknown --emit cdylib -o web/scene.wasm
+/// An export cannot be generic, so a game adds the three that depend on its type: `web_open`, `web_frame`
+/// and `web_close`, which call `open_game`, `run_frame` and `close_game`. They have to be in this
+/// namespace too, because a build for the browser exports only the namespace that it is given: see
+/// src/app/web.blood.
 namespace web
 
 /// What the host needs to build the pipeline. host.js reads this by offset: every field is a `u32`.
@@ -21,7 +22,7 @@ pub struct Setup {
 
 /// The frame `web_frame` just made. host.js reads this by offset: every field is four bytes.
 @repr(C) @derive(Copy, Eq, Show)
-pub struct Frame {
+pub struct FrameInfo {
     /// Lengths of the arrays that `web_copy` fills: `f32`s and `u32`s.
     vertex_floats: u32 = 0
     index_count: u32 = 0
@@ -29,6 +30,48 @@ pub struct Frame {
     clear_g: f32 = 0.0
     clear_b: f32 = 0.0
     clear_a: f32 = 0.0
+    /// 1 if this is the last frame, because the game quit.
+    quit: u32 = 0
+}
+
+/// A game's half that does not depend on its type. The game has a box of its own.
+priv struct Page { frame: pulse.Frame, events: Vec<pulse.Event>, game: u64 }
+
+/// Keeps a game between calls, and returns its handle; 0 if there is no room for one.
+pub fn open_game<G: pulse.Game + std.Storable>(move game: G) -> u64 {
+    let boxed = match move std.hot.try_box_new(move game) { .Ok(handle) => handle, .Err(_) => return 0 }
+    match move std.hot.try_box_new(Page { frame: pulse.new_frame(), events: [], game: boxed }) {
+        .Ok(handle) => handle
+        .Err(_) => {
+            let _ = std.hot.try_box_drop<G>(boxed)
+            0
+        }
+    }
+}
+
+/// False if `page` is not open.
+pub fn close_game<G: pulse.Game + std.Storable>(page: u64) -> bool {
+    let .Some(p) = std.hot.try_box_into_inner<Page>(page) else { return false }
+    std.hot.try_box_drop<G>(p.game)
+}
+
+/// Runs one frame at `time` seconds for an area of `width` by `height` points with `scale` pixels each.
+/// False, changing nothing, if `page` is not open or its game has quit.
+pub fn run_frame<G: pulse.Game + std.Storable>(page: u64, time: f64, width: f32, height: f32, scale: f32, mut out: FrameInfo) -> bool {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return false }
+    let ran = !p.frame.quitting && pulse.play_boxed<G>(p.game, mut p.frame, pulse.Viewport { width, height, scale }, time, p.events)
+    if ran {
+        p.events.clear()
+        let c = p.frame.canvas
+        out = FrameInfo {
+            vertex_floats: c.vertices.len().to_u32()
+            index_count: c.indices.len().to_u32()
+            clear_r: c.clear.r, clear_g: c.clear.g, clear_b: c.clear.b, clear_a: c.clear.a
+            quit: if p.frame.quitting { 1 } else { 0 }
+        }
+    }
+    std.hot.box_put(page, move p)
+    ran
 }
 
 @export("web_setup")
@@ -47,44 +90,15 @@ pub fn setup(mut out: Setup) {
 @export("web_shader")
 pub fn shader(mut out: [u8]) -> bool { copy(std.bytes.of_str(draw2d.WGSL), mut out) }
 
-/// Makes a canvas that lasts between calls, and returns its handle; 0 if there is no room for one.
-@export("web_open")
-pub fn open() -> u64 {
-    match std.hot.try_box_new(draw2d.Canvas.new()) {
-        .Ok(handle) => handle,
-        .Err(_) => 0,
-    }
-}
-
-/// False if `handle` is not open.
-@export("web_close")
-pub fn close(handle: u64) -> bool { std.hot.try_box_drop<draw2d.Canvas>(handle) }
-
-/// Draws the scene at `t` seconds (`t >= 0`) for a `width` by `height` point area into the canvas.
-/// False if `handle` is not open.
-@export("web_frame")
-pub fn frame(handle: u64, t: f64, width: f32, height: f32, mut out: Frame) -> bool {
-    let made = std.hot.try_with_box_mut<draw2d.Canvas, Frame>(handle) { mut c =>
-        scene.draw(mut c, width, height, t)
-        Frame {
-            vertex_floats: c.vertices.len().to_u32()
-            index_count: c.indices.len().to_u32()
-            clear_r: c.clear.r, clear_g: c.clear.g, clear_b: c.clear.b, clear_a: c.clear.a
-        }
-    }
-    let .Some(f) = made else { return false }
-    out = f
-    true
-}
-
-/// Copies the last frame: vertices, indices, and the contents of the uniform buffer. False if `handle`
-/// is not open or a length differs from the `Frame`'s (or, for `uniform`, from four).
+/// Copies the last frame: vertices, indices, and the contents of the uniform buffer. False if `page` is
+/// not open or a length differs from the `FrameInfo`'s (or, for `uniform`, from four).
 @export("web_copy")
-pub fn copy_frame(handle: u64, mut vertices: [f32], mut indices: [u32], mut uniform: [f32]) -> bool {
+pub fn copy_frame(page: u64, mut vertices: [f32], mut indices: [u32], mut uniform: [f32]) -> bool {
     // Taken out and put back: a closure given to `try_with_box` could not write to the parameters.
-    let .Some(c) = std.hot.try_box_take<draw2d.Canvas>(handle) else { return false }
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return false }
+    let c = p.frame.canvas
     let ok = copy(c.vertices, mut vertices) && copy(c.indices, mut indices) && copy(c.screen(), mut uniform)
-    std.hot.box_put(handle, move c)
+    std.hot.box_put(page, move p)
     ok
 }
 
@@ -94,3 +108,38 @@ priv fn copy<T: std.Copy>(src: [T], mut dst: [T]) -> bool {
     if src.len() > 0 { let _ = std.slice.copy_from(mut dst, src) }
     true
 }
+
+// Input, kept for the next frame. Each returns false if `page` is not open.
+
+priv fn keep_event(page: u64, e: pulse.Event) -> bool {
+    std.hot.try_with_box_mut<Page, ()>(page) { mut p => p.events.push(e) } is .Some(_)
+}
+
+/// `code` is the UTF-8 text of a `KeyboardEvent.code`. Also false for a key that `Key` does not cover.
+@export("web_key")
+pub fn key(page: u64, code: [u8], down: bool) -> bool {
+    let name = std.text.from_utf8_lossy(code)
+    if pulse.Key.from_dom(name) is .Some(key) { keep_event(page, .Key { key, down }) } else { false }
+}
+
+/// A Unicode code point from a `KeyboardEvent.key`.
+@export("web_char")
+pub fn char(page: u64, char: u32) -> bool { keep_event(page, .Char { char }) }
+
+/// `button` is a `MouseEvent.button`. Also false for a button that `MouseButton` does not cover.
+@export("web_mouse_button")
+pub fn mouse_button(page: u64, button: i32, down: bool) -> bool {
+    if pulse.MouseButton.from_dom(button) is .Some(b) { keep_event(page, .Button { button: b, down }) } else { false }
+}
+
+/// In points (CSS pixels) from the canvas's top left.
+@export("web_mouse_move")
+pub fn mouse_move(page: u64, x: f32, y: f32) -> bool { keep_event(page, .MouseMove { to: draw2d.Vec2 { x, y } }) }
+
+/// In wheel steps; y is positive away from the user, unlike a `WheelEvent`'s.
+@export("web_scroll")
+pub fn scroll(page: u64, x: f32, y: f32) -> bool { keep_event(page, .Scroll { by: draw2d.Vec2 { x, y } }) }
+
+/// The page will not hear of keys and buttons being released.
+@export("web_blur")
+pub fn blur(page: u64) -> bool { keep_event(page, .FocusLost) }

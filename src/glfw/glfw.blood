@@ -1,12 +1,14 @@
 /// Minimal GLFW 3 bindings, the same on every system. What differs is in native.blood.
 namespace glfw
 
-pub const KEY_ESCAPE: i32 = 256
-pub const KEY_SPACE: i32 = 32
-
 priv const TRUE: i32 = 1
 priv const FALSE: i32 = 0
-priv const PRESS: i32 = 1
+
+// The `action` of a key or mouse button callback.
+pub const RELEASE: i32 = 0
+pub const PRESS: i32 = 1
+pub const REPEAT: i32 = 2
+
 priv const RESIZABLE: i32 = 0x00020003
 priv const CLIENT_API: i32 = 0x00022001
 priv const NO_API: i32 = 0
@@ -28,9 +30,7 @@ pub extern service Glfw {
     fn create_window(width: i32, height: i32, title: std.ffi.CStr, monitor: Option<MonitorPtr>, share: Option<WindowPtr>) -> Option<WindowPtr> = "glfwCreateWindow"
     fn destroy_window(w: WindowPtr) = "glfwDestroyWindow"
     fn window_should_close(w: WindowPtr) -> i32 = "glfwWindowShouldClose"
-    fn set_window_should_close(w: WindowPtr, value: i32) = "glfwSetWindowShouldClose"
     fn poll_events() = "glfwPollEvents"
-    fn get_key(w: WindowPtr, key: i32) -> i32 = "glfwGetKey"
     fn get_framebuffer_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetFramebufferSize"
     fn get_window_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetWindowSize"
     fn set_window_size(w: WindowPtr, width: i32, height: i32) = "glfwSetWindowSize"
@@ -39,6 +39,22 @@ pub extern service Glfw {
     fn get_error(description: Option<std.ffi.MutPtr<u64>>) -> i32 = "glfwGetError"
     fn get_window_content_scale(w: WindowPtr, mut x: f32, mut y: f32) = "glfwGetWindowContentScale"
     fn get_platform() -> i32 = "glfwGetPlatform"
+    fn set_window_user_pointer(w: WindowPtr, p: u64) = "glfwSetWindowUserPointer"
+    /// 0 if never set.
+    fn get_window_user_pointer(w: WindowPtr) -> u64 = "glfwGetWindowUserPointer"
+    // Each of these returns the callback that it replaces, as an address.
+    /// Called with key, scancode, action, modifiers.
+    fn set_key_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, i32, i32, i32, i32) -> ()>) -> u64 = "glfwSetKeyCallback"
+    /// Called with a code point.
+    fn set_char_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, u32) -> ()>) -> u64 = "glfwSetCharCallback"
+    /// Called with button, action, modifiers.
+    fn set_mouse_button_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, i32, i32, i32) -> ()>) -> u64 = "glfwSetMouseButtonCallback"
+    /// Called with a position in window coordinates.
+    fn set_cursor_pos_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, f64, f64) -> ()>) -> u64 = "glfwSetCursorPosCallback"
+    fn set_scroll_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, f64, f64) -> ()>) -> u64 = "glfwSetScrollCallback"
+    /// Called with width and height in pixels.
+    fn set_framebuffer_size_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, i32, i32) -> ()>) -> u64 = "glfwSetFramebufferSizeCallback"
+    fn set_window_refresh_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr) -> ()>) -> u64 = "glfwSetWindowRefreshCallback"
 }
 
 /// `code` is the `glfwGetError` value (0 when GLFW recorded none).
@@ -73,11 +89,11 @@ pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs
 }
 
 pub fn Window.should_close(w: Window) -> bool needs { Glfw } { Glfw.window_should_close(w.ptr) != FALSE }
-pub fn Window.request_close(w: Window) needs { Glfw } { Glfw.set_window_should_close(w.ptr, TRUE) }
-pub fn Window.poll(_w: Window) needs { Glfw } { Glfw.poll_events() }
 /// Seconds since `Window.open`.
 pub fn Window.time(_w: Window) -> f64 needs { Glfw } { Glfw.get_time() }
-pub fn Window.key_down(w: Window, key: i32) -> bool needs { Glfw } { Glfw.get_key(w.ptr, key) == PRESS }
+/// For calls that cannot borrow the window, such as those made while it is stored elsewhere. Valid
+/// until `Window.close`.
+pub fn Window.ptr(w: Window) -> WindowPtr { w.ptr }
 
 /// Size in pixels (not points); 0x0 while minimized.
 pub fn Window.framebuffer_size(w: Window) -> Size needs { Glfw } {
@@ -88,12 +104,12 @@ pub fn Window.framebuffer_size(w: Window) -> Size needs { Glfw } {
 }
 
 /// GLFW's window coordinates are points on macOS and Wayland, but pixels on Windows and X11.
-priv fn units_per_point(w: Window) -> f64 needs { Glfw } {
+pub fn WindowPtr.units_per_point(w: WindowPtr) -> f64 needs { Glfw } {
     let platform = Glfw.get_platform()
     if platform != PLATFORM_WIN32 && platform != PLATFORM_X11 { return 1.0 }
     let x: f32 = 1.0
     let y: f32 = 1.0
-    Glfw.get_window_content_scale(w.ptr, mut x, mut y)
+    Glfw.get_window_content_scale(w, mut x, mut y)
     if x > 0.0 { x.to_f64() } else { 1.0 }
 }
 
@@ -102,18 +118,15 @@ pub fn Window.size(w: Window) -> Size needs { Glfw } {
     let width: i32 = 0
     let height: i32 = 0
     Glfw.get_window_size(w.ptr, mut width, mut height)
-    let units = units_per_point(w)
+    let units = w.ptr.units_per_point()
     Size { width: (width.to_f64() / units + 0.5).to_u32(), height: (height.to_f64() / units + 0.5).to_u32() }
 }
 
-/// Asks for a new content size in points.
-pub fn Window.resize(w: Window, width: i32, height: i32) needs { Glfw } {
-    let units = units_per_point(w)
-    Glfw.set_window_size(w.ptr, (width.to_f64() * units + 0.5).to_i32(), (height.to_f64() * units + 0.5).to_i32())
+/// Asks for a new content size in points. macOS and Windows run the window's callbacks before this returns.
+pub fn WindowPtr.resize(w: WindowPtr, width: u32, height: u32) needs { Glfw } {
+    let units = w.units_per_point()
+    Glfw.set_window_size(w, (width.to_f64() * units + 0.5).to_i32(), (height.to_f64() * units + 0.5).to_i32())
 }
-
-/// Sleeps until an event arrives or `seconds` pass, then handles events.
-pub fn Window.wait(_w: Window, seconds: f64) needs { Glfw } { Glfw.wait_events_timeout(seconds) }
 
 pub fn Window.close(move w: Window) needs { Glfw } {
     let Window { ptr } = move w

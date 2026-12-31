@@ -16,9 +16,7 @@ test "a window opens at the size asked for, with a handle to draw on" {
         let y: f32 = 0.0
         Glfw.get_window_content_scale(win.ptr, mut x, mut y)
         assert win.framebuffer_size().width.to_f64() == 320.0 * x.to_f64()
-        win.poll()
+        Glfw.poll_events()
         assert !win.should_close()
-        win.request_close()
-        assert win.should_close()
     }
 }

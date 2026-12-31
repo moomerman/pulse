@@ -1,24 +1,22 @@
 namespace scene
 
 const W: u32 = 400
-const H: u32 = 300
 
-priv fn picture(g: wgpu.Gpu, mut r: draw2d.Renderer, t: f64) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
-    let c = draw2d.Canvas.new()
-    draw(mut c, W.to_f32(), H.to_f32(), t)
-    r.render_offscreen(g, c, W, H)?
+@derive(Copy) struct Still {}
+impl pulse.Game for Still { fn frame(mut _s: Still, mut f: pulse.Frame, _dt: f32) { draw(mut f, f.time()) } }
+
+priv fn picture(t: f64) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+    let h = pulse.Headless.new(Still {}, pulse.HeadlessConfig { width: W, height: 300, start: t })
+    let _ = h.step()
+    let p = h.picture()?
+    move p.rgba
 }
 
 test "a time always gives the same picture, and another time a different one" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
-        let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
-        defer wgpu.Gpu.release(move g)
-        let r = draw2d.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
-        defer draw2d.Renderer.release(move r)
-        let first = picture(g, mut r, 0.0)?
-        let later = picture(g, mut r, 1.5)?
-        assert first != later
-        assert picture(g, mut r, 0.0)? == first
+        let first = picture(0.0)?
+        assert first != picture(1.5)?
+        assert picture(0.0)? == first
 
         // The sky at the top left corner stays dark blue: between TOP and the faint grid over it.
         let (red, green, blue) = (first[4 * (W.to_u64() * 5 + 5)], first[4 * (W.to_u64() * 5 + 5) + 1], first[4 * (W.to_u64() * 5 + 5) + 2])

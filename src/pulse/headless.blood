@@ -1,0 +1,72 @@
+/// Runs a game without a window, for tests and for writing pictures. Time moves only with `step`, so a
+/// run is the same every time.
+namespace pulse
+
+const SIXTIETH: f64 = 1.0 / 60.0
+
+@derive(Copy, Eq, Show)
+pub struct HeadlessConfig {
+    /// In points.
+    width: u32 = 800
+    height: u32 = 600
+    /// Pixels per point.
+    scale: u32 = 1
+    /// `Frame.time` of the first frame, and how much each later one adds.
+    start: f64 = 0.0
+    dt: f64 = SIXTIETH
+}
+
+pub struct Headless<G> {
+    /// Open to look at or change between steps.
+    pub game: G
+    priv config: HeadlessConfig
+    priv frame: Frame
+    priv events: Vec<Event>
+}
+
+pub fn Headless.new<G: Game>(move game: G, config: HeadlessConfig) -> Headless<G> {
+    Headless { game: move game, config, frame: new_frame(), events: [] }
+}
+
+/// Queues input for the next step.
+pub fn Headless.inject<G>(mut h: Headless<G>, e: Event) { h.events.push(e) }
+
+/// Runs one frame. False, running nothing, once the game has quit.
+pub fn Headless.step<G: Game>(mut h: Headless<G>) -> bool {
+    if h.frame.quitting { return false }
+    let c = h.config
+    let view = Viewport { width: c.width.to_f32(), height: c.height.to_f32(), scale: c.scale.to_f32() }
+    play(mut h.game, mut h.frame, view, c.start + h.frame.count.to_f64() * c.dt, h.events)
+    h.events.clear()
+    if h.frame.wanted_size is .Some(size) {
+        h.config.width = size.0
+        h.config.height = size.1
+    }
+    true
+}
+
+/// Up to `n` frames; returns how many ran before the game quit.
+pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64) -> u64 {
+    for i in 0..n { if !h.step() { return i } }
+    n
+}
+
+/// Frames run so far.
+pub fn Headless.count<G>(h: Headless<G>) -> u64 { h.frame.count }
+
+/// Tightly packed RGBA8 rows, top first.
+pub struct Picture { width: u32, height: u32, rgba: Vec<u8> }
+
+/// A binary PPM file.
+pub fn Picture.ppm(p: Picture) -> Vec<u8> { draw2d.ppm(p.rgba, p.width, p.height) }
+
+/// The last frame as a window would show it. Needs a GPU, which `step` does not.
+pub fn Headless.picture<G>(h: Headless<G>) -> Picture needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+    defer wgpu.Gpu.release(move g)
+    let r = draw2d.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+    defer draw2d.Renderer.release(move r)
+    let width = (h.frame.view.width * h.frame.view.scale).to_u32()
+    let height = (h.frame.view.height * h.frame.view.scale).to_u32()
+    Picture { width, height, rgba: r.render_offscreen(g, h.frame.canvas, width, height)? }
+}

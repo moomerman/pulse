@@ -1,0 +1,41 @@
+namespace app
+
+const FROZEN: pulse.HeadlessConfig = pulse.HeadlessConfig { width: 200, height: 150, start: 1.5, dt: 0.0 }
+
+priv fn vertices(h: pulse.Headless<Demo>) -> u64 { h.frame.canvas.vertex_count() }
+
+test "Space stops the scene's clock and starts it again where it was" {
+    let h = pulse.Headless.new(Demo.new(), pulse.HeadlessConfig { dt: 1.0 })
+    let _ = h.run(3)
+    assert h.game.scene_time(2.0) == 2.0
+    h.inject(.Key { key: .Space, down: true })
+    let _ = h.run(5)
+    // Paused at 3, and now at 7.
+    assert h.game.scene_time(7.0) == 3.0
+    h.inject(.Key { key: .Space, down: false })
+    h.inject(.Key { key: .Space, down: true })
+    let _ = h.run(3)
+    // Resumed at 8, and now at 10.
+    assert h.game.scene_time(10.0) == 5.0
+}
+
+test "the cursor shows only while the left button is held" {
+    let h = pulse.Headless.new(Demo.new(), FROZEN)
+    let _ = h.step()
+    let plain = vertices(h)
+    h.inject(.MouseMove { to: draw2d.Vec2 { x: 50.0, y: 40.0 } })
+    let _ = h.step()
+    assert vertices(h) == plain
+    h.inject(.Button { button: .Left, down: true })
+    let _ = h.step()
+    assert vertices(h) > plain
+    h.inject(.Button { button: .Left, down: false })
+    let _ = h.step()
+    assert vertices(h) == plain
+}
+
+test "Escape quits" {
+    let h = pulse.Headless.new(Demo.new(), FROZEN)
+    h.inject(.Key { key: .Escape, down: true })
+    assert h.run(5) == 1
+}

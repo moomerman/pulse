@@ -102,3 +102,9 @@ pub fn frame_pool_push() -> Option<PoolToken> needs { Cocoa } {
 pub fn frame_pool_pop(pool: Option<PoolToken>) needs { Cocoa } {
     if std.os.target() is .MacOs { if pool is .Some(token) { Cocoa.pool_pop(token) } }
 }
+
+/// Whether `Glfw.poll_events` does not return while the user drags a window's edge, so that only the
+/// window's callbacks can draw. On Linux it does return.
+pub fn polling_blocks_during_resize() -> bool {
+    match std.os.target() { .MacOs | .Windows => true, .Linux | .Wasm => false }
+}

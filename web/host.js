@@ -1,22 +1,24 @@
-// Draws the frames of scene.wasm (src/web/web.blood) with the browser's WebGPU.
+// Runs a pulse game (src/web/web.blood) in a page: passes on the page's input, asks for a frame per
+// animation frame, and draws it with the browser's WebGPU.
 //
 // Everything about the picture comes from the module: shader, vertex layout, triangles, uniform
 // contents, clear colour. This file owns the canvas, the GPU objects and the clock.
 
 /// The module and its memory. After an exception the instance must not be used again.
-class SceneModule {
+class GameModule {
   static async load(url) {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}. Has it been built?`)
     // Not instantiateStreaming, which insists on the server sending application/wasm.
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {})
-    return new SceneModule(instance.exports)
+    return new GameModule(instance.exports)
   }
 
   constructor(exports) {
     this.exports = exports
     exports.__wasm_call_ctors?.()
-    this.frameOut = this.alloc(24)
+    this.frameOut = this.alloc(28)
+    this.keyCode = this.alloc(32)
     this.uniform = null
     this.vertices = { ptr: 0, bytes: 0 }
     this.indices = { ptr: 0, bytes: 0 }
@@ -61,20 +63,29 @@ class SceneModule {
     buffer.bytes = bytes * 2
   }
 
-  /// The scene at `time` seconds for an area in points (CSS pixels). The arrays are views: see `bytes`.
-  frame(time, width, height) {
-    if (!this.exports.web_frame(this.handle, time, width, height, this.frameOut)) {
+  /// False for a key that the module does not know. `code` is a `KeyboardEvent.code`.
+  key(code, down) {
+    const { read, written } = new TextEncoder().encodeInto(code, this.bytes(this.keyCode, 32))
+    return read === code.length && this.exports.web_key(this.handle, this.keyCode, written, down) !== 0
+  }
+
+  /// Runs the game for one frame at `time` seconds, on an area in points (CSS pixels) with `scale` pixels
+  /// each. The arrays are views: see `bytes`.
+  frame(time, width, height, scale) {
+    if (!this.exports.web_frame(this.handle, time, width, height, scale, this.frameOut)) {
       throw new Error('scene.wasm: web_frame failed')
     }
-    // `Frame` in web.blood.
+    // `FrameInfo` in web.blood.
     const [vertexFloats, indexCount] = new Uint32Array(this.exports.memory.buffer, this.frameOut, 2)
     const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, this.frameOut + 8, 4)
+    const [quit] = new Uint32Array(this.exports.memory.buffer, this.frameOut + 24, 1)
     this.reserve(this.vertices, vertexFloats * 4)
     this.reserve(this.indices, indexCount * 4)
     const copied = this.exports.web_copy(this.handle, this.vertices.ptr, vertexFloats,
       this.indices.ptr, indexCount, this.uniform.ptr, this.uniform.bytes / 4)
     if (!copied) throw new Error('scene.wasm: web_copy failed')
     return {
+      quit: quit !== 0,
       clear: { r, g, b, a },
       indexCount,
       vertices: this.bytes(this.vertices.ptr, vertexFloats * 4),
@@ -216,6 +227,52 @@ function trackSize(canvas, maxSide, onResize) {
   return size
 }
 
+/// Passes the page's keyboard, mouse and wheel to the game until `signal` aborts, and calls `onInput` after
+/// each. The game sees them in its next frame.
+function forwardInput(canvas, game, signal, onInput) {
+  const { exports, handle } = game
+  const listen = (target, type, handler, options) =>
+    target.addEventListener(type, (event) => { handler(event); onInput() }, { signal, ...options })
+
+  listen(window, 'keydown', (event) => {
+    const shortcut = event.ctrlKey || event.metaKey || event.altKey
+    // These would scroll the page.
+    if (!shortcut && /^(Space|Arrow.*)$/.test(event.code)) event.preventDefault()
+    if (!event.repeat) game.key(event.code, 1)
+    // A `key` of one character is text; others are names such as "Enter".
+    const [char, ...rest] = event.key
+    if (rest.length === 0 && !event.ctrlKey && !event.metaKey) exports.web_char(handle, char.codePointAt(0))
+  })
+  listen(window, 'keyup', (event) => {
+    game.key(event.code, 0)
+    // macOS does not report keys released while Command is down.
+    if (event.key === 'Meta') exports.web_blur(handle)
+  })
+  listen(window, 'blur', () => exports.web_blur(handle))
+
+  const move = (event) => {
+    const { left, top } = canvas.getBoundingClientRect()
+    exports.web_mouse_move(handle, event.clientX - left, event.clientY - top)
+  }
+  // On the window, so that a drag can leave the canvas.
+  listen(window, 'mousemove', move)
+  listen(canvas, 'mousedown', (event) => {
+    move(event)
+    exports.web_mouse_button(handle, event.button, 1)
+  })
+  listen(window, 'mouseup', (event) => {
+    move(event)
+    exports.web_mouse_button(handle, event.button, 0)
+  })
+  listen(canvas, 'contextmenu', (event) => event.preventDefault())
+  // How far one step of a wheel scrolls, in pixels, lines and pages. Browsers differ; this is close.
+  const step = [100, 3, 1]
+  listen(canvas, 'wheel', (event) => {
+    event.preventDefault()
+    exports.web_scroll(handle, -event.deltaX / step[event.deltaMode], -event.deltaY / step[event.deltaMode])
+  }, { passive: false })
+}
+
 /// Seconds from `?t=`, or null to run the clock.
 function frozenTime() {
   const text = new URLSearchParams(location.search).get('t')
@@ -225,12 +282,15 @@ function frozenTime() {
   return t
 }
 
-/// Runs the scene in `canvas`. `onError(message)` is called at most once, when it cannot go on.
-export async function start(canvas, wasmUrl, onError) {
+/// Runs the game in `canvas`. One of these is called at most once: `onQuit()` when the game quits, leaving
+/// its last frame on the canvas, or `onError(message)` when it cannot go on.
+export async function start(canvas, wasmUrl, onQuit, onError) {
   let running = true
+  const input = new AbortController()
   const stop = (error) => {
     if (!running) return
     running = false
+    input.abort()
     console.error(error)
     onError(error?.message ?? String(error))
   }
@@ -247,9 +307,9 @@ export async function start(canvas, wasmUrl, onError) {
     device.lost.then(({ message }) => stop(new Error(`The graphics device was lost. Reload to try again. ${message}`)))
     device.addEventListener('uncapturederror', ({ error }) => stop(error))
 
-    const scene = await SceneModule.load(wasmUrl)
+    const game = await GameModule.load(wasmUrl)
     const context = canvas.getContext('webgpu')
-    const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), scene.setup())
+    const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), game.setup())
 
     let began = null
     let requested = false
@@ -259,7 +319,15 @@ export async function start(canvas, wasmUrl, onError) {
       began ??= now
       try {
         if (size.width > 0 && size.height > 0) {
-          renderer.render(scene.frame(frozen ?? (now - began) / 1000, size.width, size.height))
+          const frame = game.frame(frozen ?? (now - began) / 1000, size.width, size.height, canvas.width / size.width)
+          renderer.render(frame)
+          if (frame.quit) {
+            running = false
+            input.abort()
+            game.exports.web_close(game.handle)
+            onQuit()
+            return
+          }
         }
       } catch (error) {
         stop(error)
@@ -268,12 +336,14 @@ export async function start(canvas, wasmUrl, onError) {
       if (frozen === null) schedule()
     }
     const schedule = () => {
-      if (requested) return
+      if (requested || !running) return
       requested = true
       requestAnimationFrame(draw)
     }
     // The first report comes at once, and starts the loop.
     const size = trackSize(canvas, device.limits.maxTextureDimension2D, schedule)
+    // Input asks for a frame too, for when the time is frozen.
+    forwardInput(canvas, game, input.signal, schedule)
   } catch (error) {
     stop(error)
   }

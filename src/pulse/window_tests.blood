@@ -1,0 +1,83 @@
+namespace pulse
+
+// These open a window, so they need a display: on a headless Linux machine run them under `xvfb-run`.
+
+@derive(Copy)
+priv struct Probe { frames: u64 = 0, taps: u64 = 0, mouse: draw2d.Vec2 = draw2d.Vec2 { x: 0.0, y: 0.0 }, width: f32 = 0.0, resize: bool = false }
+
+impl Game for Probe {
+    fn frame(mut g: Probe, mut f: Frame, _dt: f32) {
+        g.frames += 1
+        g.width = f.width()
+        g.mouse = f.mouse_position()
+        if f.key_went_down(.Space) { g.taps += 1 }
+        if g.resize && f.count() == 2 { f.resize(400, 300) }
+        if g.resize && f.count() == 9 { f.quit() }
+    }
+}
+
+/// Polls and turns until a frame is presented: a new window may take a moment to appear.
+priv fn present(link: Link) -> bool needs { std.Unsafe, Desktop } {
+    for _ in 0..50u32 {
+        glfw.Glfw.poll_events()
+        if turn(link, .Loop) is .Presented { return true }
+        glfw.Glfw.wait_events_timeout(0.05)
+    }
+    false
+}
+
+priv fn drawn(link: Link) -> Stats { std.hot.with_box<Host, Stats>(link.host) { h => h.stats.clone() } }
+priv fn inbox_refused(link: Link) -> u64 { std.hot.with_box<Inbox, u64>(link.inbox) { i => i.refused } }
+
+test "run ends when the game quits, and a resize draws from a callback" {
+    provide { std.Unsafe, Desktop } {
+        let done = run(Config { width: 320, height: 240, max_turns: .Some(200) }, Probe { resize: true })?
+        let s = done.stats
+        assert done.game.frames == 10 && s.from_loop + s.from_callbacks == 10
+        assert done.game.width == 400.0 && s.points == glfw.Size { width: 400, height: 300 }
+        assert s.refused == 0 && s.configures >= 2 && s.callbacks >= 1
+        assert (s.from_callbacks > 0) == glfw.polling_blocks_during_resize()
+    }
+}
+
+test "GLFW's callbacks reach the game" {
+    provide { std.Unsafe, Desktop } {
+        let s = open_session(Config { width: 320, height: 240 }, Probe {})?
+        let link = s.link
+        // The mouse of whoever runs the tests may be over the window: their events come first, ours last.
+        assert present(link)
+        on_key(link.window, 32, 0, glfw.PRESS, 0)
+        on_key(link.window, 32, 0, glfw.REPEAT, 0)
+        on_cursor(link.window, 0.0, 0.0)
+        assert turn(link, .Loop) is .Presented
+        let done = close_session<Probe>(move s, 0)?
+        assert done.game.taps == 1
+        assert done.game.mouse == draw2d.Vec2 { x: 0.0, y: 0.0 }
+    }
+}
+
+test "a frame asked for during a frame is refused, and its input is kept" {
+    provide { std.Unsafe, Desktop } {
+        let s = open_session(Config { width: 320, height: 240 }, Probe {})?
+        let link = s.link
+        assert present(link)
+        let before = drawn(link)
+
+        // What `turn` does for as long as a frame lasts.
+        let host = std.hot.box_take<Host>(link.host)
+        on_refresh(link.window)
+        link.window.resize(400, 300)
+        on_key(link.window, 32, 0, glfw.PRESS, 0)
+        assert turn(link, .Loop) is .Refused
+        std.hot.box_put(link.host, move host)
+        assert drawn(link) == before
+        let refused = inbox_refused(link)
+        assert refused >= (if glfw.polling_blocks_during_resize() { 2 } else { 1 })
+
+        // Nothing is stuck: the next frame runs, at the new size and with the key.
+        assert present(link)
+        assert inbox_refused(link) == refused
+        let done = close_session<Probe>(move s, 0)?
+        assert done.game.width == 400.0 && done.game.taps == 1
+    }
+}
