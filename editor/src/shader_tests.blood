@@ -45,9 +45,9 @@ priv fn steps(e: Editor) -> u64 { if e.scene() is .Some(d) { d.undo.len() } else
 test "a sprite is given a shader, another one, and none" {
     let e = glade()?
     assert e.shows_shaders() && e.worn() is .Some(w) && w.name == "land/frost.wgsl"
-    // Neither what is for maps, nor what the scene cannot name.
+    // Neither what is for the whole picture, nor what the scene cannot name.
     let names = [e.shaders[i].name.clone() for i in e.shaders_to_wear()]
-    assert names[0] == "land/frost.wgsl" && names[1] == "outline" && names.len() == 1 + pulse.built_in_shaders().len()
+    assert names[0] == "land/frost.wgsl" && names[1] == "outline" && !names.contains("dusk") && !names.contains("sea/foam.wgsl") && !names.contains("land/waves.wgsl") && names.contains("wobble")
     // The one that it has keeps its settings.
     e.do_in_scene(.Wear("land/frost.wgsl"))
     assert steps(e) == 0 && has_shader(e, 1).contains("0.25")
@@ -211,4 +211,58 @@ test "a tile is given a shader in its sprite's file, and undo brings back the on
         e.docs[0].step_back()
         assert e.docs[0].art.file.animations[1].shader == "" && e.worn() is .None
     }
+}
+
+priv fn veils_of(e: Editor) -> str { if e.scene() is .Some(d) { std.text.join(d.now.veils.clone(), " ") } else { "?" } }
+
+test "with nothing chosen the shaders are the whole picture's, one after another" {
+    let e = glade()?
+    e.do_in_scene(.Choose(.None))
+    // What can be placed comes first.
+    assert e.is_veiling() && !e.shows_shaders() && e.worn() is .None
+    let names = [e.shaders[i].name.clone() for i in e.shaders_to_wear()]
+    assert names.contains("dusk") && names.contains("crt") && !names.contains("outline") && !names.contains("water")
+    e.do_in_scene(.Wear("dusk"))
+    e.do_in_scene(.Wear("vignette"))
+    assert e.shows_shaders() && e.veils() == ["dusk", "vignette"] && e.worn() is .Some(w) && w.name == "vignette" && steps(e) == 2
+    // One that is there is only chosen.
+    e.do_in_scene(.Wear("dusk"))
+    assert steps(e) == 2 && e.veil_at() == 0 && e.typed_setting(.Shader(2)) == "0.75"
+    for i in 1..5u64 { e.slide_shader(2, i.to_f32() / 10.0, 1_000_000_000 + i * 20_000_000) }
+    assert steps(e) == 3 && veils_of(e) == "{ \"use\": \"dusk\", \"amount\": 0.4 } { \"use\": \"vignette\" }"
+    e.do_in_scene(.MoveVeil(true))
+    e.do_in_scene(.MoveVeil(true))
+    assert steps(e) == 4 && e.veils() == ["vignette", "dusk"] && e.worn() is .Some(w) && w.name == "dusk"
+    // The file has them, and it is read as it was written.
+    let text = if e.scene() is .Some(d) { d.text() } else { "" }
+    let again = SceneDoc.open("land/glade.scene", text)?
+    assert std.text.join(again.now.veils.clone(), " ") == veils_of(e) && again.text() == text && again.others.is_empty()
+
+    e.do_in_scene(.Wear(""))
+    assert e.veils() == ["vignette"]
+    e.do_in_scene(.Unveil)
+    assert e.veils().is_empty() && !(e.scene() is .Some(d) && d.text().contains("shaders"))
+    e.do_in_scene(.Undo)
+    e.do_in_scene(.Undo)
+    assert e.veils() == ["vignette", "dusk"]
+    e.do_in_scene(.Choose(.Some(1)))
+    assert e.worn() is .Some(w) && w.name == "land/frost.wgsl"
+    e.do_in_scene(.Wearer("vignette"))
+    assert e.is_veiling() && e.worn() is .Some(w) && w.name == "vignette"
+}
+
+test "what is copied from Pulse for the whole picture takes the place of that" {
+    let e = glade()?
+    e.do_in_scene(.Choose(.None))
+    e.do_in_scene(.Wear("dusk"))
+    e.type_setting(.Shader(2), "0.5")
+    e.do_in_scene(.Apply)
+    e.do_in_scene(.Wear("vignette"))
+    e.do_in_scene(.Veil(0))
+    e.do_in_scene(.ShaderFile(true))
+    let .Some(asked) = e.new_shader.take() else { fail pulse.Error { kind: .Asset, message: "nothing asked" } }
+    assert asked.of == .Some("dusk") && asked.folder == "land/"
+    e.shaders.push(ShaderItem { name: "land/my_dusk.wgsl", file: pulse.ShaderFile.parse(pulse.built_in_shader("dusk") ?? "")? })
+    e.wear_new("land/my_dusk.wgsl", asked)
+    assert veils_of(e) == "{ \"use\": \"my_dusk.wgsl\", \"amount\": 0.5 } { \"use\": \"vignette\" }"
 }

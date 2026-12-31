@@ -6,7 +6,8 @@
 ///
 /// - `at`, `uv`, `color` of the first: where the corner is, where that is on the picture in pixels, and the tint.
 /// - `at`, `uv` of the second: the part of the texture that is the picture, in pixels: its corner and its size.
-/// - `color` of the second: the time, and where the corner is before the transform.
+/// - `color` of the second: the time, where the corner is before the transform, and how many pixels the texture has for each that the shader counts. That is 1,
+///   but for the whole picture, which it knows in points: then it is that number below 0.
 ///
 /// The settings are a part of a buffer of their own, `SETTINGS_BYTES` for each `Draw.settings`: group 2.
 namespace pulse.internal
@@ -30,7 +31,7 @@ struct pulse_Screen { scale: vec2f, offset: vec2f }
 
 // What a shader is told about the thing that it draws.
 struct pulse_Thing {
-    // Of the picture, in its own pixels.
+    // Of the picture, in its own pixels. Of the whole picture of a game, in points.
     size: vec2f,
     // Where this pixel is on the canvas, in points.
     place: vec2f,
@@ -39,6 +40,8 @@ struct pulse_Thing {
 }
 var<private> thing: pulse_Thing;
 var<private> pulse_frame: vec4f;
+var<private> pulse_scale: f32;
+var<private> pulse_whole: bool;
 
 struct pulse_VsOut {
     @builtin(position) pos: vec4f,
@@ -47,15 +50,18 @@ struct pulse_VsOut {
     @location(2) color: vec4f,
     @location(3) place: vec2f,
     @location(4) @interpolate(flat) time: f32,
+    @location(5) @interpolate(flat) scale: f32,
 }
 @vertex fn vs_main(@location(0) pos: vec2f, @location(1) at: vec2f, @location(2) color: vec4f, @location(3) frame: vec4f, @location(4) more: vec4f) -> pulse_VsOut {
-    return pulse_VsOut(vec4f(fma(pos, pulse_screen.scale, pulse_screen.offset), 0.0, 1.0), at, frame, color, more.yz, more.x);
+    return pulse_VsOut(vec4f(fma(pos, pulse_screen.scale, pulse_screen.offset), 0.0, 1.0), at, frame, color, more.yz, more.x, more.w);
 }
 
-// The colour of the picture at a place in it, in its own pixels. Clear outside of it, never the next one on the sheet.
+// The colour of the picture at a place in it, in its own pixels. Clear outside of it, never the next one on the sheet. The whole picture of a game goes on
+// with what is at its edge.
 fn pixel(at: vec2f) -> vec4f {
-    let inside = all(at >= vec2f(0.0)) && all(at < pulse_frame.zw);
-    let p = clamp(at, vec2f(0.5), pulse_frame.zw - 0.5) + pulse_frame.xy;
+    let inside = pulse_whole || (all(at >= vec2f(0.0)) && all(at < pulse_frame.zw));
+    let half = 0.5 / pulse_scale;
+    let p = (clamp(at, vec2f(half), pulse_frame.zw - half) + pulse_frame.xy) * pulse_scale;
     let c = textureSampleLevel(pulse_image, pulse_sampler, p / vec2f(textureDimensions(pulse_image)), 0.0);
     return select(vec4f(0.0), vec4f(c.rgb / max(c.a, 0.001), c.a), inside);
 }
@@ -77,6 +83,8 @@ fn noise(p: vec2f) -> f32 {
 
 @fragment fn pulse_shade(in: pulse_VsOut) -> @location(0) vec4f {
     pulse_frame = in.frame;
+    pulse_scale = abs(in.scale);
+    pulse_whole = in.scale < 0.0;
     thing = pulse_Thing(in.frame.zw, in.place, in.time);
     // At its very edge it could be just outside.
     let at = clamp(in.at, vec2f(-PULSE_ROOM), in.frame.zw + PULSE_ROOM - 0.001);

@@ -13,6 +13,8 @@ struct Placement {
     chosen: Option<u64> = .None
     /// The shaders of tiles that were changed here, as they are and, further back, as they were. They are in the `.sprite` files, not in the scene's.
     dyes: Vec<Dye> = []
+    /// The shaders of the whole picture, each as a text of `pulse.SceneFile.picture_shaders`.
+    veils: Vec<str> = []
 }
 
 /// The `pulse.Animation.shader` of a tile. `sprite` is among the assets.
@@ -76,14 +78,15 @@ fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
         things.push(Thing { entry: file.things[i].clone(), others: move others })
     }
     let others: Vec<str> = []
-    add_others(mut others, .Some(move all), ["things"])
-    SceneDoc { name: name.clone(), now: Placement { things: move things }, others: move others, written: text.clone() }
+    add_others(mut others, .Some(move all), ["things", "shaders"])
+    SceneDoc { name: name.clone(), now: Placement { things: move things, veils: file.picture_shaders()? }, others: move others, written: text.clone() }
 }
 
 /// What goes in the file: a sprite on each line, and the rows of a map below each other.
 fn SceneDoc.text(d: SceneDoc) -> str {
     let parts: Vec<str> = [thing_text(t) for t in d.now.things]
     let lines: Vec<str> = [if parts.is_empty() { "\"things\": []" } else { "\"things\": [\n${std.text.join(parts, ",\n")}\n    ]" }]
+    if !d.now.veils.is_empty() { lines.push("\"shaders\": [\n        ${std.text.join(d.now.veils.clone(), ",\n        ")}\n    ]") }
     for o in d.others { lines.push(o.clone()) }
     "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
 }
@@ -342,7 +345,7 @@ priv fn SceneDoc.put_at(mut d: SceneDoc, at: pulse.Vec2) {
 
 /// Remembers how it was, if it is different now.
 fn SceneDoc.done(mut d: SceneDoc, move before: Placement) {
-    if before.things == d.now.things && before.dyes == d.now.dyes { return }
+    if before.things == d.now.things && before.dyes == d.now.dyes && before.veils == d.now.veils { return }
     d.turned = .None
     d.undo.push(move before)
     if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
@@ -389,6 +392,19 @@ fn SceneDoc.step_forward(mut d: SceneDoc) {
     let .Ok(p) = try d.redo.pop() else { return }
     d.undo.push(std.mem.replace(mut d.now, move p))
     d.unsaved = true
+}
+
+/// Other shaders for the whole picture. `setting` and `now` are as for `turn_shader`.
+fn SceneDoc.turn_veils(mut d: SceneDoc, move veils: Vec<str>, setting: str, now: u64) {
+    d.release()
+    let key = "picture $setting"
+    let goes_on = d.turned is .Some((what, at)) && what == key && now != 0 && now - std.num.min(at, now) < ONE_TURN_NS
+    let steps = d.undo.len()
+    let was = d.now.clone()
+    d.now.veils = move veils
+    d.done(move was)
+    if goes_on && d.undo.len() == steps + 1 { let _ = try d.undo.pop() }
+    if now != 0 { d.turned = .Some((move key, now)) }
 }
 
 /// Another shader for a tile that had `before` until now. `setting` and `now` are as for `turn_shader`.

@@ -481,3 +481,28 @@ test "all tiles of a kind have the shader of their sprite, in one draw, and a ma
     let wrong = match try painted_yard(ground.replace("amount", "sum"), YARD) { .Ok(_) => "", .Err(e) => e.message.clone() }
     assert wrong.contains("yard/ground.sprite") && wrong.contains("no such setting: \"sum\"")
 }
+
+priv fn whole(h: Headless<Yard>) -> Vec<bool> { [d.whole == 1 for d in h.draw().draws] }
+
+test "a scene has shaders for the whole picture, which come after its last thing" {
+    let scene = YARD.replace("{ \"things\"", "{ \"shaders\": [{ \"use\": \"dusk\", \"amount\": 0.5 }, { \"use\": \"iris\" }], \"things\"")
+    let h = yard_of(scene)?
+    let plain = yard_of(YARD)?.draw().draws.len()
+    let d = whole(h)
+    assert d.len() == plain + 2 && d[plain] && d[plain + 1] && !(std.slice.any(d[0..plain]) { w => w })
+    // The part below something is not all of it.
+    h.game.below = "hen"
+    assert !(std.slice.any(whole(h)) { w => w })
+    h.game.below = ""
+    h.game.above = "hen"
+    assert (std.slice.any(whole(h)) { w => w })
+    let seen = false
+    h.game.yard.edit_shader("dusk") { mut s =>
+        seen = s.get("amount") == .Some(0.5)
+        s.set("amount", 1.0)
+    }
+    h.game.yard.edit_shader("fog") { mut s => s.set("amount", 0.0) }
+    assert seen && h.draw().settings[8] == 1.0
+    assert yard_message("{ \"things\"", "{ \"shaders\": {}, \"things\"")?.contains("the shaders of a scene should look like")
+    assert yard_message("{ \"things\"", "{ \"shaders\": [{ \"use\": \"dusk\", \"fog\": 1 }], \"things\"")?.contains("no such setting: \"fog\"")
+}

@@ -182,20 +182,42 @@ priv fn some_tiles(p: pulse.Pixels) -> pulse.Pixels {
     out
 }
 
+/// The game's picture as large as one below it, if whoever arranges needs that.
+fn Editor.glance_at(mut e: Editor, number: u64, width: u32, height: u32, pixels: [u8]) {
+    if !e.is_arranging() || !e.is_veiling() || number == e.arranging.glances || width == 0 || height == 0 { return }
+    let k = std.f32.min(LOOK_W * e.scale / width.to_f32(), LOOK_H * e.scale / height.to_f32())
+    if k >= 1.0 { return }
+    let out = pulse.Pixels.new(std.num.max((width.to_f32() * k).to_u32(), 1), std.num.max((height.to_f32() * k).to_u32(), 1))
+    for y in 0..out.height() { for x in 0..out.width() {
+        // Some of the many that each stands for.
+        let sum = [0u32; 4]
+        for n in 0..9u32 {
+            let from_x = std.num.min(((x.to_f32() + (n % 3).to_f32() / 3.0 + 0.17) / k).to_u32(), width - 1)
+            let from_y = std.num.min(((y.to_f32() + (n / 3).to_f32() / 3.0 + 0.17) / k).to_u32(), height - 1)
+            let at = (from_y.to_u64() * width.to_u64() + from_x.to_u64()) * 4
+            for j in 0..4u64 { sum[j] += pixels[at + j].to_u32() }
+        }
+        out.set(x, y, [(sum[0] / 9).to_u8(), (sum[1] / 9).to_u8(), (sum[2] / 9).to_u8(), (sum[3] / 9).to_u8()])
+    } }
+    e.arranging.glance = .Some(move out)
+    e.arranging.glances = number
+}
+
 /// Brings the pictures below the game up to now.
 fn Workshop.paint_shaders(mut w: Workshop, mut e: Editor, mut window: ui.Window) needs { ui.WindowHost, pulse.Offscreen, std.Unsafe } {
     if !w.shades.due { return }
     w.shades.due = false
     w.shades.painted = std.perf.now_ns()
     let item: Option<u64> = if e.scene() is .Some(d) && d.chosen() is .Some(t) { e.item_of(d, t) } else { .None }
-    let picture: Option<pulse.Pixels> = if e.dyed_tile() is .Some((i, k)) { if k < e.items[i].tiles.len() { .Some(some_tiles(e.items[i].tiles[k])) } else { .None } } else if item is .Some(i) { if e.items[i].first is .Some(p) { .Some(p.clone()) } else { e.items[i].thumbnail.clone() } } else { .None }
+    let is_all = e.is_veiling()
+    let picture: Option<pulse.Pixels> = if is_all { e.arranging.glance.clone() } else if e.dyed_tile() is .Some((i, k)) { if k < e.items[i].tiles.len() { .Some(some_tiles(e.items[i].tiles[k])) } else { .None } } else if item is .Some(i) { if e.items[i].first is .Some(p) { .Some(p.clone()) } else { e.items[i].thumbnail.clone() } } else { .None }
     let .Some(picture) = move picture else {
         e.pictures.shaders.clear()
         return
     }
     let worn = e.worn()
     let shown = e.shaders_to_wear()
-    let what = "${item ?? 0} ${if e.dyed_tile() is .Some((_, k)) { "tile $k" } else { "" }} ${e.items[item ?? 0].stamp} ${e.scale} "
+    let what = "${item ?? 0} ${if e.dyed_tile() is .Some((_, k)) { "tile $k" } else if is_all { "picture ${e.arranging.glances} ${std.text.join(e.veils(), " ")}" } else { "" }} ${if is_all { "" } else { e.items[item ?? 0].stamp }} ${e.scale} "
     if worn is .Some(x) { what.push("${x.name} ${choice_text(x.name, if e.shader_named(x.name) is .Some(s) { s.file.clone() } else { pulse.ShaderFile {} }, x.choice.settings)}") }
     for i in shown { what.push(" ${e.shaders[i].name} ${e.shaders[i].stamp}") }
     let (width, height) = (std.f32.round(LOOK_W * e.scale), std.f32.round(LOOK_H * e.scale))
@@ -205,12 +227,14 @@ fn Workshop.paint_shaders(mut w: Workshop, mut e: Editor, mut window: ui.Window)
         let names: Vec<str> = [""]
         for i in shown {
             let s = e.shaders[i]
-            names.push(if s.text == "" { "" } else { s.name.clone() })
+            // The picture has been through its own already.
+            names.push(if s.text == "" || is_all && e.veils().contains(s.name) { "" } else { s.name.clone() })
             if s.is_own() && s.text != "" { bundle.insert(s.name, std.bytes.of_str(s.text)) }
         }
         // With a little room, for a border.
         let zoom = std.f32.min(width / (picture.width() + 4).to_f32(), height / (picture.height() + 4).to_f32())
         if zoom >= 1.0 { zoom = std.f32.floor(zoom) }
+        if is_all { zoom = 1.0 }
         w.shades.game = match move (try looks_of(bundle, picture, names, worn, width, height, zoom)) { .Ok(h) => .Some(move h), .Err(_) => .None }
         w.shades.of = move what
     }

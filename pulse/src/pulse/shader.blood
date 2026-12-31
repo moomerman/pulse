@@ -342,6 +342,43 @@ pub fn Canvas.shade(mut c: Canvas, s: Shader, options: ShadeOptions = .{}, body:
     body(mut c)?
 }
 
+/// Draws everything that is on the canvas so far once more, with a shader: for dusk, an old television, or a circle that closes. What is drawn
+/// after that stays as it is, such as the points.
+///
+///     c.scene(g.village, time: g.time)
+///     c.shade_picture(g.dusk, time: g.time)
+///     c.text("apples 3", ...)
+///
+/// Several after each other are on top of each other. It is always all of the canvas, whatever blocks are around the call, and `pixel`, `thing.size` and
+/// `thing.place` are in points. Each costs the graphics device about as much as covering the canvas once more, and a little.
+pub fn Canvas.shade_picture(mut c: Canvas, s: Shader, options: ShadeOptions = .{}) {
+    let before = c.scope
+    enter(mut c, Scope {})
+    defer {
+        enter(mut c, before)
+        c.open = false
+    }
+    let all = c.bounds()
+    if s.wrong {
+        c.rect(all, MISSING)
+        return
+    }
+    let .Some(shading) = shading_of(mut c, s, options.time) else { return }
+    let clip = internal.PixelRect { x: 0, y: 0, width: c.screen.pixel_width, height: c.screen.pixel_height }
+    c.draws.push(internal.Draw {
+        first_index: internal.index_count(c), index_count: 0, texture: WHITE_SLOT, sampler: internal.sampler_index(.Linear, .Clamp)
+        blend: internal.blend_index(.Alpha, false), clip, shader: shading.slot, settings: shading.settings, whole: 1
+    })
+    let first = 0u32
+    let corners = all.corners()
+    for i in 0..4u64 {
+        let v = shaded_vertex(mut c, corners[i], corners[i], all, Color.WHITE, corners[i], shading.time, -c.scale())
+        if i == 0 { first = v }
+    }
+    face(mut c, first, first + 1, first + 2)
+    face(mut c, first, first + 2, first + 3)
+}
+
 /// `.None` for one that the canvas does not know, which is one of another game.
 priv fn shading_of(mut c: Canvas, s: Shader, time: f64) -> Option<Shading> {
     let slot = s.slot.to_u64()
@@ -401,9 +438,9 @@ priv fn begin_shaded(mut c: Canvas, texture: Texture, s: Shading) -> bool {
 }
 
 /// Appends the two vertices of a corner, as internal/shade.blood says, and returns the number of the pair.
-priv fn shaded_vertex(mut c: Canvas, point: Vec2, at: Vec2, frame: Rect, tint: Color, place: Vec2, time: f32) -> u32 {
+priv fn shaded_vertex(mut c: Canvas, point: Vec2, at: Vec2, frame: Rect, tint: Color, place: Vec2, time: f32, scale: f32 = 1.0) -> u32 {
     if c.vertices.len() % 2 == 1 { let _ = vertex(mut c, Vec2.ZERO, Vec2.ZERO, tint) }
     let i = vertex(mut c, point, at, tint)
-    c.vertices.push(internal.Vertex { at: Vec2 { x: frame.x, y: frame.y }, uv: Vec2 { x: frame.w, y: frame.h }, color: Color { r: time, g: place.x, b: place.y, a: 0.0 } })
+    c.vertices.push(internal.Vertex { at: Vec2 { x: frame.x, y: frame.y }, uv: Vec2 { x: frame.w, y: frame.h }, color: Color { r: time, g: place.x, b: place.y, a: scale } })
     i / 2
 }

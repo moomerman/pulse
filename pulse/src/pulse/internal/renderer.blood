@@ -40,6 +40,8 @@ linear struct Renderer {
     priv msaa_view: wgpu.TextureView
     priv msaa_width: u32
     priv msaa_height: u32
+    /// As large as that: what the shaders of whole pictures read. The second is for one after another.
+    priv pictures: Vec<GpuTexture>
 }
 
 /// A texture in a slot, and group 1 with it.
@@ -106,7 +108,7 @@ fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, pulse.
     Renderer {
         format, shader, frame_layout, texture_layout, settings_layout, uniforms, pipelines: move pipelines, samplers: move samplers
         frame_groups: move frame_groups, textures: [], shaders: [], settings, settings_bytes, settings_group, vertices, vertex_bytes, indices, index_bytes
-        msaa: wgpu.Texture.null(), msaa_view: wgpu.TextureView.null(), msaa_width: 0, msaa_height: 0, done_ns: 0
+        msaa: wgpu.Texture.null(), msaa_view: wgpu.TextureView.null(), msaa_width: 0, msaa_height: 0, done_ns: 0, pictures: []
     }
 }
 
@@ -143,7 +145,8 @@ priv fn new_settings_group(g: wgpu.Gpu, layout: wgpu.BindGroupLayout, buffer: wg
 }
 
 fn Renderer.release(move r: Renderer) needs { wgpu.Api } {
-    let Renderer { shader, frame_layout, texture_layout, settings_layout, uniforms, pipelines, samplers, frame_groups, textures, shaders, settings, settings_group, vertices, indices, msaa, msaa_view, .. } = move r
+    let Renderer { shader, frame_layout, texture_layout, settings_layout, uniforms, pipelines, samplers, frame_groups, textures, shaders, settings, settings_group, vertices, indices, msaa, msaa_view, pictures, .. } = move r
+    for t in pictures { release_texture_slot(.Some(t)) }
     release_msaa(msaa, msaa_view)
     for t in textures { release_texture_slot(t) }
     for p in shaders { release_pipelines(p) }
@@ -271,6 +274,31 @@ priv fn fit_msaa(mut r: Renderer, g: wgpu.Gpu, target: Target) needs { std.Unsaf
     r.msaa_view = view
     r.msaa_width = target.width
     r.msaa_height = target.height
+    for t in r.pictures { release_texture_slot(.Some(t)) }
+    r.pictures.clear()
+}
+
+/// Where the pass before draw `from` ends: in the target, or in a texture for the next draw of the whole picture.
+priv fn end_of_pass(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, from: u64, passes: u64, target: Target) -> wgpu.TextureView needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    if !(std.slice.any(c.draws[from..c.draws.len()]) { d => d.whole == 1 }) { return target.view }
+    let k = passes % 2
+    if k == r.pictures.len() {
+        let texture = g.texture_2d("pulse picture", wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.RENDER_ATTACHMENT, r.format, target.width, target.height)?
+        errdefer wgpu.Api.texture_release(texture)
+        let view = wgpu.texture_view(texture)?
+        errdefer wgpu.Api.texture_view_release(view)
+        r.pictures.push(GpuTexture { texture, view, group: g.bind_group(r.texture_layout, [wgpu.BindGroupEntry { binding: 0, texture_view: view }])? })
+    }
+    r.pictures[k].view
+}
+
+priv fn begin_pass(r: Renderer, e: wgpu.CommandEncoder, resolve: wgpu.TextureView, clear: pulse.Color, vertex_bytes: u64, index_bytes: u64) -> wgpu.RenderPassEncoder needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    let pass = wgpu.begin_clear_pass(e, r.msaa_view, .Some(resolve), wgpu.Color { r: clear.r.to_f64(), g: clear.g.to_f64(), b: clear.b.to_f64(), a: clear.a.to_f64() })?
+    if index_bytes > 0 {
+        wgpu.Api.render_pass_encoder_set_vertex_buffer(pass, 0, .Some(r.vertices), 0, vertex_bytes)
+        wgpu.Api.render_pass_encoder_set_index_buffer(pass, r.indices, wgpu.IndexFormat.UINT32, 0, index_bytes)
+    }
+    pass
 }
 
 /// Clears `target`, draws all of `c` and submits. Its textures must be there: see `run_commands`.
@@ -309,16 +337,20 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, target: Target
     }
 
     let e = g.encoder()?
-    let clear = clear_color(c)
-    let pass = wgpu.begin_clear_pass(e, r.msaa_view, .Some(target.view),
-        wgpu.Color { r: clear.r.to_f64(), g: clear.g.to_f64(), b: clear.b.to_f64(), a: clear.a.to_f64() })?
-    if index_bytes > 0 {
-        wgpu.Api.render_pass_encoder_set_vertex_buffer(pass, 0, .Some(r.vertices), 0, vertex_bytes)
-        wgpu.Api.render_pass_encoder_set_index_buffer(pass, r.indices, wgpu.IndexFormat.UINT32, 0, index_bytes)
-    }
+    let passes = 0u64
+    let end = end_of_pass(mut r, g, c, 0, 0, target)?
+    let pass = begin_pass(r, e, end, clear_color(c), vertex_bytes, index_bytes)?
     for i in 0..c.draws.len() {
         let d = draw_at(c, i)
         let .Some(held) = r.textures[d.texture.to_u64()] else { fail wgpu.Error { stage: "draw", message: "no texture in slot ${d.texture}" } }
+        let group = held.group
+        if d.whole == 1 {
+            wgpu.end_pass(pass)
+            group = r.pictures[passes % 2].group
+            passes += 1
+            let end = end_of_pass(mut r, g, c, i + 1, passes, target)?
+            pass = begin_pass(r, e, end, pulse.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, vertex_bytes, index_bytes)?
+        }
         if d.shader == 0 { wgpu.Api.render_pass_encoder_set_pipeline(pass, r.pipelines[d.blend.to_u64()]) } else {
             let shader = d.shader.to_u64()
             if shader >= r.shaders.len() || r.shaders[shader].is_empty() { fail wgpu.Error { stage: "draw", message: "no shader in slot $shader" } }
@@ -326,7 +358,7 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, target: Target
             wgpu.Api.render_pass_encoder_set_bind_group(pass, 2, .Some(r.settings_group), 1, .Some([d.settings * SETTINGS_BYTES.to_u32()]))
         }
         wgpu.Api.render_pass_encoder_set_bind_group(pass, 0, .Some(r.frame_groups[d.sampler.to_u64()]), 0, .None)
-        wgpu.Api.render_pass_encoder_set_bind_group(pass, 1, .Some(held.group), 0, .None)
+        wgpu.Api.render_pass_encoder_set_bind_group(pass, 1, .Some(group), 0, .None)
         wgpu.Api.render_pass_encoder_set_scissor_rect(pass, d.clip.x, d.clip.y, d.clip.width, d.clip.height)
         wgpu.Api.render_pass_encoder_draw_indexed(pass, d.index_count, 1, d.first_index, 0, 0)
     }

@@ -32,6 +32,12 @@ struct Arranging {
     dressing: bool = true
     /// The same for the tile on the brush, if a map is chosen.
     dyeing: bool = false
+    /// The same for the whole picture, if nothing is chosen, and which of its shaders the settings are of.
+    veiling: bool = false
+    veil: u64 = 0
+    /// The game's picture, small, and its number.
+    glance: Option<pulse.Pixels> = .None
+    glances: u64 = 0
     /// Each `SceneField` as it is typed, and as it is.
     typed: Vec<str> = []
     shown: Vec<str> = []
@@ -80,6 +86,8 @@ enum SceneDo {
     Make
     /// Whether shaders are below the game, one for the chosen sprite or none with "", and the next thing that has it.
     Dress(bool), Wear(str), Wearer(str)
+    /// Of the whole picture: the one to set, that one a place earlier or later, and none at all.
+    Veil(u64), MoveVeil(bool), Unveil
     /// A new file, or a copy of the one from Pulse that the sprite has.
     ShaderFile(bool)
 }
@@ -474,6 +482,12 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .Make => { e.arranging.making = true }
         .Dress(on) => e.show_shaders(on)
         .Wear(name) => e.wear(name)
+        .Veil(k) => {
+            e.apply_typed(true)
+            e.arranging.veil = k
+        }
+        .MoveVeil(later) => e.move_veil(later)
+        .Unveil => e.unveil()
         .Wearer(name) => e.find_wearer(name)
         .ShaderFile(copy) => e.ask_shader_file(copy)
         .Draw => {
@@ -587,6 +601,10 @@ fn Editor.show_settings(mut e: Editor) {
         for text in if t.entry is .Sound { sound: s } { [short(s.near), short(s.far), short(s.volume)] } else { ["", "", ""] } { now.push(text.clone()) }
         // For another thing the same words are other ones.
         now.push("${d.name} ${d.now.chosen ?? 0} ${if t.entry is .Map { .. } { e.tile() } else { "" }}")
+        for text in e.shader_texts() { now.push(text.clone()) }
+    } else if e.worn() is .Some(w) {
+        now = ["" for _ in SCENE_FIELDS]
+        now.push("${d.name} picture ${e.arranging.veil} ${w.name}")
         for text in e.shader_texts() { now.push(text.clone()) }
     } }
     if now != e.arranging.shown {
@@ -705,7 +723,7 @@ fn Editor.scene_line(e: Editor) -> str {
         out.push(", \"${t.name()}\" (${t.file()}) chosen at ${short(t.at().x)}, ${short(t.at().y)}")
         if e.chosen_corners() is .Some(c) { out.push(", shown from ${short(c[0].x)}, ${short(c[0].y)} to ${short(c[2].x)}, ${short(c[2].y)}") }
     }
-    if e.worn() is .Some(w) { out.push("; shader ${w.name}${if e.dyed_tile() is .Some(_) { " on all \"${e.tile()}\"" } else { "" }}") }
+    if e.worn() is .Some(w) { out.push("; shader ${w.name}${if e.dyed_tile() is .Some(_) { " on all \"${e.tile()}\"" } else if e.is_veiling() { " on the whole picture, ${d.now.veils.len()} in all" } else { "" }}") }
     if e.listened() is .Some((_, o)) { out.push("; heard at ${short(o.volume * 100.0)}%, ${short(o.pan * 100.0)}% to the right") }
     if e.brush() is .Some(tool) { out.push("; ${tool.words().0} with \"${e.tile()}\"${if e.arranging.under is .Some(c) { " at ${c.column}, ${c.row}" } else { "" }}") }
     out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })
