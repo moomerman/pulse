@@ -9,7 +9,7 @@ enum Msg {
     Panel(Panel)
     /// The scene: what a button asks for, the pointer on the paused game, and a setting as it is typed.
     Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str)
-    Ask(Ask), Input(ui.InputEvent), Dismiss
+    Ask(Ask), Input(ui.InputEvent), Dismiss, Share(ShareDo)
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
     /// One of the list, by its name.
@@ -72,6 +72,7 @@ struct Editor {
     creating_sound: bool = false
     import_front: bool = false
     arranging: Arranging = Arranging {}
+    sharing: Sharing = Sharing {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.
     choosing: bool = false
     wanted_picture: Option<str> = .None
@@ -189,6 +190,10 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Ask(ask) => {
             e.asked.push(ask)
             // A button takes the keyboard from the game, which can have it back.
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
+        .Share(what) => {
+            e.do_share(what)
             if e.shows_game() { cmds.focus(game_id()) }
         }
         .Tab(tab) => {
@@ -466,6 +471,7 @@ priv fn status_line(e: Editor, mut v: ui.View<Msg>) {
         status_part(mut v, "build", "Build", build, build_tone)
         status_part(mut v, "state", "State", state, state_tone)
         if e.facts.picture is .Some(p) { status_part(mut v, "update", "Update", "${p.frame}, at ${fixed(p.time, 1)} s", .Plain) }
+        if e.sharing.line() is .Some((what, tone)) { status_part(mut v, "sharing", "Share", what, tone) }
         if e.refused != "" { words(mut v, "refused", e.refused, 11.5, ui.FACE_REGULAR, tone_color(.Bad)) }
         v.space()
         speed_corner(e, mut v)
@@ -491,6 +497,7 @@ priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "arrange", "Arrange  F8", ui.kit.ButtonStyle { size: .Sm, kind: if arranging { .Primary } else { .Secondary } }, .Dark, .Scene(.Toggle))
         ui.kit.button(mut v, "reload", "Reload  F5", quiet, .Dark, .Ask(.Reload))
         ui.kit.button(mut v, "restart", "Restart  ⇧F5", quiet, .Dark, .Ask(.Restart))
+        ui.kit.button(mut v, "share", "Share", quiet, .Dark, .Share(.Begin))
         v.space()
         let (text, tone) = e.facts.headline()
         ui.kit.badge(mut v, "state", text, badge_tone(tone), .Dark)
@@ -508,17 +515,24 @@ fn tone_color(tone: Tone) -> ui.Color {
     }
 }
 
-/// How fast it is, or what it prints.
+/// How fast it is, what it prints, or what there is of it to give away.
 @derive(Copy, Eq, Show)
-enum Panel { Speed, Output }
+enum Panel { Speed, Output, Share }
+const PANELS: [Panel; 3] = [.Speed, .Output, .Share]
 
 priv fn side(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let panel = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
     v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 5.0, pad: ui.Insets.all(PAD), style: panel }) { mut v =>
-        ui.kit.segments(mut v, "panels", ["Speed", "Output"], if e.panel == .Speed { 0 } else { 1 }, SIDE - 2.0 * PAD, .Dark) { i => .Panel(if i == 0 { .Speed } else { .Output }) }
+        let k = match e.panel { .Speed => 0u64, .Output => 1, .Share => 2 }
+        // Another key for each, or the mark stays behind when something else than a click on it chooses.
+        ui.kit.segments(mut v, "panels$k", ["Speed", "Output", "Share"], k, SIDE - 2.0 * PAD, .Dark) { i => .Panel(PANELS[i]) }
         if e.panel == .Speed {
             v.scroll("speed", ui.Box { h: .Fill, gap: 5.0 }) { mut v => speed_panel(e, mut v) }
+            return
+        }
+        if e.panel == .Share {
+            v.scroll("share", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets { top: 6.0 } }) { mut v => share_panel(e, mut v) }
             return
         }
         v.scroll("log", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), radius: 4.0, pad: ui.Insets.all(6.0) }) }) { mut v =>
