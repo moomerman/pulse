@@ -217,7 +217,7 @@ fn scenes_part(e: Editor, mut v: ui.View<Msg>) {
             let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
             v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
                 v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Select, 0.7) }
-                v.text_box("name", base_name(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+                v.text_box("name", listed_name(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
             }
             v.on_click(.Open(name.clone()))
             v.describe_click_label("Open $name")

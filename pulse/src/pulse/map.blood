@@ -193,23 +193,71 @@ pub fn Canvas.map(mut c: Canvas, m: TileMap, time: f64 = 0.0) {
     let .Some(seen) = in_view(c) else { return }
     let size = tile_size(m)
     // Of each tile, but for a mix.
-    let frames: Vec<u32> = [nth_frame(m.tiles, i, time) for i in 0..m.tiles.animations.len()]
+    let places: Vec<u64> = [nth_place(m.tiles, i, time) for i in 0..m.tiles.animations.len()]
     let left = up_to(std.f32.floor((seen.x - m.at.x) / size.x), m.columns)
     let right = up_to(std.f32.ceil((seen.x + seen.w - m.at.x) / size.x), m.columns)
     for y in up_to(std.f32.floor((seen.y - m.at.y) / size.y), m.rows)..up_to(std.f32.ceil((seen.y + seen.h - m.at.y) / size.y), m.rows) {
         for x in left..right {
             let t = m.cells[cell(m, x, y)]
-            if m.base != NO_TILE && m.base != t { draw_tile(mut c, m, m.base, frames, x, y) }
-            if t != NO_TILE { draw_tile(mut c, m, t, frames, x, y) }
+            if m.base != NO_TILE && m.base != t { draw_tile(mut c, m, m.base, places, x, y) }
+            if t != NO_TILE { draw_tile(mut c, m, t, places, x, y) }
         }
     }
 }
 
-priv fn draw_tile(mut c: Canvas, m: TileMap, tile: u32, frames: [u32], x: u32, y: u32) {
+priv fn draw_tile(mut c: Canvas, m: TileMap, tile: u32, places: [u64], x: u32, y: u32) {
     let i = tile.to_u64()
     let list: [u32] = m.tiles.animations[i].frames
-    let frame = if m.tiles.animations[i].mix { list[mixed(x, y) % list.len()] } else { frames[i] }
-    c.image_quad(m.tiles.sheet, corners_of(m, x, y), place_of(m.tiles, frame).corners(), Color.WHITE)
+    let k = if m.tiles.animations[i].mix { mixed(x, y) % list.len() } else { places[i] }
+    // The base is everywhere, so it ends nowhere.
+    if tile != m.base && !m.tiles.animations[i].edges.is_empty() {
+        if edges_at(m, tile, x, y) is .Some(kinds) {
+            draw_quarters(mut c, m, m.tiles.animations[i].edges[4 * k..4 * k + 4], list[k], kinds, x, y)
+            return
+        }
+    }
+    c.image_quad(m.tiles.sheet, corners_of(m, x, y), place_of(m.tiles, list[k]).corners(), Color.WHITE)
+}
+
+/// Which of the four frames with edges each quarter of a tile is from, or `WITHIN`: the top left, top right, bottom left and bottom
+/// right one. `.None` if there is no edge.
+priv fn edges_at(m: TileMap, tile: u32, x: u32, y: u32) -> Option<[u64; 4]> {
+    let out = [WITHIN; 4]
+    let any = false
+    for q in 0..4u64 {
+        let dx = if q % 2 == 0 { -1i32 } else { 1 }
+        let dy = if q < 2 { -1i32 } else { 1 }
+        let beside = is_same(m, tile, x, y, dx, 0)
+        let above = is_same(m, tile, x, y, 0, dy)
+        out[q] = if !beside && !above { 0 } else if !beside { 1 } else if !above { 2 } else if !is_same(m, tile, x, y, dx, dy) { 3 } else { WITHIN }
+        any = any || out[q] != WITHIN
+    }
+    if any { .Some(out) } else { .None }
+}
+
+priv const WITHIN: u64 = 4
+
+/// Whether the tile beside is the same. Beyond the edges of the map it goes on.
+priv fn is_same(m: TileMap, tile: u32, x: u32, y: u32, dx: i32, dy: i32) -> bool {
+    let (at_x, at_y) = (x.to_i32() + dx, y.to_i32() + dy)
+    if at_x < 0 || at_y < 0 || at_x >= m.columns.to_i32() || at_y >= m.rows.to_i32() { return true }
+    shown(m, m.cells[cell(m, at_x.to_u32(), at_y.to_u32())]) == tile
+}
+
+priv fn draw_quarters(mut c: Canvas, m: TileMap, edges: [u32], within: u32, kinds: [u64; 4], x: u32, y: u32) {
+    let all = corners_of(m, x, y)
+    // In whole pixels of the tile, also if it has an odd number of them.
+    let (w, h) = ((m.tiles.width / 2).to_f32(), (m.tiles.height / 2).to_f32())
+    let middle = Vec2 { x: all[0].x + (all[2].x - all[0].x) * w / m.tiles.width.to_f32(), y: all[0].y + (all[2].y - all[0].y) * h / m.tiles.height.to_f32() }
+    for q in 0..4u64 {
+        let from = place_of(m.tiles, if kinds[q] == WITHIN { within } else { edges[kinds[q]] })
+        let (left, top) = (q % 2 == 0, q < 2)
+        let (x0, x1) = if left { (all[0].x, middle.x) } else { (middle.x, all[2].x) }
+        let (y0, y1) = if top { (all[0].y, middle.y) } else { (middle.y, all[2].y) }
+        let part = Rect { x: if left { from.x } else { from.x + w }, y: if top { from.y } else { from.y + h }, w: if left { w } else { from.w - w }, h: if top { h } else { from.h - h } }
+        if part.w <= 0.0 || part.h <= 0.0 { continue }
+        c.image_quad(m.tiles.sheet, [Vec2 { x: x0, y: y0 }, Vec2 { x: x1, y: y0 }, Vec2 { x: x1, y: y1 }, Vec2 { x: x0, y: y1 }], part.corners(), Color.WHITE)
+    }
 }
 
 /// Each corner is worked out in the same way for all four tiles that meet there, so that no gap can be between them.

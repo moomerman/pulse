@@ -277,3 +277,27 @@ test "a scene file can be written and read again" {
     assert SceneFile.parse(std.bytes.of_str(std.json.encode(f)))? == f
     assert SceneFile.parse(std.bytes.of_str("{}"))?.things.is_empty()
 }
+
+/// A map with a path in the shape of a corner, on grass.
+priv fn path_yard(edges: str) -> Headless<Yard> fails { Error } {
+    let files = yard_files("""
+{ "things": [{ "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 2, "base": "grass", "key": { "=": "path" }, "rows": ["...", ".==", ".=."] }] }
+""")?
+    files.insert("yard/ground.sprite", std.bytes.of_str(r#"{ "image": "ground.png", "width": 4, "height": 4, "animations": [{ "name": "grass", "frames": [4] }, { "name": "path", "frames": [4], "edges": EDGES }] }"#.replace("EDGES", edges)))
+    Headless.new(Yard.new, .{ width: 100.0, height: 80.0, assets: files })?
+}
+
+test "a tile with edges takes each quarter from the frame that goes with the tiles beside it" {
+    let h = path_yard("[0, 1, 2, 3]")?
+    let v = debug.vertices(h.draw())
+    // Each quad has a place on the canvas and one in the picture, here in half tiles.
+    let quarters: Vec<(f32, f32, f32, f32)> = []
+    for i in 0..v.len() / 32 { if v[i * 32 + 16 + 0] - v[i * 32] == 4.0 { quarters.push((v[i * 32] / 4.0, v[i * 32 + 1] / 4.0, std.f32.round(v[i * 32 + 2] * 10.0), std.f32.round(v[i * 32 + 3] * 2.0))) } }
+    assert quarters.len() == 12
+    // The one in the middle: round at the top left, with an edge above and one at the left, and a corner where three meet.
+    assert quarters[0..4] == [(2.0, 2.0, 0.0, 0.0), (3.0, 2.0, 5.0, 0.0), (2.0, 3.0, 2.0, 1.0), (3.0, 3.0, 7.0, 1.0)]
+    // The one at the right goes on beyond the map.
+    assert quarters[4..8] == [(4.0, 2.0, 4.0, 0.0), (5.0, 2.0, 5.0, 0.0), (4.0, 3.0, 4.0, 1.0), (5.0, 3.0, 5.0, 1.0)]
+    assert (try path_yard("[0, 1, 2]")) is .Err(e) && e.message.contains("four frames")
+    assert (try path_yard("[0, 1, 2, 5]")) is .Err(e) && e.message.contains("an edge of")
+}
