@@ -117,6 +117,7 @@ pub linear struct Session {
     priv pixels: Vec<u8> = []
     priv picture: Option<wire.Picture> = .None
     priv parts: Vec<wire.Part> = []
+    priv past: Option<wire.Past> = .None
     priv loaded: Option<Loaded> = .None
     priv failure: Option<Failure> = .None
     priv failures: u64 = 0
@@ -182,6 +183,13 @@ pub fn Session.step(mut s: Session) {
     s.say(.Step)
 }
 
+/// Pauses the game, and asks for a picture that it has made before, by its number. It comes as `past`, with a turn that is true like that of a
+/// new one. Only the last pictures can be shown again, and only those of the game that is there now.
+pub fn Session.show(mut s: Session, number: u64) {
+    if s.playing { s.pause() }
+    s.say(.Show { number })
+}
+
 /// Makes the game again from its state as it is, which reads its assets again. Also gives a game another try that has been
 /// given up.
 pub fn Session.reload(mut s: Session) {
@@ -215,7 +223,9 @@ pub fn Session.build(s: Session) -> view Build { s.build }
 pub fn Session.picture(s: Session) -> Option<wire.Picture> { s.picture }
 /// The parts of it that the game has named, each after the one that it is in.
 pub fn Session.parts(s: Session) -> [wire.Part] { s.parts }
-/// Its pixels, sRGB with straight alpha, row after row from the top left.
+/// The picture from before that `show` has brought. `.None` again as soon as there is a new one.
+pub fn Session.past(s: Session) -> Option<wire.Past> { s.past }
+/// The pixels of `past` if there is one with a size, and otherwise of `picture`: sRGB with straight alpha, row after row from the top left.
 pub fn Session.pixels(s: Session) -> [u8] { s.pixels }
 
 pub fn Session.loaded(s: Session) -> Option<view Loaded> { if s.loaded is .Some(l) { .Some(l) } else { .None } }
@@ -261,6 +271,7 @@ priv fn Session.start(mut s: Session) needs { std.sys.Process, wire.Posix } {
     let c = s.config
     let setup = wire.Setup {
         memory: "", memory_bytes: 0, assets: s.assets.clone(), width: c.width, height: c.height, scale: c.scale, step: c.step, playing: s.playing
+        pictures: if s.picture is .Some(p) { p.number } else { 0 }
     }
     let bytes = (c.width * c.scale + 1.0).to_u64() * (c.height * c.scale + 1.0).to_u64() * 4
     let player = c.player.clone()
@@ -356,6 +367,12 @@ priv fn Session.hear(mut s: Session, mut l: Link, m: wire.ToEditor) -> bool {
             l.busy = false
             s.picture = .Some(picture)
             s.parts = parts.clone()
+            s.past = .None
+            return true
+        }
+        .Past(past) => {
+            l.busy = false
+            s.past = .Some(past)
             return true
         }
         .Snapshot { text } => { s.snapshot = .Some(text.clone()) }

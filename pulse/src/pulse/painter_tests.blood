@@ -133,3 +133,28 @@ test "an area without pixels, or with too many, is an error, and the painter goe
         assert painter.picture(h)?.at(8191, 1) == [0x33, 0x66, 0x99, 0xff]
     }
 }
+
+test "a painter makes its last pictures again, whatever has become of textures and size" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        painter.keep(1 << 20, 7)
+        let h = Headless.new(Shelf.new, .{ width: 60.0, height: 40.0, scale: 2.0 })
+        assert painter.number() == 6 && painter.past_picture(6)? is .None
+        let all: Vec<Vec<u8>> = []
+        for _i in 0..SHELF_STEPS {
+            let _ = h.step(Shelf.update)
+            all.push(painter.picture(h)?.as_rgba().to_vec())
+        }
+        assert painter.number() == 6 + SHELF_STEPS
+        // There and back, with leaps.
+        for i in [0u64, 8, 3, 4, 5, 1, 7, 6, 2] {
+            let .Some(again) = painter.past_picture(7 + i)? else { assert false }
+            assert again.as_rgba() == all[i][..]
+        }
+        assert painter.past_picture(6)? is .None && painter.past_picture(7 + SHELF_STEPS)? is .None
+        // The game goes on as if nothing had been.
+        let _ = h.step(Shelf.update)
+        assert painter.picture(h)?.as_rgba() == h.picture()?.as_rgba()
+    }
+}

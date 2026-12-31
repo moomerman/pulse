@@ -8,6 +8,8 @@ namespace player
 priv const SNAPSHOT_NS: u64 = 1_000_000_000
 /// Graphics devices that may fail one after another.
 priv const TRIES: u32 = 3
+/// For the pictures that it can show again. Ten seconds of a game with 1500 shapes, or more.
+const PAST_BYTES: u64 = 256 << 20
 /// More than an editor waits for anything, or it would not get to say that the game hangs.
 priv const ALARM_SECONDS: u32 = 15
 
@@ -37,6 +39,10 @@ struct Player {
     /// Libraries loaded so far.
     loads: u32 = 0
     playing: bool = true
+    /// The number of the last picture.
+    pictures: u64 = 0
+    /// A picture from before that is to be sent.
+    wanted: Option<u64> = .None
     /// The game has quit.
     ended: bool = false
     /// Updates to run although it is paused.
@@ -96,14 +102,14 @@ priv fn Player.turn(mut p: Player) needs { std.sys.Fs, std.sys.Process, std.sys.
     }
     p.update()?
     p.sound()?
-    if p.dirty && p.free { p.draw()? }
+    if p.dirty && p.free { p.draw()? } else if p.wanted is .Some(number) { if p.free { p.show(number)? } }
     p.save()?
     if std.perf.now_ns() - p.spoke >= wire.ALIVE_NS { p.say(.Alive)? }
 }
 
 /// How long it may wait for a message: not at all if there is something to do, and otherwise half of `ALIVE_NS`.
 priv fn Player.idle_ms(p: Player) -> i32 {
-    if p.game is .None || !p.is_due() && !(p.dirty && p.free) { return 50 }
+    if p.game is .None || !p.is_due() && !((p.dirty || p.wanted is .Some(_)) && p.free) { return 50 }
     // Without pictures the editor does not pace it.
     if p.complained { 16 } else { 0 }
 }
@@ -119,6 +125,7 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
             p.config = pulse.hot.Config { width: setup.width, height: setup.height, scale: setup.scale, folder: setup.assets.clone() }
             p.step = setup.step
             p.playing = setup.playing
+            p.pictures = setup.pictures
             p.snapshot = move snapshot
             p.say(.Mapped)?
             p.load(build, false)?
@@ -133,6 +140,7 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
         .Pause => { p.playing = false }
         .Step => { p.singles += 1 }
         .Release => { p.free = true }
+        .Show { number } => { p.wanted = .Some(number) }
         .Quit => fail Over {}
     }
 }
@@ -279,6 +287,7 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
     if p.painter is .None {
         p.say(.Busy)?
         p.painter = .Some(pulse.hot.PainterBox.open() catch { e => fail Over { message: "$e" } })
+        if p.painter is .Some(new) { new.keep(PAST_BYTES, p.pictures + 1) }
     }
     let .Some(painter) = p.painter else { return }
     let .Some(i) = p.game.take() else { return }
@@ -303,13 +312,14 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
         return
     }
     let cost = painter.cost()
+    p.pictures = painter.number()
     let (width, height) = (pixels.width(), pixels.height())
     let bytes = pixels.as_rgba()
     if bytes.len() > shared.len() { fail Over { message: "a picture of $width by $height pixels is too large for an editor" } }
     shared.write(bytes)
     let copied = std.perf.now_ns()
     let picture = wire.Picture {
-        width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made
+        number: p.pictures, width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made
         draw_ns: cost.draw_ns, graphics_ns: cost.graphics_ns, draw_calls: cost.draw_calls, triangles: cost.triangles
         update_allocs: cost.update_allocs, draw_allocs: cost.draw_allocs
     }
@@ -321,6 +331,29 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
     p.dirty = false
     p.free = false
     p.say(.Picture { picture, parts })?
+}
+
+/// A picture that it has made before. What the game is now has nothing to do with it.
+priv fn Player.show(mut p: Player, number: u64) needs { wire.Posix, std.Unsafe, std.sys.Stdio, pulse.Offscreen } fails { Over } {
+    p.wanted = .None
+    let past = wire.Past { number, width: 0, height: 0 }
+    if p.painter is .Some(painter) {
+        // If the device fails, `draw` finds out as well, and deals with it.
+        let made = painter.past_picture(number) catch { e => {
+            std.sys.Stdio.eprintln("player: $e")
+            .None
+        } }
+        if made is .Some(pixels) {
+            if p.shared is .Some(shared) {
+                if pixels.as_rgba().len() <= shared.len() {
+                    shared.write(pixels.as_rgba())
+                    past = wire.Past { number, width: pixels.width(), height: pixels.height() }
+                    p.free = false
+                }
+            }
+        }
+    }
+    p.say(.Past(past))?
 }
 
 /// Now and then, and at once when it is paused.

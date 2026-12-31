@@ -11,6 +11,33 @@ priv fn strip_look(width: f32, scale: f32) -> Look {
     Look { width: std.f32.max((width - 2.0 * PAD) * scale, 1.0).to_u32(), height: (SPEED_GRAPH * scale).to_u32(), bar: 3 * px + px / 2, gap: 1, line: px, marks: true }
 }
 
+/// Of a bar in the graph and the gap after it, in points.
+fn bar_width(scale: f32) -> f32 { strip_look(0.0, scale).bar.to_f32() / scale }
+
+/// The pointer on the graph, or a key after a click there.
+fn Editor.point_at_graph(mut e: Editor, ev: ui.InputEvent) {
+    match ev.kind {
+        .Down { .. } => {
+            e.speed.held = true
+            e.pick_at(ev)
+        }
+        .Move => { if e.speed.held { e.pick_at(ev) } }
+        .Up { .. } | .Cancel | .Leave => { e.speed.held = false }
+        .Key { key, .. } => {
+            let .Some(i) = e.speed.place() else { return }
+            let step: u64 = if ev.mods.shift { 10 } else { 1 }
+            let back = e.speed.bars.len() - 1 - i
+            if key is .Left { e.pick_frame(back + step) }
+            if key is .Right { e.pick_frame(back - std.num.min(step, back)) }
+        }
+        _ => {}
+    }
+}
+
+priv fn Editor.pick_at(mut e: Editor, ev: ui.InputEvent) { e.pick_frame(std.f32.max((ev.rect.w - ev.x) / bar_width(e.scale), 0.0).to_u64()) }
+
+priv fn Editor.pick_frame(mut e: Editor, back: u64) { if e.speed.pick(back) { e.to_show = e.speed.picked } }
+
 priv fn corner_look(scale: f32) -> Look {
     let px = std.f32.max(std.f32.round(scale), 1.0).to_u32()
     Look { width: (CORNER.w * scale).to_u32(), height: (CORNER.h * scale).to_u32(), bar: 2 * px, gap: 0, line: 1, marks: false }
@@ -21,17 +48,18 @@ priv fn corner_look(scale: f32) -> Look {
 fn Editor.paint_speed(mut e: Editor, mut window: ui.Window, middle: f32) needs { ui.WindowHost } {
     let look = strip_look(middle, e.scale)
     let width = if middle > 0.0 { look.width } else { 0 }
-    if !e.speed.strip.is_none() && e.speed.painted == e.speed.count && e.speed.painted_width == width { return }
+    if !e.speed.strip.is_none() && e.speed.painted == e.speed.count && e.speed.painted_width == width && e.speed.painted_pick == e.speed.picked { return }
     e.speed.painted = e.speed.count
     e.speed.painted_width = width
-    if middle > 0.0 { e.speed.strip = put_graph(mut window, e.speed.strip, e.speed.last(look.room()), look) }
+    e.speed.painted_pick = e.speed.picked
+    if middle > 0.0 { e.speed.strip = put_graph(mut window, e.speed.strip, e.speed.last(look.room()), look, e.speed.picked) }
     let small = corner_look(e.scale)
-    e.speed.corner = put_graph(mut window, e.speed.corner, e.speed.last(small.room()), small)
+    e.speed.corner = put_graph(mut window, e.speed.corner, e.speed.last(small.room()), small, .None)
 }
 
-priv fn put_graph(mut window: ui.Window, id: ui.ImageId, bars: [Bar], l: Look) -> ui.ImageId needs { ui.WindowHost } {
+priv fn put_graph(mut window: ui.Window, id: ui.ImageId, bars: [Bar], l: Look, picked: Option<u64>) -> ui.ImageId needs { ui.WindowHost } {
     let (w, h) = (l.width.to_u64(), l.height.to_u64())
-    if id.is_none() { window.upload_image(graph_pixels(bars, l), w, h) } else { window.replace_image(id, graph_pixels(bars, l), w, h) }
+    if id.is_none() { window.upload_image(graph_pixels(bars, l, picked), w, h) } else { window.replace_image(id, graph_pixels(bars, l, picked), w, h) }
 }
 
 priv fn rate_tone(rate: f64) -> Tone { if rate >= 55.0 { .Good } else if rate >= 30.0 { .Notice } else { .Bad } }
@@ -42,11 +70,17 @@ fn speed_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     let wide = width - 2.0 * PAD
     v.col("strip", ui.Box { h: fixed_pt(GRAPH_PART), gap: 5.0, pad: ui.Insets.xy(PAD, 6.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
         v.row("head", ui.Box { h: fixed_pt(28.0), gap: 6.0, align: .Center }) { mut v =>
-            if e.facts.status is .Running {
+            let sum = e.speed.sum_up(look.room())
+            if e.speed.place() is .Some(i) {
+                let b = e.speed.bars[i]
+                words(mut v, "rate", "Frame ${b.frame}", 15.0, ui.FACE_SEMIBOLD, t.text)
+                words(mut v, "unit", ms(b.total()), 13.0, ui.FACE_REGULAR, if b.is_late() { tone_color(.Bad) } else { t.muted })
+                sum = if e.facts.past is .Some(p) && p.number == b.number && p.width == 0 { "Its picture is no longer kept." } else if wide >= 760.0 { "← → for the next, F6 to play on" } else { "" }
+            } else if e.facts.status is .Running {
                 words(mut v, "rate", fixed(e.rates.pictures, 0), 23.0, ui.FACE_REGULAR, tone_color(rate_tone(e.rates.pictures)))
                 words(mut v, "unit", "fps", 13.0, ui.FACE_REGULAR, t.muted)
             } else { words(mut v, "rate", e.facts.headline().0, 15.0, ui.FACE_REGULAR, t.muted) }
-            v.text_box("sum", e.speed.sum_up(look.room()), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets { left: 8.0 } }))
+            v.text_box("sum", sum, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets { left: 8.0 } }))
             if wide >= 560.0 {
                 let parts = [(UPDATE, "update"), (DRAW, "draw"), (GRAPHICS, "graphics"), (EDITOR, "editor"), (0x3a3d43u32, "waiting")]
                 for i in 0..parts.len() {
@@ -59,6 +93,7 @@ fn speed_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             }
         }
         v.image("graph", ui.Size { w: look.width.to_f32() / e.scale, h: look.height.to_f32() / e.scale }, e.speed.strip)
+        v.on_input { move ev => if is_for_editor(ev) { .Pass } else if ev.kind is .Down { .. } | .Move | .Up { .. } | .Cancel | .Leave | .Key { .. } { .Send(.Graph(ev)) } else { .Pass } }
         v.row("builds", ui.Box { h: fixed_pt(14.0) }) { mut v =>
             if e.speed.newest_mark(look.room()) is .Some(i) {
                 let from_right = (e.speed.last(look.room()).len() - i).to_f32() * look.bar.to_f32() / e.scale
@@ -84,12 +119,13 @@ fn speed_corner(e: Editor, mut v: ui.View<Msg>) {
 
 /// What the game takes of a frame, part by part, beside the build before.
 fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
-    let .Some(now) = e.speed.now else {
+    let .Some(c) = e.speed.compare() else {
         speed_note(mut v, "none", if e.speed.bars.is_empty() { "The numbers come with the first frames." } else { "Measuring this build." })
         return
     }
-    let old = e.speed.before
-    v.text("total", "Your game takes ${ms(now.game())}", v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), pad: ui.Insets { top: 6.0, bottom: 2.0 } }))
+    let (now, old) = (c.now, c.old)
+    let picked = e.speed.place() is .Some(_)
+    v.text("total", if picked { "Your game took ${ms(now.game())}" } else { "Your game takes ${ms(now.game())}" }, v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), pad: ui.Insets { top: 6.0, bottom: 2.0 } }))
     let wide = SIDE - 2.0 * PAD
     v.row("meter", ui.Box { h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x3a3d43, 1.0)), radius: 3.0, clip_children: true }) }) { mut v =>
         let left = wide
@@ -102,18 +138,18 @@ fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
         }
     }
     speed_note(mut v, "budget", if now.game() > BUDGET_NS { "That is more than the 16.7 ms of a frame at 60 fps." } else { "of the 16.7 ms that a frame has at 60 fps." })
-    titles(mut v, "where", "Where it goes", old)
+    titles(mut v, "where", if picked { "Where it went" } else { "Where it goes" }, c)
     let parts = [("Update", UPDATE, now.update, if old is .Some(o) { o.update } else { 0 }), ("Draw", DRAW, now.draw, if old is .Some(o) { o.draw } else { 0 }), ("Graphics", GRAPHICS, now.graphics, if old is .Some(o) { o.graphics } else { 0 })]
     for (name, color, ns, was) in parts {
         number_row(mut v, name, .Some(color), name, if old is .Some(_) { ms(was) } else { "" }, ms(ns), if old is .Some(_) { compared(was, ns) } else { .Plain })
-        for p in e.speed.now_parts { if p.in_draw && name == "Draw" || !p.in_draw && name == "Update" { part_row(mut v, p, old is .Some(_), time_in(e.speed.before_parts, p.path)) } }
+        for p in c.parts { if p.in_draw && name == "Draw" || !p.in_draw && name == "Update" { part_row(mut v, p, old is .Some(_), time_in(c.old_parts, p.path)) } }
     }
-    if e.speed.now_parts.is_empty() { speed_note(mut v, "how", "Put w.part(\"bees\") { mut w => … } around a piece of update to see it here, or c.part in draw.") }
+    if c.parts.is_empty() && !picked { speed_note(mut v, "how", "Put w.part(\"bees\") { mut w => … } around a piece of update to see it here, or c.part in draw.") }
     ui.kit.divider_h(mut v, "own", .Dark)
     number_row(mut v, "Editor", .Some(EDITOR), "Editor", if old is .Some(o) { ms(o.editor) } else { "" }, ms(now.editor), .Plain)
     speed_note(mut v, "alone", "Getting the picture into this window. Your game does not pay for it when it runs alone.")
     ui.kit.divider_h(mut v, "each", .Dark)
-    titles(mut v, "frame", "In each frame", old)
+    titles(mut v, "frame", if picked { "In this frame" } else { "In each frame" }, c)
     number_row(mut v, "calls", .None, "Draw calls", if old is .Some(o) { "${o.draw_calls}" } else { "" }, "${now.draw_calls}", .Plain)
     number_row(mut v, "triangles", .None, "Triangles", if old is .Some(o) { "${o.triangles}" } else { "" }, "${now.triangles}", .Plain)
     number_row(mut v, "allocs", .None, "Allocations", if old is .Some(o) { "${o.allocs}" } else { "" }, "${now.allocs}", .Plain)
@@ -142,14 +178,14 @@ priv fn part_row(mut v: ui.View<Msg>, p: PartTime, compares: bool, was: Option<u
 
 priv fn small_ms(ns: u64) -> str { if ns < 5_000 { "<0.01 ms" } else { ms(ns) } }
 
-priv fn titles(mut v: ui.View<Msg>, key: str, name: str, old: Option<Bar>) {
+priv fn titles(mut v: ui.View<Msg>, key: str, name: str, c: Compared) {
     let small = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(ui.Theme.dark().subtle) })
     v.row(key, ui.Box { h: fixed_pt(24.0), align: .Center }) { mut v =>
         words(mut v, "name", name, 13.0, ui.FACE_SEMIBOLD, ui.Theme.dark().text)
         v.space()
-        if old is .Some(o) {
-            v.text_box("before", "build ${o.build}", fixed_pt(COLUMN), .Hug, small)
-            v.text_box("now", "now", fixed_pt(COLUMN), .Hug, small)
+        if c.old is .Some(_) {
+            v.text_box("before", c.old_name, fixed_pt(COLUMN), .Hug, small)
+            v.text_box("now", c.now_name, fixed_pt(COLUMN), .Hug, small)
         }
     }
 }

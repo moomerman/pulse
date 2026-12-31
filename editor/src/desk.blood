@@ -173,6 +173,14 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Screenshot(path) => { d.shot = .Some(path) }
         .Panel(panel) => { e.panel = panel }
+        .Frame(back) => {
+            if d.scene.rect_of(graph_id()) is .Some(r) {
+                let (x, y) = (r.x + r.w - (back.to_f32() + 0.5) * bar_width(e.scale), r.y + r.h / 2.0)
+                if x < r.x { d.trouble = "the graph does not go back $back frames" }
+                for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { d.route(mut e, point_event(kind, x, y)) }
+            } else { d.trouble = "there is no graph to click" }
+            if d.trouble != "" { return false }
+        }
         .Print => std.sys.Stdio.eprintln(e.words())
         .Speed => std.sys.Stdio.eprintln("${e.speed()} (drawing ${ms(d.step_ns)}, presenting ${ms(d.present_ns)})")
         .Trace => { d.trace = true }
@@ -189,8 +197,8 @@ priv fn Desk.route(mut d: Desk, mut e: Editor, ev: ui.engine.HostEvent) needs { 
 }
 
 /// Shows the game's picture from now on.
-fn Desk.upload(mut d: Desk, p: wire.Picture, pixels: [u8]) needs { ui.WindowHost } {
-    let (w, h) = (p.width.to_u64(), p.height.to_u64())
+fn Desk.upload(mut d: Desk, width: u32, height: u32, pixels: [u8]) needs { ui.WindowHost } {
+    let (w, h) = (width.to_u64(), height.to_u64())
     if d.image.is_external() { let _ = d.window.upload_external(GAME, pixels, w, h, .Rgba8) } else { let _ = d.window.replace_image(d.image, pixels, w, h) }
 }
 
