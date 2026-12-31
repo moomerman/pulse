@@ -198,7 +198,7 @@ pub struct Attribute { format: u32, offset: u64, location: u32 }
 
 /// `vs_main`/`fs_main`, triangle list, one interleaved vertex buffer, one target blended by `blend`, no depth.
 /// `groups` may be empty. `samples` must match the pass's attachment.
-pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], blend: BlendState, samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { Error } {
+pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, fragment_main: str, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], blend: BlendState, samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     let layout = need(Api.device_create_pipeline_layout(g.device, PipelineLayoutDescriptor {
@@ -212,7 +212,7 @@ pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, strid
         step_mode: VertexStepMode.VERTEX, array_stride: stride, attribute_count: attrs.len(), attributes: m.array(attrs)
     })
     let target = m.one(ColorTargetState { format, blend: m.one(blend), write_mask: ColorWriteMask.ALL })
-    let fragment = m.one(FragmentState { shader, entry_point: m.text("fs_main"), target_count: 1, targets: target })
+    let fragment = m.one(FragmentState { shader, entry_point: m.text(fragment_main), target_count: 1, targets: target })
     need(Api.device_create_render_pipeline(g.device, RenderPipelineDescriptor {
         label: m.text(label)
         layout

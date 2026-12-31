@@ -428,3 +428,25 @@ test "a game with named parts runs as without" {
     assert h.run(3, Hive.update) == 3 && h.game.bees[0].at.x == 65.0
     assert pulse.debug.draw_calls(h.draw()) == 1
 }
+
+pub struct Inn { book: pulse.Font }
+
+fn Inn.new(mut assets: pulse.Assets) -> Inn fails { pulse.Error } { Inn { book: assets.font("Lora.ttf")? } }
+
+fn Inn.update(mut _i: Inn, mut _w: pulse.Window, _dt: f32) {}
+
+impl pulse.Game for Inn {
+    fn draw(i: Inn, mut c: pulse.Canvas) {
+        c.text("Zażółć gęślą jaźń", c.bounds().center(), 32.0, pulse.Color.WHITE, font: .Some(i.book), align: .Center)
+    }
+}
+
+test "a font from a file" {
+    // A smaller one in its place, which shows a box for most of these letters.
+    let .Some(text) = pulse.internal.font_tests.ASSETS[0].base64 else { return }
+    let assets = pulse.AssetBundle.new()
+    assets.insert("Lora.ttf", std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?)
+    let h = pulse.Headless.new(Inn.new, .{ assets })?
+    let _ = h.step(Inn.update)
+    assert pulse.debug.draw_calls(h.draw()) == 1
+}

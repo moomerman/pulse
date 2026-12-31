@@ -1,0 +1,41 @@
+namespace letters
+
+/// Tests run in the folder of the workspace.
+priv fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in("examples/letters/assets", ASSETS)? }
+
+priv fn opened() -> pulse.Headless<Letters> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = files()?
+    let h = pulse.Headless.new(Letters.new, .{ width: 400.0, height: 300.0, start: 1.5, assets })?
+    let _ = h.step(Letters.update)
+    h
+}
+
+test "the mouse finds a word where it is drawn" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        assert h.game.chosen == .None
+        // In the window everything is half as large.
+        for i in 0..MENU.len() {
+            let at = pulse.text_bounds(MENU[i], menu_at(i), 26.0, font: .Some(h.game.round)).center().scale(0.5)
+            h.send(.MouseMove { to: at })
+            let _ = h.step(Letters.update)
+            assert h.game.chosen == .Some(i)
+        }
+    }
+}
+
+test "both fonts have every letter on the page" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        for g in GREETINGS { for char in g.chars() { assert h.game.book.has(char) } }
+        for g in MENU { for char in g.chars() { assert h.game.round.has(char) } }
+    }
+}
+
+test "the browser's export shows the same picture" {
+    provide { std.sys.Host } {
+        let native = opened()?.draw()
+        let c = pulse.debug.web_canvas(.{ width: 400.0, height: 300.0, start: 1.5, assets: files()? }, 0) { mut call => letters.web.game(mut call) }
+        assert pulse.debug.vertices(c) == pulse.debug.vertices(native) && pulse.debug.draw_calls(c) == pulse.debug.draw_calls(native)
+    }
+}

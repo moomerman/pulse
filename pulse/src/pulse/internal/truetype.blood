@@ -1,0 +1,444 @@
+/// Reads TrueType fonts: which glyph a character has, its outline, how far it moves the pen, and which pairs of glyphs
+/// stand closer together. Nothing here draws, and no game sees it: ../typeface.blood makes a `Font` of it.
+///
+/// A font is a few tables, named in the directory that it starts with. Numbers are big-endian. Whatever would be past the
+/// end of the file reads as 0, so a damaged one gives wrong letters at worst, and never a trap.
+namespace pulse.internal
+
+struct FontFile {
+    bytes: Vec<u8>
+    /// Of the font's own units, in the size that text is drawn at.
+    units: f32
+    glyph_count: u64
+    /// Above the baseline, in units: the top of the capitals. 0 if the font does not say.
+    cap_height: f32
+    /// Below it, as a positive number.
+    descent: f32
+    priv advance_count: u64
+    priv long_places: bool
+    /// Where the tables start.
+    priv glyf: u64
+    priv loca: u64
+    priv hmtx: u64
+    /// The table with characters, and its format: 4 or 12.
+    priv characters: u64
+    priv characters_format: u64
+}
+
+/// Why a file is no font that this can read.
+struct BadFont { why: str }
+
+priv fn u8_at(b: [u8], at: u64) -> u64 { if at < b.len() { b[at].to_u64() } else { 0 } }
+priv fn u16_at(b: [u8], at: u64) -> u64 { if at + 2 <= b.len() { std.bytes.load_u16_be(b, at).to_u64() } else { 0 } }
+priv fn u32_at(b: [u8], at: u64) -> u64 { if at + 4 <= b.len() { std.bytes.load_u32_be(b, at).to_u64() } else { 0 } }
+priv fn i16_at(b: [u8], at: u64) -> f32 { if at + 2 <= b.len() { std.bytes.load_i16_be(b, at).to_f32() } else { 0.0 } }
+
+/// Where a table starts. `.None` if it is not there, or not all of it.
+priv fn table(b: [u8], name: [u8]) -> Option<u64> {
+    for i in 0..u16_at(b, 4) {
+        let entry = 12 + 16 * i
+        if entry + 16 > b.len() { return .None }
+        if b[entry..entry + 4] != name { continue }
+        let at = u32_at(b, entry + 8)
+        return if at + u32_at(b, entry + 12) <= b.len() { .Some(at) } else { .None }
+    }
+    .None
+}
+
+priv fn need_table(b: [u8], name: [u8]) -> u64 fails { BadFont } {
+    table(b, name) ?? fail BadFont { why: "the font is damaged or cut short" }
+}
+
+fn read_font(move bytes: Vec<u8>) -> FontFile fails { BadFont } {
+    let b = bytes.view_of()
+    let start = if b.len() >= 4 { b[0..4] } else { b[0..0] }
+    if start == b"OTTO" { fail BadFont { why: "an OpenType font with PostScript outlines (.otf), which cannot be read: use the TrueType version (.ttf) of the font" } }
+    if start == b"wOFF" || start == b"wOF2" { fail BadFont { why: "a font packed for web pages, which cannot be read: use the .ttf file" } }
+    if start == b"ttcf" { fail BadFont { why: "a collection of fonts, which cannot be read: use a .ttf file with one" } }
+    if start != b"\x00\x01\x00\x00" && start != b"true" { fail BadFont { why: "not a TrueType font (.ttf)" } }
+
+    let head = need_table(b, b"head")?
+    let hhea = need_table(b, b"hhea")?
+    let units = u16_at(b, head + 18).to_f32()
+    let advance_count = u16_at(b, hhea + 34)
+    if units == 0.0 || advance_count == 0 { fail BadFont { why: "the font is damaged or cut short" } }
+    let (characters, characters_format) = find_characters(b, need_table(b, b"cmap")?)?
+    // Fonts have told the height of their capitals since version 2 of this table.
+    let cap_height = match table(b, b"OS/2") { .Some(at) if u16_at(b, at) >= 2 => i16_at(b, at + 88), _ => 0.0 }
+    let glyph_count = u16_at(b, need_table(b, b"maxp")? + 4)
+    let glyf = need_table(b, b"glyf")?
+    let loca = need_table(b, b"loca")?
+    let hmtx = need_table(b, b"hmtx")?
+    let descent = -i16_at(b, hhea + 6)
+    let long_places = u16_at(b, head + 50) != 0
+    FontFile { bytes: move bytes, units, glyph_count, cap_height, descent, advance_count, long_places, glyf, loca, hmtx, characters, characters_format }
+}
+
+/// The best table of characters: all of Unicode, or else its first 65,536.
+priv fn find_characters(b: [u8], cmap: u64) -> (u64, u64) fails { BadFont } {
+    let found: Option<(u64, u64)> = .None
+    for i in 0..u16_at(b, cmap + 2) {
+        let entry = cmap + 4 + 8 * i
+        let platform = u16_at(b, entry)
+        let encoding = u16_at(b, entry + 2)
+        // 3, 0 is for symbols, whose places are not those of Unicode.
+        if platform != 0 && !(platform == 3 && (encoding == 1 || encoding == 10)) { continue }
+        let at = cmap + u32_at(b, entry + 4)
+        let format = u16_at(b, at)
+        if format == 12 { return (at, 12) }
+        if format == 4 { found = .Some((at, 4)) }
+    }
+    found ?? fail BadFont { why: "the font does not say which letters it has in Unicode" }
+}
+
+/// The glyph of a character. `.None` if the font has none.
+fn FontFile.glyph(f: FontFile, char: u32) -> Option<u64> {
+    let c = char.to_u64()
+    let glyph = if f.characters_format == 12 { glyph_of_12(f.bytes, f.characters, c) } else { glyph_of_4(f.bytes, f.characters, c) }
+    if glyph == 0 || glyph >= f.glyph_count { .None } else { .Some(glyph) }
+}
+
+/// The first of `count` for which `end` is not below `x`. They go up.
+priv fn first_reaching(count: u64, x: u64, end: u64 -> u64 from { end }) -> u64 {
+    let low = 0u64
+    let high = count
+    while low < high {
+        let middle = (low + high) / 2
+        if end(middle) < x { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+priv fn glyph_of_4(b: [u8], at: u64, c: u64) -> u64 {
+    if c > 0xffff { return 0 }
+    // Twice their number.
+    let size = u16_at(b, at + 6) / 2 * 2
+    let i = first_reaching(size / 2, c) { i => u16_at(b, at + 14 + 2 * i) }
+    let start = at + 16 + size + 2 * i
+    if 2 * i >= size || u16_at(b, start) > c { return 0 }
+    let delta = u16_at(b, start + size)
+    let place = start + 2 * size
+    let offset = u16_at(b, place)
+    if offset == 0 { return (c + delta) % 65536 }
+    let glyph = u16_at(b, place + offset + 2 * (c - u16_at(b, start)))
+    if glyph == 0 { 0 } else { (glyph + delta) % 65536 }
+}
+
+priv fn glyph_of_12(b: [u8], at: u64, c: u64) -> u64 {
+    let count = u32_at(b, at + 12)
+    let i = first_reaching(count, c) { i => u32_at(b, at + 16 + 12 * i + 4) }
+    let group = at + 16 + 12 * i
+    if i >= count || u32_at(b, group) > c { return 0 }
+    u32_at(b, group + 8) + c - u32_at(b, group)
+}
+
+/// How far a glyph moves the pen, in units.
+fn FontFile.advance(f: FontFile, glyph: u64) -> f32 {
+    // The last one counts for all that follow.
+    u16_at(f.bytes, f.hmtx + 4 * std.num.min(glyph, f.advance_count - 1)).to_f32()
+}
+
+/// A corner of an outline, or a point that a curve bends towards.
+@derive(Copy, Eq, Show)
+struct OutlinePoint { at: pulse.Vec2, on_curve: bool }
+
+/// The edge of a glyph, in units, y up. What has a contour around it, or more in one direction than in the other, is filled.
+struct Outline {
+    points: Vec<OutlinePoint> = []
+    /// Where each contour ends in `points`.
+    ends: Vec<u64> = []
+}
+
+fn FontFile.outline(f: FontFile, glyph: u64) -> Outline {
+    let o = Outline {}
+    add_outline(f, glyph, pulse.Transform.IDENTITY, 0, mut o)
+    o
+}
+
+/// Glyphs in glyphs in glyphs: no font goes deeper.
+priv const MAX_DEPTH: u64 = 6
+
+priv fn add_outline(f: FontFile, glyph: u64, t: pulse.Transform, depth: u64, mut o: Outline) {
+    if glyph >= f.glyph_count { return }
+    let b = f.bytes.view_of()
+    let (start, end) = if f.long_places {
+        (u32_at(b, f.loca + 4 * glyph), u32_at(b, f.loca + 4 * glyph + 4))
+    } else {
+        (2 * u16_at(b, f.loca + 2 * glyph), 2 * u16_at(b, f.loca + 2 * glyph + 2))
+    }
+    // A space has no outline.
+    if end <= start { return }
+    let at = f.glyf + start
+    let contours = i16_at(b, at)
+    if contours >= 0.0 { add_simple(b, at, contours.to_u64(), t, mut o) } else if depth < MAX_DEPTH { add_parts(f, at + 10, t, depth, mut o) }
+}
+
+// Bits of a point.
+priv const ON_CURVE: u64 = 1
+priv const X_SHORT: u64 = 2
+priv const Y_SHORT: u64 = 4
+priv const REPEATS: u64 = 8
+/// Of a short one: it is positive. Of another: it is the same as before.
+priv const X_SAME: u64 = 16
+priv const Y_SAME: u64 = 32
+
+priv fn add_simple(b: [u8], at: u64, contours: u64, t: pulse.Transform, mut o: Outline) {
+    if contours == 0 { return }
+    let first = o.points.len()
+    let count = 0u64
+    let ends: Vec<u64> = []
+    for i in 0..contours {
+        let end = u16_at(b, at + 10 + 2 * i) + 1
+        if end <= count { return }
+        count = end
+        ends.push(first + end)
+    }
+    let next = at + 10 + 2 * contours
+    next += 2 + u16_at(b, next)
+    let flags: Vec<u64> = []
+    while flags.len() < count {
+        let flag = u8_at(b, next)
+        next += 1
+        flags.push(flag)
+        if flag & REPEATS != 0 {
+            for _ in 0..std.num.min(u8_at(b, next), count - flags.len()) { flags.push(flag) }
+            next += 1
+        }
+    }
+    let x = read_deltas(b, mut next, flags, X_SHORT, X_SAME)
+    let y = read_deltas(b, mut next, flags, Y_SHORT, Y_SAME)
+    for i in 0..count { o.points.push(OutlinePoint { at: t.transform_point(.{ x: x[i], y: y[i] }), on_curve: flags[i] & ON_CURVE != 0 }) }
+    o.ends.append_copy(ends)
+}
+
+/// One coordinate of each point. They are written as steps from the point before.
+priv fn read_deltas(b: [u8], mut next: u64, flags: [u64], short: u64, same: u64) -> Vec<f32> {
+    let all: Vec<f32> = []
+    let value: f32 = 0.0
+    for flag in flags {
+        if flag & short != 0 {
+            let step = u8_at(b, next).to_f32()
+            value += if flag & same != 0 { step } else { -step }
+            next += 1
+        } else if flag & same == 0 {
+            value += i16_at(b, next)
+            next += 2
+        }
+        all.push(value)
+    }
+    all
+}
+
+// Bits of a part.
+priv const WORDS: u64 = 1
+priv const IS_OFFSET: u64 = 2
+priv const HAS_SCALE: u64 = 8
+priv const MORE: u64 = 32
+priv const HAS_TWO_SCALES: u64 = 64
+priv const HAS_MATRIX: u64 = 128
+
+/// A glyph made of others, like é. Parts that are placed by matching two points, which hardly any font has, stay where they are.
+priv fn add_parts(f: FontFile, at: u64, t: pulse.Transform, depth: u64, mut o: Outline) {
+    let b = f.bytes.view_of()
+    let next = at
+    while next + 4 <= b.len() {
+        let flags = u16_at(b, next)
+        let glyph = u16_at(b, next + 2)
+        next += 4
+        let by = pulse.Vec2.ZERO
+        if flags & WORDS != 0 {
+            by = pulse.Vec2 { x: i16_at(b, next), y: i16_at(b, next + 2) }
+            next += 4
+        } else {
+            by = pulse.Vec2 { x: i8_at(b, next), y: i8_at(b, next + 1) }
+            next += 2
+        }
+        if flags & IS_OFFSET == 0 { by = pulse.Vec2.ZERO }
+        let x_axis = pulse.Vec2 { x: 1.0, y: 0.0 }
+        let y_axis = pulse.Vec2 { x: 0.0, y: 1.0 }
+        if flags & HAS_SCALE != 0 {
+            x_axis.x = scale_at(b, next)
+            y_axis.y = x_axis.x
+            next += 2
+        } else if flags & HAS_TWO_SCALES != 0 {
+            x_axis.x = scale_at(b, next)
+            y_axis.y = scale_at(b, next + 2)
+            next += 4
+        } else if flags & HAS_MATRIX != 0 {
+            x_axis = pulse.Vec2 { x: scale_at(b, next), y: scale_at(b, next + 2) }
+            y_axis = pulse.Vec2 { x: scale_at(b, next + 4), y: scale_at(b, next + 6) }
+            next += 8
+        }
+        add_outline(f, glyph, t.mul(pulse.Transform { x_axis, y_axis, translation: by }), depth + 1, mut o)
+        if flags & MORE == 0 { return }
+    }
+}
+
+priv fn i8_at(b: [u8], at: u64) -> f32 {
+    let x = u8_at(b, at).to_f32()
+    if x < 128.0 { x } else { x - 256.0 }
+}
+/// Up to 2, in steps of 1/16384.
+priv fn scale_at(b: [u8], at: u64) -> f32 { i16_at(b, at) / 16384.0 }
+
+/// Which pairs of glyphs stand closer together or further apart, as A and V do: the one part of a file that is needed
+/// while a game runs.
+struct Kerning {
+    /// The table with them: `GPOS`, or the older `kern` if that has none.
+    priv bytes: Vec<u8> = []
+    /// Where their lists start in it.
+    priv lists: Vec<PairList> = []
+}
+
+/// Of the lists of one lookup, only the first that knows a pair counts. The lookups add up.
+@derive(Copy)
+priv struct PairList { at: u64, lookup: u64, kind: PairKind }
+@derive(Copy, Eq)
+priv enum PairKind { Pairs, Classes, Old }
+
+fn FontFile.kerning(f: FontFile) -> Kerning {
+    let b = f.bytes.view_of()
+    let k = Kerning {}
+    if table(b, b"GPOS") is .Some(at) {
+        let gpos = b[at..b.len()]
+        k.lists = find_pair_lists(gpos)
+        if !k.lists.is_empty() {
+            k.bytes = gpos[0..table_length(b, b"GPOS")].to_vec()
+            return k
+        }
+    }
+    let .Some(at) = table(b, b"kern") else { return k }
+    k.bytes = b[at..at + table_length(b, b"kern")].to_vec()
+    let next = 4u64
+    for i in 0..u16_at(k.bytes, 2) {
+        // Horizontal, and no minimum: format 0.
+        if u16_at(k.bytes, next + 4) & 0xff07 == 1 { k.lists.push(PairList { at: next + 6, lookup: i, kind: .Old }) }
+        next += u16_at(k.bytes, next + 2)
+    }
+    k
+}
+
+priv fn table_length(b: [u8], name: [u8]) -> u64 {
+    for i in 0..u16_at(b, 4) { if b[12 + 16 * i..16 + 16 * i] == name { return u32_at(b, 24 + 16 * i) } }
+    0
+}
+
+/// All lists of the feature `kern`, for whatever script: those for one do not have the letters of another.
+priv fn find_pair_lists(b: [u8]) -> Vec<PairList> {
+    let features = u16_at(b, 6)
+    let lookups = u16_at(b, 8)
+    let seen: Vec<u64> = []
+    for i in 0..u16_at(b, features) {
+        let entry = features + 2 + 6 * i
+        if entry + 6 > b.len() || b[entry..entry + 4] != b"kern" { continue }
+        let feature = features + u16_at(b, entry + 4)
+        for j in 0..u16_at(b, feature + 2) {
+            let lookup = u16_at(b, feature + 4 + 2 * j)
+            if !seen.contains(lookup) { seen.push(lookup) }
+        }
+    }
+    seen.sort()
+    let lists: Vec<PairList> = []
+    for lookup in seen {
+        let at = lookups + u16_at(b, lookups + 2 + 2 * lookup)
+        for i in 0..u16_at(b, at + 4) {
+            let list = at + u16_at(b, at + 6 + 2 * i)
+            let kind = u16_at(b, at)
+            // Kind 9 is one of the others, further away.
+            if kind == 9 {
+                kind = u16_at(b, list + 2)
+                list += u32_at(b, list + 4)
+            }
+            let format = u16_at(b, list)
+            if kind == 2 && (format == 1 || format == 2) { lists.push(PairList { at: list, lookup, kind: if format == 1 { .Pairs } else { .Classes } }) }
+        }
+    }
+    lists
+}
+
+/// What to add between two glyphs, in units.
+fn Kerning.between(k: Kerning, left: u64, right: u64) -> f32 {
+    let sum: f32 = 0.0
+    let done: Option<u64> = .None
+    for list in k.lists {
+        if done == .Some(list.lookup) { continue }
+        let found = match list.kind {
+            .Pairs => pair_in_pairs(k.bytes, list.at, left, right)
+            .Classes => pair_in_classes(k.bytes, list.at, left, right)
+            .Old => pair_in_old(k.bytes, list.at, left, right)
+        }
+        if found is .Some(by) {
+            sum += by
+            done = .Some(list.lookup)
+        }
+    }
+    sum
+}
+
+/// Bytes of a record with these fields, two for each.
+priv fn record_size(fields: u64) -> u64 {
+    let size = 0u64
+    for i in 0..8u64 { size += fields >> i & 1 }
+    2 * size
+}
+
+/// The field of a record that moves the pen.
+priv fn advance_in(b: [u8], record: u64, fields: u64) -> f32 { if fields & 4 == 0 { 0.0 } else { i16_at(b, record + record_size(fields & 3)) } }
+
+priv fn pair_in_pairs(b: [u8], at: u64, left: u64, right: u64) -> Option<f32> {
+    let i = covered(b, at + u16_at(b, at + 2), left)?
+    if i >= u16_at(b, at + 8) { return .None }
+    let fields = u16_at(b, at + 4)
+    let size = 2 + record_size(fields) + record_size(u16_at(b, at + 6))
+    let set = at + u16_at(b, at + 10 + 2 * i)
+    let count = u16_at(b, set)
+    let j = first_reaching(count, right) { j => u16_at(b, set + 2 + size * j) }
+    let pair = set + 2 + size * j
+    if j >= count || u16_at(b, pair) != right { return .None }
+    .Some(advance_in(b, pair + 2, fields))
+}
+
+priv fn pair_in_classes(b: [u8], at: u64, left: u64, right: u64) -> Option<f32> {
+    let _ = covered(b, at + u16_at(b, at + 2), left)?
+    let fields = u16_at(b, at + 4)
+    let size = record_size(fields) + record_size(u16_at(b, at + 6))
+    let row = class_of(b, at + u16_at(b, at + 8), left)
+    let column = class_of(b, at + u16_at(b, at + 10), right)
+    let columns = u16_at(b, at + 14)
+    if row >= u16_at(b, at + 12) || column >= columns { return .None }
+    .Some(advance_in(b, at + 16 + size * (row * columns + column), fields))
+}
+
+/// Each is a left glyph, a right one, and the distance, in order.
+priv fn pair_in_old(b: [u8], at: u64, left: u64, right: u64) -> Option<f32> {
+    let count = u16_at(b, at)
+    let i = first_reaching(count, left * 65536 + right) { i => u32_at(b, at + 8 + 6 * i) }
+    let pair = at + 8 + 6 * i
+    if i >= count || u32_at(b, pair) != left * 65536 + right { return .None }
+    .Some(i16_at(b, pair + 4))
+}
+
+/// The place of a glyph in a set of them.
+priv fn covered(b: [u8], at: u64, glyph: u64) -> Option<u64> {
+    let count = u16_at(b, at + 2)
+    if u16_at(b, at) == 1 {
+        let i = first_reaching(count, glyph) { i => u16_at(b, at + 4 + 2 * i) }
+        return if i < count && u16_at(b, at + 4 + 2 * i) == glyph { .Some(i) } else { .None }
+    }
+    let i = first_reaching(count, glyph) { i => u16_at(b, at + 4 + 6 * i + 2) }
+    let range = at + 4 + 6 * i
+    if i >= count || u16_at(b, range) > glyph { return .None }
+    .Some(u16_at(b, range + 4) + glyph - u16_at(b, range))
+}
+
+/// 0 for all that are in no other.
+priv fn class_of(b: [u8], at: u64, glyph: u64) -> u64 {
+    if u16_at(b, at) == 1 {
+        let first = u16_at(b, at + 2)
+        return if glyph >= first && glyph < first + u16_at(b, at + 4) { u16_at(b, at + 6 + 2 * (glyph - first)) } else { 0 }
+    }
+    let count = u16_at(b, at + 2)
+    let i = first_reaching(count, glyph) { i => u16_at(b, at + 4 + 6 * i + 2) }
+    let range = at + 4 + 6 * i
+    if i >= count || u16_at(b, range) > glyph { 0 } else { u16_at(b, range + 4) }
+}

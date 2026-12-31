@@ -26,3 +26,4 @@
 /templates/*/web/*.wasm
 /examples/garden/garden
 /examples/village/village
+/examples/letters/letters

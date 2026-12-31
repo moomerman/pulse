@@ -1,6 +1,6 @@
 # wgpu
 
-The start of a 2D game library in Blood, `pulse`, with four examples: a [demo](#the-examples), a game, Thirst, a page of [textures](#textures), and Garden, a small game to [change while it runs](#changing-a-game-while-it-runs). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window, and plays [sounds](#sound) with [miniaudio](https://miniaud.io). The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU and Web Audio.
+The start of a 2D game library in Blood, `pulse`, with examples: a [demo](#the-examples), a game, Thirst, a page of [textures](#textures), and Garden, a small game to [change while it runs](#changing-a-game-while-it-runs). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window, and plays [sounds](#sound) with [miniaudio](https://miniaud.io). The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU and Web Audio.
 
 ## Setup
 
@@ -88,6 +88,14 @@ blood build village.main -o examples/village/village
 examples/village/village
 ```
 
+**Letters**, in `examples/letters`, is a page of [text](#text) in two fonts from files: in many languages, small and large, turning and zooming, and a menu that knows where the mouse is.
+
+```sh
+blood build letters.main -o examples/letters/letters
+examples/letters/letters
+examples/letters/letters --snapshot out.png --time 0.6 --scale 2
+```
+
 **In a browser**, all at once:
 
 ```sh
@@ -97,10 +105,11 @@ blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o example
 blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites-embedded.wasm
 blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples/garden/web/garden.wasm
 blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
+blood build letters.web --target wasm32-unknown-unknown --emit cdylib -o examples/letters/web/letters.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden` or `village`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -567,10 +576,40 @@ The size is a font size as in CSS, in points: capitals are 0.7 of it high. Text 
 | `vertical` | `.Top` of the capitals, `.Middle` between there and the last baseline, first `.Baseline`, or `.Bottom` of letters like g in the last line |
 | `letter_spacing` | Added between letters, as a fraction of the size: 0.0 |
 | `line_height` | From one baseline to the next, as a fraction of the size: 1.2 |
+| `font` | `.Some(g.font)`, one of the game's [fonts from files](#text). `.None` is the built-in one |
 
 `pulse.text_bounds` takes the same arguments without the colour and returns the area as a `Rect`. It needs no canvas, so `update` can use it too, for instance to see whether the mouse is on a word. To use the same options often, keep a `pulse.TextOptions` and pass that.
 
-The only font so far is built in, and made of dots, ten to the size. It has the printable ASCII characters, and draws a box for any other. Its letters are sharp when a dot is a whole number of pixels, so when the size is a multiple of 10 pixels. Such text also moves to the nearest whole pixel, unless it is turned.
+Without a `font`, text is in the built-in one, which is made of dots, ten to the size. It has the printable ASCII characters. Its letters are sharp when a dot is a whole number of pixels, so when the size is a multiple of 10 pixels. Such text also moves to the nearest whole pixel, unless it is turned.
+
+Other fonts come from TrueType files, `.ttf`, among the game's [assets](#asset-files):
+
+```blood
+namespace inn
+
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "Lora.ttf" }]
+
+pub struct Inn { book: pulse.Font }
+
+fn Inn.new(mut assets: pulse.Assets) -> Inn fails { pulse.Error } { Inn { book: assets.font("Lora.ttf")? } }
+
+fn Inn.update(mut _i: Inn, mut _w: pulse.Window, _dt: f32) {}
+
+impl pulse.Game for Inn {
+    fn draw(i: Inn, mut c: pulse.Canvas) {
+        c.text("Zażółć gęślą jaźń", c.bounds().center(), 32.0, pulse.Color.WHITE, font: .Some(i.book), align: .Center)
+    }
+}
+```
+
+They are smooth at any size, turned or zoomed too, and pairs of letters like AV stand as close together as the font wants. A letter that the font does not have is the font's own box; `Font.has` tells before.
+
+| Option of `Assets.font` | |
+|---|---|
+| `characters` | Characters to load besides those of the European languages with Latin letters, such as `"ΑΒΓαβγ"`. A font that has them is needed too |
+| `detail` | How many pixels the size of the font is in its texture: 96. Letters more than twice as large as that on the screen get slightly rounded corners, so a font for a very large title may want 200. More takes longer to load, and more memory |
+
+At 96, a font takes about a tenth of a second to load and 4 to 16 MB on the graphics device. [Google Fonts](https://fonts.google.com) has many that may come with a game. A font with PostScript outlines, `.otf`, cannot be read, nor one packed for web pages. There are no ligatures, and no scripts whose letters join or change places, like Arabic or Devanagari.
 
 ### Sound
 
@@ -1055,9 +1094,11 @@ The player makes one update for each picture, as a window does, and starts on th
 | Draws | A range of the indices, and their texture slot, sampler, blend mode and clip in pixels |
 | Uniform, clear colour | From points to clip space, and the background |
 
-`begin` in `canvas.blood` starts a new draw when the state differs from the last draw's. Slot 0 is a white pixel, which shapes and text are drawn with, so there is one shader and no special case. Each blend mode is a pipeline, each sampler a bind group with the uniform (group 0), and each texture a bind group (group 1).
+`begin` in `canvas.blood` starts a new draw when the state differs from the last draw's. Slot 0 is a white pixel, which shapes and the built-in font are drawn with, so they are no special case. Each blend mode is a pipeline, and a second one for the letters of fonts from files, each sampler a bind group with the uniform (group 0), and each texture a bind group (group 1).
 
 WebGPU carries out all of a frame's buffer and texture writes before its first draw. So nothing is written twice for one frame, and what differs between draws has to be in the `Draw`. Texture changes come from `update` only, which has ended by then.
+
+The texture of a font does not have its letters, but says of each pixel how far it is from the nearest edge of a letter: `distance.blood` works that out while the game is made. From that `fs_text`, the second fragment function, draws the edge again at whatever size it is.
 
 ### What is heard
 
@@ -1072,6 +1113,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/game.blood`, `clock.blood` | `Game`, `Window` and `Error`: what a game sees besides the canvas. `Clock` |
 | `pulse/src/pulse/canvas.blood`, `geometry.blood`, `transform.blood` | `Canvas`: collects shapes as triangles, on the CPU. `Vec2`, `Rect`, `Color`. `Transform` |
 | `pulse/src/pulse/text.blood`, `font.blood` | `Canvas.text` and `text_bounds`, and the dots of the built-in font |
+| `pulse/src/pulse/typeface.blood` | `Font` and `Assets.font`: the letters of a file on one texture, and where they go in a line |
 | `pulse/src/pulse/input.blood`, `key.blood` | `Keys`, `Mouse` and `Event`: what is held and what changed |
 | `pulse/src/pulse/run.blood` | `Config`, `run` and the layers it needs |
 | `pulse/src/pulse/headless.blood` | `Headless`: games without a window |
@@ -1087,10 +1129,12 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/tools/embed_assets.py` | A folder of files as Blood source |
 | `pulse/tools/gen_png_tests.py`, `pulse/src/pulse/internal/png_tests_assets.blood` | PNG files of every kind for the tests, and how they were made |
 | `pulse/tools/gen_sound_tests.py`, `… sound_tests_assets.blood` | The same for recordings |
+| `pulse/tools/gen_font_tests.py`, `… font_tests_assets.blood` | And for fonts |
 | `pulse/src/pulse/internal/` | `pulse.internal`: what `pulse`, `pulse.web` and `pulse.debug` share, and [no game uses](#what-is-public) |
 | `… frame.blood` | [A frame](#a-frame) as data: vertices, draws, texture commands, blend modes and the WGSL shader, shared by both renderers |
 | `… step.blood`, `run.blood` | One update and one picture, for every host. The loop of a window, and GLFW's callbacks |
 | `… audio.blood`, `recording.blood` | [What is heard](#what-is-heard) as data, and who carries it out. What the header of a recording says |
+| `… truetype.blood`, `distance.blood` | What is in a `.ttf` file: outlines, widths and pairs. An outline as a picture of distances |
 | `… renderer.blood` | `Renderer`: draws a canvas into a window's surface or an offscreen texture |
 | `… key_codes.blood` | What GLFW and browsers call the keys and buttons |
 | `… access.blood` | How the namespaces beside `pulse` write its private fields. The other halves are `pulse/src/pulse/access.blood` and `pulse/src/web/access.blood` |
@@ -1100,6 +1144,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `examples/thirst/` | Thirst, the same way |
 | `examples/sprites/` | The page of textures. Files in `assets/`, and in the program in `src/embedded_assets.blood`; what is made in code is in `src/art.blood` |
 | `examples/garden/` | A small game with every file that a game can have. The tests of `supervisor` change a copy of it |
+| `examples/letters/` | The page of fonts, which are in `assets/` with their licences |
 | `examples/village/` | A scene with maps, and a game that finds in it what it needs |
 | `pulse/src/hot/` | `pulse.hot`: a `pulse` game as a library that is loaded again after each build. `hot.blood` is the game's side, `instance.blood` the player's |
 | `wire/` | The messages between an editor and a player, and the shared memory for pictures |
@@ -1142,7 +1187,7 @@ The second needs `clang`, and also checks that every size and offset is the same
 - `pulse/vendor/<os>/lib` holds one architecture at a time: fetch again to switch.
 - One window per process, and one after another does not work reliably either: on macOS, GLFW can hang when it starts a second time.
 - Drawing while a window edge is dragged has been checked on macOS with resizes made by the program, including an animated one that blocks GLFW as a drag does. It has not been checked by hand, nor at all on Windows.
-- One built-in font, with printable ASCII only.
+- Fonts only from `.ttf` files, without ligatures, and without scripts whose letters join or change places. The built-in font has printable ASCII only.
 - Of image files, only PNG can be read. Colour profiles in them are ignored. No mipmaps or drawing into a texture. A clip is always upright.
 - All files are read before the game starts, and stay in memory until it has been made. None can be loaded later, nor again when it changes, except [in an editor](#changing-a-game-while-it-runs).
 - The numeric keypad, gamepads, touch and key repeats are not covered. In a browser, how far one wheel step scrolls is a guess.

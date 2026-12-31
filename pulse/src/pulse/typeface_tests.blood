@@ -1,0 +1,147 @@
+namespace pulse
+
+/// The files of tools/gen_font_tests.py. Their letters are boxes, on 1000 units.
+priv fn font_test_assets() -> AssetBundle {
+    let b = AssetBundle.new()
+    for a in internal.font_tests.ASSETS { let _ = embed_asset(mut b, a) }
+    b
+}
+
+priv fn font_test(name: str, mut t: Textures) -> Font fails { Error } {
+    let b = font_test_assets()
+    let assets = Assets { textures: std.mem.replace(mut t, new_textures()), sounds: new_sounds(), bundle: b }
+    let font = assets.font(name)?
+    t = move assets.textures
+    font
+}
+
+priv fn font_error(bytes: [u8]) -> str {
+    let b = AssetBundle.new()
+    b.insert("a.ttf", bytes.to_vec())
+    let assets = Assets { textures: new_textures(), sounds: new_sounds(), bundle: b }
+    match try assets.font("a.ttf") { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+priv fn width_of(f: Font, text: str) -> f32 { text_bounds(text, Vec2.ZERO, 1000.0, font: .Some(f)).w }
+
+priv fn about(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.01 }
+
+test "letters are as wide as the font says, and pairs stand closer together" {
+    let t = new_textures()
+    let f = font_test("new.ttf", mut t)?
+    assert about(width_of(f, "H"), 600.0) && about(width_of(f, "H O"), 1650.0)
+    assert about(width_of(f, "AV"), 1100.0) && about(width_of(f, "VA"), 1200.0)
+    // By classes, and with a letter that is made of two.
+    assert about(width_of(f, "AO"), 1370.0) && about(width_of(f, "HO"), 1450.0) && about(width_of(f, "ĤO"), 1450.0)
+    // Only between two letters.
+    assert about(text_bounds("AVA", Vec2.ZERO, 1000.0, font: .Some(f), letter_spacing: 0.1).w, 1900.0)
+    assert width_of(f, "") == 0.0
+
+    let old = font_test("old.ttf", mut t)?
+    assert about(width_of(old, "AV"), 1120.0) && about(width_of(old, "HO"), 1420.0) && about(width_of(old, "VA"), 1200.0)
+}
+
+test "text in a font stands on its lines and hangs from its capitals" {
+    let t = new_textures()
+    // One says how high its capitals are, and the other's are measured.
+    for name in ["new.ttf", "old.ttf"] {
+        let f = font_test(name, mut t)?
+        let o = TextOptions { font: .Some(f) }
+        assert close(text_bounds("HH\nH", AT, 10.0, o), .{ x: 30.0, y: 20.0, w: 12.0, h: 21.0 })
+        assert close(text_bounds("HH", AT, 10.0, .{ vertical: .Baseline, align: .Right, ..o }), .{ x: 18.0, y: 13.0, w: 12.0, h: 9.0 })
+        assert close(text_bounds("HH", AT, 10.0, .{ vertical: .Middle, align: .Center, ..o }), .{ x: 24.0, y: 16.5, w: 12.0, h: 9.0 })
+        assert close(text_bounds("HH", AT, 10.0, .{ vertical: .Bottom, ..o }), .{ x: 30.0, y: 11.0, w: 12.0, h: 9.0 })
+    }
+}
+
+/// Whether each pixel of an area is all red, or not at all, to within what a graphics device rounds.
+priv fn all_are(p: [u8], x: u64, y: u64, w: u64, h: u64, red: u8) -> bool {
+    for v in y..y + h { for u in x..x + w { if std.f32.abs(px(p, W, u, v).0.to_f32() - red.to_f32()) > 4.0 { return false } } }
+    true
+}
+
+test "letters are filled to their edges, at any size" {
+    provide { std.Unsafe, Offscreen } {
+        let t = new_textures()
+        let f = font_test("new.ttf", mut t)?
+        // A box from 0.1 to 0.5 of the size across, and 0.7 high.
+        for size in [10u64, 20, 40] {
+            let c = canvas_with(t)
+            c.text("H", .{ x: 4.0, y: 6.0 }, size.to_f32(), RED, font: .Some(f))
+            let p = pixels_with(c, t)?
+            let (left, right, bottom) = (4 + size / 10, 4 + size / 2, 6 + size * 7 / 10)
+            // Its corners may be a little round.
+            assert all_are(p, left + 1, 6, right - left - 2, bottom - 6, 255) && all_are(p, left, 7, right - left, bottom - 8, 255)
+            assert all_are(p, 0, 0, W.to_u64(), 6, 0) && all_are(p, 0, bottom, W.to_u64(), 4, 0)
+            assert all_are(p, 0, 0, left, 40, 0) && all_are(p, right, 0, 10, 40, 0)
+        }
+    }
+}
+
+test "a ring has a hole, and strokes that overlap have no seam" {
+    provide { std.Unsafe, Offscreen } {
+        let t = new_textures()
+        let f = font_test("new.ttf", mut t)?
+        let c = canvas_with(t)
+        // On whole pixels: the ring is around 16, 26, with 12 and 6 as its radii, and the strokes cross at 48, 26.
+        c.text("O+", .{ x: 0.0, y: 40.0 }, 40.0, RED, font: .Some(f), vertical: .Baseline)
+        let p = pixels_with(c, t)?
+        assert all_are(p, 14, 24, 4, 4, 0) && all_are(p, 6, 25, 3, 2, 255) && all_are(p, 23, 25, 3, 2, 255) && all_are(p, 15, 16, 2, 3, 255)
+        // Its corners are curves.
+        assert all_are(p, 4, 14, 2, 2, 0)
+        assert all_are(p, 37, 24, 22, 4, 255) && all_are(p, 46, 15, 4, 22, 255) && all_are(p, 37, 15, 8, 8, 0)
+    }
+}
+
+test "a letter with an accent is both, and one that is not there is a box" {
+    let t = new_textures()
+    let f = font_test("new.ttf", mut t)?
+    let h = find_letter(f, 0x48)
+    let accented = find_letter(f, 0x124)
+    assert h is .Some(h) && accented is .Some(a) && a.area.h > h.area.h + 0.1 && a.area.w == h.area.w
+    assert f.has(0x124) && !f.has(0x125)
+    // It is not among the usual ones.
+    assert !f.has(0x1f600)
+    let c = canvas_with(t)
+    c.text("ĥ", AT, 20.0, RED, font: .Some(f))
+    assert c.vertices.len() == 4 && about(width_of(f, "ĥ"), 500.0)
+
+    let b = font_test_assets()
+    let assets = Assets { textures: new_textures(), sounds: new_sounds(), bundle: b }
+    let more = assets.font("new.ttf", characters: "😀H")?
+    assert more.has(0x1f600) && more.has(0x48) && about(width_of(more, "😀"), 800.0)
+}
+
+test "text in a font is one draw, after the blend mode" {
+    let t = new_textures()
+    let f = font_test("new.ttf", mut t)?
+    let c = canvas_with(t)
+    c.text("H O\nAV", AT, 20.0, RED, font: .Some(f))
+    c.text("H", AT, 10.0, WHITE, font: .Some(f))
+    // Nothing is drawn for a space.
+    assert c.draws.len() == 1 && c.draws[0].blend == 3 && c.triangles.len() == 10
+    c.text("H", AT, 10.0, RED)
+    c.blend(.Additive) { mut c => c.text("H", AT, 10.0, RED, font: .Some(f)) }
+    assert c.draws.len() == 3 && c.draws[1].blend == 0 && c.draws[2].blend == 4
+    // Neither for a font of another game, nor without a size.
+    let other = blank()
+    other.text("H", AT, 20.0, RED, font: .Some(f))
+    c.text("H", AT, 0.0, RED, font: .Some(f))
+    assert other.vertices.is_empty() && c.draws.len() == 3
+}
+
+test "what is no font says so" {
+    assert font_error(b"") == "a.ttf: not a TrueType font (.ttf)" && font_error(b"GIF89a") == "a.ttf: not a TrueType font (.ttf)"
+    assert font_error(b"OTTO\x00\x01").contains(".otf") && font_error(b"wOF2").contains("web pages") && font_error(b"ttcf").contains("collection")
+    assert font_error(b"\x00\x01\x00\x00") == "a.ttf: the font is damaged or cut short"
+}
+
+test "a damaged font fails or looks wrong, and never traps" {
+    let whole = contents_of(font_test_assets(), "new.ttf")?
+    for at in 0..whole.len() {
+        let bytes = whole.clone()
+        bytes[at] = 255 - bytes[at]
+        let _ = font_error(bytes)
+        if at % 16 == 0 { let _ = font_error(whole[0..at]) }
+    }
+}
