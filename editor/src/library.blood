@@ -16,6 +16,10 @@ struct Item {
     thumbnail: Option<pulse.Pixels> = .None
     /// Its first frame, if it is small enough to stand beside others.
     first: Option<pulse.Pixels> = .None
+    /// Of a sprite: its picture, how large it is, and its animations.
+    image: str = ""
+    shape: Option<Shape> = .None
+    plays: Vec<str> = []
 }
 
 struct Library {
@@ -25,6 +29,8 @@ struct Library {
     staging: str
     items: Vec<Item> = []
     sounds: Vec<Item> = []
+    /// Names of `.scene` files.
+    scenes: Vec<str> = []
     looked: u64 = 0
 }
 
@@ -75,7 +81,10 @@ fn Library.look(mut l: Library, now: bool) -> bool needs { std.sys.Fs } {
         changed = true
         l.sounds.push(read_sound_item(l, name, stamp))
     } }
-    changed || before.len() != l.items.len() || former.len() != l.sounds.len()
+    let scenes: Vec<str> = [n.clone() for n in names if n.ends_with(".scene")]
+    let other_scenes = scenes != l.scenes
+    l.scenes = move scenes
+    changed || other_scenes || before.len() != l.items.len() || former.len() != l.sounds.len()
 }
 
 priv fn position(items: [Item], name: str) -> Option<u64> {
@@ -93,7 +102,7 @@ priv fn add_names(mut names: Vec<str>, folder: str, prefix: str, depth: u64) nee
     let entries = std.sys.Fs.list(folder) catch { _ => return }
     for e in entries {
         if e.name.starts_with(".") { continue }
-        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") || is_sound(e.name) {
+        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") || e.name.ends_with(".scene") || is_sound(e.name) {
             names.push("$prefix${e.name}")
         }
     }
@@ -116,7 +125,11 @@ priv fn Library.read_item(l: Library, name: str, stamp: str) -> Item needs { std
     let note = if d.plain { "${d.art.width()} × ${d.art.height()}" } else if count == 1 { "1 frame" } else { "$count frames" }
     let frame = d.art.pixels(d.art.frame())
     let first: Option<pulse.Pixels> = if !d.plain && std.num.max(frame.width(), frame.height()) <= COMPARED_SIDE { .Some(frame.clone()) } else { .None }
-    Item { name: name.clone(), stamp: stamp.clone(), note, thumbnail: .Some(thumbnail(frame, ITEM_SIDE)), first }
+    let shape: Option<Shape> = if d.plain { .None } else { .Some(Shape { name: name.clone(), width: d.art.width().to_f32(), height: d.art.height().to_f32(), hold: d.art.hold() }) }
+    Item {
+        name: name.clone(), stamp: stamp.clone(), note, thumbnail: .Some(thumbnail(frame, ITEM_SIDE)), first
+        image: d.image.clone(), shape, plays: [a.name.clone() for a in d.art.file.animations]
+    }
 }
 
 struct NoDoc { why: str }

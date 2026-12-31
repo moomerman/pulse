@@ -23,7 +23,14 @@ struct SceneDoc {
     redo: Vec<Placement> = []
     /// How it was when something was taken hold of, and where.
     held: Option<Held> = .None
+    /// Something has happened since it was written. Also in the middle of a drag, so that the game shows that.
     unsaved: bool = false
+    /// What the file had last, when that was, and when it was written.
+    written: str = ""
+    stamp: str = ""
+    saved: u64 = 0
+    /// Why it cannot be saved, or what the file has become that is no scene.
+    trouble: str = ""
 }
 struct Held { before: Placement, from: pulse.Vec2, at: pulse.Vec2 }
 
@@ -52,7 +59,7 @@ fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
     }
     let others: Vec<str> = []
     add_others(mut others, .Some(move all), ["things"])
-    SceneDoc { name: name.clone(), now: Placement { things: move things }, others: move others }
+    SceneDoc { name: name.clone(), now: Placement { things: move things }, others: move others, written: text.clone() }
 }
 
 /// What goes in the file: a sprite on each line, and the rows of a map below each other.
@@ -139,19 +146,26 @@ fn corners_of(t: Thing, shapes: [Shape]) -> Option<[pulse.Vec2; 4]> {
 }
 
 /// The highest sprite at a point, or else the highest map there. A sprite is easy to hit then, also below the crowns of trees.
-fn SceneDoc.find_at(d: SceneDoc, at: pulse.Vec2, shapes: [Shape]) -> Option<u64> {
+/// `moved` is what the game has moved: that is hit where it is shown.
+fn SceneDoc.find_at(d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = []) -> Option<u64> {
     let map: Option<u64> = .None
     let i = d.now.things.len()
     while i > 0 {
         i -= 1
         let is_map = d.now.things[i].entry is .Map { .. }
         if is_map && map is .Some(_) { continue }
-        if corners_of(d.now.things[i], shapes) is .Some(c) { if is_within(c, at) {
+        if corners_of(d.now.things[i], shapes) is .Some(c) { if is_within(c, at.sub(moved_by(moved, i))) {
             if !is_map { return .Some(i) }
             map = .Some(i)
         } }
     }
     map
+}
+
+/// How far the game has moved a thing from where the file has it.
+fn moved_by(moved: [pulse.MovedSprite], thing: u64) -> pulse.Vec2 {
+    for m in moved { if m.thing.to_u64() == thing { return m.by } }
+    pulse.Vec2.ZERO
 }
 
 /// In a rectangle that may be turned.
@@ -170,9 +184,9 @@ fn SceneDoc.choose(mut d: SceneDoc, which: Option<u64>) {
 
 /// Takes hold of what is at a point, and chooses it. A map is only chosen: whoever wants to drag a sprite would often drag the
 /// ground instead. Its place is in its settings.
-fn SceneDoc.press(mut d: SceneDoc, at: pulse.Vec2, shapes: [Shape]) {
+fn SceneDoc.press(mut d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = []) {
     d.release()
-    d.choose(d.find_at(at, shapes))
+    d.choose(d.find_at(at, shapes, moved))
     let start = if d.chosen() is .Some(t) { if t.entry is .Sprite { .. } { t.at() } else { return } } else { return }
     d.held = .Some(Held { before: d.now.clone(), from: at, at: start })
 }
@@ -194,11 +208,14 @@ fn SceneDoc.release(mut d: SceneDoc) {
 fn SceneDoc.give_up(mut d: SceneDoc) {
     let .Some(h) = d.held.take() else { return }
     let Held { before, .. } = move h
+    d.unsaved = d.unsaved || before.things != d.now.things
     d.now = move before
 }
 
 priv fn SceneDoc.put_at(mut d: SceneDoc, at: pulse.Vec2) {
     let .Some(i) = d.now.chosen else { return }
+    if d.now.things[i].at() == at { return }
+    d.unsaved = true
     d.now.things[i].entry = match d.now.things[i].entry {
         .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { at, ..sprite.clone() } }
         .Map { map } => .Map { map: pulse.SceneMap { at, ..map.clone() } }
@@ -212,6 +229,25 @@ priv fn SceneDoc.done(mut d: SceneDoc, move before: Placement) {
     if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
     d.redo.clear()
     d.unsaved = true
+}
+
+/// Another program has written the file. That is one step to undo, too.
+fn SceneDoc.reload(mut d: SceneDoc, move newer: SceneDoc) {
+    d.release()
+    let SceneDoc { now, others, written, .. } = move newer
+    let chosen: Option<u64> = if d.chosen() is .Some(t) { place_named(now.things, t.name(), d.now.chosen ?? 0) } else { .None }
+    let now = Placement { chosen, ..now }
+    d.done(std.mem.replace(mut d.now, move now))
+    d.others = move others
+    d.written = move written
+    d.unsaved = false
+    d.trouble = ""
+}
+
+/// The thing of this name, or of this number if it has none.
+priv fn place_named(things: [Thing], name: str, i: u64) -> Option<u64> {
+    if name != "" { for k in 0..things.len() { if things[k].name() == name { return .Some(k) } } }
+    if name == "" && i < things.len() { .Some(i) } else { .None }
 }
 
 fn SceneDoc.step_back(mut d: SceneDoc) {
