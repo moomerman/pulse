@@ -41,6 +41,8 @@ priv enum Op {
     /// Reads the assets again from the folder in `input`, a `str`. `output` is 1 if the game goes on with them, or 0 if it has
     /// to be made again for that: `pulse.Headless.swap_assets`.
     Swap
+    /// Has the `pulse.Speaker` in `input`, which stays there, play what has come up since the last time.
+    Sound
 }
 
 /// The argument of `hot_game`. The handles are of boxes in `std.hot`, and 0 is none.
@@ -57,14 +59,17 @@ pub struct Call {
     /// `Window.frame` of the next update and `Window.time` of the last one, after every call that leaves a game.
     priv frame: u64 = 0
     priv time: f64 = 0.0
+    /// 1 if there is something for `Op.Sound` to do.
+    priv sounds: u32 = 0
 }
 
 /// What `Op.Make` needs.
 priv struct Making { config: Config, snapshot: Option<str> }
 
-/// A game's state and, beside it, what the library knows of its run. `game` is what the game's `save` returned.
+/// A game's state and, beside it, what the library knows of its run. `game` is what the game's `save` returned, and `sounds` is of
+/// `pulse.Headless.save_sounds`.
 @derive(std.Json)
-priv struct Snapshot { time: f64, frame: u64, game: str }
+priv struct Snapshot { time: f64, frame: u64, game: str, sounds: str = "" }
 
 /// Does what `call` says with a game that `new` makes from its assets, and `update` moves on as in `pulse.run`.
 ///
@@ -97,7 +102,8 @@ pub fn handle<G: pulse.Game + std.Storable>(
         }
         let files = pulse.AssetBundle.open_in(config.folder, assets) catch { e => return call.refuse("$e") }
         let (start, frame) = if saved is .Some(s) { (s.time, s.frame) } else { (0.0f64, 0u64) }
-        let h = pulse.Headless.new(new, .{ width: config.width, height: config.height, scale: config.scale, start, frame, assets: files })?
+        let sounds = if saved is .Some(s) { s.sounds.clone() } else { "" }
+        let h = pulse.Headless.new(new, .{ width: config.width, height: config.height, scale: config.scale, start, frame, assets: files, sounds })?
         if saved is .Some(s) { load(mut h.game, s.game)? }
         call.note(h)
         call.game = boxed(move h)
@@ -134,7 +140,7 @@ pub fn handle<G: pulse.Game + std.Storable>(
                 .None => { done = call.refuse(OTHER_VERSION) }
             }
         }
-        .Save => { call.output = boxed(std.json.encode(Snapshot { time: h.window.time, frame: h.window.frame, game: save(h.game) })) }
+        .Save => { call.output = boxed(std.json.encode(Snapshot { time: h.window.time, frame: h.window.frame, game: save(h.game), sounds: h.save_sounds() })) }
         .Fits => { call.output = 1 }
         .Swap => {
             match move std.hot.try_box_into_inner<str>(input) {
@@ -143,6 +149,15 @@ pub fn handle<G: pulse.Game + std.Storable>(
                         .Ok(swapped) => { call.output = if swapped { 1 } else { 0 } }
                         .Err(e) => { done = call.refuse(e.message) }
                     }
+                }
+                .None => { done = call.refuse(OTHER_VERSION) }
+            }
+        }
+        .Sound => {
+            match move std.hot.try_box_take<pulse.Speaker>(input) {
+                .Some(speaker) => {
+                    speaker.play(mut h)
+                    std.hot.box_put(input, move speaker)
                 }
                 .None => { done = call.refuse(OTHER_VERSION) }
             }
@@ -159,6 +174,7 @@ priv const OTHER_VERSION: str = "the player was built with another version of pu
 priv fn Call.note<G>(mut call: Call, h: pulse.Headless<G>) {
     call.frame = h.window.frame
     call.time = h.window.time
+    call.sounds = if h.window.sounds.commands.is_empty() { 0 } else { 1 }
 }
 
 /// Tells the player that it cannot be done, and why. For an error of `handle`. Always false, which is then what

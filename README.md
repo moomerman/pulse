@@ -1,16 +1,16 @@
 # wgpu
 
-The start of a 2D game library in Blood, `pulse`, with four examples: a [demo](#the-examples), a game, Thirst, a page of [textures](#textures), and Garden, a small game to [change while it runs](#changing-a-game-while-it-runs). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window. The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU.
+The start of a 2D game library in Blood, `pulse`, with four examples: a [demo](#the-examples), a game, Thirst, a page of [textures](#textures), and Garden, a small game to [change while it runs](#changing-a-game-while-it-runs). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window, and plays [sounds](#sound) with [miniaudio](https://miniaud.io). The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU and Web Audio.
 
 ## Setup
 
 ```sh
-sh pulse/tools/fetch_native.sh pulse   # puts wgpu-native v29.0.1.1 and GLFW 3.5.1 in pulse/vendor/ (not committed)
+sh pulse/tools/fetch_native.sh pulse   # puts wgpu-native v29.0.1.1, GLFW 3.5.1 and miniaudio 0.11.25 in pulse/vendor/ (not committed)
 ```
 
 `blood` itself fetches the one package that `pulse` needs, Blood's own `image`, which reads and writes PNG files. `package.lock` says which version.
 
-Both libraries are linked statically, so the program needs only libraries that come with the system. The script picks the builds for the machine it runs on, or for a target given as its second argument.
+The three libraries are linked statically, so the program needs only libraries that come with the system. The script picks the builds for the machine it runs on, or for a target given as its second argument.
 
 | System | Also needed | Status |
 |---|---|---|
@@ -20,7 +20,9 @@ Both libraries are linked statically, so the program needs only libraries that c
 | Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. Two tests of clips fail there: that GPU, llvmpipe, half fills the pixels just outside a clip |
 | Windows x86_64 | Visual Studio build tools, Git Bash for the script | **Never linked with the real Windows SDK, never run** |
 
-**Linux.** The script builds GLFW from source, with both X11 and Wayland support. On Debian or Ubuntu:
+The part of `pulse` that is in C, `pulse/native/audio.c`, is compiled by the same script. Run it again when that file has changed.
+
+**Linux.** The script builds GLFW from source, with both X11 and Wayland support. Sound goes to PulseAudio, ALSA or JACK, whichever is there when the program runs. On Debian or Ubuntu:
 
 ```sh
 apt install clang lld curl unzip cmake make pkg-config xorg-dev libwayland-dev libxkbcommon-dev   # to build
@@ -72,7 +74,7 @@ blood build sprites.embedded.main -o examples/sprites/sprites-embedded   # the s
 
 `python3 -I tools/draw_sprites.py examples/sprites/assets` draws the files again, from the text in that script. After that, embed them again too: see [asset files](#asset-files).
 
-**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. Both are [sprites](#sprites). `python3 -I tools/draw_garden.py examples/garden/assets` draws their pictures.
+**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. Both are [sprites](#sprites). There are [sounds](#sound) for planting, for nectar and for the wind. `python3 -I tools/draw_garden.py examples/garden/assets` draws the pictures and makes the wind.
 
 ```sh
 blood build garden.main -o examples/garden/garden
@@ -363,9 +365,10 @@ test "the cat walks to the mouse" {
 | `texture(name, options)` | A texture of a PNG file. The options are those of `create` |
 | `sprite(name, options)` | A [sprite](#sprites), from a `.sprite` file and its picture |
 | `scene(name, options)` | [A scene](#scenes-and-maps), from a `.scene` file and all that it names |
+| `sound(name)` | A [sound](#sound), from a WAV, MP3 or FLAC file, or a `.sound` file |
 | `pixels(name)` | Its pixels, to cut up, change or read as a map |
 | `read(name)` | The bytes of any file |
-| `textures.create`, ... | As in `Window` |
+| `textures.create`, `sounds.create`, ... | As in `Window` |
 
 A file that is missing, damaged or not in the list is a `pulse.Error`, with the file's name in the message: `cat.png: the PNG file is damaged or cut short`. Every kind of PNG can be read, also interlaced or with 16 bits, of which the upper 8 are kept.
 
@@ -569,6 +572,92 @@ The size is a font size as in CSS, in points: capitals are 0.7 of it high. Text 
 
 The only font so far is built in, and made of dots, ten to the size. It has the printable ASCII characters, and draws a box for any other. Its letters are sharp when a dot is a whole number of pixels, so when the size is a multiple of 10 pixels. Such text also moves to the nearest whole pixel, unless it is turned.
 
+### Sound
+
+```blood
+namespace frog
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }, .{ name: "pond.mp3" }]
+
+pub struct Frog { hop: pulse.Sound, pond: pulse.Sound, x: f32 = 100.0 }
+
+fn Frog.new(mut assets: pulse.Assets) -> Frog fails { pulse.Error } {
+    Frog { hop: assets.sound("hop.sound")?, pond: assets.sound("pond.sound")? }
+}
+
+fn Frog.update(mut f: Frog, mut w: pulse.Window, _dt: f32) {
+    w.sounds.music(f.pond)
+    if w.keys.pressed(.Space) {
+        f.x += 60.0
+        w.sounds.play(f.hop, pan: 2.0 * f.x / w.width() - 1.0)
+    }
+    if w.keys.pressed(.M) { w.sounds.set_volume(.Music, 1.0 - w.sounds.volume(.Music)) }
+}
+
+impl pulse.Game for Frog { fn draw(f: Frog, mut c: pulse.Canvas) { c.circle(.{ x: f.x, y: 300.0 }, 20.0, pulse.Color.WHITE) } }
+```
+
+A sound is a WAV, MP3 or FLAC file, or a `.sound` file. That is a small one which says how a recording beside it is to be played, `pond.sound`:
+
+```json
+{ "file": "pond.mp3", "group": "music", "volume": 0.6, "loops": true, "loop_from": 4.3, "loop_to": 20.2 }
+```
+
+or how to make an effect without any recording, `hop.sound`:
+
+```json
+{ "effect": { "tone": "sine", "note": 55, "slide": 12, "hold": 0.03, "fall": 0.15 }, "vary": 1 }
+```
+
+| `Window.sounds` | |
+|---|---|
+| `play(sound, volume, pitch, pan, loops, fade)` | Plays it, also if it is playing already. All but the sound may be left out. `pitch` is in semitones and `pan` goes from -1, left, to 1, right |
+| `music(sound, fade)` | Plays this over and over instead of any other music, and fades from one to the other. If it is on already it just goes on, so call it in every update |
+| `stop(sound, fade)`, `stop_all(fade)` | Fades out, as long as the file says or for `.Some(seconds)` |
+| `start(sound, ...)` | `play` that returns a `pulse.Playing`, for `change(playing, options)`, `stop_one(playing)` and `is_one_playing(playing)`: an engine that speeds up, for instance |
+| `is_playing(sound)`, `duration(sound)` | |
+| `set_volume(group, volume, fade)`, `volume(group)` | Of all `.Effects`, `.Music` or `.Ambience`, for a page with settings |
+| `create(samples, rate, volume, vary, group, loops)`, `destroy(sound)` | A sound of numbers from -1 to 1 that the game works out itself |
+
+| In a `.sound` file | |
+|---|---|
+| `file` or `effect` | The recording, seen from the folder that this file is in, or how to make one. A recording goes in the game's list as well |
+| `volume` | 1 is as it was recorded |
+| `vary` | How many semitones it is higher or lower each time, at most, so that one that is heard often does not tire |
+| `group` | `"effects"`, `"music"` or `"ambience"` |
+| `from`, `to` | The part that is played, in seconds |
+| `loops`, `loop_from`, `loop_to` | Whether it goes round, and between which times. It begins at `from` all the same |
+| `fade_in`, `fade_out` | Seconds, when it is played and when it is stopped |
+
+| In its `effect` | |
+|---|---|
+| `tone`, `width` | `"square"`, `"saw"`, `"sine"`, `"triangle"`, `"noise"` or `"metal"`. How much of a square wave is up: 0.5 |
+| `rise`, `hold`, `fall`, `punch` | Seconds to get loud, to stay so and to fade, and how much louder it is at first, from 0 to 1 |
+| `note`, `slide` | The pitch at the start, as on a piano with 60 for the C in the middle, and by how much it has moved at the end |
+| `jump`, `jump_at` | By how much the pitch jumps, and after how many seconds, as in a coin |
+| `wobble`, `wobble_speed` | How far the pitch goes up and down, and how often in a second |
+| `low_cut`, `high_cut` | Takes away what is below and above so many Hz |
+
+Other keys are skipped. `pulse.SoundFile` and `pulse.Effect` are for tools that write such files, and `Effect.samples` is the sound itself. A mistake is a `pulse.Error` when the game is made: `hop.sound: there is no tone "bell", only square, saw, sine, triangle, noise, metal`.
+
+A `Sound` is only a number, to copy and keep anywhere. Sounds come from `update`, never from `draw`. At most 64 play at once, and then one more takes the place of the oldest. Many together do not crackle: what is too loud is bent, not cut off. Without a sound device a game is silent, and nothing fails.
+
+**A test** hears nothing, but knows what was played, and `w.sounds` tells the same as in a window:
+
+```blood
+test "the frog hops" {
+    let h = pulse.Headless.new(Frog.new, .{ assets })?
+    h.tap(.Space)
+    let _ = h.run(3, Frog.update)
+    assert h.played() == ["pond.sound", "hop.sound"]
+}
+```
+
+A program that shows the pictures of a `Headless` game can play its sounds with a `pulse.Speaker`: `speaker.play(mut h)` after every update.
+
+**In a browser** a page may make no sound before the player has pressed a key or a button in it. Music waits for that, and an effect from before is not heard. A game that uses `assets.sound` takes about 170 KB more there, or 80 KB compressed, most of it for reading JSON, which a game with a `.sprite` file has already.
+
 ### Time
 
 `dt` is the time since the last update: 0 in the first, and at most `pulse.MAX_DT`, a tenth of a second. `Window.time` is the sum of all `dt`s. While a window is hidden or minimized there are no updates, and when it is seen again the game goes on where it was. A game that runs slower than ten updates a second slows down. For fixed steps, add up `dt` in the struct.
@@ -742,13 +831,13 @@ pulse.web.handle(mut call, [], { _, seed => cave.Cave.new(seed) }, cave.Cave.upd
 
 Add `?seed=7` to a page's address for the same random numbers every time, as with `--seed 7` in Thirst, and `?t=1.5` to freeze the time at 1.5 seconds.
 
-wgpu-native does not run in a browser, so `pulse/web/host.js` takes the place of `run.blood` and `renderer.blood` in `pulse/src/pulse/internal`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `pulse/package.blood` needs no wasm-only linker flags, which would break the native link.
+wgpu-native does not run in a browser, so `pulse/web/host.js` takes the place of `run.blood` and `renderer.blood` in `pulse/src/pulse/internal`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. In the same way it plays with Web Audio [what is to be heard](#what-is-heard). The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `pulse/package.blood` needs no wasm-only linker flags, which would break the native link.
 
-A module has fourteen of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to load, open, update, draw or close. `load` comes first: then `web_asset_name` tells the page which files to fetch, `web_asset` takes each, and `open` makes the game with them. If that fails, `web_message` says why. The others are the same for every game and stay in `pulse/src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
+A module has fifteen of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to load, open, update, draw or close. `load` comes first: then `web_asset_name` tells the page which files to fetch, `web_asset` takes each, and `open` makes the game with them. If that fails, `web_message` says why. The others are the same for every game and stay in `pulse/src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
 
 An export cannot declare `needs { std.sys.Random }`, but it can `provide` a layer in its body, next to `pulse.web.Browser`, for an `update` that has such `needs`. Only layers written in Blood will do: `std.sys.Random.Live` calls the system's `getentropy`, which a page does not have, so the module does not link. That is why the page passes a seed.
 
-If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`, or `Draw`, `TextureCommand` or the numbers in `Blend` in `pulse/src/pulse/internal/frame.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
+If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`, `Draw`, `TextureCommand` or the numbers in `Blend` in `pulse/src/pulse/internal/frame.blood`, or `SoundCommand` in `audio.blood` beside it, change the numbers in `host.js` too. Tests pin them on the Blood side.
 
 ## The editor
 
@@ -853,7 +942,7 @@ watch/watch --name garden --folder examples/garden --output /tmp/garden --player
 
 `watch` prints what an editor would draw. Change a colour in `examples/garden/src/game.blood` meanwhile, or draw on `examples/garden/assets/bee.png`.
 
-**Assets** need no build. A picture that is saved is in the running game about a tenth of a second later, and nothing else about the game changes. If the picture has another size, or another kind of file has changed, a `.sprite` for instance, the game is made again with the state that it has. A file that cannot be read is told like a mistake in the source, and the game goes on as it was. What a game made of a picture's `pixels` itself stays until the next `reload`.
+**Assets** need no build. A picture or a sound that is saved is in the running game about a tenth of a second later, and nothing else about the game changes. Music goes on with the new sound from where it was. If the picture has another size, or another kind of file has changed, a `.sprite` for instance, the game is made again with the state that it has. A file that cannot be read is told like a mistake in the source, and the game goes on as it was. What a game made of a picture's `pixels` itself stays until the next `reload`.
 
 **A game** needs a file for it, `hot.blood`, and two functions that turn its state into text and back:
 
@@ -876,9 +965,9 @@ pub fn game(mut call: pulse.hot.Call) -> bool {
 }
 ```
 
-Keep what is saved in a struct of its own, `State`, apart from textures and whatever else `new` loads: `load` gets a game that `new` has just made, with all of that in it. `@derive(std.Json)` writes and reads `State`; `Vec2`, `Rect`, `Color` and `Clock` have it too. Give every field a default, so that a state from before it was there still loads. `package.blood` needs `hot_game` among its `symbols`.
+Keep what is saved in a struct of its own, `State`, apart from textures, sounds and whatever else `new` loads: `load` gets a game that `new` has just made, with all of that in it. `@derive(std.Json)` writes and reads `State`; `Vec2`, `Rect`, `Color` and `Clock` have it too. Give every field a default, so that a state from before it was there still loads. `package.blood` needs `hot_game` among its `symbols`.
 
-**What becomes of the state.** If a build has not changed what the fields of the game are, its state stays where it is. If it has, or another player takes over, the state goes through `save` and `load`. `Window.time` and `Window.frame` go along; keys that are held do not. If `load` fails, a new game begins, and `Session.loaded` says why.
+**What becomes of the state.** If a build has not changed what the fields of the game are, its state stays where it is. If it has, or another player takes over, the state goes through `save` and `load`. `Window.time` and `Window.frame` go along, and so do music and all else that goes round; keys that are held do not. If `load` fails, a new game begins, and `Session.loaded` says why.
 
 **An editor** calls `supervisor.Session.turn` once in every turn of its loop. It never waits for the game or the compiler, and returns true if there is a new picture:
 
@@ -911,6 +1000,12 @@ The player makes one update for each picture, as a window does, and starts on th
 
 WebGPU carries out all of a frame's buffer and texture writes before its first draw. So nothing is written twice for one frame, and what differs between draws has to be in the `Draw`. Texture changes come from `update` only, which has ended by then.
 
+### What is heard
+
+`Sounds` in `sound.blood` is the only one that decides anything. It knows what is playing from the game's own time, and writes `SoundCommand`s: put a sound in a slot, begin a voice, change it, fade it, set the volume of a group. `pulse/native/audio.c` carries them out on a desktop, and `Speaker` in `host.js` in a browser, both in the same way. The first mixes on a thread of the sound device, so a slow frame does not interrupt it. A file is decoded in the background, and a voice begins as soon as it is there.
+
+So a test without a device can compare what is heard: `AudioDevice.render` in `pulse.internal` mixes into memory, and `sound_tests.blood` measures the result.
+
 ## Code
 
 | Path | Contents |
@@ -926,18 +1021,22 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
+| `pulse/src/pulse/sound.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
+| `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
 | `pulse/src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
 | `pulse/tools/embed_assets.py` | A folder of files as Blood source |
 | `pulse/tools/gen_png_tests.py`, `pulse/src/pulse/internal/png_tests_assets.blood` | PNG files of every kind for the tests, and how they were made |
+| `pulse/tools/gen_sound_tests.py`, `… sound_tests_assets.blood` | The same for recordings |
 | `pulse/src/pulse/internal/` | `pulse.internal`: what `pulse`, `pulse.web` and `pulse.debug` share, and [no game uses](#what-is-public) |
 | `… frame.blood` | [A frame](#a-frame) as data: vertices, draws, texture commands, blend modes and the WGSL shader, shared by both renderers |
 | `… step.blood`, `run.blood` | One update and one picture, for every host. The loop of a window, and GLFW's callbacks |
+| `… audio.blood`, `recording.blood` | [What is heard](#what-is-heard) as data, and who carries it out. What the header of a recording says |
 | `… renderer.blood` | `Renderer`: draws a canvas into a window's surface or an offscreen texture |
 | `… key_codes.blood` | What GLFW and browsers call the keys and buttons |
 | `… access.blood` | How the namespaces beside `pulse` write its private fields. The other halves are `pulse/src/pulse/access.blood` and `pulse/src/web/access.blood` |
 | `pulse/src/web/` | `pulse.web`: a `pulse` game as a WebAssembly module |
-| `pulse/web/host.js` | The page's half of that: feeds the module input and draws its frames with WebGPU |
+| `pulse/web/host.js` | The page's half of that: feeds the module input and draws its frames with WebGPU, and plays its sounds |
 | `examples/demo/` | The demo: command line, the game, its scene, its export and page |
 | `examples/thirst/` | Thirst, the same way |
 | `examples/sprites/` | The page of textures. Files in `assets/`, and in the program in `src/embedded_assets.blood`; what is made in code is in `src/art.blood` |
@@ -977,7 +1076,7 @@ python3 -I pulse/tools/gen_sys.py pulse/vendor/include/webgpu pulse/src/wgpu/sys
 python3 -I pulse/tools/gen_layout_tests.py pulse/tools/gen_sys.py "$PWD/pulse/vendor/include/webgpu" "$(mktemp -d)" pulse/src/wgpu/layout_tests.blood
 ```
 
-The second needs `clang`, and also checks that every size and offset is the same on macOS, Linux and Windows. A new version of wgpu-native or GLFW needs its URL and checksums changed in `pulse/tools/fetch_native.sh`.
+The second needs `clang`, and also checks that every size and offset is the same on macOS, Linux and Windows. A new version of wgpu-native, GLFW or miniaudio needs its URL and checksums changed in `pulse/tools/fetch_native.sh`.
 
 ## Limitations
 

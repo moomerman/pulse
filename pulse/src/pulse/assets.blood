@@ -111,6 +111,8 @@ priv fn read_file(folder: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails 
 pub struct Assets {
     /// To make textures from pixels: the same as `Window.textures` in every update.
     pub textures: Textures
+    /// To make sounds from samples: the same as `Window.sounds` in every update.
+    pub sounds: Sounds
     priv bundle: view AssetBundle
 }
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetch the pinned wgpu-native and GLFW, verify them, and place static libraries and headers in vendor/.
+# Fetch the pinned wgpu-native, GLFW and miniaudio, verify them, and place static libraries and headers in vendor/.
 # Usage: fetch_native.sh PACKAGE_DIR [TARGET]
 #   TARGET: macos-arm64, macos-x86_64, linux-arm64, linux-x86_64 or windows-x86_64 (default: this machine)
 # On Windows, run it from Git Bash. Libraries land in vendor/<os>/lib, so one checkout can hold several
@@ -21,6 +21,8 @@ TARGET=${2:-$HOST_OS-$HOST_ARCH}
 
 WGPU=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
 GLFW=https://github.com/glfw/glfw/releases/download/3.5.1
+MINIAUDIO=https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h
+MINIAUDIO_SHA=ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89
 case "$TARGET" in
     macos-arm64)
         WGPU_ZIP=wgpu-macos-aarch64-release.zip
@@ -64,19 +66,24 @@ esac
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-# fetch URL SHA256 NAME: unpacks the zip into $TMP/NAME
-fetch() {
-    curl -fsSL --retry 3 -o "$TMP/$3.zip" "$1"
-    if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$TMP/$3.zip"); else got=$(shasum -a 256 "$TMP/$3.zip"); fi
+# download URL SHA256 FILE
+download() {
+    curl -fsSL --retry 3 -o "$3" "$1"
+    if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$3"); else got=$(shasum -a 256 "$3"); fi
     if [ "${got%% *}" != "$2" ]; then
         echo "fetch_native.sh: checksum mismatch for $1: got ${got%% *}, want $2" >&2
         exit 1
     fi
+}
+# fetch URL SHA256 NAME: unpacks the zip into $TMP/NAME
+fetch() {
+    download "$1" "$2" "$TMP/$3.zip"
     mkdir "$TMP/$3"
     unzip -q "$TMP/$3.zip" -d "$TMP/$3"
 }
 fetch "$WGPU/$WGPU_ZIP" "$WGPU_SHA" wgpu
 fetch "$GLFW/$GLFW_ZIP" "$GLFW_SHA" glfw
+download "$MINIAUDIO" "$MINIAUDIO_SHA" "$TMP/miniaudio.h"
 
 LIB=$PKG/vendor/$OS/lib
 mkdir -p "$LIB"
@@ -95,7 +102,21 @@ if [ "$OS" = linux ]; then
 else
     cp "$TMP/glfw/${GLFW_ZIP%.zip}/$GLFW_LIB" "$LIB/"
 fi
+# miniaudio is one file of C, with native/audio.c around it. It finds the system's sound libraries when it starts, so nothing
+# else has to be linked.
+case "$TARGET" in
+    macos-arm64) cc -arch arm64 -mmacosx-version-min=11.0 -O2 -fPIC -I"$TMP" -c "$PKG/native/audio.c" -o "$TMP/audio.o" ;;
+    macos-x86_64) cc -arch x86_64 -mmacosx-version-min=11.0 -O2 -fPIC -I"$TMP" -c "$PKG/native/audio.c" -o "$TMP/audio.o" ;;
+    linux-*) cc -O2 -fPIC -I"$TMP" -c "$PKG/native/audio.c" -o "$TMP/audio.o" ;;
+    windows-*) clang --target=x86_64-pc-windows-msvc -D_DLL -D_MT -O2 -I"$TMP" -c "$PKG/native/audio.c" -o "$TMP/audio.o" ;;
+esac
+if [ "$OS" = windows ]; then
+    llvm-ar rcs "$LIB/pulse_audio.lib" "$TMP/audio.o"
+else
+    rm -f "$LIB/libpulse_audio.a"
+    ar rcs "$LIB/libpulse_audio.a" "$TMP/audio.o"
+fi
 # The headers are the same for every target, but the Windows zip has CRLF line endings.
 mkdir -p "$PKG/vendor/include/webgpu"
 for h in webgpu.h wgpu.h; do tr -d '\r' <"$TMP/wgpu/include/webgpu/$h" >"$PKG/vendor/include/webgpu/$h"; done
-echo "vendored wgpu-native v29.0.1.1 and GLFW 3.5.1 for $TARGET into $LIB"
+echo "vendored wgpu-native v29.0.1.1, GLFW 3.5.1 and miniaudio 0.11.25 for $TARGET into $LIB"

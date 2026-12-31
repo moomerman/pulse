@@ -23,6 +23,7 @@ test "a star is caught under the basket, and missed elsewhere" {
         h.game.state = State { wait: 100.0, stars: [Star { at: .{ x: 400.0, y: 500.0 } }, Star { at: .{ x: 40.0, y: 500.0 } }] }
         let _ = h.run(120, World.update)
         assert h.game.state.caught == 1 && h.game.state.missed == 1 && h.game.state.stars.is_empty()
+        assert h.played() == ["caught.sound"]
     }
 }
 

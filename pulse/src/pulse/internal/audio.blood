@@ -1,0 +1,99 @@
+/// Sound as data: what a game's `Sounds` writes down, and whoever plays it carries out. native/audio.c does so on a desktop, and
+/// `Speaker` in web/host.js in a browser, both in the same way. They decide nothing.
+namespace pulse.internal
+
+/// Something to do, in order. Every field has four bytes: audio.c and host.js read them by position. Seconds are those of the
+/// recording, at the speed that it was made with, except for `fade`.
+@repr(C) @derive(Copy, Eq, Show)
+struct SoundCommand {
+    /// One of those below.
+    op: u32
+    slot: u32 = 0
+    voice: u32 = 0
+    /// A place in `SoundGroup`.
+    group: u32 = 0
+    /// Of a `CREATE`: where its bytes are in `Sounds.bytes`.
+    first_byte: u32 = 0
+    byte_count: u32 = 0
+    /// 0 if the bytes are a file. Otherwise they are `f32`s, one for each channel in turn, at this rate.
+    channels: u32 = 0
+    rate: u32 = 0
+    volume: f32 = 1.0
+    /// From -1, left, to 1, right.
+    pan: f32 = 0.0
+    speed: f32 = 1.0
+    begin: f32 = 0.0
+    /// 0 is the end of the recording.
+    end: f32 = 0.0
+    /// If `loop_to` is more than 0, it goes back to `loop_from` there, and never ends.
+    loop_from: f32 = 0.0
+    loop_to: f32 = 0.0
+    fade: f32 = 0.0
+}
+
+/// Puts a sound in `slot`. Voices of one that was there go on with that.
+const SoundCommand.CREATE: u32 = 0
+/// Leaves `slot` empty.
+const SoundCommand.DESTROY: u32 = 1
+/// Begins a voice with the sound in `slot`, and swells for `fade` seconds.
+const SoundCommand.PLAY: u32 = 2
+/// Fades for `fade` seconds, and then the voice is gone.
+const SoundCommand.STOP: u32 = 3
+/// Gives a voice another `volume`, `pan` and `speed`.
+const SoundCommand.CHANGE: u32 = 4
+/// Takes a group to another `volume` in `fade` seconds.
+const SoundCommand.GROUP: u32 = 5
+
+/// native/audio.c.
+extern service Audio {
+    priv fn open(device: u32) -> u64 = "pulse_audio_open"
+    priv fn close(audio: u64) = "pulse_audio_close"
+    priv fn run(audio: u64, commands: [SoundCommand], bytes: [u8]) = "pulse_audio_run"
+    priv fn reset(audio: u64) = "pulse_audio_reset"
+    priv fn settle(audio: u64) = "pulse_audio_settle"
+    priv fn pause(audio: u64, paused: u32) = "pulse_audio_pause"
+    priv fn is_heard(audio: u64) -> u32 = "pulse_audio_is_heard"
+    priv fn render(audio: u64, mut out: [f32]) = "pulse_audio_render"
+}
+
+/// The system's sound device, or none: whoever has no loudspeaker can play all the same. It is opened for the first sound, since many games
+/// have none.
+linear struct AudioDevice { handle: u64, silent: bool, paused: bool = false }
+
+fn AudioDevice.new() -> AudioDevice { AudioDevice { handle: 0, silent: false } }
+/// For `AudioDevice.render`, in a test.
+fn AudioDevice.without_device() -> AudioDevice { AudioDevice { handle: 0, silent: true } }
+
+fn AudioDevice.release(move d: AudioDevice) needs { Audio } {
+    let AudioDevice { handle, .. } = move d
+    if handle != 0 { Audio.close(handle) }
+}
+
+/// Carries out what a game wants to be heard. The caller forgets the commands then. With `anew` they are those of another game than the last ones,
+/// which falls silent.
+fn AudioDevice.run(mut d: AudioDevice, s: pulse.Sounds, anew: bool) needs { Audio } {
+    if d.handle == 0 {
+        if s.commands.is_empty() { return }
+        d.handle = Audio.open(if d.silent { 0 } else { 1 })
+        if d.paused { Audio.pause(d.handle, 1) }
+    }
+    if anew { Audio.reset(d.handle) }
+    if !s.commands.is_empty() { Audio.run(d.handle, s.commands, s.bytes) }
+    if anew { Audio.settle(d.handle) }
+}
+
+/// Everything stops where it is, or goes on.
+fn AudioDevice.pause(mut d: AudioDevice, paused: bool) needs { Audio } {
+    if d.paused == paused { return }
+    d.paused = paused
+    if d.handle != 0 { Audio.pause(d.handle, if paused { 1 } else { 0 }) }
+}
+
+fn AudioDevice.is_heard(d: AudioDevice) -> bool needs { Audio } { d.handle != 0 && Audio.is_heard(d.handle) != 0 }
+
+/// What would be heard next, left and right in turn, 48000 of each a second.
+fn AudioDevice.render(d: AudioDevice, seconds: f64) -> Vec<f32> needs { Audio } {
+    let out = Vec.filled<f32>((seconds * 48000.0).to_u64() * 2, 0.0)
+    if d.handle != 0 { Audio.render(d.handle, mut out) }
+    out
+}

@@ -1,0 +1,461 @@
+namespace pulse
+
+/// What tools/gen_sound_tests.py made.
+priv fn recordings() -> AssetBundle {
+    let b = AssetBundle.new()
+    for a in internal.sound_tests.ASSETS { let _ = embed_asset(mut b, a) }
+    b
+}
+
+/// The recordings, and a `.sound` file with this text.
+priv fn with_file(text: str) -> AssetBundle {
+    let b = recordings()
+    b.insert("test.sound", std.bytes.of_str(text))
+    b
+}
+
+priv const ONE: u32 = 1000
+
+/// A second of silence, but for `level` between `from` and `to`. A thousand samples.
+priv fn block(from: u64, to: u64, level: f32) -> Vec<f32> { [if i >= from && i < to { level } else { 0.0f32 } for i in 0..1000u64] }
+
+priv fn passes(mut s: Sounds, seconds: f64) { for _ in 0..(seconds * 60.0 + 0.5).to_u64() { pass_time(mut s, SIXTIETH) } }
+
+/// What `s` has written down, as numbers of `SoundCommand.op`. Forgets it.
+priv fn ops(mut s: Sounds) -> Vec<u32> {
+    let out = [c.op for c in s.commands]
+    forget_sound_commands(mut s)
+    out
+}
+
+/// Plays what `s` has written down, and then returns what would be heard for so long, left and right.
+priv fn hear(mut d: internal.AudioDevice, mut s: Sounds, seconds: f64) -> (Vec<f32>, Vec<f32>) needs { internal.Audio } {
+    d.run(s, false)
+    forget_sound_commands(mut s)
+    let both = d.render(seconds)
+    ([both[2 * i] for i in 0..both.len() / 2], [both[2 * i + 1] for i in 0..both.len() / 2])
+}
+
+/// The loudest there is between two times, in seconds.
+priv fn peak(x: [f32], from: f64, to: f64) -> f32 {
+    let most = 0.0f32
+    for i in (from * 48000.0).to_u64()..std.num.min((to * 48000.0).to_u64(), x.len()) { most = std.f32.max(most, std.f32.abs(x[i])) }
+    most
+}
+
+priv fn close_to(x: f32, to: f32) -> bool { std.f32.abs(x - to) < 0.02 }
+
+/// How often it goes up through 0 in a second.
+priv fn hertz_of(x: [f32], from: f64, to: f64) -> f64 {
+    let times: Vec<u64> = []
+    for i in (from * 48000.0).to_u64() + 1..(to * 48000.0).to_u64() { if x[i - 1] < 0.0 && x[i] >= 0.0 { times.push(i) } }
+    if times.len() < 2 { return 0.0 }
+    (times.len() - 1).to_f64() * 48000.0 / (times[times.len() - 1] - times[0]).to_f64()
+}
+
+// Files.
+
+test "a recording says how long it is" {
+    let b = recordings()
+    assert internal.sound_tests.ASSETS.len() == 7
+    for a in internal.sound_tests.ASSETS {
+        let bytes = contents_of(b, a.name)?
+        let seconds = recording_seconds(bytes)?
+        // Without a tag, an MP3 file has whole frames, and the silence around.
+        assert std.f64.abs(seconds - 0.1) < (if a.name == "old-1-22050.mp3" { 0.1 } else { 0.0001 })
+        // Whatever is cut off or broken is no reason to crash.
+        for n in 0..60u64 {
+            let _ = internal.read_recording(bytes[0..n])
+            let broken = bytes.clone()
+            broken[n] = 255
+            let _ = internal.read_recording(broken)
+        }
+    }
+    for text in ["", "RIFF", "RIFFxxxxWAVE", "fLaC", "hello there, this is not a sound", "OggS"] {
+        assert internal.read_recording(std.bytes.of_str(text)) is .None
+    }
+}
+
+/// Why a `.sound` file is refused.
+priv fn refusal(text: str) -> str {
+    let a = Assets { bundle: with_file(text), textures: new_textures(), sounds: new_sounds() }
+    match try a.sound("test.sound") {
+        .Ok(_) => ""
+        .Err(e) => {
+            assert e.kind == .Asset && e.message.starts_with("test.sound: ")
+            e.message[12..e.message.len()].clone()
+        }
+    }
+}
+
+test "a .sound file that makes no sense is refused, and says why" {
+    assert refusal("{ \"file\": \"pcm16-2-44100.wav\" }") == ""
+    assert refusal("{ \"file\": \"pcm16-2-44100.wav\", \"from\": 0.05, \"loops\": true, \"loop_from\": 0.06, \"loop_to\": 0.09, \"tool\": { \"zoom\": 3 } }") == ""
+    assert refusal("{ \"effect\": {} }") == ""
+    assert refusal("{}") == "it has neither a file nor an effect"
+    assert refusal("{ \"file\": \"pcm16-2-44100.wav\", \"effect\": {} }") == "it has a file and an effect, but can be only one of them"
+    assert refusal("{ \"file\": \"other.wav\" }").contains("other.wav")
+    assert refusal("{ \"file\": \"test.sound\" }") == "test.sound: not a WAV, MP3 or FLAC file, or nothing in it"
+    assert refusal("{ \"effect\": {}, \"group\": \"voices\" }") == "there is no group \"voices\", only effects, music, ambience"
+    assert refusal("{ \"effect\": {}, \"volume\": 9 }") == "volume is 9.0, but goes from 0 to 4.0"
+    assert refusal("{ \"effect\": { \"tone\": \"bell\" } }").starts_with("there is no tone \"bell\", only square, saw")
+    assert refusal("{ \"effect\": { \"width\": 0 } }") == "width is 0.0, but goes from 0.01 to 0.99"
+    assert refusal("{ \"effect\": { \"hold\": 0, \"fall\": 0 } }").starts_with("rise, hold and fall together")
+    assert refusal("{ \"file\": \"pcm16-2-44100.wav\", \"from\": 0.2 }").starts_with("it is played from 0.2 to ")
+    assert refusal("{ \"file\": \"pcm16-2-44100.wav\", \"loops\": true, \"loop_from\": 0.08, \"loop_to\": 0.05 }").starts_with("it goes round from 0.08 to 0.05")
+    assert refusal("{ \"file\": 3 }") != ""
+}
+
+test "a .sound file names its recording from its own folder, and is written as it is read" {
+    let f = SoundFile { file: .Some("wind.mp3"), loops: true }
+    assert f.recording_name("wind.sound") == .Some("wind.mp3") && f.recording_name("cave/wind.sound") == .Some("cave/wind.mp3")
+    assert SoundFile {}.recording_name("a.sound") is .None
+    let g = SoundFile { effect: .Some(Effect { tone: "noise", fall: 1.5 }), vary: 2.0 }
+    for x in [f, g] { assert SoundFile.parse(std.bytes.of_str(std.json.encode(x)))? == x }
+}
+
+// What a game sees.
+
+test "a sound is over when its time is, and one that goes round is not" {
+    let s = new_sounds()
+    let once = s.create(block(0, 1000, 0.5), ONE)
+    let round = s.create(block(0, 1000, 0.5), ONE, loops: true)
+    assert s.duration(once) == 1.0 && !s.is_playing(once)
+    let a = s.start(once)
+    let b = s.start(round)
+    let fast = s.start(once, pitch: 12.0)
+    passes(mut s, 0.45)
+    assert s.is_one_playing(a) && s.is_one_playing(b) && s.is_one_playing(fast)
+    passes(mut s, 0.1)
+    assert s.is_one_playing(a) && !s.is_one_playing(fast) && s.is_playing(once)
+    passes(mut s, 0.5)
+    assert !s.is_one_playing(a) && !s.is_playing(once) && s.is_one_playing(b)
+    passes(mut s, 100.0)
+    assert s.is_playing(round) && s.voices.len() == 1
+    // It is not heard any more in the moment that it is stopped, though it fades.
+    s.stop(round, .Some(0.5))
+    assert !s.is_playing(round) && s.voices.len() == 1
+    passes(mut s, 0.55)
+    assert s.voices.is_empty()
+}
+
+test "a sound that has been destroyed is silent, and so is no sound at all" {
+    let s = new_sounds()
+    let a = s.create(block(0, 1000, 0.5), ONE)
+    s.play(a)
+    assert ops(mut s) == [internal.SoundCommand.CREATE, internal.SoundCommand.PLAY]
+    s.destroy(a)
+    assert ops(mut s) == [internal.SoundCommand.STOP, internal.SoundCommand.DESTROY] && !s.contains(a) && s.duration(a) == 0.0
+    s.destroy(a)
+    let none = s.start(a)
+    s.stop_one(none)
+    s.change(none, .{})
+    assert ops(mut s).is_empty()
+    // Its place is taken by another, which is not it.
+    let b = s.create(block(0, 1000, 0.5), ONE)
+    assert b != a && s.contains(b) && !s.contains(a) && s.slots.len() == 1
+}
+
+test "no more than 64 sounds play at once, and what goes round is not pushed out" {
+    let s = new_sounds()
+    let wind = s.create(block(0, 1000, 0.5), ONE, loops: true)
+    let tick = s.create(block(0, 1000, 0.5), ONE)
+    let w = s.start(wind)
+    let first = s.start(tick)
+    let second = s.start(tick)
+    for _ in 0..62u32 { s.play(tick) }
+    assert s.voices.len() == 64 && s.is_one_playing(w) && !s.is_one_playing(first) && s.is_one_playing(second)
+}
+
+test "music goes on if it is on, and takes the place of other music" {
+    let s = new_sounds()
+    let day = s.create(block(0, 1000, 0.5), ONE)
+    let night = s.create(block(0, 1000, 0.5), ONE)
+    let hit = s.create(block(0, 1000, 0.5), ONE)
+    let _ = ops(mut s)
+    s.music(day)
+    s.play(hit)
+    assert s.commands[0].fade == 0.0 && s.commands[0].group == 1 && s.commands[0].loop_to == 1.0
+    let _ = ops(mut s)
+    for _ in 0..3u32 { s.music(day) }
+    assert ops(mut s).is_empty()
+    s.music(night, 2.0)
+    assert [c.fade for c in s.commands] == [2.0f32, 2.0] && ops(mut s) == [internal.SoundCommand.STOP, internal.SoundCommand.PLAY]
+    assert s.is_playing(night) && !s.is_playing(day) && s.is_playing(hit)
+    // It is changed back before the first is gone.
+    s.music(day)
+    assert s.is_playing(day) && !s.is_playing(night)
+    s.stop_all(.Some(0.0))
+    passes(mut s, 0.02)
+    assert s.voices.is_empty()
+}
+
+test "a sound varies by as much as its file says, and no more" {
+    let s = new_sounds()
+    let a = s.create(block(0, 1000, 0.5), ONE, vary: 2.0)
+    let _ = ops(mut s)
+    let least = 9.0f32
+    let most = 0.0f32
+    for _ in 0..60u32 {
+        s.play(a)
+        least = std.f32.min(least, s.commands[s.commands.len() - 1].speed)
+        most = std.f32.max(most, s.commands[s.commands.len() - 1].speed)
+    }
+    assert least >= 0.89 && least < 0.95 && most <= 1.123 && most > 1.05
+}
+
+// What is heard.
+
+test "every kind of recording is heard as it was made" {
+    provide { internal.Audio } {
+        for file in internal.sound_tests.ASSETS {
+            let a = Assets { bundle: recordings(), textures: new_textures(), sounds: new_sounds() }
+            let sound = a.sound(file.name)?
+            let d = internal.AudioDevice.without_device()
+            defer internal.AudioDevice.release(move d)
+            let s = a.sounds
+            s.play(sound)
+            let (left, right) = hear(mut d, mut s, 0.3)
+            // That without a tag begins late.
+            let level = peak(left, 0.06, 0.09)
+            assert level > 0.42 && level < 0.58
+            let hertz = hertz_of(left, 0.06, 0.09)
+            assert std.f64.abs(hertz - 880.0) < 12.0
+            // Two channels stay apart, and one is on both sides.
+            assert if file.name.contains("-2-") { peak(right, 0.0, 0.3) < 0.03 } else { right == left }
+            assert peak(left, 0.2, 0.3) == 0.0
+        }
+    }
+}
+
+test "volume, pan and pitch are heard" {
+    provide { internal.Audio } {
+        let s = new_sounds()
+        let d = internal.AudioDevice.without_device()
+        defer internal.AudioDevice.release(move d)
+        let a = s.create(block(0, 1000, 0.4), ONE, volume: 0.5)
+        s.play(a)
+        let (left, right) = hear(mut d, mut s, 1.1)
+        assert close_to(peak(left, 0.1, 0.9), 0.2) && left == right && peak(left, 1.01, 1.1) == 0.0
+        s.play(a, volume: 2.0, pan: 0.5, pitch: 12.0)
+        let (left, right) = hear(mut d, mut s, 0.6)
+        assert close_to(peak(left, 0.1, 0.4), 0.2) && close_to(peak(right, 0.1, 0.4), 0.4) && peak(right, 0.51, 0.6) == 0.0
+        let p = s.start(a, pan: -1.0)
+        let (left, right) = hear(mut d, mut s, 0.2)
+        assert close_to(peak(left, 0.1, 0.2), 0.2) && peak(right, 0.0, 0.2) == 0.0
+        s.change(p, volume: 0.5, pan: 1.0)
+        let (left, right) = hear(mut d, mut s, 0.2)
+        assert peak(left, 0.1, 0.2) == 0.0 && close_to(peak(right, 0.1, 0.2), 0.1)
+    }
+}
+
+test "a sound goes round where it is told to, without a gap, and only what is played of it is heard" {
+    provide { internal.Audio } {
+        let b = AssetBundle.new()
+        // One second: 0.1 loud from 0.2, 0.3 from 0.4, and 0.5 from 0.6 on.
+        let levels: Vec<f32> = [if i < 200 { 0.0f32 } else if i < 400 { 0.1 } else if i < 600 { 0.3 } else { 0.5 } for i in 0..1000u64]
+        b.insert("steps.wav", wav(levels))
+        b.insert("part.sound", b"{ \"file\": \"steps.wav\", \"from\": 0.2, \"to\": 0.6 }".to_vec())
+        b.insert("round.sound", b"{ \"file\": \"steps.wav\", \"from\": 0.2, \"loops\": true, \"loop_from\": 0.4, \"loop_to\": 0.8 }".to_vec())
+        let a = Assets { bundle: b, textures: new_textures(), sounds: new_sounds() }
+        let part = a.sound("part.sound")?
+        let round = a.sound("round.sound")?
+        let s = a.sounds
+        assert close_to(s.duration(part).to_f32(), 0.4) && close_to(s.duration(round).to_f32(), 0.6)
+        let d = internal.AudioDevice.without_device()
+        defer internal.AudioDevice.release(move d)
+        s.play(part)
+        let (left, _) = hear(mut d, mut s, 0.5)
+        assert close_to(peak(left, 0.05, 0.19), 0.1) && close_to(peak(left, 0.21, 0.39), 0.3) && peak(left, 0.41, 0.5) == 0.0
+        s.play(round)
+        let (left, _) = hear(mut d, mut s, 1.6)
+        assert close_to(peak(left, 0.05, 0.19), 0.1)
+        for k in 0..3u64 {
+            let at = 0.2 + 0.4 * k.to_f64()
+            assert close_to(peak(left, at + 0.01, at + 0.19), 0.3) && close_to(peak(left, at + 0.21, at + 0.39), 0.5)
+        }
+        // Nowhere silent.
+        assert !(std.slice.any(left[4800..left.len()]) { x => x < 0.05 })
+    }
+}
+
+/// A WAV file with one channel, a thousand samples a second and 16 bits.
+priv fn wav(samples: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\xe8\x03\0\0\xd0\x07\0\0\x02\0\x10\0data".to_vec()
+    let bytes = (samples.len() * 2).to_u32()
+    for k in 0..4u32 { out.push((bytes >> (8 * k) & 0xff).to_u8()) }
+    for x in samples {
+        let n = (x * 32767.0).to_i32().to_u32()
+        out.push((n & 0xff).to_u8())
+        out.push((n >> 8 & 0xff).to_u8())
+    }
+    out
+}
+
+test "fades, groups and a pause are heard, and nothing clicks" {
+    provide { internal.Audio } {
+        let s = new_sounds()
+        let d = internal.AudioDevice.without_device()
+        defer internal.AudioDevice.release(move d)
+        let a = s.create(block(0, 1000, 0.4), ONE, loops: true, group: .Ambience)
+        let p = s.start(a, fade: .Some(1.0))
+        let (left, _) = hear(mut d, mut s, 1.5)
+        assert close_to(peak(left, 0.24, 0.25), 0.1) && close_to(peak(left, 0.74, 0.75), 0.3) && close_to(peak(left, 1.1, 1.5), 0.4)
+        s.set_volume(.Ambience, 0.5)
+        s.set_volume(.Music, 0.0)
+        assert s.volume(.Ambience) == 0.5
+        let (left, _) = hear(mut d, mut s, 0.2)
+        assert close_to(peak(left, 0.1, 0.2), 0.2)
+        d.pause(true)
+        assert peak(hear(mut d, mut s, 0.2).0, 0.1, 0.2) == 0.0
+        d.pause(false)
+        assert close_to(peak(hear(mut d, mut s, 0.2).0, 0.1, 0.2), 0.2)
+        s.stop_one(p, .Some(0.4))
+        let (left, _) = hear(mut d, mut s, 0.6)
+        assert close_to(peak(left, 0.2, 0.21), 0.1) && peak(left, 0.45, 0.6) == 0.0
+        // One sample to the next.
+        for i in 1..left.len() { assert std.f32.abs(left[i] - left[i - 1]) < 0.01 }
+    }
+}
+
+test "many sounds at once are never louder than there is room for" {
+    provide { internal.Audio } {
+        let s = new_sounds()
+        let d = internal.AudioDevice.without_device()
+        defer internal.AudioDevice.release(move d)
+        let a = s.create(block(0, 1000, 0.7), ONE)
+        for _ in 0..5u32 { s.play(a) }
+        let most = peak(hear(mut d, mut s, 0.5).0, 0.1, 0.5)
+        assert most > 0.95 && most <= 1.0
+    }
+}
+
+// Effects.
+
+test "an effect has the pitch, the length and the shape that it says" {
+    for tone in ["square", "saw", "sine", "triangle"] {
+        let e = Effect { tone: tone.clone(), note: 69.0, rise: 0.1, hold: 0.2, fall: 0.2 }
+        e.check()?
+        let x = e.samples()
+        assert x.len() == 22050 && e.duration() == 0.5
+        let ups = 0u64
+        for i in 4411..13230u64 { if x[i - 1] < 0.0 && x[i] >= 0.0 { ups += 1 } }
+        // 440 Hz for a fifth of a second.
+        assert ups >= 87 && ups <= 89
+        assert std.f32.abs(x[x.len() - 1]) < 0.001 && !(std.slice.any(x) { s => std.f32.abs(s) > 0.62 })
+    }
+    let e = Effect { note: 60.0, slide: 12.0, jump: 7.0, jump_at: 0.2, hold: 0.2, fall: 0.2 }
+    assert e.pitch(0.0) == 60.0 && std.f64.abs(e.pitch(0.1) - 63.0) < 0.001 && std.f64.abs(e.pitch(0.3) - 76.0) < 0.001
+    let p = Effect { punch: 1.0, rise: 0.0, hold: 0.1, fall: 0.1 }
+    assert p.level(0.0) == 1.0 && p.level(0.1) == 0.5 && p.level(0.2) == 0.0 && p.level(-1.0) == 0.0
+}
+
+priv fn power(e: Effect) -> f64 {
+    let sum = 0.0f64
+    for s in e.samples() { sum += (s * s).to_f64() }
+    sum
+}
+
+test "an effect is the same every time, and filters take away what they should" {
+    for tone in Effect.TONES {
+        let e = Effect { tone: tone.clone() }
+        assert e.samples() == e.samples() && (std.slice.any(e.samples()) { s => s > 0.2 })
+    }
+    let e = Effect { tone: "sine", note: 69.0 }
+    let whole = power(e)
+    assert power(Effect { high_cut: 100.0, ..e.clone() }) < 0.02 * whole && power(Effect { low_cut: 2000.0, ..e.clone() }) < 0.02 * whole
+    assert power(Effect { high_cut: 10000.0, ..e.clone() }) > 0.8 * whole && power(Effect { low_cut: 30.0, ..e.clone() }) > 0.8 * whole
+}
+
+// A game that is made again.
+
+@derive(Copy) priv struct Band { tune: Sound, ping: Sound, tint: Texture }
+
+priv fn Band.new(mut a: Assets) -> Band fails { Error } {
+    Band { tune: a.sound("test.sound")?, ping: a.sound("ping.sound")?, tint: a.textures.create(Pixels.new(1, 1)) }
+}
+priv fn Band.update(mut g: Band, mut w: Window, _dt: f32) {
+    if w.frame() == 0 { w.sounds.music(g.tune) }
+    if w.keys.pressed(.Space) { w.sounds.play(g.ping) }
+    if w.keys.pressed(.M) { w.sounds.set_volume(.Music, 0.25) }
+}
+impl Game for Band { fn draw(_g: Band, mut c: Canvas) { c.clear(Color.BLACK) } }
+
+priv const TUNE: str = "{ \"effect\": { \"hold\": 1.0, \"fall\": 1.0 } }"
+
+priv fn band_files(tune: str, ping: str) -> AssetBundle {
+    let b = with_file(tune)
+    b.insert("ping.sound", std.bytes.of_str(ping))
+    b
+}
+
+test "a headless game says what it has played" {
+    let h = Headless.new(Band.new, .{ assets: band_files(TUNE, "{ \"file\": \"old-1-22050.mp3\" }") })?
+    assert h.played().is_empty()
+    let _ = h.step(Band.update)
+    h.tap(.Space)
+    let _ = h.run(3, Band.update)
+    assert h.played() == ["test.sound", "ping.sound"]
+}
+
+test "a sound that has changed is swapped while the game goes on" {
+    provide { internal.Audio } {
+        let ping = "{ \"effect\": {} }"
+        let h = Headless.new(Band.new, .{ assets: band_files(TUNE, ping) })?
+        let _ = h.run(60, Band.update)
+        let tune = h.game.tune
+        let _ = ops(mut h.window.sounds)
+        // One that is not playing is only put there.
+        assert h.swap_assets(band_files(TUNE, "{ \"effect\": { \"hold\": 0.5 } }"))?
+        assert ops(mut h.window.sounds) == [internal.SoundCommand.CREATE] && h.window.sounds.duration(h.game.ping) == 0.7
+        // Music goes on from where it was. The tone is its own again, too, and comes after.
+        let longer = "{ \"effect\": { \"hold\": 2.0, \"fall\": 1.0 } }"
+        assert h.swap_assets(band_files(longer, ping))?
+        let last = h.window.sounds.commands[h.window.sounds.commands.len() - 2]
+        assert last.op == internal.SoundCommand.PLAY && close_to(last.begin, 59.0 / 60.0) && h.window.sounds.is_playing(tune)
+        assert h.window.sounds.duration(tune) == 3.0
+        // One that makes no sense changes nothing.
+        let before = h.window.sounds.commands.len()
+        assert try { h.swap_assets(band_files("{}", ping))? } is .Err(_)
+        assert h.window.sounds.commands.len() == before && h.window.sounds.duration(tune) == 3.0
+    }
+}
+
+test "a game that is made again has its music go on" {
+    let files = band_files(TUNE, "{ \"effect\": {} }")
+    let h = Headless.new(Band.new, .{ assets: files.clone() })?
+    h.tap(.M)
+    let _ = h.run(200, Band.update)
+    let saved = h.save_sounds()
+    let again = Headless.new(Band.new, .{ assets: files.clone(), sounds: saved.clone(), frame: 200 })?
+    let s = again.window.sounds
+    assert s.is_playing(again.game.tune) && s.volume(.Music) == 0.25 && s.voices.len() == 1
+    let play = s.commands[s.commands.len() - 1]
+    assert play.op == internal.SoundCommand.PLAY && close_to(play.begin, (199.0f64 / 60.0 - 2.0).to_f32())
+    // What is new when it is made again begins.
+    let other = band_files(TUNE, "{ \"effect\": {} }")
+    other.insert("wind.sound", b"{ \"effect\": { \"tone\": \"noise\" }, \"loops\": true }".to_vec())
+    let later = Headless.new({ mut a =>
+        let wind = a.sound("wind.sound")?
+        a.sounds.play(wind)
+        Band { ping: wind, ..Band.new(mut a)? }
+    }, .{ assets: other, sounds: saved })?
+    assert later.window.sounds.is_playing(later.game.tune) && later.window.sounds.is_playing(later.game.ping)
+    // From some other version, or broken.
+    for text in ["{}", "nonsense"] { let _ = Headless.new(Band.new, .{ assets: files.clone(), sounds: text.clone() })? }
+}
+
+test "without a loudspeaker a game plays all the same" {
+    provide { Offscreen } {
+        let h = Headless.new(Band.new, .{ assets: band_files(TUNE, "{ \"effect\": {} }") })?
+        let speaker = Speaker.new()
+        defer Speaker.release(move speaker)
+        for _ in 0..3u32 {
+            let _ = h.step(Band.update)
+            speaker.play(mut h)
+        }
+        speaker.pause()
+        speaker.resume()
+        assert h.window.sounds.commands.is_empty() && h.window.sounds.is_playing(h.game.tune)
+    }
+}

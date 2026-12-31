@@ -3,7 +3,7 @@ namespace pulse
 priv fn at(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
 
 test "a key goes down once, is held, and goes up once" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     assert !w.keys.is_held(.Space) && !w.keys.pressed(.Space)
     take_events(mut w, [.Key { key: .Space, down: true }])
     assert w.keys.pressed(.Space) && w.keys.is_held(.Space) && !w.keys.released(.Space)
@@ -17,7 +17,7 @@ test "a key goes down once, is held, and goes up once" {
 }
 
 test "a tap between two updates is held for one update" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     let tap: Vec<Event> = [.Button { button: .Left, down: true }, .Button { button: .Left, down: false }]
     take_events(mut w, tap)
     assert w.mouse.pressed(.Left) && w.mouse.is_held(.Left) && !w.mouse.released(.Left)
@@ -31,7 +31,7 @@ test "a tap between two updates is held for one update" {
 }
 
 test "a held key let go and pressed again within an update stays held" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [.Key { key: .W, down: true }])
     take_events(mut w, [.Key { key: .W, down: false }, .Key { key: .W, down: true }])
     assert w.keys.released(.W) && w.keys.pressed(.W) && w.keys.is_held(.W)
@@ -40,7 +40,7 @@ test "a held key let go and pressed again within an update stays held" {
 }
 
 test "presses are in order, across keys, and only those of this update" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     let down = [Event.Key { key: .Left, down: true }, .Key { key: .W, down: true }, .Button { button: .Left, down: true }, .Key { key: .A, down: true }]
     take_events(mut w, down)
     assert w.keys.presses() == [Key.Left, Key.W, Key.A]
@@ -52,7 +52,7 @@ test "presses are in order, across keys, and only those of this update" {
 }
 
 test "a key tapped twice within an update is pressed twice" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     let tap: Vec<Event> = [.Key { key: .S, down: true }, .Key { key: .S, down: false }]
     take_events(mut w, [tap[0], tap[1], .Key { key: .D, down: true }, tap[0], tap[1]])
     assert w.keys.presses() == [Key.S, Key.D, Key.S]
@@ -62,7 +62,7 @@ test "a key tapped twice within an update is pressed twice" {
 }
 
 test "any of several keys" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [.Key { key: .W, down: true }])
     assert w.keys.any_pressed([.Up, .W]) && w.keys.any_held([.Up, .W])
     assert !w.keys.any_pressed([.Down, .S]) && !w.keys.any_held([.Down, .S]) && !w.keys.any_pressed([])
@@ -71,7 +71,7 @@ test "any of several keys" {
 }
 
 test "mouse and scroll deltas add up within an update and start again in the next" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [.MouseMove { to: at(100.0, 50.0) }])
     assert w.mouse.position() == at(100.0, 50.0)
     // Where the mouse was first seen is not a movement.
@@ -85,7 +85,7 @@ test "mouse and scroll deltas add up within an update and start again in the nex
 }
 
 test "text is what was typed, without control and private characters" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [.Char { char: 0x48 }, .Char { char: 0x0d }, .Char { char: 0xf700 }, .Char { char: 0xd800 }, .Char { char: 0x1f600 }, .Char { char: 0x110000 }])
     assert w.keys.text() == "H😀"
     take_events(mut w, [])
@@ -93,7 +93,7 @@ test "text is what was typed, without control and private characters" {
 }
 
 test "losing the focus releases everything" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [.Key { key: .LeftShift, down: true }, .Button { button: .Right, down: true }])
     take_events(mut w, [.FocusLost])
     assert w.keys.released(.LeftShift) && !w.keys.is_held(.LeftShift)
@@ -102,7 +102,7 @@ test "losing the focus releases everything" {
 }
 
 test "the loss of the focus is seen for one update, and even if it was short" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [])
     assert w.is_focused() && !w.lost_focus()
     take_events(mut w, [.FocusLost, .FocusLost])
@@ -139,7 +139,7 @@ test "GLFW's numbers and DOM names lead to the same keys" {
 }
 
 test "keys and buttons of the same name do not mix" {
-    let w = new_window(0.0, true, new_textures())
+    let w = new_window(0.0, true, new_textures(), new_sounds())
     take_events(mut w, [.Key { key: .Left, down: true }])
     assert w.keys.pressed(.Left) && !w.mouse.pressed(.Left)
     take_events(mut w, [.Key { key: .Left, down: false }, .Button { button: .Right, down: true }])

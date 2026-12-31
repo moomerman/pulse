@@ -1,0 +1,109 @@
+/// What a file with a recording says about itself. Nothing here decodes one: on a desktop miniaudio does (native/audio.c), and in a
+/// browser the page. But a game is told at once if a file is none, and how long it is, also in a test that hears nothing.
+namespace pulse.internal
+
+@derive(Copy, Eq, Show)
+struct Recording { frames: u64, rate: u32 }
+
+fn Recording.seconds(r: Recording) -> f64 { r.frames.to_f64() / r.rate.to_f64() }
+
+/// `.None` if this is no WAV, FLAC or MP3 file, or has nothing to hear.
+fn read_recording(b: [u8]) -> Option<Recording> {
+    let r = if has(b, 0, b"RIFF") && has(b, 8, b"WAVE") { read_wav(b)? } else if has(b, 0, b"fLaC") { read_flac(b)? } else { read_mp3(b)? }
+    if r.frames == 0 || r.rate == 0 { .None } else { .Some(r) }
+}
+
+priv fn has(b: [u8], at: u64, text: [u8]) -> bool { b.len() >= at + text.len() && b[at..at + text.len()] == text }
+
+/// Its chunks each have a name, a length and an even number of bytes.
+priv fn read_wav(b: [u8]) -> Option<Recording> {
+    let at = 12u64
+    let rate = 0u32
+    let frame_bytes = 0u64
+    while at + 8 <= b.len() {
+        let length = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let body = at + 8
+        if has(b, at, b"fmt ") && body + 16 <= b.len() {
+            rate = std.bytes.load_u32_le(b, body + 4)
+            frame_bytes = std.bytes.load_u16_le(b, body + 12).to_u64()
+        }
+        if has(b, at, b"data") {
+            // A program that was stopped while it recorded leaves a length that is too large.
+            return if frame_bytes == 0 { .None } else { .Some(Recording { frames: std.num.min(length, b.len() - body) / frame_bytes, rate }) }
+        }
+        at = body + length + length % 2
+    }
+    .None
+}
+
+/// All that matters is in the first block, which every file begins with.
+priv fn read_flac(b: [u8]) -> Option<Recording> {
+    if b.len() < 26 || b[4] % 128 != 0 { return .None }
+    let word = std.bytes.load_u64_be(b, 18)
+    .Some(Recording { frames: word % 68_719_476_736, rate: (word >> 44).to_u32() })
+}
+
+priv const MP3_RATES: [u32; 3] = [44100, 48000, 32000]
+/// Thousands of bits a second, of layer III.
+priv const MP3_BITS: [[u32; 16]; 2] = [
+    [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0],
+    [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],
+]
+
+@derive(Copy)
+priv struct Mp3Frame { bytes: u64, samples: u64, rate: u32, mono: bool, old: bool }
+
+/// The header of a frame of MPEG 1, 2 or 2.5, layer III.
+priv fn mp3_frame(b: [u8], at: u64) -> Option<Mp3Frame> {
+    if at + 4 > b.len() || b[at] != 0xff || b[at + 1] < 0xe0 { return .None }
+    let version = b[at + 1].to_u32() / 8 % 4
+    let layer = b[at + 1].to_u32() / 2 % 4
+    let bits = b[at + 2].to_u64() / 16
+    let rate = b[at + 2].to_u64() / 4 % 4
+    if version == 1 || layer != 1 || bits == 0 || bits == 15 || rate == 3 { return .None }
+    let old = version == 3
+    let hz = MP3_RATES[rate] / (match version { 3 => 1, 2 => 2, _ => 4 })
+    let samples = if old { 1152u64 } else { 576 }
+    let padding = b[at + 2].to_u64() / 2 % 2
+    let bytes = samples / 8 * MP3_BITS[if old { 0u64 } else { 1 }][bits].to_u64() * 1000 / hz.to_u64() + padding
+    .Some(Mp3Frame { bytes, samples, rate: hz, mono: b[at + 3] >= 0xc0, old })
+}
+
+/// Goes from frame to frame and counts, since a file does not have to say how long it is.
+priv fn read_mp3(b: [u8]) -> Option<Recording> {
+    let at = 0u64
+    if has(b, 0, b"ID3") && b.len() > 10 {
+        // Seven bits in each byte.
+        at = 10
+        let length = 0u64
+        for i in 6..10u64 { length = length * 128 + (b[i] % 128).to_u64() }
+        at += length
+    }
+    // Some leave a gap. Two frames in a row are no accident.
+    let from = at
+    while true {
+        if at >= b.len() || at - from > 65536 { return .None }
+        if mp3_frame(b, at) is .Some(f) { if at + f.bytes == b.len() || mp3_frame(b, at + f.bytes) is .Some(_) { break } }
+        at += 1
+    }
+    let first = mp3_frame(b, at)?
+    let frames = 0u64
+    let silent = 0u64
+    // The first may have no sound, but what the encoder has to say.
+    let tag = at + 4 + if first.old { if first.mono { 17u64 } else { 32 } } else if first.mono { 9 } else { 17 }
+    if has(b, tag, b"Xing") || has(b, tag, b"Info") {
+        let flags = if tag + 8 <= b.len() { b[tag + 7] } else { 0 }
+        let extra = tag + 8 + (if flags % 2 == 1 { 4 } else { 0u64 }) + (if flags / 2 % 2 == 1 { 4 } else { 0u64 }) + (if flags / 4 % 2 == 1 { 100 } else { 0u64 }) + (if flags / 8 % 2 == 1 { 4 } else { 0u64 })
+        // How much silence it has put before and after.
+        if extra + 24 <= at + first.bytes && at + first.bytes <= b.len() && b[extra] != 0 {
+            let gaps = std.bytes.load_u24_be(b, extra + 21).to_u64()
+            silent = gaps / 4096 + gaps % 4096
+        }
+        at += first.bytes
+    }
+    while mp3_frame(b, at) is .Some(f) {
+        frames += f.samples
+        at += f.bytes
+    }
+    .Some(Recording { frames: frames - std.num.min(silent, frames), rate: first.rate })
+}

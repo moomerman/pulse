@@ -32,8 +32,8 @@ priv fn turn_seen(mut s: Session) -> bool needs { std.Unsafe, pulse.Desktop } {
 }
 
 priv fn opened(c: pulse.Config) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
-    let (game, textures) = make(c.assets, { _ => Probe {} })
-    open_session(c, move game, move textures)?
+    let (game, textures, sounds) = make(c.assets, { _ => Probe {} })
+    open_session(c, move game, move textures, move sounds)?
 }
 
 /// Events waiting, callbacks so far, and how many of those were refused.
