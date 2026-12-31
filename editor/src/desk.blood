@@ -26,6 +26,8 @@ struct Desk {
     shot: Option<str> = .None
     /// How far the log could be scrolled when it was drawn last.
     log_end: f32 = 0.0
+    /// The draw call that the list was last made to show.
+    shown_call: Option<u32> = .None
     /// When the last turn without a window was due; with one, when it began.
     due_ns: u64 = 0
     /// How often the display has asked for a picture. Never, while nobody can see the window.
@@ -198,7 +200,8 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             e.do_in_scene(.Choose(k))
         }
         .Set(field, text) => e.type_setting(field, text.clone())
-        .Panel(panel) => { e.panel = panel }
+        .Panel(panel) => e.show_panel(panel)
+        .Study(what) => e.do_study(what.clone())
         .Frame(back) => {
             if d.scene.rect_of(graph_id()) is .Some(r) {
                 let (x, y) = (r.x + r.w - (back.to_f32() + 0.5) * bar_width(e.scale), r.y + r.h / 2.0)
@@ -232,7 +235,7 @@ fn Desk.upload(mut d: Desk, width: u32, height: u32, pixels: [u8]) needs { ui.Wi
 fn Desk.show(mut d: Desk, e: Editor, new: bool, busy: bool) needs { ui.WindowHost } {
     if new || d.shot is .Some(_) { d.scene.invalidate() }
     d.draw(e, busy)
-    if d.follow_log() { d.draw(e, busy) }
+    if d.follow_log() || d.follow_call(e) { d.draw(e, busy) }
     if move std.mem.replace(mut d.shot, .None) is .Some(path) {
         if !d.window.screenshot(path) { d.trouble = "cannot write $path" }
     }
@@ -246,6 +249,25 @@ priv fn Desk.draw(mut d: Desk, e: Editor, busy: bool) needs { ui.WindowHost } {
     if d.offscreen { let _ = d.window.present_offscreen(mut d.scene, kind, active) } else { let _ = d.window.present(mut d.scene, kind, active) }
     d.step_ns = t1 - t0
     d.present_ns = std.perf.now_ns() - t1
+}
+
+/// Brings the chosen draw call into sight, once. True if the list has moved.
+priv fn Desk.follow_call(mut d: Desk, e: Editor) -> bool {
+    let chosen = e.chosen_call()
+    if chosen == d.shown_call { return false }
+    let .Some(range) = d.scene.scroll_range_of(order_id()) else { return false }
+    let .Some(r) = d.scene.rect_of(order_id()) else { return false }
+    d.shown_call = chosen
+    let .Some(k) = chosen else { return false }
+    let n = if e.study.found is .Some(s) { s.calls.len() } else { 0 }
+    let (first, _) = listed_calls(n, chosen)
+    let top = (k.to_u64() - first).to_f32() * CALL_ROW
+    let at = d.scene.scroll_of(order_id())
+    if top >= at && top + CALL_ROW <= at + r.h { return false }
+    let to = std.f32.clamp(top - (r.h - CALL_ROW) / 2.0, 0.0, range.most)
+    if to == at || !d.scene.eph.scroll_by(order_id(), to - at, range.most, d.scene.now_ns) { return false }
+    d.scene.invalidate()
+    true
 }
 
 /// Keeps the end of the log in sight, unless somebody has scrolled away from it. True if it has moved.

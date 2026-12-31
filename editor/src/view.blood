@@ -7,6 +7,8 @@ enum Ask { PlayPause, Step, Reload, Restart, Copy }
 
 enum Msg {
     Panel(Panel)
+    /// While a frame is taken apart.
+    Study(StudyDo)
     /// The scene: what a button asks for, the pointer on the paused game, and a setting as it is typed.
     Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str)
     Ask(Ask), Input(ui.InputEvent), Dismiss
@@ -43,6 +45,7 @@ struct Editor {
     rates: Rates = Rates {}
     speed: Speed = Speed {}
     panel: Panel = .Speed
+    study: Study = Study {}
     /// Failures that have been put away, or that a newer build has made old.
     seen: u64 = 0
     /// The build that was loaded when the last failure came.
@@ -169,8 +172,13 @@ fn Editor.report(e: Editor) -> str { std.text.join(["${p.title}\n\n${p.text}" fo
 fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Panel(panel) => {
-            e.panel = panel
+            e.show_panel(panel)
             if e.shows_game() { cmds.focus(game_id()) }
+        }
+        .Study(what) => {
+            let clicked = !(what is .Point(_))
+            e.do_study(what)
+            if clicked && e.shows_game() { cmds.focus(game_id()) }
         }
         .Scene(what) => {
             let typed = what is .Apply
@@ -309,6 +317,10 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
                         if e.is_arranging() {
                             arranged_game(e, shares.game, mut v)
+                            return
+                        }
+                        if e.studies() {
+                            studied_game(e, shares.game, mut v)
                             return
                         }
                         let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
@@ -508,15 +520,24 @@ fn tone_color(tone: Tone) -> ui.Color {
     }
 }
 
-/// How fast it is, or what it prints.
+/// How fast it is, what a frame is made of, or what it prints.
 @derive(Copy, Eq, Show)
-enum Panel { Speed, Output }
+enum Panel { Speed, Calls, Layers, Output }
+priv const PANELS: [Panel; 4] = [.Speed, .Calls, .Layers, .Output]
 
 priv fn side(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let panel = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
     v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 5.0, pad: ui.Insets.all(PAD), style: panel }) { mut v =>
-        ui.kit.segments(mut v, "panels", ["Speed", "Output"], if e.panel == .Speed { 0 } else { 1 }, SIDE - 2.0 * PAD, .Dark) { i => .Panel(if i == 0 { .Speed } else { .Output }) }
+        ui.kit.segments(mut v, "panels", ["Speed", "Calls", "Layers", "Output"], match e.panel { .Speed => 0, .Calls => 1, .Layers => 2, .Output => 3 }, SIDE - 2.0 * PAD, .Dark) { i => .Panel(PANELS[i]) }
+        if e.panel == .Calls {
+            calls_panel(e, mut v)
+            return
+        }
+        if e.panel == .Layers {
+            v.scroll("layers", ui.Box { h: .Fill, gap: 5.0 }) { mut v => layers_panel(e, mut v) }
+            return
+        }
         if e.panel == .Speed {
             v.scroll("speed", ui.Box { h: .Fill, gap: 5.0 }) { mut v => speed_panel(e, mut v) }
             return

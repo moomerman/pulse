@@ -24,14 +24,18 @@ fn Editor.point_at_graph(mut e: Editor, ev: ui.InputEvent) {
         .Move => { if e.speed.held { e.pick_at(ev) } }
         .Up { .. } | .Cancel | .Leave => { e.speed.held = false }
         .Key { key, .. } => {
-            let .Some(i) = e.speed.place() else { return }
-            let step: u64 = if ev.mods.shift { 10 } else { 1 }
-            let back = e.speed.bars.len() - 1 - i
-            if key is .Left { e.pick_frame(back + step) }
-            if key is .Right { e.pick_frame(back - std.num.min(step, back)) }
+            if key is .Left | .Right { e.step_frame(key is .Left, ev.mods.shift) }
         }
         _ => {}
     }
+}
+
+/// From the picked frame to the one before or after it, or ten further.
+fn Editor.step_frame(mut e: Editor, back: bool, far: bool) {
+    let .Some(i) = e.speed.place() else { return }
+    let step: u64 = if far { 10 } else { 1 }
+    let now = e.speed.bars.len() - 1 - i
+    e.pick_frame(if back { now + step } else { now - std.num.min(step, now) })
 }
 
 priv fn Editor.pick_at(mut e: Editor, ev: ui.InputEvent) { e.pick_frame(std.f32.max((ev.rect.w - ev.x) / bar_width(e.scale), 0.0).to_u64()) }
@@ -106,7 +110,7 @@ fn speed_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn swatch_dot(mut v: ui.View<Msg>, color: u32) {
+fn swatch_dot(mut v: ui.View<Msg>, color: u32) {
     v.rect("dot", ui.Box { w: fixed_pt(9.0), h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)), radius: 2.0 }) })
 }
 
@@ -156,7 +160,7 @@ fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
     if e.facts.picture is .Some(p) { number_row(mut v, "size", .None, "Pixels", "", "${p.width} × ${p.height}", .Plain) }
 }
 
-priv fn speed_note(mut v: ui.View<Msg>, key: str, text: str) {
+fn speed_note(mut v: ui.View<Msg>, key: str, text: str) {
     v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
 }
 
@@ -190,7 +194,7 @@ priv fn titles(mut v: ui.View<Msg>, key: str, name: str, c: Compared) {
     }
 }
 
-priv fn number_row(mut v: ui.View<Msg>, key: str, color: Option<u32>, name: str, before: str, now: str, tone: Tone) {
+fn number_row(mut v: ui.View<Msg>, key: str, color: Option<u32>, name: str, before: str, now: str, tone: Tone) {
     let t = ui.Theme.dark()
     v.row(key, ui.Box { h: fixed_pt(20.0), gap: 7.0, align: .Center }) { mut v =>
         if color is .Some(c) { swatch_dot(mut v, c) }

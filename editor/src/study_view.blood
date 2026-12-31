@@ -1,0 +1,359 @@
+/// What a paused frame is made of: its draw calls and its layers, in the panel on the right and in the picture.
+namespace editor
+
+/// What a click or a key asks for while a frame is taken apart.
+enum StudyDo {
+    /// One draw call, or none.
+    Choose(Option<u32>)
+    /// Whether the picture ends with the chosen one.
+    UpTo(bool)
+    /// The pointer or a key on the picture.
+    Point(ui.InputEvent)
+}
+
+/// How a frame is taken apart.
+struct Study {
+    pick: pulse.debug.Pick = .None
+    up_to: bool = false
+    /// The answer to it, once it is there.
+    found: Option<pulse.debug.Study> = .None
+}
+
+/// Whether the panel is one for which the game stands still.
+fn Editor.studies(e: Editor) -> bool { (e.panel == .Calls || e.panel == .Layers) && !e.is_arranging() }
+
+/// How the picture is to be shown.
+fn Editor.picture_view(e: Editor) -> pulse.debug.View {
+    if !e.studies() { return .Picture }
+    if e.panel == .Layers { return .Layers }
+    if e.study.up_to && e.study.pick is .Call(k) { .UpTo { call: k } } else { .Calls { pick: e.study.pick } }
+}
+
+/// Asks for the picture on show once more, since it is to be shown in another way.
+priv fn Editor.look_again(mut e: Editor) {
+    e.to_show = if e.speed.picked is .Some(n) { .Some(n) } else if e.facts.past is .Some(p) { .Some(p.number) } else if e.facts.picture is .Some(p) { .Some(p.number) } else { .None }
+}
+
+fn Editor.show_panel(mut e: Editor, panel: Panel) {
+    let before = e.studies()
+    e.panel = panel
+    if e.studies() {
+        // The game would hear a key that is held for ever.
+        e.pad.set_focus(false, e.pad.window)
+        if e.speed.picked is .None && e.facts.past is .None { let _ = e.speed.pick(0) }
+        e.look_again()
+    } else if before {
+        e.end_study()
+        e.look_again()
+    }
+}
+
+/// Before the game goes on.
+fn Editor.end_study(mut e: Editor) {
+    if e.panel == .Calls || e.panel == .Layers { e.panel = .Speed }
+    e.study = Study {}
+    if e.shows_game() && !e.is_arranging() { e.pad.set_focus(true, e.pad.window) }
+}
+
+/// A new picture has come while the panel is one of these: after a step, or with another build.
+fn Editor.study_newest(mut e: Editor, number: u64) {
+    if !e.studies() || e.speed.picked is .Some(_) { return }
+    let _ = e.speed.pick(0)
+    e.to_show = .Some(if e.speed.picked is .Some(n) { n } else { number })
+}
+
+/// The answer has come.
+fn Editor.take_study(mut e: Editor, found: Option<pulse.debug.Study>) {
+    if e.study.pick is .At(_) { if found is .Some(s) { e.study.pick = if s.chosen is .Some(k) { .Call(k) } else { .None } } }
+    e.study.found = found.clone()
+    if e.study.up_to && e.study.found is .Some(_) && e.chosen_call() is .None {
+        // This frame has fewer, so there is no end to draw up to.
+        e.study.up_to = false
+        e.look_again()
+    }
+}
+
+/// The chosen draw call, if this frame has it.
+fn Editor.chosen_call(e: Editor) -> Option<u32> {
+    if e.study.found is .Some(s) && e.study.pick is .Call(k) { if k.to_u64() < s.calls.len() { return .Some(k) } }
+    .None
+}
+
+fn Editor.do_study(mut e: Editor, what: StudyDo) {
+    match what {
+        .Choose(k) => {
+            e.study.pick = if k is .Some(n) { .Call(n) } else { .None }
+            if k is .None { e.study.up_to = false }
+            // From the layers too.
+            if e.panel == .Calls { e.look_again() } else { e.show_panel(.Calls) }
+        }
+        .UpTo(on) => {
+            e.study.up_to = on
+            e.look_again()
+        }
+        .Point(ev) => match ev.kind {
+            .Down { .. } if e.panel == .Calls && ev.rect.w >= 1.0 && ev.rect.h >= 1.0 => {
+                e.study.up_to = false
+                e.study.pick = .At(pulse.Vec2 { x: ev.x / ev.rect.w, y: ev.y / ev.rect.h })
+                e.look_again()
+            }
+            .Key { key, .. } => {
+                if key is .Left | .Right { e.step_frame(key is .Left, ev.mods.shift) }
+                if e.panel == .Calls {
+                    if key is .Escape { e.do_study(.Choose(.None)) }
+                    if key is .Up | .Down { e.step_call(key is .Down, if ev.mods.shift { 10 } else { 1 }) }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn Editor.step_call(mut e: Editor, on: bool, by: u32) {
+    let n = if e.study.found is .Some(s) { s.calls.len().to_u32() } else { 0 }
+    if n == 0 { return }
+    let next = if e.chosen_call() is .Some(k) { if on { std.num.min(k + by, n - 1) } else { k - std.num.min(by, k) } } else if on { 0 } else { n - 1 }
+    e.do_study(.Choose(.Some(next)))
+}
+
+// In words.
+
+fn kind_name(k: pulse.debug.Kind) -> str {
+    let name = if k.plain { if k.blend == .Alpha { "Shapes and text" } else { "Shapes" } } else if k.name == "" { "Made in code" } else { base_name(k.name) }
+    match k.blend { .Alpha => name, .Additive => "$name, additive", .Multiply => "$name, multiply" }
+}
+
+/// Why draw call `i` is not part of the one before.
+fn why_new(s: pulse.debug.Study, i: u64) -> str {
+    if i == 0 || i >= s.calls.len() { return "" }
+    let (a, b) = (s.calls[i - 1], s.calls[i])
+    if a.texture != b.texture { return if b.texture == 0 { "no picture" } else { "other picture" } }
+    if a.blend != b.blend { return "blend mode" }
+    if a.sampler != b.sampler { return "filter or wrap" }
+    "clip"
+}
+
+fn shape_words(s: pulse.debug.Study, i: u64) -> str {
+    let c = s.calls[i]
+    if s.kinds[c.kind.to_u64()].plain || c.triangles % 2 == 1 { return counted(c.triangles, "triangle") }
+    counted(c.triangles / 2, "quad")
+}
+
+priv fn counted(n: u32, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+/// How many draw calls less there would be with all pictures in one file, and how many less again with the shapes as sprites in it.
+/// Everything stays in its order.
+fn fewer_calls(s: pulse.debug.Study) -> (u32, u32) {
+    let (one_file, all) = (0u32, 0u32)
+    for i in 1..std.num.max(s.calls.len(), 1) {
+        let (a, b) = (s.calls[i - 1], s.calls[i])
+        let same_way = a.sampler == b.sampler && a.blend == b.blend && (a.clip_x, a.clip_y, a.clip_width, a.clip_height) == (b.clip_x, b.clip_y, b.clip_width, b.clip_height)
+        if !same_way { continue }
+        if a.texture != 0 && b.texture != 0 { one_file += 1 } else { all += 1 }
+    }
+    (one_file, all)
+}
+
+priv fn kind_color(kind: u64) -> u32 { pulse.debug.KIND_COLORS[kind % pulse.debug.KIND_COLORS.len()] }
+
+// The panel.
+
+const CALL_ROW: f32 = 22.0
+/// Rows of draw calls in the window at most: those around the chosen one.
+priv const CALL_ROWS: u64 = 400
+/// Kinds in the list at most.
+priv const KINDS: u64 = 6
+
+fn order_id() -> ui.Id { ui.key("root").child("body").child("side").child("order") }
+
+/// Which draw calls the list has.
+fn listed_calls(n: u64, chosen: Option<u32>) -> (u64, u64) {
+    let around = if chosen is .Some(k) { k.to_u64() } else { 0 }
+    let first = std.num.min(around - std.num.min(around, CALL_ROWS / 2), n - std.num.min(n, CALL_ROWS))
+    (first, std.num.min(first + CALL_ROWS, n))
+}
+
+/// What there is to say instead of what is found. "" if it is there.
+priv fn Editor.no_study(e: Editor) -> str {
+    if e.study.found is .Some(_) { return "" }
+    if e.facts.past is .Some(p) && p.width == 0 { return "The picture of this frame is no longer kept. Click a newer one in the graph." }
+    if e.facts.picture is .None { "There is no picture yet." } else { "Looking at the frame." }
+}
+
+priv fn panel_title(mut v: ui.View<Msg>, text: str) {
+    v.text("total", text, v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), pad: ui.Insets { top: 6.0, bottom: 2.0 } }))
+}
+
+priv fn part_title(mut v: ui.View<Msg>, key: str, text: str) {
+    v.row(key, ui.Box { h: fixed_pt(24.0), align: .Center }) { mut v => words(mut v, "name", text, 13.0, ui.FACE_SEMIBOLD, ui.Theme.dark().text) }
+}
+
+fn calls_panel(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let .Some(s) = e.study.found else {
+        speed_note(mut v, "none", e.no_study())
+        return
+    }
+    let n = s.calls.len()
+    panel_title(mut v, if s.kinds.len() > 1 { "${counted(n.to_u32(), "draw call")}, of ${s.kinds.len()} kinds" } else { counted(n.to_u32(), "draw call") })
+    if n == 0 {
+        speed_note(mut v, "how", "This frame draws nothing.")
+        return
+    }
+    speed_note(mut v, "how", "A new one starts whenever the picture, its filter, the blend mode or the clip changes.")
+    for i in 0..std.num.min(s.kinds.len(), KINDS) { number_row(mut v, "kind $i", .Some(kind_color(i)), kind_name(s.kinds[i]), "", "${s.kinds[i].calls}", .Plain) }
+    if s.kinds.len() > KINDS { speed_note(mut v, "more", "and ${s.kinds.len() - KINDS} more kinds") }
+    ui.kit.divider_h(mut v, "below", .Dark)
+    part_title(mut v, "in-order", "In order")
+    let chosen = e.chosen_call()
+    let (first, end) = listed_calls(n, chosen)
+    v.scroll("order", ui.Box { h: .Fill }) { mut v =>
+        for i in first..end {
+            let lit = chosen == .Some(i.to_u32())
+            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 4.0 })
+            v.row_ix(i, ui.Box { h: fixed_pt(CALL_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                v.text_box("number", "${i + 1}", fixed_pt(34.0), .Hug, v.style(ui.Style { font: ui.Font.aligned(11.5, ui.FACE_MONO, .Right), color: .Some(if lit { t.text } else { t.subtle }) }))
+                swatch_dot(mut v, kind_color(s.calls[i].kind.to_u64()))
+                words(mut v, "what", if s.calls[i].pixels == 0 { "${shape_words(s, i)}, out of sight" } else { shape_words(s, i) }, 12.0, ui.FACE_REGULAR, if s.calls[i].pixels == 0 { t.muted } else { t.text })
+                v.space()
+                words(mut v, "why", why_new(s, i), 11.5, ui.FACE_REGULAR, t.subtle)
+            }
+            v.on_click(.Study(.Choose(if lit { .None } else { .Some(i.to_u32()) })))
+            v.describe_click_label("Draw call ${i + 1}")
+        }
+    }
+    let quiet = ui.kit.ButtonStyle { size: .Sm }
+    v.row("buttons", ui.Box { h: fixed_pt(30.0), gap: 8.0, align: .Center }) { mut v =>
+        if chosen is .Some(k) {
+            ui.kit.button(mut v, "up-to", if e.study.up_to { "Draw all of them" } else { "Draw only up to ${k + 1}" }, quiet, .Dark, .Study(.UpTo(!e.study.up_to)))
+            words(mut v, "keys", "↑ ↓ for the next", 11.5, ui.FACE_REGULAR, t.subtle)
+        } else { words(mut v, "keys", "Click one, here or in the picture", 11.5, ui.FACE_REGULAR, t.subtle) }
+    }
+    let (one_file, all) = fewer_calls(s)
+    if one_file + all > 0 {
+        ui.kit.divider_h(mut v, "above", .Dark)
+        part_title(mut v, "fewer", "To have fewer")
+        if one_file > 0 { number_row(mut v, "one-file", .None, "All pictures in one file", "", "−$one_file", .Good) }
+        if all > 0 { number_row(mut v, "all", .None, if one_file > 0 { "and shapes as sprites in it" } else { "Shapes as sprites" }, "", "−$all", .Good) }
+        speed_note(mut v, "counted", "Counted from this frame, with everything in the same order.")
+    }
+}
+
+/// How often something covers the whole picture.
+priv fn screens(s: pulse.debug.Study, pixels: u64) -> f64 { pixels.to_f64() / std.f64.max(s.width.to_f64() * s.height.to_f64(), 1.0) }
+
+/// How often a pixel is painted, on average, with the background.
+fn times_painted(s: pulse.debug.Study) -> f64 {
+    let sum = 0u64
+    for k in s.kinds { sum += k.pixels }
+    1.0 + screens(s, sum)
+}
+
+fn layers_panel(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let .Some(s) = e.study.found else {
+        speed_note(mut v, "none", e.no_study())
+        return
+    }
+    panel_title(mut v, "Every pixel is painted ${fixed(times_painted(s), 2)} times")
+    speed_note(mut v, "how", "A layer costs the graphics card the same whether you see it or not. See-through parts of a sprite count.")
+    v.row("legend", ui.Box { h: fixed_pt(24.0), gap: 7.0, align: .Center }) { mut v =>
+        words(mut v, "one", "1", 11.5, ui.FACE_MONO, t.muted)
+        v.row("scale", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { radius: 2.0, clip_children: true }) }) { mut v =>
+            let steps = std.num.min(s.deepest, 40)
+            for i in 0..steps {
+                let layers = if steps == s.deepest { i + 1 } else { 1 + i * (s.deepest - 1) / (steps - 1) }
+                v.row_ix(i.to_u64(), ui.Box { w: fixed_pt(180.0 / steps.to_f32()), h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pulse.debug.heat(layers, s.deepest), 1.0)) }) }) { mut _v => }
+            }
+        }
+        words(mut v, "most", if s.deepest == 1 { "layer" } else { "${s.deepest} layers" }, 11.5, ui.FACE_MONO, t.muted)
+    }
+    ui.kit.divider_h(mut v, "below", .Dark)
+    part_title(mut v, "painted", "Painted, in whole screens")
+    let order: Vec<u64> = [i for i in 0..s.kinds.len()]
+    order.sort_by { a, b => s.kinds[b].pixels.cmp(s.kinds[a].pixels) }
+    let most = if order.is_empty() { 1.0 } else { std.f64.max(screens(s, s.kinds[order[0]].pixels), 1.0) }
+    painted_row(mut v, "background", "Background", 0x8a8e96, 1.0, most)
+    for i in order { painted_row(mut v, "kind $i", kind_name(s.kinds[i]), kind_color(i), screens(s, s.kinds[i].pixels), most) }
+    if s.deepest_call is .Some(k) {
+        ui.kit.divider_h(mut v, "above", .Dark)
+        part_title(mut v, "deepest", "The deepest place")
+        v.row("place", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            words(mut v, "layers", "${s.deepest}", 26.0, ui.FACE_REGULAR, ui.Color.from_rgb(0xf28a7e, 1.0))
+            v.col("what", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                let x = s.deepest_x.to_f32() * e.pad.width / s.width.to_f32()
+                let y = s.deepest_y.to_f32() * e.pad.height / s.height.to_f32()
+                words(mut v, "at", "layers at ${x.to_u32()}, ${y.to_u32()}", 12.0, ui.FACE_REGULAR, t.text)
+                let name = kind_name(s.kinds[s.calls[k.to_u64()].kind.to_u64()])
+                v.text_box("whose", "${s.deepest_by} of them ${if s.deepest_by == 1 { "is" } else { "are" }} draw call ${k + 1}: $name", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+            }
+        }
+        v.row("buttons", ui.Box { h: fixed_pt(34.0), align: .Center }) { mut v => ui.kit.button(mut v, "show", "Show draw call ${k + 1}", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Study(.Choose(.Some(k)))) }
+    }
+}
+
+priv fn painted_row(mut v: ui.View<Msg>, key: str, name: str, color: u32, times: f64, most: f64) {
+    let t = ui.Theme.dark()
+    let wide = SIDE - 2.0 * PAD
+    v.col(key, ui.Box { gap: 4.0, pad: ui.Insets { bottom: 5.0 } }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            words(mut v, "name", name, 12.0, ui.FACE_REGULAR, t.text)
+            v.space()
+            words(mut v, "times", fixed(times, 2), 11.5, ui.FACE_MONO, t.muted)
+        }
+        v.row("bar", ui.Box { h: fixed_pt(6.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x3a3d43, 1.0)), radius: 3.0, clip_children: true }) }) { mut v =>
+            v.row("full", ui.Box { w: fixed_pt((times / most).to_f32() * wide), h: fixed_pt(6.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)), radius: 3.0 }) }) { mut _v => }
+        }
+    }
+}
+
+// The picture.
+
+priv const LABEL: ui.Size = ui.Size { w: 26.0, h: 15.0 }
+priv const LABELS: u64 = 120
+
+/// The draw calls that get their number in the picture, and where its middle is: the chosen one, and others as long as none covers another.
+fn labels(s: pulse.debug.Study, chosen: Option<u32>, size: ui.Size) -> Vec<(u32, f32, f32)> {
+    let out: Vec<(u32, f32, f32)> = []
+    if size.w < LABEL.w || size.h < LABEL.h { return out }
+    let order: Vec<u32> = []
+    if chosen is .Some(k) { order.push(k) }
+    for i in 0..s.calls.len() { if chosen != .Some(i.to_u32()) { order.push(i.to_u32()) } }
+    for i in order {
+        if out.len() >= LABELS { break }
+        let c = s.calls[i.to_u64()]
+        if c.pixels == 0 { continue }
+        let x = std.f32.clamp(c.label.x * size.w, LABEL.w / 2.0, size.w - LABEL.w / 2.0)
+        let y = std.f32.clamp(c.label.y * size.h + LABEL.h * 0.7, LABEL.h / 2.0, size.h - LABEL.h / 2.0)
+        let free = true
+        for (_, a, b) in out { if std.f32.abs(a - x) < LABEL.w + 2.0 && std.f32.abs(b - y) < LABEL.h + 2.0 { free = false } }
+        if free { out.push((i, x, y)) }
+    }
+    out
+}
+
+/// The paused game while its frame is taken apart. It hears nothing of the pointer and the keys.
+fn studied_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
+    v.stack("game", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.image("picture", size, e.image)
+        if e.panel == .Calls && !e.study.up_to && e.study.found is .Some(s) {
+            let chosen = e.chosen_call()
+            for (i, x, y) in labels(s, chosen, size) {
+                let lit = chosen == .Some(i)
+                v.row_ix(i.to_u64(), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x - LABEL.w / 2.0, top: y - LABEL.h / 2.0 } }) { mut v =>
+                    let back = ui.Style { bg: .Some(if lit { ui.Color.from_rgb(0xffffff, 1.0) } else { ui.Color.from_rgb(0x141518, 0.85) }), radius: 4.0 }
+                    v.row("back", ui.Box { w: fixed_pt(LABEL.w), h: fixed_pt(LABEL.h), align: .Center, justify: .Center, style: v.style(back) }) { mut v =>
+                        words(mut v, "number", "${i + 1}", 10.5, ui.FACE_SEMIBOLD, ui.Color.from_rgb(if lit { 0x141518 } else { kind_color(s.calls[i.to_u64()].kind.to_u64()) }, 1.0))
+                    }
+                }
+            }
+        }
+    }
+    v.on_input { move ev =>
+        if is_for_editor(ev) { return .Pass }
+        match ev.kind {
+            .Down { .. } | .Key { .. } => .Send(.Study(.Point(ev)))
+            _ => .Pass
+        }
+    }
+}

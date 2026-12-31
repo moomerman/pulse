@@ -1,0 +1,123 @@
+namespace editor
+
+priv fn call(texture: u32, kind: u32, label: pulse.Vec2) -> pulse.debug.Call {
+    pulse.debug.Call { texture, sampler: 0, blend: 0, clip_x: 0, clip_y: 0, clip_width: 100, clip_height: 100, kind, triangles: 2, pixels: 500, label }
+}
+
+/// Two pictures and shapes, in turn, `n` draw calls in all.
+priv fn some_study(n: u32) -> pulse.debug.Study {
+    let calls = [call(i % 3, i % 3, pulse.Vec2 { x: (i % 10).to_f32() / 10.0, y: (i / 10 % 10).to_f32() / 10.0 }) for i in 0..n]
+    let kinds: Vec<pulse.debug.Kind> = []
+    for (i, name) in [(0u32, ""), (1, "sprites/bee.png"), (2, "")] { kinds.push(pulse.debug.Kind { texture: i, blend: .Alpha, name: name.clone(), plain: i == 0, calls: n / 3, triangles: 9, pixels: 5000 * i.to_u64() }) }
+    pulse.debug.Study { width: 100, height: 100, calls, kinds, chosen: .None, deepest: 4, deepest_x: 50, deepest_y: 25, deepest_call: if n > 2 { .Some(2) } else { .None }, deepest_by: 3 }
+}
+
+priv fn looking() -> Editor {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 800.0, height: 600.0, picture: true } }
+    e.speed = numbered(50, { _ => 1 })
+    e.facts.picture = .Some(wire.Picture { number: 50, ..shown(1, 1_000_000) })
+    e
+}
+
+test "the draw calls are those of the newest frame, or of the picked one" {
+    let e = looking()
+    e.show_panel(.Calls)
+    assert e.speed.picked == .Some(50) && e.to_show == .Some(50) && e.picture_view() == .Calls { pick: .None } && !e.pad.picture
+    let _ = e.speed.pick(20)
+    e.show_panel(.Layers)
+    assert e.to_show == .Some(30) && e.picture_view() == .Layers && !e.pad.picture
+    // The keyboard is the game's again, and the picture is as it was.
+    e.show_panel(.Output)
+    assert e.to_show == .Some(30) && e.picture_view() == .Picture && e.pad.picture && e.panel == .Output
+}
+
+test "a new picture is taken apart too, and nothing is before the game goes on" {
+    let e = looking()
+    e.show_panel(.Calls)
+    e.to_show = .None
+    e.study_newest(50)
+    assert e.to_show is .None
+    e.speed.picked = .None
+    e.study_newest(50)
+    assert e.to_show == .Some(50) && e.speed.picked == .Some(50)
+    e.end_study()
+    assert e.panel == .Speed && e.pad.picture
+    e.to_show = .None
+    e.speed.picked = .None
+    e.study_newest(51)
+    assert e.to_show is .None
+    e.show_panel(.Layers)
+    e.start_arranging()
+    assert e.panel == .Speed && !e.pad.picture && !e.studies() && e.picture_view() == .Picture
+}
+
+priv fn press(move kind: ui.InputKind) -> ui.InputEvent {
+    ui.InputEvent { kind, x: 100.0, y: 150.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 }, mods: ui.Mods {}, time_ns: 0 }
+}
+
+test "a draw call is chosen in the list, in the picture and with the keys" {
+    let e = looking()
+    e.show_panel(.Calls)
+    e.take_study(.Some(some_study(30)))
+    e.do_study(.Choose(.Some(4)))
+    assert e.chosen_call() == .Some(4) && e.picture_view() == .Calls { pick: .Call(4) }
+    e.do_study(.UpTo(true))
+    assert e.picture_view() == .UpTo { call: 4 }
+    e.do_study(.Point(press(.Key { key: .Down, repeat: false })))
+    assert e.picture_view() == .UpTo { call: 5 }
+    e.do_study(.Point(press(.Down { button: .Left, clicks: 1 })))
+    assert e.picture_view() == .Calls { pick: .At(.{ x: 0.25, y: 0.5 }) } && e.chosen_call() is .None
+    e.take_study(.Some(pulse.debug.Study { chosen: .Some(9), ..some_study(30) }))
+    assert e.chosen_call() == .Some(9)
+    // Another frame may not have it.
+    e.study.up_to = true
+    e.take_study(.Some(some_study(6)))
+    assert !e.study.up_to
+    assert e.chosen_call() is .None
+    e.do_study(.Point(press(.Key { key: .Up, repeat: false })))
+    assert e.chosen_call() == .Some(5)
+    e.do_study(.Point(press(.Key { key: .Left, repeat: false })))
+    assert e.speed.picked == .Some(49) && e.to_show == .Some(49)
+    e.do_study(.Point(press(.Key { key: .Escape, repeat: false })))
+    assert e.chosen_call() is .None
+    // From the layers.
+    e.show_panel(.Layers)
+    e.do_study(.Choose(.Some(2)))
+    assert e.panel == .Calls && e.picture_view() == .Calls { pick: .Call(2) }
+}
+
+test "why there is another draw call, and how there would be fewer" {
+    let s = some_study(6)
+    assert [why_new(s, i) for i in 0..4u64] == ["", "other picture", "other picture", "no picture"]
+    assert [kind_name(k) for k in s.kinds] == ["Shapes and text", "bee.png", "Made in code"] && shape_words(s, 1) == "1 quad" && shape_words(s, 0) == "2 triangles"
+    assert fewer_calls(s) == (2, 3) && fewer_calls(some_study(0)) == (0, 0)
+    s.calls[1] = pulse.debug.Call { blend: 1, ..s.calls[1] }
+    s.calls[4] = pulse.debug.Call { texture: 0, clip_x: 7, ..s.calls[4] }
+    assert why_new(s, 4) == "clip" && fewer_calls(s) == (0, 1)
+    assert times_painted(s) == 2.5
+}
+
+test "numbers in the picture do not cover each other, and the chosen one is always there" {
+    let s = some_study(300)
+    let all = labels(s, .Some(205), ui.Size { w: 400.0, h: 300.0 })
+    assert all[0].0 == 205 && all.len() > 20 && all.len() <= 120
+    for i in 0..all.len() { for k in 0..i { assert std.f32.abs(all[i].1 - all[k].1) >= 26.0 || std.f32.abs(all[i].2 - all[k].2) >= 15.0 } }
+    assert labels(s, .None, ui.Size { w: 1.0, h: 1.0 }).is_empty()
+    assert listed_calls(30, .None) == (0, 30) && listed_calls(5000, .Some(3000)) == (2800, 3200) && listed_calls(5000, .Some(4999)) == (4600, 5000) && listed_calls(0, .None) == (0, 0)
+}
+
+test "both panels are drawn, with and without an answer" {
+    let e = looking()
+    let scene = ui.Scene.open<Msg>(256, 1344.0, 876.0)
+    let shell = ui.FakeShell {}
+    for panel in [Panel.Calls, .Layers] {
+        for found in [Option<pulse.debug.Study>.None, .Some(some_study(0)), .Some(some_study(30))] {
+            e.show_panel(panel)
+            e.take_study(found.clone())
+            scene.invalidate()
+            let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+            assert scene.rect_of(game_id()) is .Some(_)
+        }
+        if panel == .Calls { assert scene.rect_of(order_id()) is .Some(r) && r.h > 100.0 && scene.rect_of(order_id().index(29)) is .Some(row) && row.h == CALL_ROW }
+    }
+}

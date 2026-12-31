@@ -283,7 +283,7 @@ fn show_view(c: pulse.Canvas, names: [(u32, str)], view: View, mut rgba: Vec<u8>
     let (s, f) = look_into(c, names)
     match view {
         .Picture => {}
-        .UpTo { call } => { s.chosen = .Some(call) }
+        .UpTo { call } => { if call.to_u64() < s.calls.len() { s.chosen = .Some(call) } }
         .Calls { pick } => {
             let n = s.calls.len().to_u32()
             s.chosen = match pick {
