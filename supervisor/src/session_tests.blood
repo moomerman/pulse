@@ -272,8 +272,8 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         assert s.build is .Failed { text } && text.contains("bee.png") && s.status() == .Paused
         std.sys.Fs.rename("$art.away", art)?
         s.reload()
-        pass(mut s, 300)
-        assert s.build is .Ready { .. }
+        until(mut s, "a reload that works again", { s => s.build is .Ready { .. } })
+        pass(mut s, 100)
         assert s.status() == .Paused && frame(s) == m + 1 && color(s, carried.bee) == BEE
         assert s.failures() == 0
     }
