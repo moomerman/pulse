@@ -4,14 +4,14 @@ namespace editor
 @derive(Copy, Eq, Show)
 enum Icon {
     Pencil, Eraser, Fill, Picker, Line, Select, Hold, Mirror, Grid, Onion, Plus, Close
-    Play, Pause, Loop, Copy, Bin, Left, Right, Picture, Game, Minus, Undo, Redo, Speaker, Wave, Stop
+    Play, Pause, Loop, Copy, Bin, Left, Right, Picture, Game, Minus, Undo, Redo, Speaker, Wave, Stop, Notes
 }
 
 /// A side of one, in its own pixels.
 const ICON_SIDE: u32 = 12
 
 /// All of them. `#` is a pixel, `+` a faint one.
-priv const ICONS: [(Icon, str); 27] = [
+priv const ICONS: [(Icon, str); 28] = [
     (.Pencil, r#"
 .........##.
 ........#..#
@@ -142,6 +142,19 @@ priv const ICONS: [(Icon, str); 27] = [
 ....#......#
 ....#......#
 ....########"#),
+    (.Notes, r#"
+....########
+....########
+....#......#
+....#......#
+....#......#
+....#......#
+....#......#
+.####...####
+#####..#####
+#####..#####
+.###....###.
+............"#),
     (.Plus, r#"
 ............
 .....##.....

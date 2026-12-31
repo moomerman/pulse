@@ -89,6 +89,8 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
     }
     st.e.asked.clear()
     s.look(if st.e.is_arranging() { st.e.arranging.look } else { pulse.Transform.IDENTITY })
+    // Its music may be the song that somebody is writing.
+    s.mute(st.e.song_front is .Some(_))
     for event in st.e.pad.events { s.send(event) }
     st.e.pad.events.clear()
 

@@ -72,7 +72,7 @@ fn Library.look(mut l: Library, now: bool) -> bool needs { std.sys.Fs } {
     let former = std.mem.replace(mut l.sounds, [])
     // In the same way a recording that a `.sound` file plays is not in the list.
     for from_file in [true, false] { for name in names {
-        if !is_sound(name) || name.ends_with(".sound") != from_file || used.contains(name) { continue }
+        if !(is_sound(name) || is_song(name)) || name.ends_with(".sound") != from_file || used.contains(name) { continue }
         let recording = if from_file { recording_of(l, name) } else { "" }
         if recording != "" { used.push(recording.clone()) }
         let stamp = "${stamp_of(l.path(name))} ${if recording == "" { "" } else { stamp_of(l.path(recording)) }}"
@@ -81,7 +81,7 @@ fn Library.look(mut l: Library, now: bool) -> bool needs { std.sys.Fs } {
             continue
         } }
         changed = true
-        l.sounds.push(read_sound_item(l, name, stamp))
+        l.sounds.push(if is_song(name) { read_song_item(l, name, stamp) } else { read_sound_item(l, name, stamp) })
     } }
     let scenes: Vec<str> = [n.clone() for n in names if n.ends_with(".scene")]
     let other_scenes = scenes != l.scenes
@@ -104,7 +104,7 @@ priv fn add_names(mut names: Vec<str>, folder: str, prefix: str, depth: u64) nee
     let entries = std.sys.Fs.list(folder) catch { _ => return }
     for e in entries {
         if e.name.starts_with(".") { continue }
-        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") || e.name.ends_with(".scene") || is_sound(e.name) {
+        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") || e.name.ends_with(".scene") || is_sound(e.name) || is_song(e.name) {
             names.push("$prefix${e.name}")
         }
     }

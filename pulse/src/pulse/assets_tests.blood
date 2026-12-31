@@ -79,3 +79,9 @@ test "what a file names is wanted once, from its folder" {
     want_named(mut wanted, b, "notes.json", text)
     assert wanted == ["art/bee.sprite", "art/bee.png"]
 }
+
+test "a song brings its sounds" {
+    let wanted: Vec<str> = []
+    want_named(mut wanted, AssetBundle.new(), "music/a.song", b"{ \"instruments\": [{ \"name\": \"sound\", \"sound\": \"kick.sound\" }, { \"sound\": \"hat.wav\" }] }")
+    assert wanted == ["music/kick.sound", "music/hat.wav"]
+}

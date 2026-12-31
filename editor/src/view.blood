@@ -19,6 +19,8 @@ enum Msg {
     /// A sprite from a picture: which one, how, and the end of it.
     /// A sound: what a button asks for, the pointer on its picture and on one like it, a slider, and a time as it is typed.
     Hear(SoundDo), Wave(ui.InputEvent), OverLike(u64, ui.InputEvent), Turn(Knob, f32), HowFar(f32), Time(Span, str)
+    /// Everything about songs.
+    Song(SongMsg), ToSong(u64), CloseSong(u64), CreateSong
     ToSound(u64), CloseSound(u64), PlusSound, NewSoundName(str), CreateSound, ChooseSound, SoundPath(str), TakeSoundPath
     Choose, PicturePath(str), TakePath, FromPicture(str), Import(Setting), Paper(ui.InputEvent), ToImport, AddImport, CloseImport
 }
@@ -58,6 +60,11 @@ struct Editor {
     sound_items: Vec<Item> = []
     new_sound: Option<NewSound> = .None
     ears: Ears = Ears {}
+    /// In the same way the songs.
+    songs: Vec<SongDoc> = []
+    song_front: Option<u64> = .None
+    hall: Hall = Hall {}
+    creating_song: bool = false
     /// For the loop: whether to choose a recording, and whether to make the new effect.
     choosing_sound: bool = false
     creating_sound: bool = false
@@ -233,6 +240,17 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Turn(knob, x) => e.turn_sound(knob, x, std.perf.now_ns())
         .HowFar(x) => { if e.sound_front is .Some(i) { e.sounds[i].set_how_far(x) } }
         .Time(span, text) => e.type_time(span, move text)
+        .Song(what) => {
+            // Or the next letter would be typed.
+            if what is .Do(x) { if x is .ApplyTempo | .ApplySteps | .ApplyName { cmds.focus(notes_id()) } }
+            e.take_song(move what, std.perf.now_ns())
+        }
+        .ToSong(i) => e.go_to_song(i)
+        .CloseSong(i) => {
+            e.close_song(i)
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
+        .CreateSong => { e.creating_song = true }
         .ToSound(i) => e.go_to_sound(i)
         .CloseSound(i) => {
             e.close_sound(i)
@@ -254,7 +272,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ChooseSound => { e.choosing_sound = true }
         .SoundPath(path) => { if e.new_sound.take() is .Some(n) { e.new_sound = .Some(NewSound { path, trouble: "", ..n }) } }
         .TakeSoundPath => { if e.new_sound is .Some(n) { if n.path.trim() != "" { e.wanted_picture = .Some(n.path.clone()) } } }
-        .CopyCode => { if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
+        .CopyCode => { if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.song() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
     }
     move cmds
 }
@@ -273,12 +291,13 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         if e.front is .Some(_) { sprite_keys(mut v) }
         if e.is_arranging() { scene_keys(e, mut v) }
         if e.sound_front is .Some(_) { sound_keys(mut v) }
+        if e.song_front is .Some(_) { song_keys(mut v) }
         if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }
         toolbar(e, mut v)
         tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
-            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else {
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
@@ -332,11 +351,13 @@ priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
         for i in 0..e.docs.len() { tab(e, mut v, i + 1, .Picture, e.docs[i].name, e.front == .Some(i), .Tab(.Some(i)), .Some(.Close(i))) }
         if e.importing is .Some(i) { tab(e, mut v, e.docs.len() + 1, .Plus, i.file, e.import_front, .ToImport, .Some(.CloseImport)) }
         for i in 0..e.sounds.len() { tab(e, mut v, FIRST_SOUND_TAB + i, if e.sounds[i].is_effect() { .Wave } else { .Speaker }, e.sounds[i].name, e.sound_front == .Some(i), .ToSound(i), .Some(.CloseSound(i))) }
+        for i in 0..e.songs.len() { tab(e, mut v, FIRST_SONG_TAB + i, .Notes, e.songs[i].name, e.song_front == .Some(i), .ToSong(i), .Some(.CloseSong(i))) }
     }
 }
 
 /// Of the game's with 0, and of the sprites' from 1.
 const FIRST_SOUND_TAB: u64 = 1000
+const FIRST_SONG_TAB: u64 = 2000
 fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
 
 priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool, move open: Msg, move close: Option<Msg>) {

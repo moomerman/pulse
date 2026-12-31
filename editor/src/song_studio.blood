@@ -1,0 +1,287 @@
+/// What a click or a key does while a song is open. Nothing here draws, is heard, or touches a file.
+namespace editor
+
+/// What the buttons and keys of a song ask for.
+@derive(Copy, Eq, Show)
+enum SongDo {
+    PlayOrStop, FromCursor, Silence, Only(bool), Loops
+    Undo, Redo
+    /// A key of the piano, from the C of the octave on, and the chosen instrument at its own pitch.
+    Key(u64), Own, Rest, Clear, Back
+    /// By steps and tracks, and whether that selects.
+    Move(i64, i64, bool), First, Last, SelectAll, SelectNone
+    Cut, Copy, Paste, Louder(i64), Transpose(i64), Octave(i64)
+    Go(u64), NextPattern(i64), AddPattern, CopyPattern, RepeatPattern, MovePattern(bool), RemovePattern
+    ApplyTempo, ApplySteps, ApplyName
+    AddTrack, RemoveTrack(u64), Mute(u64), GiveToTrack
+    Choose(u64), Adding, AddTimbre(u64), AddSound(u64), RemoveInstrument, Tone(u64), Sustain, Drum
+}
+
+enum SongMsg {
+    Do(SongDo)
+    /// The pointer on the notes.
+    Grid(ui.InputEvent)
+    Turn(Knob, f32), Volume(f32)
+    Tempo(str), Steps(str), Name(str)
+}
+
+/// What the loop is to play.
+@derive(Copy, Eq, Show)
+enum Performance {
+    Silence
+    /// So many seconds into the song, or into its pattern alone.
+    From(f64)
+}
+
+/// What is heard, whichever song is open.
+struct Hall {
+    ask: Option<Performance> = .None
+    /// One to be heard beside whatever else is played.
+    note: Option<pulse.Note> = .None
+    /// Only the pattern in front is played.
+    only: bool = false
+    /// Which one is played alone now, or nothing for all of it.
+    alone: str = ""
+    /// Where it is, if it is played, in seconds from the start of what is played.
+    at: Option<f64> = .None
+    /// The version of the song that is heard.
+    rev: u64 = 0
+    phrase: Option<Phrase> = .None
+    /// The list of what can be an instrument is open.
+    adding: bool = false
+    /// The pointer is held down on the notes, and what is left over of the wheel.
+    selecting: bool = false
+    wheel: f32 = 0.0
+    played: u64 = 0
+}
+
+/// The song whose tab is in front.
+fn Editor.song(e: Editor) -> Option<view SongDoc> {
+    let i = e.song_front?
+    if i < e.songs.len() { .Some(e.songs[i]) } else { .None }
+}
+
+fn Editor.go_to_song(mut e: Editor, i: u64) {
+    if i >= e.songs.len() { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.song_front = .Some(i)
+}
+
+/// What is heard ends with the tab.
+fn Editor.leave_song(mut e: Editor) {
+    if e.song_front is .Some(_) { e.hall.ask = .Some(.Silence) }
+    e.song_front = .None
+    e.hall.adding = false
+}
+
+fn Editor.close_song(mut e: Editor, i: u64) {
+    if i >= e.songs.len() { return }
+    let front = e.song_front
+    if front is .Some(_) { e.leave_song() }
+    let _ = try e.songs.remove(i)
+    let .Some(f) = front else { return }
+    if e.songs.is_empty() { e.go_to_tab(.None) } else { e.go_to_song(if f > i || f == e.songs.len() { f - 1 } else { f }) }
+}
+
+/// The place in the order and the step that are heard now.
+fn Editor.played_place(e: Editor, d: SongDoc) -> Option<(u64, u64)> {
+    let at = e.hall.at?
+    if e.hall.alone == "" { return .Some(d.place_of(at)) }
+    if d.file.order[d.at] != e.hall.alone { return .None }
+    .Some((d.at, std.num.min((at / d.file.step_seconds() + 0.001).to_u64(), d.length() - 1)))
+}
+
+fn Editor.take_song(mut e: Editor, move msg: SongMsg, now: u64) {
+    match move msg {
+        .Do(what) => e.do_song(what, now)
+        .Grid(ev) => e.point_at_notes(ev, now)
+        .Turn(k, x) => { if e.song_front is .Some(i) { e.songs[i].turn_knob(k, k.value_at(x), now) } }
+        .Volume(x) => { if e.song_front is .Some(i) { e.songs[i].set_whole_volume(Knob.Volume.value_at(x), now) } }
+        .Tempo(text) => { if e.song_front is .Some(i) { e.songs[i].tempo = move text } }
+        .Steps(text) => { if e.song_front is .Some(i) { e.songs[i].steps = move text } }
+        .Name(text) => { if e.song_front is .Some(i) { e.songs[i].called = move text } }
+    }
+}
+
+/// The pointer on the notes: it goes there, selects, or pulls at how loud one is.
+priv fn Editor.point_at_notes(mut e: Editor, ev: ui.InputEvent, now: u64) {
+    let .Some(i) = e.song_front else { return }
+    let wide = track_width(ev.rect.w, e.songs[i].file.tracks.len())
+    let (x, y) = (ev.x - STEP_NUMBERS, ev.y)
+    let column = std.f32.max(x / wide, 0.0).to_u64()
+    let place = Place { step: e.songs[i].top + std.f32.max(y / STEP_HEIGHT, 0.0).to_u64(), track: e.songs[i].left + column }
+    let inside = Place { step: std.num.min(place.step, e.songs[i].length() - 1), track: std.num.min(place.track, std.num.max(e.songs[i].file.tracks.len(), 1) - 1) }
+    match ev.kind {
+        .Down { button, .. } => {
+            if place != inside || button == .Middle { return }
+            let on_bar = x - column.to_f32() * wide >= BAR_FROM
+            e.songs[i].put_cursor(place, ev.mods.shift)
+            e.songs[i].pulls = false
+            if e.songs[i].cell(place) is .Play(n) && !ev.mods.shift {
+                if on_bar { e.songs[i].pulls = true } else { e.hall.note = .Some(n.clone()) }
+            }
+            if e.songs[i].pulls { e.pull(i, x, wide, now) }
+        }
+        .Move => {
+            if e.songs[i].pulls { e.pull(i, x, wide, now) } else if e.hall.selecting && inside != e.songs[i].cursor { e.songs[i].put_cursor(inside, true) }
+        }
+        .Up { .. } | .Cancel => {
+            if e.songs[i].pulls { if e.songs[i].cell(e.songs[i].cursor) is .Play(n) { e.hall.note = .Some(n.clone()) } }
+            e.songs[i].pulls = false
+        }
+        .Wheel { dy, precise, .. } => {
+            let by = if precise { dy / STEP_HEIGHT } else { dy / 5.0 }
+            e.hall.wheel += by
+            let whole = std.f32.trunc(e.hall.wheel)
+            e.hall.wheel -= whole
+            e.songs[i].scroll(whole.to_i64())
+        }
+        _ => {}
+    }
+    e.hall.selecting = match ev.kind { .Down { .. } => !e.songs[i].pulls, .Up { .. } | .Cancel => false, _ => e.hall.selecting }
+}
+
+priv fn Editor.pull(mut e: Editor, i: u64, x: f32, wide: f32, now: u64) {
+    let at = e.songs[i].cursor
+    let part = (x - (at.track - e.songs[i].left).to_f32() * wide - BAR_FROM) / bar_length(wide)
+    e.songs[i].set_volume(at, (std.f32.round(std.f32.clamp(part, 0.0, 1.0) * 20.0) * 5.0).to_i64(), now)
+}
+
+/// Where the play button begins: with the pattern in front.
+priv fn Editor.start_song(mut e: Editor, i: u64, step: u64) {
+    let d = e.songs[i]
+    e.hall.alone = if e.hall.only { d.file.order[d.at].clone() } else { "" }
+    e.hall.ask = .Some(.From(if e.hall.only { step.to_f64() * d.file.step_seconds() } else { d.time_of(d.at, step) }))
+    e.songs[i].follows = true
+}
+
+fn Editor.do_song(mut e: Editor, what: SongDo, now: u64) {
+    let .Some(i) = e.song_front else { return }
+    match what {
+        .PlayOrStop => { if e.hall.at is .Some(_) { e.hall.ask = .Some(.Silence) } else { e.start_song(i, 0) } }
+        .FromCursor => { let step = e.songs[i].cursor.step; e.start_song(i, step) }
+        .Silence => { e.hall.ask = .Some(.Silence) }
+        .Only(yes) => {
+            if yes == e.hall.only { return }
+            e.hall.only = yes
+            // It goes on where it is.
+            if e.hall.at is .Some(_) {
+                let step = if e.played_place(e.songs[i]) is .Some(p) && p.0 == e.songs[i].at { p.1 } else { 0 }
+                e.start_song(i, step)
+            }
+        }
+        .Loops => e.songs[i].toggle_loop(now)
+        .Undo => e.songs[i].step_back(now)
+        .Redo => e.songs[i].step_forward(now)
+        .Key(k) => e.write_note(i, .Some(k), now)
+        .Own => e.write_note(i, .None, now)
+        .Rest => e.songs[i].write(.Stop, now)
+        .Clear => e.songs[i].clear(false, now)
+        .Back => e.songs[i].clear(true, now)
+        .Move(steps, tracks, extends) => e.songs[i].move_cursor(steps, tracks, extends)
+        .First => { let t = e.songs[i].cursor.track; e.songs[i].put_cursor(Place { track: t }, false) }
+        .Last => { let p = Place { step: e.songs[i].length() - 1, track: e.songs[i].cursor.track }; e.songs[i].put_cursor(p, false) }
+        .SelectAll => e.songs[i].select_all()
+        .SelectNone => { if e.hall.adding { e.hall.adding = false } else if e.songs[i].corner is .Some(_) { e.songs[i].corner = .None } else { e.hall.ask = .Some(.Silence) } }
+        .Copy => { e.hall.phrase = .Some(e.songs[i].copied()) }
+        .Cut => {
+            e.hall.phrase = .Some(e.songs[i].copied())
+            e.songs[i].clear(false, now)
+        }
+        .Paste => { if e.hall.phrase is .Some(p) { e.songs[i].paste(p, now) } }
+        .Louder(by) => e.songs[i].louder(by, now)
+        .Transpose(by) => {
+            e.songs[i].transpose(by.to_f64(), now)
+            if e.songs[i].corner is .None { if e.songs[i].cell(e.songs[i].cursor) is .Play(n) { e.hall.note = .Some(n.clone()) } }
+        }
+        .Octave(by) => { e.songs[i].octave = std.num.clamp(e.songs[i].octave.to_i64() + by, 0, MOST_OCTAVE.to_i64()).to_u64() }
+        .Go(at) => e.go_to_pattern(i, at)
+        .NextPattern(by) => {
+            let n = e.songs[i].file.order.len().to_i64()
+            e.go_to_pattern(i, ((e.songs[i].at.to_i64() + by + n) % n).to_u64())
+        }
+        .AddPattern => e.songs[i].add_pattern(false, now)
+        .CopyPattern => e.songs[i].add_pattern(true, now)
+        .RepeatPattern => e.songs[i].repeat_pattern(now)
+        .MovePattern(later) => e.songs[i].move_pattern(later, now)
+        .RemovePattern => e.songs[i].remove_pattern(now)
+        .ApplyTempo => e.songs[i].apply_tempo(now)
+        .ApplySteps => e.songs[i].apply_steps(now)
+        .ApplyName => e.songs[i].apply_name(now)
+        .AddTrack => e.songs[i].add_track(now)
+        .RemoveTrack(t) => e.songs[i].remove_track(t, now)
+        .Mute(t) => e.songs[i].mute(t, now)
+        .GiveToTrack => e.songs[i].give_to_track(now)
+        .Choose(k) => {
+            e.songs[i].choose(k)
+            e.sample(i)
+        }
+        .Adding => { e.hall.adding = !e.hall.adding }
+        .AddTimbre(k) => { if k < TIMBRES.len() {
+            e.songs[i].add_instrument(timbre(k), now)
+            e.hall.adding = false
+            e.sample(i)
+        } }
+        .AddSound(k) => {
+            let files = sounds_for(e.songs[i].name, e.sound_items)
+            if k < files.len() {
+                e.songs[i].add_sound(files[k], now)
+                e.hall.adding = false
+                e.sample(i)
+            }
+        }
+        .RemoveInstrument => e.songs[i].remove_instrument(now)
+        .Tone(k) => {
+            e.songs[i].set_tone(pulse.Effect.TONES[k], now)
+            e.sample(i)
+        }
+        .Sustain => e.songs[i].toggle_sustain(now)
+        .Drum => e.songs[i].toggle_drum(now)
+    }
+}
+
+/// While one pattern is played alone, the next one that is chosen takes its place.
+priv fn Editor.go_to_pattern(mut e: Editor, i: u64, at: u64) {
+    e.songs[i].go(at)
+    e.songs[i].follows = false
+    if e.hall.at is .Some(_) { e.start_song(i, 0) }
+}
+
+priv fn Editor.write_note(mut e: Editor, i: u64, key: Option<u64>, now: u64) {
+    if e.songs[i].file.instruments.is_empty() { return }
+    let n = e.songs[i].note_of(key)
+    e.songs[i].write(.Play(n.clone()), now)
+    e.hall.note = .Some(move n)
+}
+
+/// How the chosen instrument sounds.
+priv fn Editor.sample(mut e: Editor, i: u64) {
+    let d = e.songs[i]
+    if d.instrument < d.file.instruments.len() { e.hall.note = .Some(pulse.Note { instrument: d.file.instruments[d.instrument].name.clone() }) }
+}
+
+/// Once in each turn: what has been changed is heard as soon as it stands still, from where the song is.
+fn Editor.hear_song_changes(mut e: Editor, now: u64) {
+    let .Some(i) = e.song_front else { return }
+    let d = e.songs[i]
+    if d.rev == e.hall.rev || d.pulls || now - std.num.min(d.changed_ns, now) < SETTLED_NS { return }
+    e.hall.rev = d.rev
+    let .Some(at) = e.hall.at else { return }
+    if e.hall.ask is .Some(_) { return }
+    // The pattern may be gone.
+    if e.hall.alone != "" && !(std.slice.any(d.file.patterns) { p => p.name == e.hall.alone }) { e.hall.ask = .Some(.Silence) } else { e.hall.ask = .Some(.From(at)) }
+}
+
+/// The picture goes with what is played.
+fn Editor.follow_song_play(mut e: Editor) {
+    let .Some(i) = e.song_front else { return }
+    if !e.songs[i].follows { return }
+    let .Some((at, step)) = e.played_place(e.songs[i]) else { return }
+    if at != e.songs[i].at {
+        let cursor = e.songs[i].cursor
+        e.songs[i].go(at)
+        e.songs[i].cursor = Place { step: std.num.min(cursor.step, e.songs[i].length() - 1), track: cursor.track }
+    }
+    e.songs[i].show_step(step)
+}

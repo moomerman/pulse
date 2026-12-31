@@ -358,7 +358,7 @@ test "the cat walks to the mouse" {
 }
 ```
 
-`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite` or `.sound` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
+`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite`, `.sound` or `.song` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
 
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
@@ -638,6 +638,46 @@ or how to make an effect without any recording, `hop.sound`:
 | `low_cut`, `high_cut` | Takes away what is below and above so many Hz |
 
 Other keys are skipped. `pulse.SoundFile` and `pulse.Effect` are for tools that write such files, and `Effect.samples` is the sound itself. A mistake is a `pulse.Error` when the game is made: `hop.sound: there is no tone "bell", only square, saw, sine, triangle, noise, metal`.
+
+**A song** is a `.song` file, written with the notes of its instruments. The editor writes it too, but it is easy to read. `meadow.song`:
+
+```json
+{
+    "tempo": 84,
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "fall": 1.1 } },
+        { "name": "frog", "sound": "hop.sound", "volume": 0.5 }
+    ],
+    "tracks": [{ "instrument": "bell" }, { "instrument": "frog" }],
+    "patterns": [
+        { "name": "A", "steps": 16, "tracks": ["D5 . . . | B4 . G4/70 . | . . A4 . | B4", ". . . . | frog . . . | . . . . | frog"] },
+        { "name": "B", "steps": 16, "tracks": ["C5 . . . | E5 . G5/80 . | . . E5 . | -"] }
+    ],
+    "order": ["A", "A", "B", "A"]
+}
+```
+
+`assets.song("meadow.song")?` makes a `Sound` of it when the game is made, for `w.sounds.music(g.meadow)` in every update. The sounds that its instruments name come with it, and need not be in the game's list.
+
+| In a `.song` file | |
+|---|---|
+| `tempo`, `beat` | Beats in a minute, 120, and steps in a beat, 4 |
+| `volume`, `group`, `loops`, `fade_in`, `fade_out` | As in a `.sound` file, but it is music, goes round, and fades out in a second, if they are left out |
+| `instruments` | Each has a `name`, and an `effect` or a `sound`: a `.sound` or `.wav` file, seen from the folder of the song. `note` is the note that the sound has as it is, 60. With `sustain` a note goes on until the next one in its track, and a `drum` has its own pitch whichever note is written |
+| `tracks` | Each plays one note at a time, on its `instrument`. It may have a `volume` and be `muted` |
+| `patterns` | A `name`, how many `steps`, and a line of steps for every track. What is missing is silent |
+| `order` | The patterns to play, one after the other |
+
+| A step | |
+|---|---|
+| `.` | Nothing new |
+| `D5`, `F#4` | A note. `C4` is the C in the middle |
+| `frog` | An instrument as it is, such as a drum |
+| `D5:frog`, `D5/70` | A note on another instrument, and at 70% of the volume |
+| `-` | Stops the note before |
+| `\|` | Nothing, only for the eye |
+
+`pulse.SongFile` is for tools that write songs. In a browser a game with `assets.song` takes about 75 KB more than one with only `assets.sound`, or 30 KB compressed.
 
 A `Sound` is only a number, to copy and keep anywhere. Sounds come from `update`, never from `draw`. At most 64 play at once, and then one more takes the place of the oldest. Many together do not crackle: what is too loud is bent, not cut off. Without a sound device a game is silent, and nothing fails.
 
@@ -970,6 +1010,31 @@ editor/editor examples/garden --offscreen --do "effect hit; start hit; turn fall
 editor/editor examples/garden --offscreen --do "open wind.sound; mark from 0.5; find-loop; wait 20; print"
 ```
 
+### Writing songs
+
+"Write a song" under the plus beside "Sounds" begins one with a lead, a bass and two drums. It is a [`.song` file](#sound), saved after every change, and `meadow.song` in Garden is one to try. The screen is a tracker: time goes down, and every track plays one note at a time.
+
+A song is made of patterns. "Plays" has them in the order in which they are played: "New" adds an empty one after the one in front, "Copy" one like it that can be changed, and "Repeat" the same one again. A change to a pattern is heard wherever it is played.
+
+| | |
+|---|---|
+| Z to M, with S D G H J as the black keys | Notes from the octave that is chosen, by the instrument that is chosen on the right. Q to P go on an octave higher |
+| Enter, `-` | The instrument at its own pitch, and the end of the note before |
+| Comma, full stop | An octave lower and higher |
+| Delete, Backspace | Makes a step silent. Backspace goes one up |
+| Arrows, Page Up and Down, Home, End | To another step or track, with Shift selecting |
+| Cmd or Ctrl with C, X, V, A, Z | Copies, cuts, pastes, selects the whole pattern, and undoes |
+| Alt and ↑ ↓ | Louder and softer. The bar beside a note can be dragged, too |
+| Cmd or Ctrl and ↑ ↓ | A semitone higher and lower, with Shift an octave |
+| Alt and ← → | The pattern before and the next one |
+| Space, Shift+Space | Plays from the pattern in front, or from the cursor, and stops. "Pattern" instead of "Song" plays only that one, over and over |
+
+The game is silent while a song is in front, and goes on. What is changed while it plays is heard at once, and the song goes on where it is. "Add" beside "Instruments" has nine to begin with, and every `.sound` and WAV file beside the song can be one. "One pitch, a drum" is for those that are not to be higher or lower, and "Held until the next" for those that go on, such as a flute. Any instrument can play on any track: the notes have its colour.
+
+```sh
+editor/editor examples/garden --offscreen --do "open meadow.song; at 0 2; tap z; pattern copy; listen; wait 60; print"
+```
+
 ### Arranging a scene
 
 If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.
@@ -1105,7 +1170,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
-| `pulse/src/pulse/sound.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
+| `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
 | `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
 | `pulse/src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
@@ -1131,7 +1196,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `player/` | The program that runs a game for an editor |
 | `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
 | `watch/` | `supervisor` as a program that prints, without a window |
-| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them |
+| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them. For songs they are `song_doc.blood`, `song_files.blood`, `song_studio.blood`, `song_view.blood` and `song_workshop.blood` |
 | `templates/game/`, `tools/new_game.sh` | [A new project](#a-project), and what makes one |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
