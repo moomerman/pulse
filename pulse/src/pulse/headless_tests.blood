@@ -27,6 +27,26 @@ test "time moves by exactly dt an update, and the first dt is 0" {
     assert h.game.dts == [0.0, 0.25, 0.25, 0.25]
 }
 
+test "step_by moves time by exactly its dt, in the first update too, and leaves that of step alone" {
+    let h = Headless.new({ _ => Log {} }, .{ start: 1.5, dt: 0.25 })
+    let time = 1.5
+    // More than `MAX_DT`, nothing, and some that no `f64` has exactly.
+    for dt in [0.1f64, 0.7, 0.0, 1.0 / 3.0, 0.016] {
+        time += dt
+        assert h.step_by(dt, Log.update)
+        assert h.window.time() == time && h.game.times[h.game.times.len() - 1] == time && h.game.dts[h.game.dts.len() - 1] == dt.to_f32()
+    }
+    assert h.step(Log.update) && h.window.time() == time + 0.25 && h.frame() == 6
+}
+
+test "step_by takes the input, and does nothing once the game has quit" {
+    let h = Headless.new({ _ => Log { quit_at: 1 } }, .{})
+    h.tap(.Space)
+    assert h.step_by(0.0, Log.update) && h.game.taps == 1
+    assert h.step_by(0.5, Log.update) && h.game.taps == 1
+    assert !h.step_by(0.5, Log.update) && h.window.time() == 0.5 && h.frame() == 2
+}
+
 test "events reach the next update only" {
     let h = Headless.new({ _ => Log {} }, .{})
     let _ = h.step(Log.update)

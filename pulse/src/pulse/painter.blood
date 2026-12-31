@@ -1,0 +1,88 @@
+/// Pictures of games without a window, many of them.
+namespace pulse
+
+/// Makes pictures of `Headless` games, one after another, with a graphics device that stays open. For a program that
+/// makes many, such as a video or a preview: `Headless.picture` opens a device for each. `release` it when done.
+///
+///     let painter = pulse.Painter.new()?
+///     defer pulse.Painter.release(move painter)
+///     while h.step(Bat.update) { show(painter.picture(h)?) }
+///
+/// The pictures may be of any games, of any size, in any order. It looks at which textures differ from those that the
+/// device has, and uploads only them, each as a whole.
+pub linear struct Painter {
+    priv gpu: wgpu.Gpu
+    priv renderer: internal.Renderer
+    /// The textures on the device, by slot.
+    priv held: Vec<Held>
+}
+
+/// Which pixels a texture has, without the pixels: see `Kept.digest`. 0 by 0 in an empty slot.
+@derive(Copy, Eq, Show)
+priv struct Held { width: u32 = 0, height: u32 = 0, digest: u64 = 0 }
+
+pub fn Painter.new() -> Painter needs { std.Unsafe, Offscreen } fails { Error } {
+    let pool = glfw.frame_pool_push()
+    defer glfw.frame_pool_pop(pool)
+    try { open_painter()? } catch { e => fail internal.gpu_error(e) }
+}
+
+priv fn open_painter() -> Painter needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
+    let gpu = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+    errdefer wgpu.Gpu.release(move gpu)
+    let renderer = internal.Renderer.new(gpu, wgpu.TextureFormat.RGBA8_UNORM)?
+    Painter { gpu: move gpu, renderer: move renderer, held: [] }
+}
+
+pub fn Painter.release(move p: Painter) needs { Offscreen } {
+    let pool = glfw.frame_pool_push()
+    defer glfw.frame_pool_pop(pool)
+    let Painter { gpu, renderer, .. } = move p
+    internal.Renderer.release(move renderer)
+    wgpu.Gpu.release(move gpu)
+}
+
+/// The game as it is now: the same pixels as `Headless.picture`. An `Error` of kind `.Image` says that the game's area
+/// has no pixels, or a side of more than `MAX_TEXTURE_SIDE`; the painter can go on. After one of kind `.Gpu`, `release` it
+/// and make another.
+pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs { std.Unsafe, Offscreen } fails { Error } {
+    let c = h.draw()
+    let internal.Screen { pixel_width: width, pixel_height: height, .. } = c.screen
+    // wgpu-native ends the program over a size like that.
+    if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
+        fail image_error("a picture cannot be $width by $height pixels")
+    }
+    let pool = glfw.frame_pool_push()
+    defer glfw.frame_pool_pop(pool)
+    let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.kept)? } catch { e => fail internal.gpu_error(e) }
+    from_multiplied(width, height, move rgba)
+}
+
+priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Kept]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
+    p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?
+    p.held = [held_of(k) for k in kept]
+    p.renderer.render_offscreen(p.gpu, c)?
+}
+
+priv fn held_of(k: Kept) -> Held { Held { width: k.width, height: k.height, digest: k.digest } }
+
+/// Commands that turn the textures of `held` into those of `kept`.
+priv fn changes(held: [Held], generations: [u32], kept: [Kept]) -> Textures {
+    let t = Textures { generations: generations.to_vec(), commands: [], bytes: [] }
+    for i in 0..std.num.max(held.len(), kept.len()) {
+        let old = if i < held.len() { held[i] } else { Held {} }
+        let new = if i < kept.len() { held_of(kept[i]) } else { Held {} }
+        if old == new { continue }
+        let slot = i.to_u32()
+        let Held { width, height, .. } = new
+        if old.width != width || old.height != height {
+            if old.width != 0 { t.commands.push(internal.TextureCommand { op: internal.TextureCommand.DESTROY, slot }) }
+            if width != 0 { t.commands.push(internal.TextureCommand { op: internal.TextureCommand.CREATE, slot, width, height }) }
+        }
+        if width != 0 {
+            t.commands.push(internal.TextureCommand { op: internal.TextureCommand.WRITE, slot, width, height, first_byte: t.bytes.len().to_u32() })
+            t.bytes.push_bytes(kept[i].bytes)
+        }
+    }
+    t
+}

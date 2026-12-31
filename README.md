@@ -447,6 +447,24 @@ test "a picture" {
 
 `h.tap(key)` presses a key and lets go of it, for the next update, and `h.send` queues any `pulse.Event`. `h.step(Bat.update)` is a single update, `h.game` is open to look at and change, and `h.draw()` draws without a GPU. `h.picture()?.to_png()?` is a file to look at. `Headless.Config` has `assets` too. Tests run in the folder of the workspace, so there it is `AssetBundle.open_in("bat/assets", ASSETS)?`, or one made with `AssetBundle.new()` and `insert(name, bytes)`. `pulse.debug.vertices` tells whether two such pictures are the same, and `pulse.debug.web_canvas` gets one from the game's export [for a browser](#for-a-browser).
 
+**Many pictures**, for a video or a preview in another program, are made by a `pulse.Painter`. `h.picture()` opens the graphics device each time, and a painter keeps it, with the textures, until its `release`. Its pictures are the same to the byte:
+
+```blood
+/// `n` pictures of the game, `dt` seconds apart.
+fn film(mut h: pulse.Headless<Bat>, n: u64, dt: f64) -> Vec<pulse.Pixels> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let painter = pulse.Painter.new()?
+    defer pulse.Painter.release(move painter)
+    let out: Vec<pulse.Pixels> = []
+    for i in 0..n {
+        let _ = h.step_by(if i == 0 { 0.0 } else { dt }, Bat.update)
+        out.push(painter.picture(h)?)
+    }
+    out
+}
+```
+
+`step_by` is `step` with a `dt` of its own, for a program with a real clock. It is passed on as it is, so it should be 0 in the first update and never more than `pulse.MAX_DT`, as in a window. One painter can take turns between games, and sizes may change. It uploads a texture when its pixels have changed, then all of it.
+
 ### In a package of its own
 
 A game is a package, in one workspace with `pulse`:
@@ -587,6 +605,7 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 | `pulse/src/pulse/input.blood`, `key.blood` | `Keys`, `Mouse` and `Event`: what is held and what changed |
 | `pulse/src/pulse/run.blood` | `Config`, `run` and the layers it needs |
 | `pulse/src/pulse/headless.blood` | `Headless`: games without a window |
+| `pulse/src/pulse/painter.blood` | `Painter`: many pictures of them, with one graphics device |
 | `pulse/src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |

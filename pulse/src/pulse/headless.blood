@@ -1,4 +1,4 @@
-/// Runs a game without a window, for tests and for making pictures. Time moves only with `step`, so a run
+/// Runs a game without a window, for tests and for making pictures. Time moves only with `step` and `step_by`, so a run
 /// is the same every time.
 namespace pulse
 
@@ -18,7 +18,14 @@ pub struct Headless<G> {
 }
 
 /// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot.
-priv struct Kept { width: u32 = 0, height: u32 = 0, bytes: Vec<u8> = [] }
+priv struct Kept {
+    width: u32 = 0
+    height: u32 = 0
+    bytes: Vec<u8> = []
+    /// A hash of all that was written to it, in order. A `Painter` takes textures of the same size and digest for the
+    /// same, in another game too, and so has no bytes to compare.
+    digest: u64 = 0
+}
 
 pub struct Headless.Config {
     /// In points.
@@ -26,7 +33,7 @@ pub struct Headless.Config {
     pub height: f32 = 600.0
     /// Pixels per point.
     pub scale: f32 = 1.0
-    /// `Window.time` in the first update.
+    /// `Window.time` in the first update, unless `step_by` runs that.
     pub start: f64 = 0.0
     /// For every update but the first, whose `dt` is 0. Not limited to `MAX_DT`. An `f64`, since the time is their sum.
     pub dt: f64 = SIXTIETH
@@ -55,12 +62,20 @@ pub fn Headless.tap<G>(mut h: Headless<G>, key: Key) {
     h.send(.Key { key, down: false })
 }
 
-/// Runs one update. False, running nothing, once the game has quit. If `update` fails, the update does
-/// not count.
+/// Runs one update, `Config.dt` after the last. False, running nothing, once the game has quit. If `update` fails, the
+/// update does not count.
 pub fn Headless.step<G: Game>(mut h: Headless<G>, update: |mut G, mut Window, f32| -> () fails E) -> bool fails E {
+    h.step_by(if h.window.frame == 0 { 0.0 } else { h.dt }, update)?
+}
+
+/// `step` with a `dt` of its own, for a caller with a real clock. `Window.time` moves by exactly that, in the first
+/// update too. A window passes 0 there, and after that never less than 0 or more than `MAX_DT`; here the caller sees to it:
+///
+///     let _ = h.step_by(std.f64.clamp(now - last, 0.0, pulse.MAX_DT), Bat.update)
+pub fn Headless.step_by<G: Game>(mut h: Headless<G>, dt: f64, update: |mut G, mut Window, f32| -> () fails E) -> bool fails E {
     if h.window.quitting { return false }
     let events = std.mem.take(mut h.events)
-    internal.step(mut h.game, mut h.window, h.screen(), if h.window.frame == 0 { 0.0 } else { h.dt }, events, update)?
+    internal.step(mut h.game, mut h.window, h.screen(), dt, events, update)?
     h.run_commands()
     if h.window.wanted_size is .Some(size) {
         h.width = size.0
@@ -92,24 +107,14 @@ priv fn Headless.run_commands<G>(mut h: Headless<G>) {
             for y in 0..c.height.to_u64() {
                 h.kept[slot].bytes.copy_from_slice((c.y.to_u64() + y) * full_row + c.x.to_u64() * 4, rows, y * row, row)
             }
+            // Where it was written counts as well. None of the four is more than `MAX_TEXTURE_SIDE`.
+            let place = c.x.to_u64() | c.y.to_u64() << 16 | c.width.to_u64() << 32 | c.height.to_u64() << 48
+            h.kept[slot].digest = std.hash.wyhash(rows, h.kept[slot].digest ^ place)
         } else {
             h.kept[slot] = Kept {}
         }
     }
     forget_commands(mut h.window.textures)
-}
-
-/// Commands that make the same textures from nothing.
-priv fn Headless.textures<G>(h: Headless<G>) -> Textures {
-    let t = Textures { generations: h.window.textures.generations.clone(), commands: [], bytes: [] }
-    for i in 0..h.kept.len() {
-        let Kept { width, height, .. } = h.kept[i]
-        if width == 0 { continue }
-        t.commands.push(internal.TextureCommand { op: internal.TextureCommand.CREATE, slot: i.to_u32(), width, height })
-        t.commands.push(internal.TextureCommand { op: internal.TextureCommand.WRITE, slot: i.to_u32(), width, height, first_byte: t.bytes.len().to_u32() })
-        t.bytes.push_bytes(h.kept[i].bytes)
-    }
-    t
 }
 
 priv fn Headless.screen<G>(h: Headless<G>) -> internal.Screen {
@@ -124,20 +129,11 @@ pub fn Headless.draw<G: Game>(h: Headless<G>) -> Canvas {
     c
 }
 
-/// The game as a window would show it now. Unlike the rest, this needs a GPU. `to_png` and `to_ppm` make a file of it.
+/// The game as a window would show it now. Unlike the rest, this needs a GPU, and opens it each time: for many pictures,
+/// use a `Painter`. `to_png` and `to_ppm` make a file of it. Fails, with an `Error` of kind `.Image`, if the game's area
+/// has no pixels or a side of more than `MAX_TEXTURE_SIDE`.
 pub fn Headless.picture<G: Game>(h: Headless<G>) -> Pixels needs { std.Unsafe, Offscreen } fails { Error } {
-    let c = h.draw()
-    let rgba = try { render_once(c, h.textures())? } catch {
-        e => fail internal.gpu_error(e)
-    }
-    from_multiplied(c.screen.pixel_width, c.screen.pixel_height, move rgba)
-}
-
-priv fn render_once(c: Canvas, textures: Textures) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
-    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
-    defer wgpu.Gpu.release(move g)
-    let r = internal.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
-    defer internal.Renderer.release(move r)
-    r.run_commands(g, textures)?
-    r.render_offscreen(g, c)?
+    let painter = Painter.new()?
+    defer Painter.release(move painter)
+    painter.picture(h)?
 }

@@ -14,7 +14,7 @@ pub struct Config {
 }
 
 /// Everything that drawing offscreen needs besides `std.Unsafe`.
-pub layer Offscreen = { wgpu.Api, wgpu.CMem, internal.Uploads }
+pub layer Offscreen = { glfw.Cocoa, wgpu.Api, wgpu.CMem, internal.Uploads }
 /// Everything that `run` needs besides `std.Unsafe`, and that `AssetBundle.open` needs besides `std.sys.Fs`.
 pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu.Api, wgpu.CMem, internal.Uploads, internal.Callbacks, std.os.Libc }
 

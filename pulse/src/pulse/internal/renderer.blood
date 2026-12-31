@@ -135,8 +135,8 @@ fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: pulse.Textures) needs 
     for c in t.commands {
         let slot = c.slot.to_u64()
         if c.op == TextureCommand.CREATE {
-            // Slots are handed out in order.
-            if slot == r.textures.len() { r.textures.push(.None) }
+            // Usually the next one. `pulse.Painter` skips those whose texture was destroyed before its first picture.
+            for _ in r.textures.len()..slot + 1 { r.textures.push(.None) }
             r.textures[slot] = .Some(new_texture(g, r.texture_layout, c.width, c.height)?)
         } else if c.op == TextureCommand.WRITE {
             if r.textures[slot] is .Some(held) { g.write_pixels(held.texture, c.x, c.y, c.width, c.height, bytes_of(t, c)) }

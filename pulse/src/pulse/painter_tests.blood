@@ -1,0 +1,133 @@
+namespace pulse
+
+/// Changes its textures in every way there is, one step in each update.
+priv struct Shelf { all: Vec<Texture> = [] }
+
+priv fn shade(width: u32, height: u32, level: u8) -> Pixels {
+    let p = Pixels.new(width, height)
+    // Not the same everywhere, nor opaque.
+    for y in 0..height { for x in 0..width { p.set(x, y, [level, (x * 40).to_u8(), (y * 40).to_u8(), 255 - (x * 30).to_u8()]) } }
+    p
+}
+
+priv fn Shelf.new(mut a: Assets) -> Shelf { Shelf { all: [a.textures.create(shade(4, 4, i * 60)) for i in [0u8, 1, 2]] } }
+
+priv const SHELF_STEPS: u64 = 9
+
+priv fn Shelf.update(mut s: Shelf, mut w: Window, _dt: f32) {
+    match w.frame() {
+        1 => { w.textures.update(s.all[1], shade(2, 3, 250), 1, 1) }
+        // The same pixels elsewhere.
+        2 => { w.textures.update(s.all[1], shade(2, 3, 250), 2, 0) }
+        3 => { w.textures.destroy(s.all[0]) }
+        // In that slot: another size, and then the same one again.
+        4 => { s.all.push(w.textures.create(shade(2, 5, 99), filter: .Linear)) }
+        5 => {
+            w.textures.destroy(s.all[3])
+            s.all.push(w.textures.create(shade(2, 5, 200), wrap: .Repeat))
+        }
+        6 => { w.resize(50.0, 70.0) }
+        // Made and gone between two pictures, and another after it.
+        7 => {
+            let gone = w.textures.create(shade(1, 1, 10))
+            s.all.push(w.textures.create(shade(3, 3, 220)))
+            w.textures.destroy(gone)
+        }
+        _ => {}
+    }
+}
+
+impl Game for Shelf {
+    fn draw(s: Shelf, mut c: Canvas) {
+        c.clear(Color.hex(0x336699).with_alpha(0.5))
+        let x: f32 = 1.0
+        for t in s.all {
+            c.image(t, area(x, 2.0, 7.0, 11.0))
+            x += 8.0
+        }
+        c.circle(.{ x: 20.0, y: 30.0 }, 9.0, RED)
+    }
+}
+
+test "a painter makes the pictures of Headless.picture, whatever happens to textures and size" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        // Sees only every third picture, so several changes at once.
+        let seldom = Painter.new()?
+        defer Painter.release(move seldom)
+        let h = Headless.new(Shelf.new, .{ width: 60.0, height: 40.0, scale: 2.0 })
+        let last = Pixels.new(1, 1)
+        for i in 0..SHELF_STEPS {
+            assert h.step(Shelf.update)
+            let want = h.picture()?
+            assert painter.picture(h)? == want
+            if i % 3 == 2 { assert seldom.picture(h)? == want }
+            // Every step but the first and the last shows, or this would prove little.
+            if i > 0 && i + 1 < SHELF_STEPS { assert want != last }
+            last = move want
+        }
+        assert last.width() == 100 && last.height() == 140
+        // The game may change between updates as well.
+        h.game.all.clear()
+        assert painter.picture(h)? == h.picture()?
+    }
+}
+
+/// Its device, and the texture in slot 1.
+priv fn handles(p: Painter) -> (u64, u64) {
+    (p.gpu.device.raw, if p.renderer.textures[1] is .Some(held) { held.texture.raw } else { 0 })
+}
+
+test "a painter keeps its device and textures, and uploads only what has changed" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let h = Headless.new(Shelf.new, .{ width: 60.0, height: 40.0 })
+        assert h.step(Shelf.update)
+        assert [c.op for c in changes(painter.held, [], h.kept).commands].len() == 8
+        let first = painter.picture(h)?
+        let (device, texture) = handles(painter)
+        for _ in 0..200u32 {
+            assert changes(painter.held, [], h.kept).commands.is_empty()
+            assert painter.picture(h)? == first
+        }
+        assert h.step(Shelf.update)
+        let t = changes(painter.held, [], h.kept)
+        assert t.commands == [internal.TextureCommand { op: internal.TextureCommand.WRITE, slot: 2, width: 4, height: 4 }] && t.bytes.len() == 64
+        assert painter.picture(h)? != first
+        assert handles(painter) == (device, texture) && painter.gpu.error_count() == 0
+    }
+}
+
+test "one painter for several games, with different textures in the same slots" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let a = Headless.new(Shelf.new, .{ width: 60.0, height: 40.0 })
+        let b = Headless.new(Shelf.new, .{ width: 30.0, height: 50.0, scale: 3.0 })
+        // Without textures of its own.
+        let c = Headless.new({ _ => Log {} }, .{ width: 64.0, height: 48.0 })
+        let _ = a.run(3, Shelf.update)
+        let _ = b.run(SHELF_STEPS, Shelf.update)
+        for _ in 0..2u32 {
+            assert painter.picture(a)? == a.picture()?
+            assert painter.picture(b)? == b.picture()?
+            assert painter.picture(c)? == c.picture()?
+        }
+    }
+}
+
+test "an area without pixels, or with too many, is an error, and the painter goes on" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        for (width, height) in [(0.0f32, 10.0f32), (10.0, 0.0), (8193.0, 10.0), (10.0, 8193.0)] {
+            let h = Headless.new({ _ => Log {} }, .{ width, height })
+            assert (try painter.picture(h)) is .Err(e) && e.kind == .Image
+            assert (try h.picture()) is .Err(e) && e.kind == .Image
+        }
+        let h = Headless.new({ _ => Log {} }, .{ width: 8192.0, height: 2.0 })
+        assert painter.picture(h)?.at(8191, 1) == [0x33, 0x66, 0x99, 0xff]
+    }
+}

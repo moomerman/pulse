@@ -55,6 +55,26 @@ test "a picture" {
     }
 }
 
+/// `n` pictures of the game, `dt` seconds apart.
+fn film(mut h: pulse.Headless<Bat>, n: u64, dt: f64) -> Vec<pulse.Pixels> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let painter = pulse.Painter.new()?
+    defer pulse.Painter.release(move painter)
+    let out: Vec<pulse.Pixels> = []
+    for i in 0..n {
+        let _ = h.step_by(if i == 0 { 0.0 } else { dt }, Bat.update)
+        out.push(painter.picture(h)?)
+    }
+    out
+}
+
+test "many pictures" {
+    provide { std.Unsafe, pulse.Offscreen } {
+        let h = pulse.Headless.new({ _ => Bat {} }, .{ width: 800.0, height: 600.0 })
+        let pictures = film(mut h, 3, 0.05)?
+        assert pictures.len() == 3 && pictures[1] != pictures[0] && pictures[2] == h.picture()?
+    }
+}
+
 test "the browser's half" {
     provide { pulse.web.Browser } {
         let h = pulse.Headless.new({ _ => Bat {} }, .{})
