@@ -59,6 +59,14 @@ pub fn PainterBox.cost(b: PainterBox) -> pulse.Cost {
     cost
 }
 
+/// `pulse.Painter.parts`, of the same picture.
+pub fn PainterBox.parts(b: PainterBox) -> Vec<pulse.Part> {
+    let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return [] }
+    let parts = painter.parts().to_vec()
+    std.hot.box_put(b.handle, move painter)
+    parts
+}
+
 /// A `pulse.Speaker` in the same way. It opens the sound device when a game wants to be heard.
 pub struct SpeakerBox { priv handle: u64 }
 

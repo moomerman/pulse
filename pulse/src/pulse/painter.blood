@@ -18,7 +18,10 @@ pub linear struct Painter {
     /// Of the last picture.
     priv scenes: Vec<SceneView>
     priv view: Transform
+    /// Of the last picture. As in a window, the next is drawn in the same memory.
+    priv canvas: Canvas
     priv cost: Cost
+    priv parts: Vec<Part>
 }
 
 /// What a picture took to make.
@@ -30,6 +33,9 @@ pub struct Cost {
     pub graphics_ns: u64 = 0
     pub draw_calls: u32 = 0
     pub triangles: u32 = 0
+    /// Blocks of memory that the last `update` has asked for, and this `draw`. 0 without `Headless.Config.parts`.
+    pub update_allocs: u64 = 0
+    pub draw_allocs: u64 = 0
 }
 
 /// Which pixels a texture has, without the pixels: see `Kept.digest`. 0 by 0 in an empty slot.
@@ -46,7 +52,7 @@ priv fn open_painter() -> Painter needs { std.Unsafe, Offscreen } fails { wgpu.E
     let gpu = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     errdefer wgpu.Gpu.release(move gpu)
     let renderer = internal.Renderer.new(gpu, wgpu.TextureFormat.RGBA8_UNORM)?
-    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY, cost: Cost {} }
+    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY, canvas: new_canvas(), cost: Cost {}, parts: [] }
 }
 
 pub fn Painter.release(move p: Painter) needs { Offscreen } {
@@ -61,8 +67,11 @@ pub fn Painter.release(move p: Painter) needs { Offscreen } {
 /// has no pixels, or a side of more than `MAX_TEXTURE_SIDE`; the painter can go on. After one of kind `.Gpu`, `release` it
 /// and make another.
 pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs { std.Unsafe, Offscreen } fails { Error } {
+    let c = std.mem.replace(mut p.canvas, new_canvas())
+    defer { p.canvas = move c }
     let start = std.perf.now_ns()
-    let c = draw_from(h, p.view)
+    c.look = if p.view != Transform.IDENTITY { .Some(p.view) } else { .None }
+    draw_on(h, mut c)
     let recorded = std.perf.now_ns()
     p.scenes = std.mem.take(mut c.scenes)
     let internal.Screen { pixel_width: width, pixel_height: height, .. } = c.screen
@@ -76,7 +85,11 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     p.cost = Cost {
         draw_ns: recorded - start, graphics_ns: p.renderer.done_ns - recorded
         draw_calls: c.draws.len().to_u32(), triangles: c.triangles.len().to_u32()
+        update_allocs: h.window.timers.allocs, draw_allocs: c.timers.allocs
     }
+    p.parts = h.window.timers.parts.clone()
+    let first = p.parts.len().to_u32()
+    for part in c.timers.parts { p.parts.push(Part { inside: if part.inside is .Some(i) { .Some(first + i) } else { .None }, ..part.clone() }) }
     from_multiplied(width, height, move rgba)
 }
 
@@ -89,6 +102,9 @@ pub fn Painter.scenes(p: Painter) -> [SceneView] { p.scenes }
 
 /// Of the last picture that it made.
 pub fn Painter.cost(p: Painter) -> Cost { p.cost }
+
+/// The parts that the game has named in that `draw`, and before them those of the last `update`. Empty without `Headless.Config.parts`.
+pub fn Painter.parts(p: Painter) -> [Part] { p.parts }
 
 priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Kept]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
     p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?

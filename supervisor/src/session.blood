@@ -118,6 +118,7 @@ pub linear struct Session {
     priv picture: Option<wire.Picture> = .None
     priv scenes: Vec<pulse.SceneView> = []
     priv view: pulse.Transform = pulse.Transform.IDENTITY
+    priv parts: Vec<wire.Part> = []
     priv loaded: Option<Loaded> = .None
     priv failure: Option<Failure> = .None
     priv failures: u64 = 0
@@ -223,6 +224,8 @@ pub fn Session.build(s: Session) -> view Build { s.build }
 pub fn Session.picture(s: Session) -> Option<wire.Picture> { s.picture }
 /// Where the game's scenes are in it.
 pub fn Session.scenes(s: Session) -> [pulse.SceneView] { s.scenes }
+/// The parts of it that the game has named, each after the one that it is in.
+pub fn Session.parts(s: Session) -> [wire.Part] { s.parts }
 /// Its pixels, sRGB with straight alpha, row after row from the top left.
 pub fn Session.pixels(s: Session) -> [u8] { s.pixels }
 
@@ -360,10 +363,11 @@ priv fn Session.hear(mut s: Session, mut l: Link, m: wire.ToEditor) -> bool {
                 s.build = .Failed { text: why.clone() }
             }
         }
-        .Picture(p) => {
+        .Picture { picture, parts } => {
             l.up = true
             l.busy = false
-            s.picture = .Some(p)
+            s.picture = .Some(picture)
+            s.parts = parts.clone()
             return true
         }
         .Scenes { all } => { s.scenes = all.clone() }

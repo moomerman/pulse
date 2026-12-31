@@ -1,0 +1,77 @@
+/// The parts that a game has named in its `update` and `draw`, over many frames.
+namespace editor
+
+/// What a part usually takes.
+@derive(Eq, Show)
+struct PartTime {
+    name: str
+    in_draw: bool
+    /// How many parts it is in.
+    depth: u32
+    /// Its name after those of the parts that it is in. The same in every build.
+    path: str
+    /// A median of the frames in which it ran.
+    ns: u64
+    /// Of the frames, in so many it ran.
+    frames: u64
+    of: u64
+    draw_calls: u64
+}
+
+priv struct Gathered { name: str, in_draw: bool, depth: u32, path: str, inside: Option<u64>, ns: Vec<u64> = [], draw_calls: Vec<u64> = [] }
+
+/// Each after the one that it is in, and otherwise as they came. In every frame, a part comes after the one that it is in.
+fn typical_parts(frames: [Vec<wire.Part>]) -> Vec<PartTime> {
+    let all: Vec<Gathered> = []
+    for frame in frames {
+        // Where the frame's parts are in `all`.
+        let places: Vec<u64> = []
+        for p in frame {
+            let inside: Option<u64> = if p.inside is .Some(i) { if i.to_u64() < places.len() { .Some(places[i.to_u64()]) } else { .None } } else { .None }
+            let place = all.len()
+            for k in 0..all.len() { if all[k].inside == inside && all[k].in_draw == p.in_draw && all[k].name == p.name { place = k } }
+            if place == all.len() {
+                let (depth, before) = if inside is .Some(o) { (all[o].depth + 1, "${all[o].path}\n") } else { (0u32, if p.in_draw { "draw\n" } else { "update\n" }) }
+                all.push(Gathered { name: p.name.clone(), in_draw: p.in_draw, depth, path: "$before${p.name}", inside })
+            }
+            all[place].ns.push(p.ns)
+            all[place].draw_calls.push(p.draw_calls.to_u64())
+            places.push(place)
+        }
+    }
+    let out: Vec<PartTime> = []
+    list_inside(all, .None, frames.len(), mut out)
+    out
+}
+
+priv fn list_inside(all: [Gathered], inside: Option<u64>, of: u64, mut out: Vec<PartTime>) {
+    for i in 0..all.len() {
+        let g = all[i]
+        if g.inside != inside { continue }
+        out.push(PartTime {
+            name: g.name.clone(), in_draw: g.in_draw, depth: g.depth, path: g.path.clone(), ns: median(g.ns.clone()), frames: g.ns.len(), of, draw_calls: median(g.draw_calls.clone())
+        })
+        list_inside(all, .Some(i), of, mut out)
+    }
+}
+
+/// What it took in another build.
+fn time_in(parts: [PartTime], path: str) -> Option<u64> {
+    for p in parts { if p.path == path { return .Some(p.ns) } }
+    .None
+}
+
+/// Its name, and how often it runs if that is not in most frames. At most about `most` letters.
+fn PartTime.title(p: PartTime, most: u64) -> str {
+    let rare = if p.frames * 2 > p.of { "" } else { " (1 in ${(p.of + p.frames / 2) / std.num.max(p.frames, 1)})" }
+    let room = most - std.num.min(rare.len(), most - 1)
+    let name = ""
+    let left = if std.text.char_count(p.name) <= room { room } else { room - 1 }
+    for c in p.name.chars() {
+        if left == 0 { break }
+        std.text.push_char(mut name, c)
+        left -= 1
+    }
+    if name != p.name { name.push("…") }
+    "$name$rare"
+}

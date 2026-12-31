@@ -16,6 +16,8 @@ struct Bar {
     whole: u64 = 0
     draw_calls: u64 = 0
     triangles: u64 = 0
+    /// Blocks of memory that the game asked for.
+    allocs: u64 = 0
 }
 
 fn Bar.game(b: Bar) -> u64 { b.update + b.draw + b.graphics }
@@ -37,9 +39,14 @@ priv const FEW: u64 = 30
 struct Speed {
     /// The newest last.
     bars: Vec<Bar> = []
+    /// The parts that the game has named, for each of `bars`.
+    parts: Vec<Vec<wire.Part>> = []
     /// Medians of the build that runs, once it has had a few frames, and of the one before.
     now: Option<Bar> = .None
     before: Option<Bar> = .None
+    /// The same of its parts.
+    now_parts: Vec<PartTime> = []
+    before_parts: Vec<PartTime> = []
     /// When the last picture came, or 0 if the next one will not follow directly.
     last_ns: u64 = 0
     /// The graphs as the window has them.
@@ -53,24 +60,32 @@ struct Speed {
 }
 
 /// Another picture has come, at `now_ns`. `editor_ns` is what the editor has done for one.
-fn Speed.take(mut s: Speed, p: wire.Picture, editor_ns: u64, now_ns: u64) {
+fn Speed.take(mut s: Speed, p: wire.Picture, parts: [wire.Part], editor_ns: u64, now_ns: u64) {
     if !s.bars.is_empty() && s.bars[s.bars.len() - 1].build != p.build {
         // One that hardly ran says nothing, and then the one before it is still the one to compare with.
-        if s.typical() is .Some(b) { s.before = .Some(b) }
+        if s.typical() is .Some(b) {
+            s.before = .Some(b)
+            s.before_parts = s.usual_parts()
+        }
         s.now = .None
+        s.now_parts = []
         s.last_ns = 0
     }
     let bar = Bar {
         build: p.build, update: p.update_ns, draw: p.draw_ns, graphics: p.graphics_ns
         whole: if s.last_ns == 0 || now_ns < s.last_ns { 0 } else { now_ns - s.last_ns }
-        draw_calls: p.draw_calls.to_u64(), triangles: p.triangles.to_u64()
+        draw_calls: p.draw_calls.to_u64(), triangles: p.triangles.to_u64(), allocs: p.update_allocs + p.draw_allocs
     }
     let rest = p.picture_ns - std.num.min(p.draw_ns + p.graphics_ns, p.picture_ns)
     bar.editor = rest + p.copy_ns + editor_ns
     // The player and the editor work side by side, so the parts can be more than the whole.
     if bar.whole > 0 { bar.editor = std.num.min(bar.editor, bar.whole - std.num.min(bar.game(), bar.whole)) }
     s.bars.push(bar)
-    if s.bars.len() > 2 * BARS { s.bars = s.bars[s.bars.len() - BARS..s.bars.len()].to_vec() }
+    s.parts.push(parts.to_vec())
+    if s.bars.len() > 2 * BARS {
+        s.bars = s.bars[s.bars.len() - BARS..s.bars.len()].to_vec()
+        s.parts = s.parts[s.parts.len() - BARS..s.parts.len()].to_vec()
+    }
     s.count += 1
     s.last_ns = now_ns
 }
@@ -79,7 +94,10 @@ fn Speed.take(mut s: Speed, p: wire.Picture, editor_ns: u64, now_ns: u64) {
 fn Speed.interrupt(mut s: Speed) { s.last_ns = 0 }
 
 /// Works out `now` again. Now and then, since numbers that change with every frame cannot be read.
-fn Speed.settle(mut s: Speed) { s.now = s.typical() }
+fn Speed.settle(mut s: Speed) {
+    s.now = s.typical()
+    s.now_parts = if s.now is .Some(_) { s.usual_parts() } else { [] }
+}
 
 /// The median of each part, for the build that runs.
 priv fn Speed.typical(s: Speed) -> Option<Bar> {
@@ -91,8 +109,16 @@ priv fn Speed.typical(s: Speed) -> Option<Bar> {
     .Some(Bar {
         build, update: median([b.update for b in own]), draw: median([b.draw for b in own]), graphics: median([b.graphics for b in own])
         editor: median([b.editor for b in own]), whole: median([b.whole for b in own if b.whole > 0])
-        draw_calls: median([b.draw_calls for b in own]), triangles: median([b.triangles for b in own])
+        draw_calls: median([b.draw_calls for b in own]), triangles: median([b.triangles for b in own]), allocs: median([b.allocs for b in own])
     })
+}
+
+/// The parts of the same frames.
+priv fn Speed.usual_parts(s: Speed) -> Vec<PartTime> {
+    let from = s.bars.len() - std.num.min(s.bars.len(), TYPICAL)
+    // The frames of one build follow each other.
+    while from < s.bars.len() && s.bars[from].build != s.bars[s.bars.len() - 1].build { from += 1 }
+    typical_parts(s.parts[from..s.parts.len()])
 }
 
 /// How a number compares with that of the build before.
