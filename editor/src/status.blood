@@ -141,5 +141,5 @@ fn Doc.line(d: Doc) -> str {
 /// How fast it goes, for somebody who cannot see the window.
 fn Editor.speed(e: Editor) -> str {
     let r = e.rates
-    "${fixed(r.pictures, 1)} pictures and ${fixed(r.turns, 1)} turns a second; update ${ms(r.update)}, picture ${ms(r.picture)}, copy ${ms(r.copy)}, upload ${ms(r.upload)}, window ${ms(r.ui)}"
+    "${fixed(r.pictures, 1)} pictures and ${fixed(r.turns, 1)} turns a second; update ${ms(r.update)}, picture ${ms(r.picture)}, copy ${ms(r.copy)}, upload ${ms(r.upload)}, window ${ms(r.ui)}${if e.speed.now is .Some(n) { "; build ${n.build}: the game takes ${ms(n.game())}, of which draw ${ms(n.draw)} and graphics ${ms(n.graphics)}, in ${n.draw_calls} draw calls" } else { "" }}; ${e.speed.sum_up(240)}"
 }

@@ -1,0 +1,199 @@
+/// What each frame took, for the graph under the game, and how the last build compares with the one before. Nothing here draws in
+/// the window.
+namespace editor
+
+/// A frame of the game, in nanoseconds.
+@derive(Copy, Eq, Show)
+struct Bar {
+    build: u32 = 0
+    /// The game's own: its `update`, its `draw`, and the graphics device.
+    update: u64 = 0
+    draw: u64 = 0
+    graphics: u64 = 0
+    /// Getting the picture into the window, and the window itself. A game that runs alone does not pay this.
+    editor: u64 = 0
+    /// Since the picture before. 0 if it did not follow directly, for instance after a pause.
+    whole: u64 = 0
+    draw_calls: u64 = 0
+    triangles: u64 = 0
+}
+
+fn Bar.game(b: Bar) -> u64 { b.update + b.draw + b.graphics }
+/// How high it is: all that is known to have been spent.
+fn Bar.total(b: Bar) -> u64 { std.num.max(b.whole, b.game() + b.editor) }
+/// A display with 60 pictures a second has shown the one before twice.
+fn Bar.is_late(b: Bar) -> bool { b.total() > LATE_NS }
+
+/// Of a frame at 60 a second.
+const BUDGET_NS: u64 = 16_666_667
+/// Frames do not come at exactly even times, so a little more is not late.
+priv const LATE_NS: u64 = 21_000_000
+/// Frames that are kept, more than a graph has room for.
+const BARS: u64 = 600
+/// A build is compared by so many of its last frames, and not before it has had a few.
+priv const TYPICAL: u64 = 240
+priv const FEW: u64 = 30
+
+struct Speed {
+    /// The newest last.
+    bars: Vec<Bar> = []
+    /// Medians of the build that runs, once it has had a few frames, and of the one before.
+    now: Option<Bar> = .None
+    before: Option<Bar> = .None
+    /// When the last picture came, or 0 if the next one will not follow directly.
+    last_ns: u64 = 0
+    /// The graphs as the window has them.
+    strip: ui.ImageId = ui.ImageId.none()
+    corner: ui.ImageId = ui.ImageId.none()
+    /// How many bars had come when they were made, and how wide the large one was in pixels.
+    painted: u64 = 0
+    painted_width: u32 = 0
+    /// Bars taken in so far.
+    count: u64 = 0
+}
+
+/// Another picture has come, at `now_ns`. `editor_ns` is what the editor has done for one.
+fn Speed.take(mut s: Speed, p: wire.Picture, editor_ns: u64, now_ns: u64) {
+    if !s.bars.is_empty() && s.bars[s.bars.len() - 1].build != p.build {
+        // One that hardly ran says nothing, and then the one before it is still the one to compare with.
+        if s.typical() is .Some(b) { s.before = .Some(b) }
+        s.now = .None
+        s.last_ns = 0
+    }
+    let bar = Bar {
+        build: p.build, update: p.update_ns, draw: p.draw_ns, graphics: p.graphics_ns
+        whole: if s.last_ns == 0 || now_ns < s.last_ns { 0 } else { now_ns - s.last_ns }
+        draw_calls: p.draw_calls.to_u64(), triangles: p.triangles.to_u64()
+    }
+    let rest = p.picture_ns - std.num.min(p.draw_ns + p.graphics_ns, p.picture_ns)
+    bar.editor = rest + p.copy_ns + editor_ns
+    // The player and the editor work side by side, so the parts can be more than the whole.
+    if bar.whole > 0 { bar.editor = std.num.min(bar.editor, bar.whole - std.num.min(bar.game(), bar.whole)) }
+    s.bars.push(bar)
+    if s.bars.len() > 2 * BARS { s.bars = s.bars[s.bars.len() - BARS..s.bars.len()].to_vec() }
+    s.count += 1
+    s.last_ns = now_ns
+}
+
+/// The next picture does not follow the last one directly.
+fn Speed.interrupt(mut s: Speed) { s.last_ns = 0 }
+
+/// Works out `now` again. Now and then, since numbers that change with every frame cannot be read.
+fn Speed.settle(mut s: Speed) { s.now = s.typical() }
+
+/// The median of each part, for the build that runs.
+priv fn Speed.typical(s: Speed) -> Option<Bar> {
+    if s.bars.is_empty() { return .None }
+    let build = s.bars[s.bars.len() - 1].build
+    let from = s.bars.len() - std.num.min(s.bars.len(), TYPICAL)
+    let own = [b for b in s.bars[from..s.bars.len()] if b.build == build]
+    if own.len() < FEW { return .None }
+    .Some(Bar {
+        build, update: median([b.update for b in own]), draw: median([b.draw for b in own]), graphics: median([b.graphics for b in own])
+        editor: median([b.editor for b in own]), whole: median([b.whole for b in own if b.whole > 0])
+        draw_calls: median([b.draw_calls for b in own]), triangles: median([b.triangles for b in own])
+    })
+}
+
+/// How a number compares with that of the build before.
+fn compared(before: u64, now: u64) -> Tone {
+    // Less than this is noise, or nothing to care about.
+    let least = std.num.max(before / 5, 50_000)
+    if now > before + least { .Notice } else if now + least < before { .Good } else { .Plain }
+}
+
+/// The last `n` bars, or as many as there are.
+fn Speed.last(s: Speed, n: u64) -> [Bar] { s.bars[s.bars.len() - std.num.min(n, s.bars.len())..s.bars.len()] }
+
+/// What there is to say about the last `n` frames, in a line.
+fn Speed.sum_up(s: Speed, n: u64) -> str {
+    let bars = s.last(n)
+    let (late, ns) = (0u64, 0u64)
+    for b in bars {
+        if b.is_late() { late += 1 }
+        ns += std.num.max(b.total(), BUDGET_NS)
+    }
+    if bars.is_empty() { return "no frames yet" }
+    let seconds = std.num.max((ns + 500_000_000) / 1_000_000_000, 1)
+    let span = if seconds == 1 { "second" } else { "$seconds seconds" }
+    if late == 0 { "no slow frames in the last $span" } else { "$late slow ${if late == 1 { "frame" } else { "frames" }} in the last $span" }
+}
+
+/// Where the newest build begins among the last `n` bars, from 0, if it does there.
+fn Speed.newest_mark(s: Speed, n: u64) -> Option<u64> {
+    let bars = s.last(n)
+    for k in 1..std.num.max(bars.len(), 1) {
+        let i = bars.len() - k
+        if bars[i].build != bars[i - 1].build { return .Some(i) }
+    }
+    .None
+}
+
+const UPDATE: u32 = 0xe0ae57
+const DRAW: u32 = 0x78a5eb
+const GRAPHICS: u32 = 0xb28cf0
+const EDITOR: u32 = 0x686c74
+const WAITING: u32 = 0x27292e
+priv const BACK: u32 = 0x141518
+priv const LINE: u32 = 0x969aa2
+priv const LATE: u32 = 0xf05550
+priv const MARK: u32 = 0x7ccd8e
+
+/// How a graph is drawn, in pixels.
+@derive(Copy)
+struct Look { width: u32, height: u32, bar: u32, gap: u32, line: u32, marks: bool }
+
+/// How many bars it has room for.
+fn Look.room(l: Look) -> u64 { (l.width / l.bar).to_u64() }
+
+/// The bars as an image of whole pixels, the newest at the right edge. Twice the budget fills its height. RGBA rows, top first.
+fn graph_pixels(bars: [Bar], l: Look) -> Vec<u8> requires l.gap < l.bar {
+    let g = Graph { out: Vec.zeroed_u8(l.width.to_u64() * l.height.to_u64() * 4), width: l.width, height: l.height }
+    g.fill(0, 0, l.width, l.height, BACK)
+    let first = bars.len() - std.num.min(bars.len(), l.room())
+    let line_y = l.height - level(BUDGET_NS, l.height)
+    for i in first..bars.len() {
+        let b = bars[i]
+        let x = l.width - (bars.len() - i).to_u32() * l.bar
+        let right = x + l.bar - l.gap
+        g.fill(x, l.height - level(std.num.max(b.total(), BUDGET_NS), l.height), right, l.height, WAITING)
+        let sum = 0u64
+        for (ns, color) in [(b.update, UPDATE), (b.draw, DRAW), (b.graphics, GRAPHICS), (b.editor, EDITOR)] {
+            // From one rounded edge to the next, so that nothing is lost between them.
+            let from = level(sum, l.height)
+            sum += ns
+            g.fill(x, l.height - level(sum, l.height), right, l.height - from, color)
+        }
+        if b.is_late() {
+            let top = l.height - level(b.total(), l.height)
+            g.fill(x, top, right, std.num.min(top + 2 * l.line, l.height), LATE)
+        }
+    }
+    g.fill(0, line_y, l.width, line_y + l.line, LINE)
+    if l.marks {
+        for i in first + 1..std.num.max(bars.len(), first + 1) {
+            if bars[i].build == bars[i - 1].build { continue }
+            let x = l.width - (bars.len() - i).to_u32() * l.bar - std.num.max(l.gap, 1)
+            let y = 0u32
+            while y < l.height {
+                g.fill(x, y, x + l.line, std.num.min(y + 3 * l.line, l.height), MARK)
+                y += 5 * l.line
+            }
+        }
+    }
+    let Graph { out, .. } = move g
+    out
+}
+
+/// Pixels from the bottom.
+priv fn level(ns: u64, height: u32) -> u32 { std.num.min((ns * height.to_u64() + BUDGET_NS) / (2 * BUDGET_NS), height.to_u64()).to_u32() }
+
+priv struct Graph { out: Vec<u8>, width: u32, height: u32 }
+
+/// Up to but not including `right` and `bottom`.
+priv fn Graph.fill(mut g: Graph, left: u32, top: u32, right: u32, bottom: u32, color: u32) {
+    if right <= left || bottom <= top { return }
+    let row: Vec<u8> = []
+    for _i in left..right { row.push_bytes([(color >> 16 & 255).to_u8(), (color >> 8 & 255).to_u8(), (color & 255).to_u8(), 255][..]) }
+    for y in top..bottom { g.out.copy_from_slice((y.to_u64() * g.width.to_u64() + left.to_u64()) * 4, row, 0, row.len()) }
+}

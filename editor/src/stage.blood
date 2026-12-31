@@ -14,6 +14,11 @@ struct Stage {
     session: u64 = 0
     /// When the last turn was over.
     before: u64 = 0
+    /// What the editor itself did in that turn, without waiting for the display.
+    own_ns: u64 = 0
+    /// The build that was loaded then, and how long that took: together, another pair after every change to the game.
+    loaded: u32 = 0
+    loaded_ns: u64 = 0
 }
 
 extern service Live {
@@ -58,7 +63,8 @@ fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Env, std.sys
     let size = st.desk.scene.draft.vp()
     let scale = st.desk.window.pixel_size().w.to_f32() / std.f32.max(size.w, 1.0)
     if scale > 0.0 { st.e.scale = scale }
-    let shares = share(ui.Size { w: size.w, h: size.h - st.e.top }, ui.Size { w: st.e.pad.width, h: st.e.pad.height }, !st.e.facts.problems(st.e.seen).is_empty())
+    let shares = share(ui.Size { w: size.w, h: size.h - st.e.top }, ui.Size { w: st.e.pad.width, h: st.e.pad.height }, !st.e.facts.problems(st.e.seen).is_empty(), st.e.shows_game())
+    st.e.paint_speed(mut st.desk.window, if shares.strip > 0.0 { shares.middle.w } else { 0.0 })
     st.workshop.paint(mut st.e, mut st.desk.window, shares.middle)
     st.desk.show(st.e, new || changed, busy || st.e.is_moving())
 }
@@ -87,15 +93,23 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
     if turn.fresh { if s.picture() is .Some(p) {
         st.desk.upload(p, s.pixels())
         turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
+        st.e.speed.take(p, std.perf.now_ns() - t0 + st.own_ns, t0)
     } }
+    // Neither a pause nor loading is the game's slowness.
+    let (loaded, loaded_ns) = if s.loaded() is .Some(l) { (l.number, l.took_ns) } else { (0u32, 0u64) }
+    if loaded != st.loaded || loaded_ns != st.loaded_ns || !(s.status() is .Running) { st.e.speed.interrupt() }
+    st.loaded = loaded
+    st.loaded_ns = loaded_ns
     let t1 = std.perf.now_ns()
     let new = st.e.look(facts_of(s), s.log())
     st.show(turn.fresh || new, s.is_playing())
     let t2 = std.perf.now_ns()
     turn = Turn { whole: t2 - st.before, upload: t1 - t0, ui: t2 - t1, ..turn }
     st.before = t2
+    st.own_ns = turn.ui - std.num.min(st.desk.present_ns, turn.ui)
     if st.meter.add(turn) {
         st.e.rates = st.meter.shown
+        st.e.speed.settle()
         st.desk.scene.invalidate()
     }
     std.hot.box_put(st.session, move s)

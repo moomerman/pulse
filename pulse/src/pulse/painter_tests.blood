@@ -62,6 +62,8 @@ test "a painter makes the pictures of Headless.picture, whatever happens to text
             assert h.step(Shelf.update)
             let want = h.picture()?
             assert painter.picture(h)? == want
+            let cost = painter.cost()
+            assert cost.graphics_ns > 0 && cost.triangles.to_u64() == h.draw().triangles.len() && cost.draw_calls.to_u64() == h.draw().draws.len()
             if i % 3 == 2 { assert seldom.picture(h)? == want }
             // Every step but the first and the last shows, or this would prove little.
             if i > 0 && i + 1 < SHELF_STEPS { assert want != last }

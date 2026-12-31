@@ -260,6 +260,9 @@ pub fn Gpu.submit(g: Gpu, e: CommandEncoder) needs { Api } fails { Error } {
     Api.command_encoder_release(e)
 }
 
+/// Until the device has done all that was submitted.
+pub fn Gpu.wait(g: Gpu) needs { Api } { let _ = Api.device_poll(g.device, 1, .None) }
+
 /// `bytesPerRow` for texture/buffer copies must be a multiple of 256.
 pub fn padded_row(width: u32) -> u32 { (width * 4 + 255) / 256 * 256 }
 
