@@ -149,6 +149,8 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         assert color(s, CORNER) == MEADOW && color(s, .{ x: 100.0, y: 100.0 }) == BEE
         let pid = s.pid() ?? 0
 
+        // With the keyboard, the game also gets what the gamepads say.
+        s.send(.FocusGained)
         // Input: the bee flies, and a click plants a flower.
         s.send(.Key { key: .D, down: true })
         s.send(.MouseMove { to: .{ x: 200.0, y: 200.0 } })

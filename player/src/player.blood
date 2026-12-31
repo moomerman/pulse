@@ -26,6 +26,10 @@ struct Player {
     painter: Option<pulse.hot.PainterBox> = .None
     /// The same for sound.
     speaker: Option<pulse.hot.SpeakerBox> = .None
+    /// Opened before the first update, when nothing moves yet: the system may take long enough to make a game stutter.
+    pads: Option<pulse.hot.Gamepads> = .None
+    /// The game has the keyboard.
+    focused: bool = false
     /// The game is another one than the speaker has played last.
     other_game: bool = false
     /// What the speaker was told last.
@@ -70,7 +74,7 @@ struct Player {
 /// Why the player ends. With an empty message, because the editor is gone or has said so.
 struct Over { message: str = "" }
 
-fn play() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, Loader, std.Unsafe, pulse.Offscreen } {
+fn play() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, wire.Posix, Loader, std.Unsafe, pulse.Offscreen, pulse.hot.GamepadInput } {
     let p = Player { out: wire.take_stdout(), inbox: wire.Inbox.new() }
     try {
         p.say(.Ready)?
@@ -96,7 +100,7 @@ priv fn Player.say(mut p: Player, m: wire.ToEditor) needs { wire.Posix } fails {
     p.spoke = std.perf.now_ns()
 }
 
-priv fn Player.turn(mut p: Player) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, Loader, std.Unsafe, pulse.Offscreen } fails { Over } {
+priv fn Player.turn(mut p: Player) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, wire.Posix, Loader, std.Unsafe, pulse.Offscreen, pulse.hot.GamepadInput } fails { Over } {
     let _ = wire.Posix.alarm(ALARM_SECONDS)
     if !wire.read_stdin(mut p.inbox, p.idle_ms()) { fail Over {} }
     while true {
@@ -136,7 +140,11 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
         }
         .Load { build, anew } => p.load(build, anew)?
         .Assets { build } => if p.game is .None { p.load(build, false)? } else { p.swap_assets()? }
-        .Input { event } => p.events.push(event)
+        .Input { event } => {
+            if event is .FocusGained { p.focused = true }
+            if event is .FocusLost { p.focused = false }
+            p.events.push(event)
+        }
         .Play => {
             p.playing = true
             p.updated = std.perf.now_ns()
@@ -201,6 +209,10 @@ priv fn Player.loaded(mut p: Player, state: wire.State, start: u64) needs { wire
     p.dirty = true
     if !(state is .Kept) {
         p.other_game = true
+        if p.pads.take() is .Some(pads) {
+            pads.forget()
+            p.pads = .Some(move pads)
+        }
         p.ended = false
         // A game that is new cannot be drawn before its first update. So it has that even when it is paused.
         if p.game is .Some(i) { if i.frame() == 0 { p.singles = std.num.max(p.singles, 1) } }
@@ -247,10 +259,25 @@ priv fn Player.save_with(mut p: Player, export: u64) -> str needs { Loader, std.
     text?
 }
 
+/// Before each update, what the gamepads have to say.
+priv fn Player.read_pads(mut p: Player) needs { std.sys.Env, wire.Posix, pulse.hot.GamepadInput } fails { Over } {
+    if p.pads is .None {
+        if std.sys.Env.var("PULSE_NO_GAMEPADS") is .Some(_) { return }
+        // The system may take a while.
+        p.say(.Busy)?
+        p.pads = .Some(pulse.hot.Gamepads.open())
+    }
+    // Out and in again, since what is in an `Option` cannot be written to.
+    let .Some(pads) = p.pads.take() else { return }
+    pads.read(p.focused, mut p.events)
+    p.pads = .Some(move pads)
+}
+
 /// The update that is due, if any. While it is paused, input waits for the next one.
-priv fn Player.update(mut p: Player) needs { wire.Posix, Loader, std.Unsafe } fails { Over } {
+priv fn Player.update(mut p: Player) needs { std.sys.Env, wire.Posix, Loader, std.Unsafe, pulse.hot.GamepadInput } fails { Over } {
     if p.ended { p.events.clear() }
     if !p.is_due() { return }
+    p.read_pads()?
     let export = p.export
     let .Some(i) = p.game.take() else { return }
     let start = std.perf.now_ns()

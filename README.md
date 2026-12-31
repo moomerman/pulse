@@ -1014,7 +1014,7 @@ The editor builds the player and the game itself, into `.editor/` in the project
 | Restart | Shift+F5 | A new game |
 | Share | | Makes [what players get](#sharing-a-game) |
 
-All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
+A gamepad plays the game too while its picture has the keyboard. If that ever stops the game from running, start the editor with `PULSE_NO_GAMEPADS=1`. All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
 The line at the bottom has the last build and what became of the state, and how fast the game is. The panel on the right has the [speed](#speed) and, in its other tab, what the game prints. On the left are the project's [sprites](#drawing-sprites) and [sounds](#sounds-in-the-editor), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
 
@@ -1377,7 +1377,7 @@ The second needs `clang`, and also checks that every size and offset is the same
 - Fonts only from `.ttf` files, without ligatures, and without scripts whose letters join or change places. The built-in font has printable ASCII only.
 - Of image files, only PNG can be read. Colour profiles in them are ignored. No mipmaps or drawing into a texture. A clip is always upright.
 - All files are read before the game starts, and stay in memory until it has been made. None can be loaded later, nor again when it changes, except [in an editor](#changing-a-game-while-it-runs).
-- The numeric keypad and key repeats are not covered. Gamepads do not rumble, and do not reach a game that runs in the editor. Touch is for browsers: in a window a touch screen is a mouse. Gamepads were tried only in tests and with a simulated one in Chromium, and touch with simulated fingers there. In a browser, how far one wheel step scrolls is a guess.
+- The numeric keypad and key repeats are not covered. Gamepads do not rumble. Touch is for browsers: in a window a touch screen is a mouse. Gamepads were tried only in tests and with a simulated one in Chromium, and touch with simulated fingers there. In a browser, how far one wheel step scrolls is a guess.
 - A lost surface is configured again, not created again.
 - In a browser the scene needs WebGPU, on `localhost` or over HTTPS, and has no fallback. After a lost device or any other error it stops and says so; reload to start again.
 - The browser build has only been run in headless Chrome on macOS.

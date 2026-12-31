@@ -9,6 +9,10 @@ pub const RELEASE: i32 = 0
 pub const PRESS: i32 = 1
 pub const REPEAT: i32 = 2
 
+// For `init_hint`. Elsewhere than on macOS they do nothing.
+priv const COCOA_CHDIR_RESOURCES: i32 = 0x00051001
+priv const COCOA_MENUBAR: i32 = 0x00051002
+
 priv const FOCUSED: i32 = 0x00020001
 priv const RESIZABLE: i32 = 0x00020003
 priv const CLIENT_API: i32 = 0x00022001
@@ -39,6 +43,7 @@ pub const JOYSTICKS: i32 = 16
 pub extern service Glfw {
     fn init() -> i32 = "glfwInit"
     fn terminate() = "glfwTerminate"
+    fn init_hint(hint: i32, value: i32) = "glfwInitHint"
     fn window_hint(hint: i32, value: i32) = "glfwWindowHint"
     fn create_window(width: i32, height: i32, title: std.ffi.CStr, monitor: Option<MonitorPtr>, share: Option<WindowPtr>) -> Option<WindowPtr> = "glfwCreateWindow"
     fn destroy_window(w: WindowPtr) = "glfwDestroyWindow"
@@ -107,6 +112,14 @@ pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs
             fail Error { kind: .CreateWindowFailed, code }
         }
     }
+}
+
+/// Starts GLFW for its gamepads alone. False if it cannot, for instance without a display. Without a menu bar, macOS does not take the process
+/// for an application either, so it gets no icon in the Dock and never the keyboard. `Glfw.terminate` ends it.
+pub fn start_without_window() -> bool needs { Glfw } {
+    Glfw.init_hint(COCOA_CHDIR_RESOURCES, FALSE)
+    Glfw.init_hint(COCOA_MENUBAR, FALSE)
+    Glfw.init() == TRUE
 }
 
 pub fn WindowPtr.should_close(w: WindowPtr) -> bool needs { Glfw } { Glfw.window_should_close(w) != FALSE }

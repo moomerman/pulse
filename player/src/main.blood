@@ -4,7 +4,7 @@
 namespace player
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.Unsafe, Loader, wire.Posix, pulse.Offscreen } {
+    provide { std.sys.Host, std.Unsafe, Loader, wire.Posix, pulse.Offscreen, pulse.hot.GamepadInput } {
         if std.sys.Env.arg(0) is .Some(_) {
             std.sys.Stdio.eprintln("player: takes no arguments; an editor starts this and talks to it over stdin")
             return 2
