@@ -1,0 +1,58 @@
+/// The page in a window, or one frame of it written to a file.
+namespace letters
+
+/// What pulse does with fonts from files
+@derive(cli.Command)
+@cli.Command(name: "letters", after_help: "Move the mouse over the menu. Space pauses, Escape quits.")
+pub struct Options {
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+    /// Write one frame as a PNG file, without opening a window
+    @cli.Command(value_name: "PATH")
+    snapshot: Option<str>
+    /// The time of the snapshot
+    @cli.Command(value_name: "SECONDS", default: "0")
+    time: f64
+    /// Pixels per point of the snapshot, 1 to 8
+    @cli.Command(value_name: "N", default: "1")
+    scale: u32
+}
+
+/// What the types of the options do not say.
+fn Options.check(o: Options) fails { cli.Usage } {
+    if !(o.time >= 0.0 && o.time < 1.0e9) { fail cli.refuse("--time must be from 0 to a billion seconds") }
+    if o.scale < 1 || o.scale > 8 { fail cli.refuse("--scale must be 1 to 8") }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        cli.run<Options> { o =>
+            try {
+                o.check()?
+                let assets = pulse.AssetBundle.open(ASSETS)?
+                if o.snapshot is .Some(path) {
+                    let h = pulse.Headless.new(Letters.new, .{ scale: o.scale.to_f32(), start: o.time, assets })?
+                    let _ = h.step(Letters.update)
+                    std.sys.Fs.write(path, h.picture()?.to_png()?)?
+                } else {
+                    let _ = pulse.run(.{ title: "pulse letters", max_frames: o.frames, assets }, Letters.new, Letters.update)?
+                }
+                0
+            } catch {
+                cli.Usage { message, code, .. } => {
+                    std.sys.Stdio.eprintln("letters: $message")
+                    code
+                }
+                pulse.Error { message, .. } => {
+                    std.sys.Stdio.eprintln("letters: $message")
+                    1
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("letters: cannot write $path")
+                    1
+                }
+            }
+        }
+    }
+}

@@ -1,8 +1,6 @@
 /// Text. All sizes follow from one, that of the font as in CSS: capitals are 0.7 of it high. The built-in font
-/// is drawn with 10 dots to the size, so its dots are whole pixels when the size is a multiple of 10 pixels.
-///
-/// There is one font so far. Another would be a field of `TextOptions`, which leaves the calls as they are:
-/// a `Copy` handle, since `draw` can load nothing, and one that `text_bounds` can measure with, in `update` too.
+/// is drawn with 10 dots to the size, so its dots are whole pixels when the size is a multiple of 10 pixels. A font
+/// from a file is a `Font`: see typeface.blood.
 namespace pulse
 
 /// Where lines go sideways from the point that they are drawn at.
@@ -28,7 +26,7 @@ pub enum VerticalAlign {
     Bottom
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy)
 pub struct TextOptions {
     pub align: Align = .Left
     pub vertical: VerticalAlign = .Top
@@ -36,18 +34,29 @@ pub struct TextOptions {
     pub letter_spacing: f32 = 0.0
     /// From one baseline to the next, as a fraction of the size.
     pub line_height: f32 = 1.2
+    /// One of the game's fonts: `font: .Some(g.font)`. Without it, the built-in font of dots.
+    pub font: Option<view Font> = .None
 }
 
 priv const DOTS_PER_SIZE: f32 = 10.0
 
 /// Writes `text` at `at`: to the right of it and below it, unless the options say otherwise. A `\n` starts a
-/// new line. The built-in font has printable ASCII, and draws a box for any other character.
+/// new line. The built-in font has printable ASCII. A character that a font does not have is a box.
 ///
 ///     c.text("GAME OVER", c.bounds().center(), 40.0, BONE, align: .Center, vertical: .Middle)
 ///
-/// If the font's dots are whole pixels large and upright, each line moves by up to half a pixel to fill them.
+/// If the built-in font's dots are whole pixels large and upright, each line moves by up to half a pixel to fill them.
 pub fn Canvas.text(mut c: Canvas, text: str, at: Vec2, size: f32, color: Color, options: TextOptions = .{}) {
     if !(size > 0.0) { return }
+    if options.font is .Some(font) {
+        let lines = std.text.split_views(text, "\n")
+        let baseline = text_top(at.y, lines.len(), size, options) + ascent(size, options)
+        for i in 0..lines.len() {
+            let left = line_left(at.x, line_width(lines[i], size, options), options)
+            draw_line(mut c, font, lines[i], .{ x: left, y: baseline + i.to_f32() * options.line_height * size }, size, color, options.letter_spacing)
+        }
+        return
+    }
     let dot = size / DOTS_PER_SIZE
     let advance = size * options.letter_spacing + (GLYPH_WIDTH + 1).to_f32() * dot
     let lines = std.text.split_views(text, "\n")
@@ -71,26 +80,27 @@ pub fn text_bounds(text: str, at: Vec2, size: f32, options: TextOptions = .{}) -
     for line in lines { widest = std.f32.max(widest, line_width(line, size, options)) }
     Rect {
         x: line_left(at.x, widest, options), y: text_top(at.y, lines.len(), size, options)
-        w: widest, h: last_baseline(lines.len(), size, options) + descent(size)
+        w: widest, h: last_baseline(lines.len(), size, options) + descent(size, options)
     }
 }
 
-priv fn ascent(size: f32) -> f32 { GLYPH_ASCENT.to_f32() / DOTS_PER_SIZE * size }
-priv fn descent(size: f32) -> f32 { GLYPH_DESCENT.to_f32() / DOTS_PER_SIZE * size }
+priv fn ascent(size: f32, o: TextOptions) -> f32 { size * (if o.font is .Some(f) { f.cap_height } else { GLYPH_ASCENT.to_f32() / DOTS_PER_SIZE }) }
+priv fn descent(size: f32, o: TextOptions) -> f32 { size * (if o.font is .Some(f) { f.descent } else { GLYPH_DESCENT.to_f32() / DOTS_PER_SIZE }) }
 
 /// Down from the top of the text.
-priv fn last_baseline(lines: u64, size: f32, o: TextOptions) -> f32 { (lines - 1).to_f32() * o.line_height * size + ascent(size) }
+priv fn last_baseline(lines: u64, size: f32, o: TextOptions) -> f32 { (lines - 1).to_f32() * o.line_height * size + ascent(size, o) }
 
 priv fn text_top(y: f32, lines: u64, size: f32, o: TextOptions) -> f32 {
     match o.vertical {
         .Top => y
         .Middle => y - last_baseline(lines, size, o) / 2.0
-        .Baseline => y - ascent(size)
-        .Bottom => y - last_baseline(lines, size, o) - descent(size)
+        .Baseline => y - ascent(size, o)
+        .Bottom => y - last_baseline(lines, size, o) - descent(size, o)
     }
 }
 
 priv fn line_width(line: str, size: f32, o: TextOptions) -> f32 {
+    if o.font is .Some(font) { return walk(font, line, o.letter_spacing) { _, _ => } * size }
     let n: u64 = 0
     for _ in line.chars() { n += 1 }
     if n == 0 { return 0.0 }

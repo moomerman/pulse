@@ -1,0 +1,230 @@
+/// Fonts from files. The letters of a font are made into one texture when the game is made, and from then on text is a
+/// picture for each letter: see internal/distance.blood. The built-in font of dots is in font.blood.
+namespace pulse
+
+/// A font from a `.ttf` file. A game keeps it beside its textures, and text is drawn and measured with it as an option:
+///
+///     Bat { font: assets.font("Fredoka.ttf")? }
+///     c.text("Größe", at, 24.0, BONE, font: .Some(g.font))
+pub struct Font {
+    priv sheet: Texture
+    /// By character.
+    priv letters: Vec<Letter>
+    /// Drawn for a character that is not there.
+    priv missing: Letter
+    priv kerning: internal.Kerning
+    /// Units of the font in its size.
+    priv units: f32
+    /// Of the size: the capitals above the baseline, and letters like g below it.
+    priv cap_height: f32
+    priv descent: f32
+}
+
+/// All lengths are fractions of the size.
+@derive(Copy)
+priv struct Letter {
+    char: u32 = 0
+    glyph: u64 = 0
+    /// How far it moves the pen.
+    advance: f32 = 0.0
+    /// What its picture covers, from the pen on the baseline. Empty if there is nothing to see.
+    area: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// Where that is on the sheet, from 0 to 1.
+    source: Rect = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+pub struct FontOptions {
+    /// Characters to load besides those of the European languages with Latin letters: `"ΑΒΓαβγ"`, for instance. Those that
+    /// the font does not have are left out.
+    pub characters: view str = ""
+    /// How many pixels of its texture the size of the font is. More keeps the corners of very large letters sharper, and
+    /// takes more memory and time to load. From 16 to 256.
+    pub detail: u32 = 96
+}
+
+/// From the first to the last: Latin with the accents of Europe, and the punctuation, arrows and signs that go with it.
+priv const LOADED: [(u32, u32); 10] = [
+    (0x20, 0x7e), (0xa0, 0x17f), (0x218, 0x21b), (0x1e9e, 0x1e9e), (0x2010, 0x2026), (0x2030, 0x203a), (0x20ac, 0x20ac)
+    (0x2122, 0x2122), (0x2190, 0x2193), (0x2212, 0x2212)
+]
+
+/// Loads a TrueType font, a `.ttf` file, for `TextOptions.font`. Fails if it is of another kind.
+pub fn Assets.font(mut a: Assets, name: str, options: FontOptions = .{}) -> Font fails { Error } {
+    let bytes = a.read(name)?
+    let file = internal.read_font(move bytes) catch { internal.BadFont { why } => fail asset_error("$name: $why") }
+    let chars: Vec<u32> = []
+    for (first, last) in LOADED { for char in first..=last { chars.push(char) } }
+    for char in options.characters.chars() {
+        let c: u32 = char
+        chars.push(c)
+    }
+    chars.sort()
+    chars.dedup()
+
+    let detail = std.num.clamp(options.detail, 16, 256).to_f32()
+    // So that the margin is a pixel of the screen wide even for text of 12.
+    let reach = std.f32.round(detail / 12.0)
+    let sheet = Sheet { reach, pictures: [], by_glyph: Vec.filled<Option<u64>>(std.num.max(file.glyph_count, 1), .None) }
+    let letters: Vec<Letter> = []
+    // The first glyph of every font.
+    let missing = draw_letter(file, 0, 0, detail, mut sheet)
+    for char in chars {
+        if file.glyph(char) is .Some(glyph) { letters.push(draw_letter(file, char, glyph, detail, mut sheet)) }
+    }
+    if letters.is_empty() { fail asset_error("$name: the font has none of the characters to load") }
+    let .Some(pixels) = arrange(mut sheet) else {
+        fail asset_error("$name: too many characters for one texture with ${options.detail} pixels of detail")
+    }
+    let size = Vec2 { x: pixels.width().to_f32(), y: pixels.height().to_f32() }
+    missing.source = place_on(sheet, missing.glyph, size)
+    for l in mut letters { l.source = place_on(sheet, l.glyph, size) }
+
+    let descent = file.descent
+    if lowest_of(file, "gpqy") is .Some(y) { descent = -y }
+    let cap_height = file.cap_height
+    if cap_height <= 0.0 { cap_height = highest_of(file, "H") ?? 0.7 * file.units }
+    Font {
+        sheet: a.textures.create(pixels, filter: .Linear), letters: move letters, missing, kerning: file.kerning(), units: file.units
+        cap_height: cap_height / file.units, descent: descent / file.units
+    }
+}
+
+priv fn heights_of(f: internal.FontFile, letters: str) -> Vec<f32> {
+    let all: Vec<f32> = []
+    for char in letters.chars() {
+        let .Some(glyph) = f.glyph(char) else { continue }
+        for p in f.outline(glyph).points { all.push(p.at.y) }
+    }
+    all
+}
+priv fn lowest_of(f: internal.FontFile, letters: str) -> Option<f32> {
+    let best: Option<f32> = .None
+    for y in heights_of(f, letters) { best = .Some(std.f32.min(best ?? y, y)) }
+    best
+}
+priv fn highest_of(f: internal.FontFile, letters: str) -> Option<f32> {
+    let best: Option<f32> = .None
+    for y in heights_of(f, letters) { best = .Some(std.f32.max(best ?? y, y)) }
+    best
+}
+
+/// The pictures of all letters while a font is loaded, to be put on one texture.
+priv struct Sheet {
+    /// See `internal.distance_field`.
+    reach: f32
+    pictures: Vec<Picture>
+    /// The picture of each glyph, since several characters may share one.
+    by_glyph: Vec<Option<u64>>
+}
+priv struct Picture { field: internal.Field, x: u32 = 0, y: u32 = 0 }
+
+priv fn draw_letter(f: internal.FontFile, char: u32, glyph: u64, detail: f32, mut s: Sheet) -> Letter {
+    let l = Letter { char, glyph, advance: f.advance(glyph) / f.units }
+    if s.by_glyph[glyph].is_none() {
+        if internal.distance_field(f.outline(glyph), detail / f.units, s.reach) is .Some(field) {
+            s.by_glyph[glyph] = .Some(s.pictures.len())
+            s.pictures.push(Picture { field: field.clone() })
+        }
+    }
+    if s.by_glyph[glyph] is .Some(i) {
+        let p = s.pictures[i]
+        l.area = Rect { x: p.field.left / detail, y: p.field.top / detail, w: p.field.width.to_f32() / detail, h: p.field.height.to_f32() / detail }
+    }
+    l
+}
+
+/// Finds a place for each picture, in rows from the highest to the lowest, and puts them there. `.None` if they do not fit.
+priv fn arrange(mut s: Sheet) -> Option<Pixels> {
+    let area = 0u64
+    let widest = 1u32
+    for p in s.pictures {
+        area += p.field.width.to_u64() * p.field.height.to_u64()
+        widest = std.num.max(widest, p.field.width)
+    }
+    // About a square.
+    let side = 64u32
+    while side < widest || side.to_u64() * side.to_u64() < area { side *= 2 }
+    if side > MAX_TEXTURE_SIDE { return .None }
+    let order = [i for i in 0..s.pictures.len()]
+    order.sort_by { (i: u64, j: u64) -> std.Ordering => s.pictures[j].field.height.cmp(s.pictures[i].field.height) }
+    let x = 0u32
+    let y = 0u32
+    let row = 0u32
+    for i in order {
+        let internal.Field { width, height, .. } = s.pictures[i].field
+        if x + width > side {
+            x = 0
+            y += row
+            row = 0
+        }
+        row = std.num.max(row, height)
+        s.pictures[i].x = x
+        s.pictures[i].y = y
+        x += width
+    }
+    if y + row > MAX_TEXTURE_SIDE { return .None }
+    let reach = s.reach.to_u8()
+    // What `fs_text` in internal/frame.blood reads.
+    let pixels = Pixels.filled(side, std.num.max(y + row, 1), [0, reach, 0, 255])
+    for p in s.pictures {
+        for v in 0..p.field.height {
+            for u in 0..p.field.width {
+                let far = p.field.distances[v.to_u64() * p.field.width.to_u64() + u.to_u64()]
+                pixels.set(p.x + u, p.y + v, [far, reach, 0, 255])
+            }
+        }
+    }
+    .Some(pixels)
+}
+
+priv fn place_on(s: Sheet, glyph: u64, size: Vec2) -> Rect {
+    let .Some(i) = s.by_glyph[glyph] else { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let p = s.pictures[i]
+    Rect { x: p.x.to_f32() / size.x, y: p.y.to_f32() / size.y, w: p.field.width.to_f32() / size.x, h: p.field.height.to_f32() / size.y }
+}
+
+priv fn find_letter(f: Font, char: u32) -> Option<Letter> {
+    let low = 0u64
+    let high = f.letters.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if f.letters[middle].char < char { low = middle + 1 } else { high = middle }
+    }
+    if low < f.letters.len() && f.letters[low].char == char { .Some(f.letters[low]) } else { .None }
+}
+
+/// Calls `each` for the letters of a line, with how far each is from the start: the pen, as a fraction of the size. Returns
+/// where the last one ends.
+priv fn walk(f: Font, line: str, letter_spacing: f32, each: |Letter, f32| -> ()) -> f32 {
+    let pen: f32 = 0.0
+    let before: Option<u64> = .None
+    for char in line.chars() {
+        let l = find_letter(f, char) ?? f.missing
+        if before is .Some(left) { pen += letter_spacing + f.kerning.between(left, l.glyph) / f.units }
+        each(l, pen)
+        pen += l.advance
+        before = .Some(l.glyph)
+    }
+    pen
+}
+
+/// A picture for each letter. `at` is on the baseline.
+priv fn draw_line(mut c: Canvas, f: Font, line: str, at: Vec2, size: f32, color: Color, letter_spacing: f32) {
+    if !is_current(c.generations, f.sheet) { return }
+    let _ = walk(f, line, letter_spacing) { l, pen =>
+        if l.area.w > 0.0 && begin(mut c, f.sheet.slot, sampler_of(f.sheet), true) {
+            let Rect { x, y, w, h } = l.area
+            let to = Rect { x: at.x + (pen + x) * size, y: at.y + y * size, w: w * size, h: h * size }.corners()
+            let from = l.source.corners()
+            let i = vertex(mut c, to[0], from[0], color)
+            let _ = vertex(mut c, to[1], from[1], color)
+            let _ = vertex(mut c, to[2], from[2], color)
+            let _ = vertex(mut c, to[3], from[3], color)
+            face(mut c, i, i + 1, i + 2)
+            face(mut c, i, i + 2, i + 3)
+        }
+    }
+}
+
+/// Whether the font has this character, and it was loaded. Text shows a box for those without.
+pub fn Font.has(f: Font, char: u32) -> bool { find_letter(f, char) is .Some(_) }

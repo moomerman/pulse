@@ -1,0 +1,114 @@
+/// A page of text in two fonts from files. The picture depends only on the time, the size and where the mouse is.
+namespace letters
+
+/// Both fonts are free to use and share: see their licences beside them.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "Fredoka.ttf" }, .{ name: "Lora.ttf" }]
+
+pub struct Letters {
+    priv clock: pulse.Clock = pulse.Clock.new()
+    /// Round and bold, for titles and menus.
+    priv round: pulse.Font
+    /// With serifs, for reading.
+    priv book: pulse.Font
+    priv chosen: Option<u64> = .None
+}
+
+pub fn Letters.new(mut assets: pulse.Assets) -> Letters fails { pulse.Error } {
+    Letters { round: assets.font("Fredoka.ttf", detail: 96)?, book: assets.font("Lora.ttf")? }
+}
+
+pub fn Letters.update(mut l: Letters, mut w: pulse.Window, _dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    l.clock.tick(w.time())
+    if w.keys.pressed(.Space) { l.clock.toggle() }
+    // The same call that `draw` makes, but it measures.
+    let mouse = to_page(w.bounds(), w.mouse.position())
+    l.chosen = .None
+    for i in 0..MENU.len() { if pulse.text_bounds(MENU[i], menu_at(i), 26.0, font: .Some(l.round)).inset(-6.0).contains(mouse) { l.chosen = .Some(i) } }
+}
+
+const NIGHT: pulse.Color = pulse.Color.hex(0x141a33)
+const CARD: pulse.Color = pulse.Color.hex(0x1e2647)
+const CREAM: pulse.Color = pulse.Color.hex(0xfff3dc)
+const DIM: pulse.Color = pulse.Color.hex(0x93a0cf)
+const HONEY: pulse.Color = pulse.Color.hex(0xffc857)
+const CORAL: pulse.Color = pulse.Color.hex(0xff7a6b)
+const MINT: pulse.Color = pulse.Color.hex(0x6fe3b4)
+
+/// What is always in the picture.
+const PAGE: pulse.Vec2 = pulse.Vec2 { x: 800.0, y: 600.0 }
+
+/// From the page to the window.
+fn fit(bounds: pulse.Rect) -> pulse.Transform {
+    let scale = std.f32.min(bounds.w / PAGE.x, bounds.h / PAGE.y)
+    pulse.Transform.from_translation(.{ x: (bounds.w - PAGE.x * scale) / 2.0, y: (bounds.h - PAGE.y * scale) / 2.0 }).scaled(scale)
+}
+
+fn to_page(bounds: pulse.Rect, p: pulse.Vec2) -> pulse.Vec2 {
+    let t = fit(bounds)
+    p.sub(t.translation).scale(1.0 / t.x_axis.x)
+}
+
+const MENU: [str; 3] = ["Play", "Options", "Quit"]
+fn menu_at(i: u64) -> pulse.Vec2 { pulse.Vec2 { x: 60.0, y: 226.0 + 44.0 * i.to_f32() } }
+
+const GREETINGS: [str; 6] = ["Größe und Übermut", "Ça va très bien, garçon", "Příliš žluťoučký kůň", "Zażółć gęślą jaźń", "¿Dónde está el ñandú?", "Þetta er æði, Ægir"]
+
+impl pulse.Game for Letters {
+    fn draw(l: Letters, mut c: pulse.Canvas) {
+        c.clear(NIGHT)
+        c.transform(fit(c.bounds())) { mut c =>
+            title(l, mut c)
+            menu(l, mut c)
+            greetings(l, mut c)
+            sizes(l, mut c)
+            moving(l, mut c)
+        }
+    }
+}
+
+/// Each letter moves by itself, so each is drawn by itself, where measuring what is before it says.
+fn title(l: Letters, mut c: pulse.Canvas) {
+    let o = pulse.TextOptions { font: .Some(l.round) }
+    let word = "Typography!"
+    let at = pulse.Vec2 { x: 400.0 - pulse.text_bounds(word, pulse.Vec2.ZERO, 110.0, o).w / 2.0, y: 60.0 }
+    for i in 0..word.len() {
+        let x = pulse.text_bounds(word[0..i + 1], pulse.Vec2.ZERO, 110.0, o).w - pulse.text_bounds(word[i..i + 1], pulse.Vec2.ZERO, 110.0, o).w
+        let up = std.f64.sin(l.clock.time() * 3.0 - i.to_f64() * 0.5).to_f32() * 8.0
+        let color = [HONEY, CORAL, MINT][i % 3]
+        c.text(word[i..i + 1], .{ x: at.x + x, y: at.y + up + 5.0 }, 110.0, pulse.Color.BLACK.with_alpha(0.35), o)
+        c.text(word[i..i + 1], .{ x: at.x + x, y: at.y + up }, 110.0, color, o)
+    }
+}
+
+fn menu(l: Letters, mut c: pulse.Canvas) {
+    let o = pulse.TextOptions { font: .Some(l.round) }
+    for i in 0..MENU.len() {
+        let on = l.chosen == .Some(i)
+        if on { c.rect(pulse.text_bounds(MENU[i], menu_at(i), 26.0, o).inset(-10.0), CARD) }
+        c.text(MENU[i], menu_at(i), 26.0, if on { HONEY } else { CREAM }, o)
+    }
+}
+
+fn greetings(l: Letters, mut c: pulse.Canvas) {
+    c.rect(.{ x: 240.0, y: 200.0, w: 280.0, h: 190.0 }, CARD)
+    for i in 0..GREETINGS.len() { c.text(GREETINGS[i], .{ x: 380.0, y: 218.0 + 27.0 * i.to_f32() }, 20.0, CREAM, font: .Some(l.book), align: .Center) }
+}
+
+fn sizes(l: Letters, mut c: pulse.Canvas) {
+    let y: f32 = 430.0
+    for size in [10.0f32, 12.0, 14.0, 18.0, 24.0, 32.0] {
+        c.text("${size.to_u32()}  The wizard's quick AVATAR jumps", .{ x: 40.0, y }, size, if size < 16.0 { CREAM } else { DIM }, font: .Some(l.book), vertical: .Baseline)
+        y += size * 1.1 + 8.0
+    }
+}
+
+fn moving(l: Letters, mut c: pulse.Canvas) {
+    let time = l.clock.time().to_f32()
+    c.transform(pulse.Transform.from_translation(.{ x: 655.0, y: 295.0 }).rotated(time * 0.5)) { mut c =>
+        c.text("round\nand round", pulse.Vec2.ZERO, 30.0, MINT, font: .Some(l.round), align: .Center, vertical: .Middle)
+    }
+    c.transform(pulse.Transform.from_translation(.{ x: 690.0, y: 500.0 }).scaled(1.5 + 1.2 * std.f32.sin(time))) { mut c =>
+        c.text("zoom", pulse.Vec2.ZERO, 30.0, CORAL, font: .Some(l.round), align: .Center, vertical: .Middle)
+    }
+}
