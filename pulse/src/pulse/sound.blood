@@ -73,8 +73,7 @@ pub fn SoundFile.parse(bytes: [u8]) -> SoundFile fails { Error } {
 /// The name of its recording among the assets, if its own is `name`. `.None` for an effect.
 pub fn SoundFile.recording_name(f: SoundFile, name: str) -> Option<str> {
     let .Some(file) = f.file else { return .None }
-    let folder = std.path.parent_in(.Posix, name) ?? ""
-    .Some(if folder == "" { file.clone() } else { "$folder/$file" })
+    .Some(beside_asset(name, file))
 }
 
 /// Fails if its numbers make no sense with a recording, or an effect, of so many seconds.
@@ -110,8 +109,8 @@ priv struct Slot {
     generation: u32 = 0
     /// Of the asset, or nothing for one that was made of samples.
     name: str = ""
-    /// The asset with the recording, if that is another one.
-    recording: str = ""
+    /// The other assets that it was made of: its recording, or the instruments of a song.
+    parts: Vec<str> = []
     settings: Settings = Settings {}
 }
 
@@ -176,7 +175,7 @@ pub struct SoundOptions {
 pub fn Sounds.create(mut s: Sounds, samples: [f32], rate: u32, options: SoundOptions = .{}) -> Sound requires rate > 0 {
     let seconds = samples.len().to_f64() / rate.to_f64()
     let settings = Settings { volume: options.volume, vary: options.vary, group: options.group, loops: options.loops, to: seconds, loop_to: seconds }
-    s.add("", "", settings, Material.Samples { samples: samples.to_vec(), rate })
+    s.add("", [], settings, Material.Samples { samples: samples.to_vec(), rate })
 }
 
 /// Gives back its memory. It falls silent, and so does every copy of its name.
@@ -365,11 +364,11 @@ priv fn forget_sound_commands(mut s: Sounds) {
 
 priv enum Material { Samples { samples: Vec<f32>, rate: u32 }, File { bytes: Vec<u8> } }
 
-priv fn Sounds.add(mut s: Sounds, name: str, recording: str, settings: Settings, contents: Material) -> Sound {
+priv fn Sounds.add(mut s: Sounds, name: str, move parts: Vec<str>, settings: Settings, contents: Material) -> Sound {
     let i = 0u64
     while i < s.slots.len() && s.slots[i].generation % 2 == 1 { i += 1 }
     if i == s.slots.len() { s.slots.push(Slot {}) }
-    s.slots[i] = Slot { generation: s.slots[i].generation + 1, name: name.clone(), recording: recording.clone(), settings }
+    s.slots[i] = Slot { generation: s.slots[i].generation + 1, name: name.clone(), parts: move parts, settings }
     s.put(i.to_u32(), contents)
     Sound { slot: i.to_u32(), generation: s.slots[i].generation }
 }
@@ -399,16 +398,26 @@ priv fn Sounds.put(mut s: Sounds, slot: u32, contents: Material) {
 ///
 ///     Garden { nectar: assets.sound("nectar.sound")?, bark: assets.sound("bark.wav")? }
 pub fn Assets.sound(mut a: Assets, name: str) -> Sound fails { Error } {
-    let (recording, settings, contents) = load_sound(a.bundle, name)?
-    a.sounds.add(name, recording, settings, contents)
+    let (parts, settings, contents) = load_sound(a.bundle, name)?
+    a.sounds.add(name, move parts, settings, contents)
 }
 
-priv fn load_sound(b: AssetBundle, name: str) -> (str, Settings, Material) fails { Error } {
+/// Makes a sound of a `.song` file, to play with `Sounds.music`. The sounds that it names have to be in the game's list of assets, too.
+///
+///     Garden { meadow: assets.song("meadow.song")? }
+pub fn Assets.song(mut a: Assets, name: str) -> Sound fails { Error } {
+    let (parts, settings, contents) = load_song(a.bundle, name)?
+    a.sounds.add(name, move parts, settings, contents)
+}
+
+priv fn load_sound(b: AssetBundle, name: str) -> (Vec<str>, Settings, Material) fails { Error } {
     let bytes = contents_of(b, name)?
     try {
+        // Only a game with a song should have to download what makes one.
+        if name.ends_with(".song") { fail asset_error("this is a song, which Assets.song makes") }
         if !name.ends_with(".sound") {
             let seconds = recording_seconds(bytes)?
-            return ("", Settings { to: seconds, loop_to: seconds }, Material.File { bytes })
+            return ([], Settings { to: seconds, loop_to: seconds }, Material.File { bytes })
         }
         let f = SoundFile.parse(bytes)?
         let recording = f.recording_name(name) ?? ""
@@ -432,8 +441,31 @@ priv fn load_sound(b: AssetBundle, name: str) -> (str, Settings, Material) fails
             volume: f.volume.to_f32(), vary: f.vary.to_f32(), group: group_named(f.group) ?? .Effects, from, to, loops: f.loops, loop_from, loop_to
             fade_in: f.fade_in.to_f32(), fade_out: f.fade_out.to_f32()
         }
-        (recording, settings, contents)
+        (if recording == "" { [] } else { [recording] }, settings, contents)
     } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+}
+
+priv fn load_song(b: AssetBundle, name: str) -> (Vec<str>, Settings, Material) fails { Error } {
+    let bytes = contents_of(b, name)?
+    try { song_material(b, name, SongFile.parse(bytes)?)? } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+}
+
+priv fn song_material(b: AssetBundle, name: str, s: SongFile) -> (Vec<str>, Settings, Material) fails { Error } {
+    s.check()?
+    let r = render_song(s, timbres_of(b, s, name)?)?
+    let rate = Effect.RATE.to_f64()
+    let to = r.samples.len().to_f64() / rate
+    let settings = Settings {
+        group: group_named(s.group) ?? .Music, to, loops: s.loops, loop_from: r.loop_from.to_f64() / rate, loop_to: to, fade_in: s.fade_in.to_f32(), fade_out: s.fade_out.to_f32()
+    }
+    let parts = s.sound_names(name)
+    // And what those are made of.
+    for i in 0..parts.len() {
+        if !parts[i].ends_with(".sound") { continue }
+        let f = SoundFile.parse(contents_of(b, parts[i])?)?
+        if f.recording_name(parts[i]) is .Some(recording) { if !parts.contains(recording) { parts.push(recording) } }
+    }
+    (parts, settings, Material.Samples { samples: move r.samples, rate: Effect.RATE })
 }
 
 /// What to put in which slot, for files that have changed.
@@ -443,8 +475,9 @@ priv struct Reloaded { slot: u64, settings: Settings, contents: Material }
 priv fn reload_sounds(s: Sounds, b: AssetBundle, file: str) -> Vec<Reloaded> fails { Error } {
     let out: Vec<Reloaded> = []
     for i in 0..s.slots.len() {
-        if s.slots[i].generation % 2 == 0 || s.slots[i].name == "" || s.slots[i].name != file && s.slots[i].recording != file { continue }
-        let (_, settings, contents) = load_sound(b, s.slots[i].name)?
+        if s.slots[i].generation % 2 == 0 || s.slots[i].name == "" || s.slots[i].name != file && !s.slots[i].parts.contains(file) { continue }
+        let name = s.slots[i].name
+        let (_, settings, contents) = if name.ends_with(".song") { load_song(b, name)? } else { load_sound(b, name)? }
         out.push(Reloaded { slot: i, settings, contents: move contents })
     }
     out

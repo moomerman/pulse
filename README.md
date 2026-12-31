@@ -641,6 +641,46 @@ or how to make an effect without any recording, `hop.sound`:
 
 Other keys are skipped. `pulse.SoundFile` and `pulse.Effect` are for tools that write such files, and `Effect.samples` is the sound itself. A mistake is a `pulse.Error` when the game is made: `hop.sound: there is no tone "bell", only square, saw, sine, triangle, noise, metal`.
 
+**A song** is a `.song` file, written with the notes of its instruments. The editor writes it too, but it is easy to read. `meadow.song`:
+
+```json
+{
+    "tempo": 84,
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "fall": 1.1 } },
+        { "name": "frog", "sound": "hop.sound", "volume": 0.5 }
+    ],
+    "tracks": [{ "instrument": "bell" }, { "instrument": "frog" }],
+    "patterns": [
+        { "name": "A", "steps": 16, "tracks": ["D5 . . . | B4 . G4/70 . | . . A4 . | B4", ". . . . | frog . . . | . . . . | frog"] },
+        { "name": "B", "steps": 16, "tracks": ["C5 . . . | E5 . G5/80 . | . . E5 . | -"] }
+    ],
+    "order": ["A", "A", "B", "A"]
+}
+```
+
+`assets.song("meadow.song")?` makes a `Sound` of it when the game is made, for `w.sounds.music(g.meadow)` in every update. The sounds that its instruments name go in the game's list too.
+
+| In a `.song` file | |
+|---|---|
+| `tempo`, `beat` | Beats in a minute, 120, and steps in a beat, 4 |
+| `volume`, `group`, `loops`, `fade_in`, `fade_out` | As in a `.sound` file, but it is music, goes round, and fades out in a second, if they are left out |
+| `instruments` | Each has a `name`, and an `effect` or a `sound`: a `.sound` or `.wav` file, seen from the folder of the song. `note` is the note that the sound has as it is, 60. With `sustain` a note goes on until the next one in its track |
+| `tracks` | Each plays one note at a time, on its `instrument`. It may have a `volume` and be `muted` |
+| `patterns` | A `name`, how many `steps`, and a line of steps for every track. What is missing is silent |
+| `order` | The patterns to play, one after the other |
+
+| A step | |
+|---|---|
+| `.` | Nothing new |
+| `D5`, `F#4` | A note. `C4` is the C in the middle |
+| `frog` | An instrument as it is, such as a drum |
+| `D5:frog`, `D5/70` | A note on another instrument, and at 70% of the volume |
+| `-` | Stops the note before |
+| `\|` | Nothing, only for the eye |
+
+`pulse.SongFile` is for tools that write songs. In a browser a game with `assets.song` takes about 75 KB more than one with only `assets.sound`, or 30 KB compressed.
+
 A `Sound` is only a number, to copy and keep anywhere. Sounds come from `update`, never from `draw`. At most 64 play at once, and then one more takes the place of the oldest. Many together do not crackle: what is too loud is bent, not cut off. Without a sound device a game is silent, and nothing fails.
 
 **A test** hears nothing, but knows what was played, and `w.sounds` tells the same as in a window:
@@ -1046,7 +1086,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
-| `pulse/src/pulse/sound.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
+| `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
 | `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
 | `pulse/src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |

@@ -1,0 +1,175 @@
+namespace pulse
+
+priv const SHEET: str = r#"{
+    "tempo": 120, "beat": 4, "volume": 1,
+    "instruments": [
+        { "name": "lead", "effect": { "tone": "sine", "hold": 0.05, "fall": 0.05 }, "volume": 0.5 },
+        { "name": "pad", "effect": { "tone": "triangle", "hold": 0.01, "fall": 0.1 }, "sustain": true },
+        { "name": "kick", "effect": { "tone": "sine", "note": 40, "slide": -12, "hold": 0.02, "fall": 0.1 } }
+    ],
+    "tracks": [{ "instrument": "lead" }, { "instrument": "pad", "volume": 0.5 }],
+    "patterns": [
+        { "name": "A", "steps": 8, "tracks": ["A4 . . . | kick/50 . . .", ". . C3 . | . . - ."] },
+        { "name": "B", "steps": 4, "tracks": ["", "E3:pad"] }
+    ],
+    "order": ["A", "B", "A"],
+    "mine": true
+}"#
+
+priv fn tune() -> SongFile fails { Error } { SongFile.parse(std.bytes.of_str(SHEET))? }
+
+priv fn render_effects(s: SongFile) -> Rendered fails { Error } {
+    s.check()?
+    render_song(s, timbres_of(AssetBundle.new(), s, "a.song")?)?
+}
+
+priv fn loudest(x: [f32]) -> f32 {
+    let most = 0.0f32
+    for y in x { most = std.f32.max(most, std.f32.abs(y)) }
+    most
+}
+
+test "notes have the names of a piano" {
+    assert note_named("C4") == .Some(60.0) && note_named("a4") == .Some(69.0) && note_named("F#5") == .Some(78.0) && note_named("Bb3") == .Some(58.0) && note_named("bb3") == .Some(58.0)
+    for n in 12..132u32 { assert note_named(note_name(n.to_f64())) == .Some(n.to_f64()) }
+    for bad in ["", "C", "H4", "C##", "C#", "kick", "4C", "Cx4", "é"] { assert note_named(bad) is .None }
+}
+
+test "steps are read and written the same" {
+    for text in [".", "-", "E5", "F#4/50", "kick", "kick/5", "E5:bass", "E5:bass/0"] { assert Cell.parse(text)?.text() == text }
+    assert Cell.parse("E5:bass/50")? == .Play(Note { note: .Some(76.0), instrument: "bass", volume: 50 })
+    for bad in ["", "/50", "E5/101", "E5/x", "E5/", "kick:bass", "E5:a:b", "E5/1/2"] { assert (try Cell.parse(bad)) is .Err(_) }
+    let p = tune()?.patterns[0].clone()
+    let cells = p.cells(0)?
+    assert cells.len() == 8 && cells[0].text() == "A4" && cells[4].text() == "kick/50" && std.slice.all(p.cells(5)?[..]) { c => c is .Nothing }
+    let q = p.clone()
+    q.set_cells(0, cells, 4)
+    assert q.tracks[0] == "A4 . . . | kick/50" && q.cells(0)? == cells
+    q.set_cells(3, cells, 0)
+    assert q.tracks.len() == 4 && q.tracks[2] == ""
+}
+
+test "a song is as long as its steps, and each note is where it is written" {
+    let s = tune()?
+    assert s.steps() == 20 && s.step_seconds() == 0.125 && s.seconds() == 2.5
+    s.tracks[1].muted = true
+    let r = render_effects(s)?
+    // The lead's one note and the kick, twice each.
+    let step = 5512u64
+    for (at, on) in [(0u64, true), (1, false), (4, true), (6, false), (8, false), (12, true), (14, false), (16, true), (18, false)] {
+        assert (loudest(r.samples[at * step + 20..(at + 1) * step]) > 0.01) == on
+    }
+}
+
+test "what rings at the end goes on over the start, and it goes round without a seam" {
+    let s = tune()?
+    s.patterns[0].tracks[0] = ". . . . . . . A4"
+    s.instruments[0].effect = .Some(Effect { fall: 0.5 })
+    let r = render_effects(s)?
+    let round = 110250u64
+    assert r.loop_from > 0 && r.samples.len() == round + r.loop_from
+    // What comes after the end is what comes after the place where it goes back to.
+    let again = render_effects(SongFile { order: ["A", "B", "A", "A", "B", "A"], ..s.clone() })?
+    for i in 0..round { assert std.f32.abs(again.samples[round + r.loop_from + i] - r.samples[r.loop_from + i]) < 0.0001 }
+    let once = render_effects(SongFile { loops: false, ..s.clone() })?
+    assert once.loop_from == 0 && once.samples.len() > round && once.samples.len() < round + 44100
+}
+
+test "a held note lasts until the next or the silence, and a note ends the one before" {
+    let s = tune()?
+    s.tracks[0].muted = true
+    let r = render_effects(s)?
+    let step = 5512u64
+    assert loudest(r.samples[3 * step..6 * step]) > 0.2 && loudest(r.samples[5 * step..5 * step + 1000]) > 0.2
+    assert loudest(r.samples[7 * step..8 * step]) < 0.02 && loudest(r.samples[11 * step..12 * step]) > 0.2
+    s.instruments[1].sustain = false
+    assert loudest(render_effects(s)?.samples[4 * step..5 * step]) == 0.0
+    // A long one is cut within a few milliseconds.
+    s.instruments[1].effect = .Some(Effect { hold: 2.0, fall: 2.0 })
+    let long = render_effects(s)?
+    assert loudest(long.samples[5 * step..6 * step]) > 0.2 && loudest(long.samples[6 * step + 300..7 * step]) == 0.0
+}
+
+test "many loud notes stay within what there is room for" {
+    let s = tune()?
+    s.volume = 4.0
+    s.tracks = [Track { instrument: "lead", volume: 4.0 } for _ in 0..16]
+    s.patterns = [Pattern { name: "A", steps: 1, tracks: ["A4" for _ in 0..16] }]
+    s.order = ["A"]
+    let most = loudest(render_effects(s)?.samples)
+    assert most > 0.8 && most <= 1.0
+}
+
+priv fn complaint(change: |mut SongFile| -> ()) -> str {
+    let s = tune() catch { e => return e.message }
+    change(mut s)
+    s.check() catch { e => return e.message }
+    ""
+}
+
+test "a song that makes no sense says what is wrong" {
+    assert complaint({ _ => () }) == ""
+    assert complaint({ mut s => s.order.push("C") }).contains("\"C\"")
+    assert complaint({ mut s => s.order.clear() }) != ""
+    assert complaint({ mut s => s.tracks[0].instrument = "drum" }).contains("drum")
+    assert complaint({ mut s => s.instruments[0].name = "a4" }).contains("a4")
+    assert complaint({ mut s => s.instruments[0].name = "kick" }).contains("two")
+    assert complaint({ mut s => s.instruments[0].sound = .Some("x.wav") }).contains("only one")
+    assert complaint({ mut s => s.patterns[0].tracks[0] = "A4 . . . . . . . ." }).contains("9 in track 1")
+    assert complaint({ mut s => s.patterns[0].tracks[0] = "A4 boom" }).contains("boom")
+    assert complaint({ mut s => s.patterns[0].tracks[1] = "what?" }) != ""
+    assert complaint({ mut s => s.tempo = 0.0 }).contains("tempo") && complaint({ mut s => s.beat = 0 }).contains("beat")
+    assert complaint({ mut s => for _ in 0..400 { s.order.push("A") } }).contains("300")
+}
+
+priv fn wav_of(kind: u16, bits: u16, channels: u16, data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0")
+    for n in [kind, channels] { out.push_bytes([(n & 255).to_u8(), (n >> 8).to_u8()][..]) }
+    out.push_bytes(b"\x40\x1f\0\0\0\0\0\0\0\0")
+    out.push_bytes([(bits & 255).to_u8(), 0][..])
+    out.push_bytes(b"data")
+    out.push_bytes([data.len().to_u8(), 0, 0, 0][..])
+    out.push_bytes(data)
+    out
+}
+
+test "WAV files of every width are the same numbers" {
+    let half: [(u16, u16, view [u8]); 5] = [(1u16, 8u16, b"\xc0\x40"[..]), (1, 16, b"\0\x40\0\xc0"[..]), (1, 24, b"\0\0\x40\0\0\xc0"[..]), (1, 32, b"\0\0\0\x40\0\0\0\xc0"[..]), (3, 32, b"\0\0\0\x3f\0\0\0\xbf"[..])]
+    for (kind, bits, data) in half {
+        let .Some(w) = internal.decode_wav(wav_of(kind, bits, 1, data)) else { assert false }
+        assert w.samples == [0.5f32, -0.5] && w.rate == 8000
+        let .Some(both) = internal.decode_wav(wav_of(kind, bits, 2, data)) else { assert false }
+        assert both.samples == [0.0f32]
+    }
+    assert internal.decode_wav(wav_of(2, 4, 1, b"abcd")) is .None && internal.decode_wav(b"RIFF") is .None && internal.decode_wav(wav_of(1, 16, 0, b"ab")) is .None
+}
+
+priv struct Orchestra { song: Sound }
+priv fn Orchestra.update(mut g: Orchestra, mut w: Window, _dt: f32) { w.sounds.music(g.song) }
+impl Game for Orchestra { fn draw(_g: Orchestra, mut _c: Canvas) {} }
+
+priv const PARTS: str = r#"{ "instruments": [{ "name": "drum", "sound": "drum.sound" }, { "name": "tick", "sound": "tick.wav", "note": 60 }],
+    "tracks": [{ "instrument": "drum" }], "patterns": [{ "name": "A", "steps": 16, "tracks": ["drum . tick . C5:tick"] }], "order": ["A"] }"#
+
+priv fn orchestra_files(sheet: str, drum: str) -> AssetBundle {
+    let files = AssetBundle.new()
+    files.insert("music/a.song", std.bytes.of_str(sheet))
+    files.insert("music/drum.sound", std.bytes.of_str(drum))
+    files.insert("music/tick.wav", wav_of(1, 8, 1, b"\xc0\x40\xc0\x40"))
+    files
+}
+
+test "a game plays it as music, with sounds from beside it, and hears each change" {
+    let drum = r#"{ "effect": { "tone": "noise" }, "volume": 0.5 }"#
+    let h = Headless.new({ mut a => Orchestra { song: a.song("music/a.song")? } }, .{ assets: orchestra_files(PARTS, drum) })?
+    let _ = h.step_by(0.5, Orchestra.update)
+    assert h.played() == ["music/a.song"] && h.window.sounds.is_playing(h.game.song)
+    assert h.window.sounds.slots[0].parts == ["music/drum.sound", "music/tick.wav"] && h.window.sounds.slots[0].settings.group == .Music
+    for _ in 0..21 { let _ = h.step_by(0.5, Orchestra.update) }
+    let at = h.window.sounds.voices[0].at
+    assert at > 0.0 && h.swap_assets(orchestra_files(PARTS, r#"{ "effect": { "tone": "metal" } }"#))?
+    assert h.window.sounds.is_playing(h.game.song) && h.window.sounds.voices[h.window.sounds.voices.len() - 1].at == at
+    assert (try h.swap_assets(orchestra_files(PARTS.replace("tick.wav", "tock.wav"), drum))) is .Err(e) && e.message.contains("tock.wav")
+    assert (try h.swap_assets(orchestra_files("{ \"order\": [\"A\"] }", drum))) is .Err(e) && e.message.contains("music/a.song")
+}
