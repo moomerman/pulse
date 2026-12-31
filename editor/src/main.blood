@@ -61,10 +61,11 @@ priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proces
     let project = Project.open(o.project, o.offscreen)?
 
     let game = ui.Size { w: sides[0].to_f32(), h: sides[1].to_f32() }
-    let .Some(desk) = Desk.open("${project.name} – pulse", window_size(game), o.offscreen, o.frames, move script) else {
+    let top = title_bar(o.offscreen)
+    let .Some(desk) = Desk.open("${project.name} – pulse", window_size(game, top), o.offscreen, o.frames, move script) else {
         fail Refused { why: "cannot open a window that shows pictures" }
     }
-    let e = Editor { name: project.name.clone(), pad: Pad { width: game.w, height: game.h }, image: desk.image }
+    let e = Editor { name: project.name.clone(), pad: Pad { width: game.w, height: game.h }, image: desk.image, top }
     let stage = match move std.hot.try_box_new(Stage { desk: move desk, e: move e }) {
         .Ok(stage) => stage
         .Err(st) => {
