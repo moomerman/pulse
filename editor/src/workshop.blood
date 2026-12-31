@@ -1,0 +1,145 @@
+/// The part of a turn that sprites need: files, and images for the window. It goes on while the player is built, and without one.
+namespace editor
+
+/// A sprite as it was.
+@derive(Eq)
+struct Seen { name: str = "", rev: u64 = 0 }
+
+struct Workshop {
+    library: Library
+    /// What each image shows, so that only what has changed is uploaded.
+    canvas: str = ""
+    frames: Vec<pulse.Pixels> = []
+    /// Which sprite they are of, and how it was.
+    frames_of: Seen = Seen {}
+    items: Vec<str> = []
+    /// Of `inks`.
+    inks_of: Seen = Seen {}
+    previewed: u64 = 0
+    began: u64 = 0
+}
+
+fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns() } }
+
+/// Does what has been asked for, and saves. True if the window has to be drawn again.
+fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let new = false
+    if e.to_clipboard.take() is .Some(text) { let _ = window.clipboard_write(text) }
+    let made = false
+    if e.creating {
+        e.creating = false
+        new = true
+        if e.new_sprite.take() is .Some(form) {
+            try {
+                w.add_tab(mut e, w.library.create(form.name, form.side)?)
+                e.studio.tool = .Pencil
+                made = true
+            } catch { NoDoc { why } => { e.new_sprite = .Some(NewSprite { trouble: why, ..form }) } }
+        }
+    }
+    for name in e.wanted {
+        new = true
+        try { w.add_tab(mut e, w.library.open(name)?) } catch { NoDoc { why } => { e.refused = "$name: $why" } }
+    }
+    e.wanted.clear()
+    for i in 0..e.docs.len() {
+        let before = (e.docs[i].saves, e.docs[i].trouble.clone())
+        w.library.save(mut e.docs[i])
+        if before != (e.docs[i].saves, e.docs[i].trouble.clone()) { new = true }
+    }
+    let looked = w.library.looked
+    if w.library.look(made) {
+        new = true
+        e.items = w.library.items.clone()
+    }
+    if looked != w.library.looked {
+        for i in 0..e.docs.len() {
+            let rev = e.docs[i].rev
+            w.library.follow(mut e.docs[i])
+            e.docs[i].partner = w.library.partner(e.docs[i])
+            if e.docs[i].rev != rev { new = true }
+        }
+    }
+    e.seconds = (std.perf.now_ns() - w.began).to_f64() / 1.0e9
+    let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else { 0 }
+    if k != w.previewed {
+        w.previewed = k
+        new = true
+    }
+    new
+}
+
+priv fn Workshop.add_tab(mut w: Workshop, mut e: Editor, move d: Doc) needs { std.sys.Fs } {
+    d.partner = w.library.partner(d)
+    e.refused = ""
+    e.docs.push(move d)
+    e.go_to_tab(.Some(e.docs.len() - 1))
+}
+
+/// Brings the images up to what is to be drawn.
+fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost } {
+    if e.pictures.icons.is_empty() {
+        for i in 0..icon_count() { e.pictures.icons.push(upload(mut window, .none(), thumbnail(icon_pixels(i), ICON_SIDE * icon_zoom(e.scale)))) }
+    }
+    w.paint_items(mut e, mut window)
+    let .Some(i) = e.front else { return }
+    let of = Seen { name: e.docs[i].name.clone(), rev: e.docs[i].rev }
+    if w.inks_of != of && e.docs[i].stroke is .None {
+        e.inks = inks_of(e.docs[i].art.sheet, 16)
+        w.inks_of = of.clone()
+    }
+    w.paint_frames(mut e, i, mut window)
+    if e.docs[i].is_too_large() { return }
+    let art = e.docs[i].art
+    let cell = canvas_cell(middle, art.width(), art.height(), e.scale)
+    let strip = art.strip()
+    let at = std.num.min(art.at, strip.len() - 1)
+    let before: Option<u32> = if e.studio.onion && strip.len() > 1 { .Some(strip[(at + strip.len() - 1) % strip.len()]) } else { .None }
+    let what = "${of.name} ${of.rev} ${strip[at]} $cell ${e.studio.grid} ${before ?? 0} ${before is .Some(_)}"
+    if w.canvas == what { return }
+    w.canvas = what
+    let behind: Option<pulse.Pixels> = if before is .Some(b) { .Some(art.pixels(b)) } else { .None }
+    let bytes = canvas_pixels(art.pixels(strip[at]), behind, cell, e.studio.grid)
+    e.pictures.canvas = window.replace_image(e.pictures.canvas, bytes, (art.width() * cell).to_u64(), (art.height() * cell).to_u64())
+}
+
+priv fn upload(mut window: ui.Window, id: ui.ImageId, p: pulse.Pixels) -> ui.ImageId needs { ui.WindowHost } {
+    window.replace_image(id, p.as_rgba(), p.width().to_u64(), p.height().to_u64())
+}
+
+/// Below the canvas. During a stroke only its own frame changes.
+priv fn Workshop.paint_frames(mut w: Workshop, mut e: Editor, i: u64, mut window: ui.Window) needs { ui.WindowHost } {
+    let of = Seen { name: e.docs[i].name.clone(), rev: e.docs[i].rev }
+    if w.frames_of == of { return }
+    let same = w.frames_of.name == of.name
+    w.frames_of = move of
+    let art = e.docs[i].art
+    let side = std.f32.round(FRAME_SIDE * e.scale).to_u32()
+    let only: Option<u64> = if same && e.docs[i].stroke is .Some(_) { .Some(art.frame().to_u64()) } else { .None }
+    for k in 0..std.num.min(art.count().to_u64(), MOST_THUMBNAILS) {
+        if only is .Some(o) && o != k { continue }
+        let p = art.pixels(k.to_u32())
+        if k < w.frames.len() {
+            if w.frames[k] == p { continue }
+            e.pictures.frames[k] = upload(mut window, e.pictures.frames[k], thumbnail(p, side))
+            w.frames[k] = move p
+        } else {
+            e.pictures.frames.push(upload(mut window, .none(), thumbnail(p, side)))
+            w.frames.push(move p)
+        }
+    }
+}
+
+priv fn Workshop.paint_items(mut w: Workshop, mut e: Editor, mut window: ui.Window) needs { ui.WindowHost } {
+    for k in 0..e.items.len() {
+        let what = "${e.items[k].name} ${e.items[k].stamp}"
+        let p = e.items[k].thumbnail.clone() ?? pulse.Pixels.new(1, 1)
+        if k >= w.items.len() {
+            e.pictures.items.push(upload(mut window, .none(), p))
+            w.items.push(move what)
+        } else if w.items[k] != what {
+            e.pictures.items[k] = upload(mut window, e.pictures.items[k], p)
+            w.items[k] = move what
+        }
+    }
+}

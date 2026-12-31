@@ -1,0 +1,236 @@
+namespace editor
+
+priv const RED_INK: Ink = Ink { rgba: [255, 0, 0, 255] }
+priv const BLUE_INK: Ink = Ink { rgba: [0, 0, 255, 255] }
+
+/// Three frames of four by four, each of one colour, with an animation of the first two.
+priv fn three() -> Doc {
+    let sheet = pulse.Pixels.new(12, 4)
+    for y in 0..4u32 { for x in 0..12u32 { sheet.set(x, y, [(x / 4 + 1).to_u8(), 0, 0, 255]) } }
+    let file = pulse.SpriteFile {
+        image: "bee.png", width: .Some(4), height: .Some(4), animations: [pulse.Animation { name: "fly", frames: [0, 1, 0] }]
+    }
+    Doc.open("art/bee.sprite", "art/bee.png", move sheet, .Some(move file), "{}")
+}
+
+/// The red of the first pixel of each frame, which tells them apart.
+priv fn marks(d: Doc) -> Vec<u8> { [d.art.pixels(i).at(0, 0)[0] for i in 0..d.art.count()] }
+priv fn brush(tool: Tool) -> Brush { Brush { tool, ink: BLUE_INK, mirror: false } }
+priv fn at(x: i32, y: i32) -> Spot { Spot { x, y } }
+/// How many pixels of the frame have this colour.
+priv fn count_of(d: Doc, ink: Ink) -> u64 {
+    let n = 0u64
+    let p = d.art.pixels(d.art.frame())
+    for y in 0..p.height() { for x in 0..p.width() { if p.at(x, y) == ink.rgba { n += 1 } } }
+    n
+}
+priv fn whole_stroke(mut d: Doc, tool: Tool, a: Spot, b: Spot) {
+    assert d.press(a, brush(tool), false, false) is .None
+    d.drag(b, brush(tool))
+    d.release()
+}
+
+test "a stroke is one step to undo, whatever it went over, and only in its frame" {
+    let d = three()
+    d.show_animation(.None)
+    d.go_to(1)
+    let _ = d.press(at(0, 0), brush(.Pencil), false, false)
+    d.drag(at(3, 0), brush(.Pencil))
+    d.drag(at(9, 0), brush(.Pencil))
+    d.release()
+    assert count_of(d, BLUE_INK) == 4 && d.undo.len() == 1 && d.unsaved_image && !d.unsaved_file
+    assert marks(d) == [1u8, 0, 3]
+    d.step_back()
+    assert marks(d) == [1u8, 2, 3] && d.art.sheet == three().art.sheet
+    d.step_forward()
+    assert count_of(d, BLUE_INK) == 4
+}
+
+test "a stroke that changes nothing is no step" {
+    let d = three()
+    let _ = d.press(at(40, 40), brush(.Pencil), false, false)
+    d.release()
+    assert d.undo.is_empty() && !d.unsaved_image
+}
+
+test "a line follows the pointer, and giving up brings back what was there" {
+    let d = three()
+    let _ = d.press(at(0, 0), brush(.Line), false, false)
+    d.drag(at(3, 0), brush(.Line))
+    d.drag(at(3, 3), brush(.Line))
+    assert count_of(d, BLUE_INK) == 4 && d.art.pixels(0).at(1, 1) == BLUE_INK.rgba && d.art.pixels(0).at(3, 0) != BLUE_INK.rgba
+    d.give_up()
+    assert d.art == three().art && d.undo.is_empty()
+}
+
+test "the right button erases, and picking takes the colour and leaves the pixels" {
+    let d = three()
+    let _ = d.press(at(1, 1), brush(.Pencil), true, false)
+    d.release()
+    assert d.art.pixels(0).at(1, 1)[3] == 0
+    assert d.press(at(0, 0), brush(.Pencil), false, true) == .Some(Ink { rgba: [1, 0, 0, 255] })
+    // Where it is clear there is no colour.
+    assert d.press(at(1, 1), brush(.Picker), false, false) is .None && d.stroke is .None
+}
+
+test "filling stops at another colour, also at corners" {
+    let p = pulse.Pixels.new(3, 3)
+    for (x, y) in [(1u32, 0u32), (0, 1), (2, 1), (1, 2)] { p.set(x, y, RED_INK.rgba) }
+    flood(mut p, at(1, 1), BLUE_INK)
+    assert p.at(1, 1) == BLUE_INK.rgba && p.at(0, 0)[3] == 0
+    flood(mut p, at(-1, 0), BLUE_INK)
+}
+
+test "mirrored pixels are on both sides" {
+    let d = three()
+    let _ = d.press(at(0, 2), Brush { mirror: true, ..brush(.Pencil) }, false, false)
+    d.release()
+    assert d.art.pixels(0).at(0, 2) == BLUE_INK.rgba && d.art.pixels(0).at(3, 2) == BLUE_INK.rgba && count_of(d, BLUE_INK) == 2
+}
+
+test "a selection is moved, copied and wiped" {
+    let d = three()
+    whole_stroke(mut d, .Pencil, at(0, 0), at(0, 0))
+    whole_stroke(mut d, .Select, at(0, 0), at(1, 1))
+    assert d.selection == .Some(Area { x: 0, y: 0, w: 2, h: 2 }) && d.undo.len() == 1
+    let clip = d.copied()
+    whole_stroke(mut d, .Select, at(0, 0), at(2, 1))
+    assert d.selection == .Some(Area { x: 2, y: 1, w: 2, h: 2 }) && d.undo.len() == 2
+    let p = d.art.pixels(0)
+    assert p.at(2, 1) == BLUE_INK.rgba && p.at(0, 0)[3] == 0
+    d.nudge(0, 1)
+    assert d.art.pixels(0).at(2, 2) == BLUE_INK.rgba
+    d.wipe()
+    assert count_of(d, BLUE_INK) == 0
+    d.go_to(1)
+    d.paste(clip)
+    assert d.art.frame() == 1 && d.art.pixels(1).at(0, 0) == BLUE_INK.rgba && d.selection == .Some(Area { x: 0, y: 0, w: 2, h: 2 })
+}
+
+test "a new frame in an animation leaves the numbers of the others alone" {
+    let d = three()
+    d.go_to(1)
+    d.add_frame(true)
+    assert d.art.strip() == [0u32, 1, 3, 0] && d.art.frame() == 3 && marks(d) == [1u8, 2, 3, 2]
+    d.repeat_frame()
+    assert d.art.strip() == [0u32, 1, 3, 3, 0] && d.art.count() == 4
+    d.remove_frame()
+    d.move_frame(false)
+    assert d.unsaved_image && d.unsaved_file
+    while !d.undo.is_empty() { d.step_back() }
+    assert d.art.sheet == three().art.sheet && d.art.file == three().art.file
+}
+
+test "in all frames, removing and moving one renumbers what the animations show" {
+    let d = three()
+    d.show_animation(.None)
+    d.move_frame(true)
+    assert marks(d) == [2u8, 1, 3] && d.art.file.animations[0].frames == [1u32, 0, 1] && d.art.at == 1
+    d.remove_frame()
+    assert marks(d) == [2u8, 3] && d.art.file.animations[0].frames == [0u32]
+    d.go_to(0)
+    d.remove_frame()
+    // An animation without frames would show all of them.
+    assert marks(d) == [3u8] && d.art.file.animations.is_empty()
+    d.remove_frame()
+    assert d.art.count() == 1
+}
+
+test "a picture that another sprite uses keeps its frames where they are" {
+    let d = three()
+    d.partner = "wasp.sprite"
+    d.add_frame(false)
+    assert d.art.count() == 3 && d.trouble.contains("wasp.sprite") && d.undo.is_empty()
+}
+
+test "animations are named, timed and taken away" {
+    let d = three()
+    d.go_to(1)
+    d.add_animation()
+    assert d.art.strip() == [1u32] && d.typed_name == "animation 2"
+    d.typed_name = "fly"
+    d.apply_name()
+    assert d.trouble.contains("fly") && d.art.file.animations[1].name == "animation 2"
+    d.typed_name = " land "
+    d.apply_name()
+    d.change_speed(-20.0)
+    d.change_loop()
+    let a = d.art.file.animations[1].clone()
+    assert a.name == "land" && a.fps == 1.0 && !a.loops && d.trouble == ""
+    d.remove_animation()
+    assert d.art.play is .None && d.art.frame() == 1 && d.art.file.animations.len() == 1 && d.art.count() == 3
+}
+
+test "another size keeps the drawing in the middle, on the same ground" {
+    let d = three()
+    d.hold_at(.Some(pulse.Vec2 { x: 2.0, y: 4.0 }))
+    d.typed_width = "8"
+    d.typed_height = "6"
+    d.apply_size()
+    let p = d.art.pixels(1)
+    assert (p.width(), p.height()) == (8, 6) && p.at(2, 2)[0] == 2 && p.at(5, 5)[0] == 2 && p.at(1, 5)[3] == 0 && p.at(2, 1)[3] == 0
+    assert d.art.file.hold == .Some(pulse.Vec2 { x: 4.0, y: 6.0 }) && d.art.count() == 3
+    d.typed_width = "3"
+    d.typed_height = "3"
+    d.apply_size()
+    assert d.art.count() == 3 && marks(d) == [1u8, 2, 3]
+    d.typed_width = "0"
+    d.apply_size()
+    assert d.art.width() == 3 && d.trouble != ""
+}
+
+test "a picture becomes a sprite when it is cut into frames" {
+    let sheet = three().art.sheet.clone()
+    let d = Doc.open("bee.png", "bee.png", move sheet, .None, "{}")
+    d.add_frame(false)
+    assert d.plain && d.art.count() == 1
+    d.typed_width = "4"
+    d.cut_into_frames()
+    assert !d.plain && d.name == "bee.sprite" && d.art.count() == 3 && d.unsaved_file && !d.unsaved_image
+}
+
+test "the preview goes round, or rests on the last frame for a second" {
+    let d = three()
+    let early: Vec<u64> = [d.preview(t) for t in [0.0f64, 0.1, 0.25, 0.31]]
+    assert early == [0u64, 1, 2, 0]
+    d.change_loop()
+    let late: Vec<u64> = [d.preview(t) for t in [0.25f64, 0.9, 1.31]]
+    assert late == [2u64, 2, 0]
+    d.playing = false
+    d.go_to(1)
+    assert d.preview(0.25) == 1
+}
+
+test "colours as text" {
+    assert Ink.from_hex("#Ff8000") == .Some(Ink { rgba: [255, 128, 0, 255] }) && Ink.from_hex("ff800080") == .Some(Ink { rgba: [255, 128, 0, 128] })
+    for bad in ["", "#", "#fff", "#gggggg", "#ff80001"] { assert Ink.from_hex(bad) is .None }
+    assert opaque(0xff8000).hex() == "#ff8000" && (Ink { rgba: [1, 2, 3, 0] }).hex() == "#01020300"
+    assert inks_of(three().art.sheet, 2).len() == 2
+}
+
+test "the code names the sprite as the game does" {
+    let code = std.text.join(three().code(), "\n")
+    assert code.contains("assets.sprite(\"art/bee.sprite\")?") && code.contains("bee: ") && code.contains("play: \"fly\"")
+}
+
+test "the text of a file has an animation on each line, and keeps what is not pulse's" {
+    let d = three()
+    d.hold_at(.Some(pulse.Vec2 { x: 2.0, y: 3.5 }))
+    d.change_speed(2.0)
+    let before = r#"{ "animations": [{ "name": "fly", "sound": "buzz" }], "palette": [1, 2.50], "width": 9 }"#
+    let text = sprite_text(d.art.file, before)
+    assert text == """
+        {
+            "image": "bee.png",
+            "width": 4,
+            "height": 4,
+            "hold": { "x": 2, "y": 3.5 },
+            "animations": [
+                { "name": "fly", "frames": [0, 1, 0], "fps": 12, "sound": "buzz" }
+            ],
+            "palette": [1,2.50]
+        }
+
+        """
+    assert pulse.SpriteFile.parse(std.bytes.of_str(text))? == d.art.file && sprite_text(d.art.file, text) == text
+}

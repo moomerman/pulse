@@ -1,0 +1,137 @@
+/// Drawing on pixels, one frame of a sprite at a time. Places may be outside the picture; nothing happens there.
+namespace editor
+
+@derive(Copy, Eq, Show)
+struct Spot { x: i32, y: i32 }
+
+@derive(Copy, Eq, Show)
+struct Area { x: i32, y: i32, w: i32, h: i32 }
+
+/// Four bytes, as `pulse.Pixels` has them.
+@derive(Copy, Eq, Show)
+struct Ink { rgba: [u8; 4] }
+
+const CLEAR: Ink = Ink { rgba: [0, 0, 0, 0] }
+
+fn Area.of(a: Spot, b: Spot) -> Area {
+    let (x, y) = (std.num.min(a.x, b.x), std.num.min(a.y, b.y))
+    Area { x, y, w: std.num.max(a.x, b.x) - x + 1, h: std.num.max(a.y, b.y) - y + 1 }
+}
+fn Area.contains(a: Area, s: Spot) -> bool { s.x >= a.x && s.y >= a.y && s.x < a.x + a.w && s.y < a.y + a.h }
+fn Area.moved(a: Area, dx: i32, dy: i32) -> Area { Area { x: a.x + dx, y: a.y + dy, ..a } }
+
+/// The part that is in a picture of this size, if there is any.
+fn Area.within(a: Area, width: u32, height: u32) -> Option<Area> {
+    let (x, y) = (std.num.max(a.x, 0), std.num.max(a.y, 0))
+    let (w, h) = (std.num.min(a.x + a.w, width.to_i32()) - x, std.num.min(a.y + a.h, height.to_i32()) - y)
+    if w > 0 && h > 0 { .Some(Area { x, y, w, h }) } else { .None }
+}
+
+fn is_inside(p: pulse.Pixels, s: Spot) -> bool { s.x >= 0 && s.y >= 0 && s.x < p.width().to_i32() && s.y < p.height().to_i32() }
+
+fn ink_at(p: pulse.Pixels, s: Spot) -> Option<Ink> { if is_inside(p, s) { .Some(Ink { rgba: p.at(s.x.to_u32(), s.y.to_u32()) }) } else { .None } }
+
+/// With `mirror`, also on the other side of the middle.
+fn dot(mut p: pulse.Pixels, s: Spot, ink: Ink, mirror: bool) {
+    if is_inside(p, s) { p.set(s.x.to_u32(), s.y.to_u32(), ink.rgba) }
+    if mirror { dot(mut p, Spot { x: p.width().to_i32() - 1 - s.x, y: s.y }, ink, false) }
+}
+
+/// Both ends included.
+fn stroke_line(mut p: pulse.Pixels, a: Spot, b: Spot, ink: Ink, mirror: bool) {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let n = std.num.max(std.num.max(dx, 0 - dx), std.num.max(dy, 0 - dy))
+    if n == 0 {
+        dot(mut p, a, ink, mirror)
+        return
+    }
+    for i in 0..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        dot(mut p, Spot { x: a.x + std.f32.round(dx.to_f32() * t).to_i32(), y: a.y + std.f32.round(dy.to_f32() * t).to_i32() }, ink, mirror)
+    }
+}
+
+/// What has the same colour and hangs together, but not over corners.
+fn flood(mut p: pulse.Pixels, s: Spot, ink: Ink) {
+    let .Some(old) = ink_at(p, s) else { return }
+    if old == ink { return }
+    let waiting: Vec<Spot> = [s]
+    while !waiting.is_empty() {
+        let at = waiting.pop() catch { _ => return }
+        if ink_at(p, at) != .Some(old) { continue }
+        dot(mut p, at, ink, false)
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] { waiting.push(Spot { x: at.x + dx, y: at.y + dy }) }
+    }
+}
+
+fn erase(mut p: pulse.Pixels, a: Area) {
+    let .Some(b) = a.within(p.width(), p.height()) else { return }
+    for y in b.y..b.y + b.h { for x in b.x..b.x + b.w { p.set(x.to_u32(), y.to_u32(), CLEAR.rgba) } }
+}
+
+/// A copy of a part, with nothing where it is outside.
+fn cut_out(p: pulse.Pixels, a: Area) -> pulse.Pixels {
+    let out = pulse.Pixels.new(std.num.max(a.w, 1).to_u32(), std.num.max(a.h, 1).to_u32())
+    for y in 0..a.h { for x in 0..a.w {
+        if ink_at(p, Spot { x: a.x + x, y: a.y + y }) is .Some(ink) { out.set(x.to_u32(), y.to_u32(), ink.rgba) }
+    } }
+    out
+}
+
+/// Puts `part` there. With `over`, its clear pixels leave what is there already.
+fn put(mut p: pulse.Pixels, part: pulse.Pixels, x: i32, y: i32, over: bool) {
+    for j in 0..part.height() { for i in 0..part.width() {
+        let ink = part.at(i, j)
+        let at = Spot { x: x + i.to_i32(), y: y + j.to_i32() }
+        if is_inside(p, at) && !(over && ink[3] == 0) { p.set(at.x.to_u32(), at.y.to_u32(), ink) }
+    } }
+}
+
+/// The colours in it that can be seen, the most used first.
+fn inks_of(p: pulse.Pixels, most: u64) -> Vec<Ink> {
+    let counts: Map<u32, u64> = Map.new()
+    let all = p.as_rgba()
+    for i in 0..all.len() / 4 {
+        if all[4 * i + 3] == 0 { continue }
+        let key = std.bytes.load_u32_le(all, 4 * i)
+        counts.insert(key, (counts.get(key) ?? 0) + 1)
+    }
+    let found: Vec<(u64, u32)> = []
+    for (key, n) in counts.entries() { found.push((n, key)) }
+    found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { a.1.cmp(b.1) } }
+    [Ink.unpacked(k) for (_, k) in found[0..std.num.min(found.len(), most)]]
+}
+
+priv fn Ink.unpacked(k: u32) -> Ink { Ink { rgba: [(k & 255).to_u8(), (k >> 8 & 255).to_u8(), (k >> 16 & 255).to_u8(), (k >> 24).to_u8()] } }
+
+fn opaque(rgb: u32) -> Ink { Ink { rgba: [(rgb >> 16 & 255).to_u8(), (rgb >> 8 & 255).to_u8(), (rgb & 255).to_u8(), 255] } }
+
+/// `#rrggbb`, and two digits more unless it is opaque.
+fn Ink.hex(c: Ink) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for i in 0..if c.rgba[3] == 255 { 3u64 } else { 4 } {
+        let b = c.rgba[i].to_u64()
+        out.push(digits[b / 16..b / 16 + 1])
+        out.push(digits[b % 16..b % 16 + 1])
+    }
+    out
+}
+
+/// Also without the `#`.
+fn Ink.from_hex(text: str) -> Option<Ink> {
+    let t = text.trim()
+    let digits = t[if t.starts_with("#") { 1u64 } else { 0 }..t.len()]
+    if digits.len() != 6 && digits.len() != 8 { return .None }
+    let out = Ink { rgba: [0, 0, 0, 255] }
+    for i in 0..digits.len() / 2 { out.rgba[i] = (nibble(digits.byte(2 * i))? * 16 + nibble(digits.byte(2 * i + 1))?).to_u8() }
+    .Some(out)
+}
+
+priv fn nibble(b: u8) -> Option<u32> {
+    let c = b.to_u32()
+    if c >= 48 && c <= 57 { return .Some(c - 48) }
+    if c >= 97 && c <= 102 { return .Some(c - 87) }
+    if c >= 65 && c <= 70 { return .Some(c - 55) }
+    .None
+}

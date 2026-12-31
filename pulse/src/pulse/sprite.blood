@@ -26,27 +26,58 @@ pub struct Sprite {
     priv animations: Vec<Animation>
 }
 
-/// What is in a `.sprite` file. Keys that are not here are for tools, and skipped.
-@derive(std.Json)
-priv struct SpriteFile {
+/// What is in a `.sprite` file. A game has no need of it: `Assets.sprite` reads one. It is for tools that write them. Keys that
+/// are not here are the tools' own, and skipped.
+@derive(Eq, std.Json)
+pub struct SpriteFile {
     /// The PNG file, seen from the folder that this file is in.
-    image: str
+    pub image: str
     /// Of a frame, in pixels. Without them it is the whole picture. Frames are counted from 0, row after row from the top left.
-    width: Option<u32> = .None
-    height: Option<u32> = .None
+    pub width: Option<u32> = .None
+    pub height: Option<u32> = .None
     /// The point of a frame that `Canvas.sprite` puts where it is told, from the frame's top left corner. The middle, if there is none.
-    hold: Option<Vec2> = .None
-    animations: Vec<Animation> = []
+    pub hold: Option<Vec2> = .None
+    pub animations: Vec<Animation> = []
 }
 
-@derive(std.Json)
-priv struct Animation {
-    name: str
+/// One of a `SpriteFile`.
+@derive(Eq, std.Json)
+pub struct Animation {
+    pub name: str
     /// Empty is all of them.
-    frames: Vec<u32> = []
-    fps: f64 = 10.0
+    pub frames: Vec<u32> = []
+    pub fps: f64 = 10.0
     /// Without this it stays on its last frame.
-    loops: bool = true
+    pub loops: bool = true
+}
+
+/// Fails if this is no such JSON. Whether it goes with its picture, `check` says.
+pub fn SpriteFile.parse(bytes: [u8]) -> SpriteFile fails { Error } {
+    std.json.decode<SpriteFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+}
+
+/// The name of its picture among the assets, if its own is `name`.
+pub fn SpriteFile.image_name(f: SpriteFile, name: str) -> str {
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    if folder == "" { f.image.clone() } else { "$folder/${f.image}" }
+}
+
+/// Fails if it does not go with a picture of this size.
+pub fn SpriteFile.check(f: SpriteFile, width: u32, height: u32) fails { Error } {
+    let w = f.width ?? width
+    let h = f.height ?? height
+    if w == 0 || h == 0 || w > width || h > height {
+        fail asset_error("a frame of $w by $h pixels does not fit in ${f.image}, which has $width by $height")
+    }
+    let count = (width / w) * (height / h)
+    for i in 0..f.animations.len() {
+        let name = f.animations[i].name
+        for j in 0..i { if f.animations[j].name == name { fail asset_error("two animations are called \"$name\"") } }
+        if !(f.animations[i].fps > 0.0 && std.f64.is_finite(f.animations[i].fps)) { fail asset_error("the fps of \"$name\" should be more than 0") }
+        for k in f.animations[i].frames {
+            if k >= count { fail asset_error("\"$name\" shows frame $k, but the last one in ${f.image} is ${count - 1}") }
+        }
+    }
 }
 
 /// Makes a sprite from a `.sprite` file and the PNG file that it names, which have to be in the game's list of assets both.
@@ -54,31 +85,16 @@ priv struct Animation {
 ///     Garden { bee: assets.sprite("bee.sprite")? }
 pub fn Assets.sprite(mut a: Assets, name: str, options: TextureOptions = .{}) -> Sprite fails { Error } {
     let bytes = a.read(name)?
-    let file = std.json.decode<SpriteFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error("$name: ${e.format_in(bytes)}") }
-    let folder = std.path.parent_in(.Posix, name) ?? ""
-    let image = if folder == "" { file.image.clone() } else { "$folder/${file.image}" }
-    let sheet = a.texture(image, options) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
-    Sprite.cut(sheet, move file) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
-}
-
-priv fn Sprite.cut(sheet: Texture, move file: SpriteFile) -> Sprite fails { Error } {
-    let SpriteFile { image, width, height, hold, animations } = move file
-    let w = width ?? sheet.width
-    let h = height ?? sheet.height
-    if w == 0 || h == 0 || w > sheet.width || h > sheet.height {
-        fail asset_error("a frame of $w by $h pixels does not fit in $image, which has ${sheet.width} by ${sheet.height}")
-    }
-    let count = (sheet.width / w) * (sheet.height / h)
-    for i in 0..animations.len() {
-        let name = animations[i].name.clone()
-        for j in 0..i { if animations[j].name == name { fail asset_error("two animations are called \"$name\"") } }
-        if !(animations[i].fps > 0.0 && std.f64.is_finite(animations[i].fps)) { fail asset_error("the fps of \"$name\" should be more than 0") }
-        for f in animations[i].frames {
-            if f >= count { fail asset_error("\"$name\" shows frame $f, but the last one in $image is ${count - 1}") }
-        }
-        if animations[i].frames.is_empty() { animations[i].frames = [f for f in 0..count] }
-    }
-    Sprite { sheet, width: w, height: h, hold: hold ?? Vec2 { x: w.to_f32() / 2.0, y: h.to_f32() / 2.0 }, animations: move animations }
+    try {
+        let file = SpriteFile.parse(bytes)?
+        let sheet = a.texture(file.image_name(name), options)?
+        file.check(sheet.width, sheet.height)?
+        let w = file.width ?? sheet.width
+        let h = file.height ?? sheet.height
+        for a in mut file.animations { if a.frames.is_empty() { a.frames = [f for f in 0..(sheet.width / w) * (sheet.height / h)] } }
+        let SpriteFile { hold, animations, .. } = move file
+        Sprite { sheet, width: w, height: h, hold: hold ?? Vec2 { x: w.to_f32() / 2.0, y: h.to_f32() / 2.0 }, animations: move animations }
+    } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
 }
 
 /// Of a frame, in pixels.

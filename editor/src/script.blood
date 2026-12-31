@@ -7,11 +7,18 @@ enum Action {
     Wait(u64)
     Until(Goal)
     Ask(Ask)
-    Down(ui.KeyIn)
-    Up(ui.KeyIn)
-    /// In the game's points.
+    Down(ui.KeyIn, ui.Mods)
+    Up(ui.KeyIn, ui.Mods)
+    /// Writes in the field that has the keyboard.
+    Write(str)
+    /// The tab of the game, or of a sprite, which is opened if it is not yet.
+    Tab(Option<str>)
+    NewSprite { name: str, side: u32 }
+    Do(Do)
+    Size { w: str, h: str }
+    /// In the game's points, or in pixels of the sprite in front.
     Move { x: f32, y: f32 }
-    Button { down: bool }
+    Button { down: bool, right: bool = false }
     /// Steps of a wheel, positive away from the user.
     Scroll(f32)
     /// Another program's window takes over, or gives back.
@@ -45,9 +52,14 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   until running|paused|quit|gave-up|failed|died|build N
                                  at most a minute; "failed" is the build, "died" the game
   play-pause, step [N], reload, restart
-  down KEY, up KEY, tap KEY      a, 1, space, enter, tab, escape, left, right, up, down, f1 to f12
-  move X Y, click X Y            in the game's points
-  press, release                 the left button
+  down KEY, up KEY, tap KEY      a, 1, space, enter, tab, escape, backspace, delete, left, right, up, down, f1 to f12;
+                                 with cmd+, ctrl+, alt+ or shift+ before it
+  write TEXT                     in the field that has the keyboard
+  move X Y, click X Y            in the game's points, or in pixels of the sprite in front, from 0
+  press [right], release [right] the left button, or the right one
+  open NAME, game                the tab of a sprite or a picture, such as bee.sprite, and of the game
+  new NAME [N]                   a new sprite of N by N pixels, 16 without N
+  colour RRGGBB, size W H        of the brush, and of the frames of the sprite in front
   scroll N                       steps of the wheel, positive away from the user
   leave, return                  another program's window takes over, and gives back
   resize W H                     the window
@@ -70,11 +82,29 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "step" if n <= 2 => { for _i in 0..if n == 2 { count(words[1])? } else { 1 } { out.push(.Ask(.Step)) } }
             "reload" if n == 1 => out.push(.Ask(.Reload))
             "restart" if n == 1 => out.push(.Ask(.Restart))
-            "down" if n == 2 => out.push(.Down(key_named(words[1])?))
-            "up" if n == 2 => out.push(.Up(key_named(words[1])?))
+            "down" if n == 2 => {
+                let (key, mods) = chord(words[1])?
+                out.push(.Down(key, mods))
+            }
+            "up" if n == 2 => {
+                let (key, mods) = chord(words[1])?
+                out.push(.Up(key, mods))
+            }
             "tap" if n == 2 => {
-                out.push(.Down(key_named(words[1])?))
-                out.push(.Up(key_named(words[1])?))
+                let (key, mods) = chord(words[1])?
+                out.push(.Down(key, mods))
+                out.push(.Up(key, mods))
+            }
+            "write" if n >= 2 => out.push(.Write(raw.trim()["write".len()..raw.trim().len()].trim()))
+            "open" if n == 2 => out.push(.Tab(.Some(words[1].clone())))
+            "game" if n == 1 => out.push(.Tab(.None))
+            "new" if n == 2 || n == 3 => out.push(.NewSprite { name: words[1].clone(), side: std.num.clamp(if n == 3 { count(words[2])? } else { 16 }, 1, MAX_SIDE.to_u64()).to_u32() })
+            "colour" if n == 2 => {
+                let .Some(ink) = Ink.from_hex(words[1]) else { fail BadScript { why: "--do: \"${words[1]}\" is no colour" } }
+                out.push(.Do(.Ink(ink)))
+            }
+            "size" if n == 3 => {
+                out.push(.Size { w: words[1].clone(), h: words[2].clone() })
             }
             "move" if n == 3 => out.push(.Move { x: number(words[1])?, y: number(words[2])? })
             "click" if n == 3 => {
@@ -82,8 +112,8 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 out.push(.Button { down: true })
                 out.push(.Button { down: false })
             }
-            "press" if n == 1 => out.push(.Button { down: true })
-            "release" if n == 1 => out.push(.Button { down: false })
+            "press" if n == 1 || words[n - 1] == "right" => out.push(.Button { down: true, right: n == 2 })
+            "release" if n == 1 || words[n - 1] == "right" => out.push(.Button { down: false, right: n == 2 })
             "scroll" if n == 2 => out.push(.Scroll(number(words[1])?))
             "leave" if n == 1 => out.push(.Window { focused: false })
             "return" if n == 1 => out.push(.Window { focused: true })
@@ -118,6 +148,22 @@ priv fn goal(words: [str]) -> Goal fails { BadScript } {
     fail BadScript { why: "--do cannot wait until \"${std.text.join(words.to_vec(), " ")}\"" }
 }
 
+/// A key with what is held besides, such as `cmd+shift+z`.
+priv fn chord(s: str) -> (ui.KeyIn, ui.Mods) fails { BadScript } {
+    let parts = s.split("+")
+    let mods = ui.Mods {}
+    for i in 0..parts.len() - 1 {
+        match parts[i] {
+            "cmd" => { mods.cmd = true }
+            "ctrl" => { mods.ctrl = true }
+            "alt" => { mods.opt = true }
+            "shift" => { mods.shift = true }
+            _ => fail BadScript { why: "--do does not know \"$s\"" }
+        }
+    }
+    (key_named(parts[parts.len() - 1])?, mods)
+}
+
 priv fn key_named(s: str) -> ui.KeyIn fails { BadScript } {
     if s.len() == 1 { return .Char { ch: s.byte(0).to_u32() } }
     if s.starts_with("f") {
@@ -129,6 +175,8 @@ priv fn key_named(s: str) -> ui.KeyIn fails { BadScript } {
         "enter" => .Enter
         "tab" => .Tab
         "escape" => .Escape
+        "delete" => .Delete
+        "backspace" => .Backspace
         "left" => .Left
         "right" => .Right
         "up" => .Up
@@ -150,18 +198,18 @@ fn Goal.is_reached(g: Goal, f: Facts, failures: u64) -> bool {
     }
 }
 
-/// The events that the window's host would send for a key. A letter comes as text.
-fn key_event(key: ui.KeyIn, down: bool) -> ui.engine.HostEvent {
-    if key is .Char { ch } {
+/// The event that the window's host would send for a key. A letter comes as text, but not with Cmd or Ctrl.
+fn key_event(key: ui.KeyIn, down: bool, mods: ui.Mods = ui.Mods {}) -> ui.engine.HostEvent {
+    let ev = if key is .Char { ch } {
         let code = ch.to_i32()
-        return if down { host_event(ui.engine.EV_TEXT, 0, code) } else { host_event(ui.engine.EV_KEY_UP, code, 0) }
-    }
-    host_event(if down { ui.engine.EV_KEY } else { ui.engine.EV_KEY_UP }, host_code(key), 0)
+        if !down { host_event(ui.engine.EV_KEY_UP, code, 0) } else if mods.cmd || mods.ctrl { host_event(ui.engine.EV_KEY, code, 0) } else { host_event(ui.engine.EV_TEXT, 0, code) }
+    } else { host_event(if down { ui.engine.EV_KEY } else { ui.engine.EV_KEY_UP }, host_code(key), 0) }
+    ui.engine.HostEvent { mods: ui.engine.mac_mod_bits(mods), ..ev }
 }
 
 priv fn host_code(key: ui.KeyIn) -> i32 {
     match key {
-        .Tab => 9, .Enter => 13, .Escape => 27, .Space => 32, .Up => 63232, .Down => 63233, .Left => 63234, .Right => 63235
+        .Tab => 9, .Backspace => 127, .Delete => ui.engine.HOST_KEY_DELETE, .Enter => 13, .Escape => 27, .Space => 32, .Up => 63232, .Down => 63233, .Left => 63234, .Right => 63235
         .F { n } => ui.engine.HOST_KEY_F1 + n.to_i32() - 1
         _ => 0
     }

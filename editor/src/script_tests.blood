@@ -7,12 +7,21 @@ test "a script is a list of actions" {
     assert s.len() == 11
     assert s[0] is .Until(g) && g == .Running
     assert s[1] is .Wait(n) && n == 60
-    assert s[2] is .Down(k) && k == .Char { ch: 119 } && s[3] is .Up(_)
+    assert s[2] is .Down(k, _) && k == .Char { ch: 119 } && s[3] is .Up(_, _)
     assert s[4] is .Move { x, y } && x == 10.0 && y == 20.5
     assert s[7] is .Ask(a) && a == .Step && s[8] is .Ask(_)
     assert s[9] is .Until(g) && g == .Build(3)
     assert s[10] is .Screenshot(path) && path == "/tmp/a b.png"
     assert parse_script("")?.is_empty() && parse_script("tap f6")?.len() == 2
+}
+
+test "keys can have others held, and sprites have words of their own" {
+    let s = parse_script("tap cmd+shift+z; write a name; open art/bee.sprite; game; new moth 24; colour ff8000; press right")?
+    assert s[0] is .Down(k, m) && k == .Char { ch: 122 } && m.cmd && m.shift && !m.opt
+    assert key_event(.Char { ch: 122 }, true, ui.Mods { cmd: true }).kind == ui.engine.EV_KEY
+    assert s[2] is .Write(t) && t == "a name" && s[3] is .Tab(n) && n == .Some("art/bee.sprite") && s[4] is .Tab(g) && g is .None
+    assert s[5] is .NewSprite { side, .. } && side == 24 && s[6] is .Do(d) && d == .Ink(opaque(0xff8000)) && s[7] is .Button { down, right } && down && right
+    assert complaint("tap hyper+z").contains("hyper") && complaint("colour red").contains("red")
 }
 
 test "what it does not know is told" {

@@ -117,17 +117,40 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             if goal == .Died { d.failures = e.facts.failures }
         }
         .Ask(ask) => e.asked.push(ask)
-        .Down(key) => d.route(mut e, key_event(key, true))
-        .Up(key) => d.route(mut e, key_event(key, false))
+        .Down(key, mods) => d.route(mut e, key_event(key, true, mods))
+        .Up(key, mods) => d.route(mut e, key_event(key, false, mods))
+        .Write(text) => {
+            for c in text.chars() {
+                let code: u32 = c
+                d.route(mut e, host_event(ui.engine.EV_TEXT, 0, code.to_i32()))
+            }
+        }
+        .Tab(name) => {
+            if name is .Some(n) { e.open_named(n) } else {
+                d.scene.input_with(mut e, .Activate { id: tab_id(0) }, draw, on)
+            }
+        }
+        .NewSprite { name, side } => {
+            e.new_sprite = .Some(NewSprite { name, side })
+            e.creating = true
+        }
+        .Do(what) => e.carry_out(what)
+        .Size { w, h } => {
+            e.type_in(.Width, w)
+            e.type_in(.Height, h)
+            e.carry_out(if e.doc() is .Some(s) && s.plain { .CutIntoFrames } else { .ApplySize })
+        }
         .Move { x, y } => {
-            if d.scene.rect_of(game_id()) is .Some(r) {
-                d.pointer = ui.Size { w: r.x + x * r.w / e.pad.width, h: r.y + y * r.h / e.pad.height }
+            // The middle of a pixel, if it is a sprite.
+            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
+            if d.scene.rect_of(id) is .Some(r) {
+                d.pointer = ui.Size { w: r.x + (x + half) * r.w / w, h: r.y + (y + half) * r.h / h }
                 d.route(mut e, point_event(ui.engine.EV_MOVE, d.pointer.w, d.pointer.h))
             }
         }
-        .Button { down } => {
-            let at = d.pointer
-            d.route(mut e, point_event(if down { ui.engine.EV_DOWN } else { ui.engine.EV_UP }, at.w, at.h))
+        .Button { down, right } => {
+            let ev = point_event(if down { ui.engine.EV_DOWN } else { ui.engine.EV_UP }, d.pointer.w, d.pointer.h)
+            d.route(mut e, ui.engine.HostEvent { mods: if right { 1u32 << ui.engine.BUTTON_SHIFT } else { 0 }, ..ev })
         }
         .Scroll(steps) => d.route(mut e, host_event(ui.engine.EV_SCROLL, 0, (steps * 16.0).to_i32()))
         .Window { focused } => d.route(mut e, host_event(if focused { ui.engine.EV_FOCUS } else { ui.engine.EV_BLUR }, 0, 0))

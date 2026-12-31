@@ -8,6 +8,7 @@ namespace editor
 struct Stage {
     desk: Desk
     e: Editor
+    workshop: Workshop
     meter: Meter = Meter {}
     /// The box of the `supervisor.Session`, or 0 while there is none.
     session: u64 = 0
@@ -51,10 +52,21 @@ fn wait(stage: u64) -> bool needs { std.sys.Clock, std.sys.Stdio, ui.WindowHost,
     go
 }
 
+/// Draws, after what the sprites need.
+fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Fs, ui.WindowHost } {
+    let changed = st.workshop.turn(mut st.e, st.desk.window)
+    let size = st.desk.scene.draft.vp()
+    let scale = st.desk.window.pixel_size().w.to_f32() / std.f32.max(size.w, 1.0)
+    if scale > 0.0 { st.e.scale = scale }
+    let shares = share(ui.Size { w: size.w, h: size.h - st.e.top }, ui.Size { w: st.e.pad.width, h: st.e.pad.height }, !st.e.facts.problems(st.e.seen).is_empty())
+    st.workshop.paint(mut st.e, mut st.desk.window, shares.middle)
+    st.desk.show(st.e, new || changed, busy || st.e.is_moving())
+}
+
 /// The rest of a turn: the game's part if there is one, and drawing.
 fn Stage.work(mut st: Stage) needs { std.sys.Fs, std.sys.Process, wire.Posix, ui.WindowHost } {
     let .Some(s) = std.hot.try_box_take<supervisor.Session>(st.session) else {
-        st.desk.show(st.e, true, false)
+        st.show(true, false)
         return
     }
     for ask in st.e.asked {
@@ -78,7 +90,7 @@ fn Stage.work(mut st: Stage) needs { std.sys.Fs, std.sys.Process, wire.Posix, ui
     } }
     let t1 = std.perf.now_ns()
     let new = st.e.look(facts_of(s), s.log())
-    st.desk.show(st.e, turn.fresh || new, s.is_playing())
+    st.show(turn.fresh || new, s.is_playing())
     let t2 = std.perf.now_ns()
     turn = Turn { whole: t2 - st.before, upload: t1 - t0, ui: t2 - t1, ..turn }
     st.before = t2

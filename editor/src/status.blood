@@ -120,7 +120,20 @@ fn Editor.words(e: Editor) -> str {
     let f = e.facts
     let out = "${f.headline().0}; build: ${f.build_line().0}; state: ${f.state_line().0}"
     if f.picture is .Some(p) { out.push("; update ${p.frame}, at ${fixed(p.time, 2)} s, by build ${p.build}") }
+    if e.doc() is .Some(d) { out.push("\n${d.line()}") }
+    if e.refused != "" { out.push("\ncannot open ${e.refused}") }
+    if e.new_sprite is .Some(n) && n.trouble != "" { out.push("\ncannot make \"${n.name}\": ${n.trouble}") }
     for p in f.problems(e.seen) { out.push("\n${p.title}: ${p.text}\n${p.advice}") }
+    out
+}
+
+/// The sprite in front, in a line.
+fn Doc.line(d: Doc) -> str {
+    let out = "${d.name}: ${d.art.count()} of ${d.art.width()} × ${d.art.height()} pixels, frame ${d.art.frame()}"
+    if d.art.animation() is .Some(a) { out.push(" of \"${a.name}\" [${std.text.join(["$n" for n in a.frames], ", ")}] at ${number_text(a.fps)}") }
+    if d.selection is .Some(a) { out.push(", ${a.w} × ${a.h} selected at ${a.x}, ${a.y}") }
+    out.push(if d.unsaved_image || d.unsaved_file || d.failed { ", not saved" } else { ", saved ${d.saves} times" })
+    if d.trouble != "" { out.push("; ${d.trouble}") }
     out
 }
 

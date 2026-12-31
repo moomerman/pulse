@@ -1,0 +1,249 @@
+/// The sprites and pictures of a project, and their files.
+namespace editor
+
+/// What the list on the left shows.
+struct Item {
+    /// Among the assets, such as `art/bee.sprite`.
+    name: str
+    /// When its files were changed last, and how long they are.
+    stamp: str
+    /// Frames, or what a picture measures.
+    note: str = ""
+    /// Why it cannot be opened.
+    problem: str = ""
+    thumbnail: Option<pulse.Pixels> = .None
+}
+
+struct Library {
+    /// The assets of the project.
+    folder: str
+    /// Where a file is written before it takes its place, so that nobody ever reads half of one.
+    staging: str
+    items: Vec<Item> = []
+    looked: u64 = 0
+}
+
+/// How often it looks for what other programs have done.
+priv const LOOK_EVERY_NS: u64 = 400_000_000
+priv const ITEM_SIDE: u32 = 48
+
+fn Library.path(l: Library, name: str) -> str { std.path.join(l.folder, name) }
+
+/// Looks at the folder, if it is time or `now`. True if the list is another one.
+fn Library.look(mut l: Library, now: bool) -> bool needs { std.sys.Fs } {
+    let at = std.perf.now_ns()
+    if !now && l.looked != 0 && at - l.looked < LOOK_EVERY_NS { return false }
+    l.looked = at
+    let names: Vec<str> = []
+    add_names(mut names, l.folder, "", 0)
+    names.sort()
+    let before = std.mem.replace(mut l.items, [])
+    let changed = false
+    let used: Vec<str> = []
+    // Sprites first: a picture that belongs to one is not in the list.
+    for ending in [".sprite", ".png"] { for name in names {
+        if !name.ends_with(ending) || used.contains(name) { continue }
+        let image = if ending == ".png" { name.clone() } else { image_of(l, name) }
+        if ending == ".sprite" { used.push(image.clone()) }
+        let stamp = "${stamp_of(l.path(name))} ${stamp_of(l.path(image))}"
+        let old = position(before, name)
+        if old is .Some(i) { if before[i].stamp == stamp {
+            l.items.push(before[i].clone())
+            continue
+        } }
+        changed = true
+        l.items.push(l.read_item(name, stamp))
+    } }
+    changed || before.len() != l.items.len()
+}
+
+priv fn position(items: [Item], name: str) -> Option<u64> {
+    for i in 0..items.len() { if items[i].name == name { return .Some(i) } }
+    .None
+}
+
+fn Library.find(l: Library, name: str) -> Option<view Item> {
+    let i = position(l.items, name)?
+    .Some(l.items[i])
+}
+
+priv fn add_names(mut names: Vec<str>, folder: str, prefix: str, depth: u64) needs { std.sys.Fs } {
+    if depth > 8 { return }
+    let entries = std.sys.Fs.list(folder) catch { _ => return }
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") {
+            names.push("$prefix${e.name}")
+        }
+    }
+}
+
+priv fn stamp_of(path: str) -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(st) { "${st.modified.ns} ${st.len}" } else { "none" }
+}
+
+/// The picture's name among the assets, or nothing if the file cannot be read.
+priv fn image_of(l: Library, name: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(l.path(name)) catch { _ => return "" }
+    let f = pulse.SpriteFile.parse(bytes) catch { _ => return "" }
+    f.image_name(name)
+}
+
+priv fn Library.read_item(l: Library, name: str, stamp: str) -> Item needs { std.sys.Fs } {
+    let d = l.open(name) catch { NoDoc { why } => return Item { name: name.clone(), stamp: stamp.clone(), problem: why } }
+    let count = d.art.count()
+    let note = if d.plain { "${d.art.width()} × ${d.art.height()}" } else if count == 1 { "1 frame" } else { "$count frames" }
+    Item { name: name.clone(), stamp: stamp.clone(), note, thumbnail: .Some(thumbnail(d.art.pixels(d.art.frame()), ITEM_SIDE)) }
+}
+
+struct NoDoc { why: str }
+
+/// Reads a sprite, or a picture that has no `.sprite` file.
+fn Library.open(l: Library, name: str) -> Doc needs { std.sys.Fs } fails { NoDoc } {
+    let text = "{}"
+    let file: Option<pulse.SpriteFile> = .None
+    let image = name.clone()
+    if name.ends_with(".sprite") {
+        let bytes = l.read(name)?
+        text = std.text.from_utf8_lossy(bytes)
+        let f = pulse.SpriteFile.parse(bytes) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+        image = f.image_name(name)
+        file = .Some(move f)
+    }
+    let png = l.read(image)?
+    let sheet = pulse.Pixels.from_png(png) catch { pulse.Error { message, .. } => fail NoDoc { why: "$image: $message" } }
+    if file is .Some(f) { f.check(sheet.width(), sheet.height()) catch { pulse.Error { message, .. } => fail NoDoc { why: message } } }
+    let d = Doc.open(name, image, move sheet, move file, text)
+    d.stamp = l.stamp(d)
+    d
+}
+
+priv fn Library.read(l: Library, name: str) -> Vec<u8> needs { std.sys.Fs } fails { NoDoc } {
+    std.sys.Fs.read(l.path(name)) catch { _ => fail NoDoc { why: "cannot read $name" } }
+}
+
+fn Library.stamp(l: Library, d: Doc) -> str needs { std.sys.Fs } { "${stamp_of(l.path(d.name))} ${stamp_of(l.path(d.image))}" }
+
+/// Another sprite that has the same picture.
+fn Library.partner(l: Library, d: Doc) -> str needs { std.sys.Fs } {
+    for i in l.items { if i.name != d.name && i.name.ends_with(".sprite") && image_of(l, i.name) == d.image { return i.name.clone() } }
+    ""
+}
+
+/// Writes what is not saved yet. What goes wrong is in `trouble`, and the next change tries again.
+fn Library.save(l: Library, mut d: Doc) needs { std.sys.Fs } {
+    if !(d.unsaved_image || d.unsaved_file) || d.stroke is .Some(_) { return }
+    if d.unsaved_image {
+        let bytes = d.art.sheet.to_png() catch { pulse.Error { message, .. } => { d.failed_to_save(message); return } }
+        if !l.write(d.image, bytes) { d.failed_to_save("cannot write ${d.image}"); return }
+        d.unsaved_image = false
+    }
+    if d.unsaved_file {
+        let text = sprite_text(d.art.file, d.text)
+        if !l.write(d.name, std.bytes.of_str(text)) { d.failed_to_save("cannot write ${d.name}"); return }
+        d.text = move text
+        d.unsaved_file = false
+    }
+    d.stamp = l.stamp(d)
+    d.saves += 1
+}
+
+priv fn Library.write(l: Library, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    let path = l.path(name)
+    let staged = std.path.join(l.staging, "saving")
+    let folder = std.path.parent(path) catch { _ => return false }
+    try {
+        std.sys.Fs.make_dir_all(l.staging)?
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(staged, bytes)?
+        std.sys.Fs.rename(staged, path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Takes in what another program has done to its files.
+fn Library.follow(l: Library, mut d: Doc) needs { std.sys.Fs } {
+    if d.stroke is .Some(_) || d.unsaved_image || d.unsaved_file || d.failed { return }
+    let stamp = l.stamp(d)
+    if stamp == d.stamp { return }
+    // Half a file is no picture. The next look finds the whole.
+    let newer = l.open(d.name) catch { NoDoc { .. } => return }
+    d.reload(move newer)
+    d.stamp = stamp
+}
+
+/// The name of a new sprite's file, from what somebody has typed, or why it cannot be.
+fn Library.name_for(l: Library, typed: str) -> str needs { std.sys.Fs } fails { NoDoc } {
+    let name = if typed.trim().ends_with(".sprite") { without_ending(typed.trim()) } else { typed.trim().clone() }
+    if name == "" { fail NoDoc { why: "It needs a name." } }
+    for part in name.split("/") {
+        if part == "" || part.starts_with(".") { fail NoDoc { why: "That is no name for a file." } }
+        for c in part.chars() {
+            let n: u32 = c
+            let is_plain = n >= 97 && n <= 122 || n >= 65 && n <= 90 || n >= 48 && n <= 57 || n == 45 || n == 95
+            if !is_plain { fail NoDoc { why: "Letters, digits, - and _ only." } }
+        }
+    }
+    for ending in ["sprite", "png"] {
+        if std.sys.Fs.exists(l.path("$name.$ending")) ?? false { fail NoDoc { why: "There is a $name.$ending already." } }
+    }
+    "$name.sprite"
+}
+
+/// A new, clear one.
+fn Library.create(l: Library, typed: str, side: u32) -> Doc needs { std.sys.Fs } fails { NoDoc } {
+    let name = l.name_for(typed)?
+    let image = "${without_ending(name)}.png"
+    let file = pulse.SpriteFile { image: base_name(image) }
+    let d = Doc.open(name, image, pulse.Pixels.new(side, side), .Some(move file), "{}")
+    d.unsaved_image = true
+    d.unsaved_file = true
+    l.save(mut d)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    d
+}
+
+/// The text of a `.sprite` file: an animation on each line, and what `before` has besides kept as it was.
+fn sprite_text(f: pulse.SpriteFile, before: str) -> str {
+    let old = std.json.decode<std.json.Value>(before) catch { _ => std.json.Value.Null }
+    let lines: Vec<str> = ["\"image\": ${std.json.encode(f.image)}"]
+    if f.width is .Some(w) { lines.push("\"width\": $w") }
+    if f.height is .Some(h) { lines.push("\"height\": $h") }
+    if f.hold is .Some(at) { lines.push("\"hold\": { \"x\": ${number_text(at.x.to_f64())}, \"y\": ${number_text(at.y.to_f64())} }") }
+    let parts: Vec<str> = []
+    for a in f.animations {
+        let frames = std.text.join(["$n" for n in a.frames], ", ")
+        let fields: Vec<str> = ["\"name\": ${std.json.encode(a.name)}", "\"frames\": [$frames]"]
+        if a.fps != 10.0 { fields.push("\"fps\": ${number_text(a.fps)}") }
+        if !a.loops { fields.push("\"loops\": false") }
+        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops"])
+        parts.push("        { ${std.text.join(fields, ", ")} }")
+    }
+    if !parts.is_empty() { lines.push("\"animations\": [\n${std.text.join(parts, ",\n")}\n    ]") }
+    add_others(mut lines, .Some(move old), ["image", "width", "height", "hold", "animations"])
+    "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
+}
+
+/// The members of `old` that are none of `known`.
+priv fn add_others(mut fields: Vec<str>, old: Option<std.json.Value>, known: [str]) {
+    let .Some(v) = old else { return }
+    if v is .Object { keys, values } {
+        for i in 0..std.buf.len(keys) {
+            if !(std.slice.any(known) { k => k == keys[i] }) { fields.push("${std.json.encode(keys[i])}: ${std.json.encode(values[i])}") }
+        }
+    }
+}
+
+priv fn old_animation(old: std.json.Value, name: str) -> Option<std.json.Value> {
+    let list = old.get("animations") catch { _ => return .None }
+    if list is .List { items } {
+        for i in 0..std.buf.len(items) {
+            let n = items[i].get("name") catch { _ => continue }
+            if n is .Str { value } { if value == name { return .Some(items[i].clone()) } }
+        }
+    }
+    .None
+}
+
+/// Whole numbers without decimals.
+fn number_text(x: f64) -> str { if x == std.f64.round(x) && std.f64.abs(x) < 1.0e9 { "${x.to_i64()}" } else { "$x" } }
