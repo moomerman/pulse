@@ -152,13 +152,11 @@ test "a sprite is placed in the middle of what is shown, as large as the others 
     assert e.wanted == ["land/egg.sprite"]
 }
 
-test "the lines for the game are those that are missing" {
+test "the lines for the game load the scene only if it does not yet" {
     let e = arranging()?
     e.do_in_scene(.Choose(.Some(2)))
     let code = std.text.join(e.scene_code(), "\n")
-    assert code.contains("land/egg.png") && code.contains("g.meadow.edit(\"egg\")") && !code.contains("assets.scene")
-    e.do_in_scene(.Change(.Duplicate))
-    assert !std.text.join(e.scene_code(), "\n").contains("ASSETS")
+    assert code.contains("g.meadow.edit(\"egg\")") && !code.contains("ASSETS") && !code.contains("assets.scene")
     e.arranging.views = []
     assert std.text.join(e.scene_code(), "\n").contains("assets.scene(\"land/meadow.scene\")?") && e.scene_line().contains("does not show it")
 }

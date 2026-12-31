@@ -358,7 +358,7 @@ test "the cat walks to the mouse" {
 }
 ```
 
-`ASSETS` lists every file that the game needs, by its path in the folder of assets, with `/` on every system. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
+`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite` or `.sound` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
 
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
@@ -380,7 +380,7 @@ A file that is missing, damaged or not in the list is a `pulse.Error`, with the 
 python3 -I pulse/tools/embed_assets.py pounce/assets pounce.embedded pounce/src/embedded_assets.blood
 ```
 
-Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
+Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds, but what a file in the program names has to be in the list, as the tool has it. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
 
 **Both.** `examples/sprites` has a program and a browser module for each way. Its `package.blood` has no `entry`, since only that one could be a `main` that opens a window.
 
@@ -405,7 +405,7 @@ A picture that moves is an ordinary PNG file with its frames in rows, and a smal
 namespace hive
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }]
 
 pub struct Hive { bee: pulse.Sprite, time: f64 = 0.0, landed: Option<f64> = .None }
 
@@ -426,7 +426,7 @@ impl pulse.Game for Hive {
 }
 ```
 
-Both files go in the list. `play` is the name of an animation, and `time` the seconds since it began. The sprite itself keeps no time, so many bees can share one, and `draw` still changes nothing.
+The picture comes with the `.sprite` file, so only that goes in the list. `play` is the name of an animation, and `time` the seconds since it began. The sprite itself keeps no time, so many bees can share one, and `draw` still changes nothing.
 
 | In a `.sprite` file | |
 |---|---|
@@ -473,9 +473,7 @@ What is placed where can be in a file as well, `farm.scene`: maps made of tiles,
 namespace farm
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "farm.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "hen.sprite" }, .{ name: "hen.png" }
-]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "farm.scene" }]
 
 pub struct Farm { farm: pulse.Scene, time: f64 = 0.0 }
 
@@ -499,7 +497,7 @@ impl pulse.Game for Farm {
 }
 ```
 
-The `.scene` file, the `.sprite` files that it names and their pictures all go in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
+The `.scene` file brings along the `.sprite` files that it names, and those their pictures, so it is all that goes in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
 
 | A map in a `.scene` file | |
 |---|---|
@@ -578,7 +576,7 @@ The only font so far is built in, and made of dots, ten to the size. It has the 
 namespace frog
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }, .{ name: "pond.mp3" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }]
 
 pub struct Frog { hop: pulse.Sound, pond: pulse.Sound, x: f32 = 100.0 }
 
@@ -622,7 +620,7 @@ or how to make an effect without any recording, `hop.sound`:
 
 | In a `.sound` file | |
 |---|---|
-| `file` or `effect` | The recording, seen from the folder that this file is in, or how to make one. A recording goes in the game's list as well |
+| `file` or `effect` | The recording, seen from the folder that this file is in, or how to make one. A recording comes along, and need not be in the game's list |
 | `volume` | 1 is as it was recorded |
 | `vary` | How many semitones it is higher or lower each time, at most, so that one that is heard often does not tire |
 | `group` | `"effects"`, `"music"` or `"ambience"` |
@@ -958,7 +956,7 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
-- Below the game are the project's sprites. A click places one in the middle of what you see. If the game has not used it before, it has to be in the game's list of assets, and the editor says so.
+- Below the game are the project's sprites. A click places one in the middle of what you see.
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things, the highest at the top.
 

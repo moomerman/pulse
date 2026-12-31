@@ -601,7 +601,7 @@ fn Doc.code(d: Doc) -> Vec<str> {
     }
     let play = if d.art.animation() is .Some(a) { "play: \"${a.name}\", time: g.state.time, " } else { "" }
     [
-        "// in ASSETS", ".{ name: \"${d.name}\" }, .{ name: \"${d.image}\" }", "// in new", "$field: assets.sprite(\"${d.name}\")?"
+        "// in ASSETS", ".{ name: \"${d.name}\" }", "// in new", "$field: assets.sprite(\"${d.name}\")?"
         "// in draw", "c.sprite(g.$field, at, ${play}scale: 3.0)"
     ]
 }

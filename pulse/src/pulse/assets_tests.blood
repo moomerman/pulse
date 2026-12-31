@@ -64,3 +64,18 @@ test "a missing file, one that is not listed and one that is no picture say whic
         assert e.kind == .Image && e.message.starts_with("rgba8.png: ") && e.message.contains("too many for a texture")
     }
 }
+
+test "the files that a file names are found in its text" {
+    assert named_files(b"{ \"image\" : \"a.png\", \"name\": \"image\", \"tags\": [\"tiles\", \"b.png\"], \"file\": 3, \"x\": \"c.png\", \"sprite\":\n\"d/e.sprite\" }") == ["a.png", "d/e.sprite"]
+    assert named_files(b"\"image\": \"half").is_empty() && named_files(b"\"image\\").is_empty() && named_files(b"").is_empty()
+}
+
+test "what a file names is wanted once, from its folder" {
+    let b = AssetBundle.new()
+    b.insert("art/have.png", [])
+    let wanted: Vec<str> = ["art/bee.sprite"]
+    let text = std.bytes.of_str(r#"{ "image": "bee.png", "file": "have.png", "tiles": "bee.png" }"#)
+    want_named(mut wanted, b, "art/bee.sprite", text)
+    want_named(mut wanted, b, "notes.json", text)
+    assert wanted == ["art/bee.sprite", "art/bee.png"]
+}

@@ -102,12 +102,6 @@ fn SceneDoc.asset_of(d: SceneDoc, file: str) -> str { "${folder_of(d.name)}$file
 /// Whether a map of the scene is made of this sprite, by its name among the assets.
 fn SceneDoc.has_tiles(d: SceneDoc, name: str) -> bool { std.slice.any(d.now.things) { t => t.entry is .Map { .. } && d.asset_of(t.file()) == name } }
 
-priv fn SceneDoc.count_of(d: SceneDoc, file: str) -> u64 {
-    let n = 0u64
-    for t in d.now.things { if t.file() == file { n += 1 } }
-    n
-}
-
 /// The sizes of the sprites that this scene can name.
 fn Editor.shapes_for(e: Editor, d: SceneDoc) -> Vec<Shape> {
     let folder = folder_of(d.name)
@@ -394,8 +388,6 @@ fn Editor.scene_code(e: Editor) -> Vec<str> {
     let .Some(t) = d.chosen() else { return ["// in draw", "c.scene(g.$field, time: g.time)"] }
     let name = t.name()
     let out: Vec<str> = []
-    // The game has the file already if there is another thing with it.
-    if d.count_of(t.file()) == 1 && e.item_of(d, t) is .Some(i) { out = ["// in ASSETS", ".{ name: \"${e.items[i].name}\" }", ".{ name: \"${e.items[i].image}\" }"] }
     if name == "" { return out }
     out.push("// in update")
     if t.entry is .Map { .. } {

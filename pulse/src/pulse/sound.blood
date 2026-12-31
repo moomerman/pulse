@@ -395,7 +395,7 @@ priv fn Sounds.put(mut s: Sounds, slot: u32, contents: Material) {
     })
 }
 
-/// Makes a sound of a WAV, MP3 or FLAC file, or of a `.sound` file. A recording that the latter names has to be in the game's list of assets, too.
+/// Makes a sound of a WAV, MP3 or FLAC file, or of a `.sound` file. A recording that the latter names comes with it, and need not be in the game's list of assets.
 ///
 ///     Garden { nectar: assets.sound("nectar.sound")?, bark: assets.sound("bark.wav")? }
 pub fn Assets.sound(mut a: Assets, name: str) -> Sound fails { Error } {

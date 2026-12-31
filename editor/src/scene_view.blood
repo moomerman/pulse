@@ -181,7 +181,7 @@ fn scene_side(e: Editor, mut v: ui.View<Msg>) {
         }
         if d.chosen() is .Some(thing) { chosen_part(e, d, thing, mut v) } else {
             head(mut v, "title", base_name(d.name))
-            v.text_box("what", if d.now.things.is_empty() { "There is nothing in this scene yet." } else { "${d.now.things.len()} things. Choose one in the game or in the list to see its settings." }, .Fill, .Hug, quiet)
+            v.text_box("what", if d.now.things.is_empty() { "There is nothing in this scene yet." } else { "${if d.now.things.len() == 1 { "One thing" } else { "${d.now.things.len()} things" }}. Choose one in the game or in the list to see its settings." }, .Fill, .Hug, quiet)
         }
         ui.kit.divider_h(mut v, "h9", .Dark)
         v.row("codehead", ui.Box { align: .Center }) { mut v =>
