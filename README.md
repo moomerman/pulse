@@ -576,6 +576,12 @@ The `.scene` file brings along the `.sprite` and `.sound` files that it names, a
 | `hidden`, `tags` | Not drawn. Words of your own |
 | `shader` | [A shader](#shaders) and its settings: `{ "use": "outline", "width": 2, "color": "#ffd34d" }`. A `.wgsl` file comes with the scene |
 
+Beside `things` a `.scene` file may have `shaders`, [for the whole picture](#shaders), in the order in which it goes through them. They come after the last thing of the scene, and with `below` after the part above. `g.farm.edit_shader("dusk") { mut s => s.set("amount", 0.5) }` changes one, by what its `use` says:
+
+```json
+"shaders": [{ "use": "dusk", "amount": 0.5 }, { "use": "vignette" }]
+```
+
 | A sound in a `.scene` file | |
 |---|---|
 | `sound` | A `.sound` file or a recording. It goes round and round |
@@ -826,10 +832,24 @@ Pulse has a few of its own, whose names have no ending:
 | `ghost` | Pale, striped and drifting | `color`, `clear` |
 | `wobble` | As if seen through water or hot air | `reach`, `size`, `speed` |
 | `water` | Light moves over what is blue, on a whole lake of tiles without a seam | `light`, `amount`, `speed`, `grain` |
+| `dusk` | Evening, for the whole picture | `dark`, `light`, `amount` |
+| `vignette` | Darker towards the corners, for the whole picture | `color`, `amount` |
+| `crt` | An old television, for the whole picture | `bend`, `lines`, `split` |
+| `iris` | Closes to a circle, for the whole picture, to go from one place to another | `color`, `closed`, `x`, `y` |
 
 `with(name, value)` and `with_color` return a copy with other settings, and `set` and `set_color` change one that the game keeps. A setting that the shader does not have is a pink box. In [a scene](#scenes-and-maps) a sprite has its shader in the file, and `g.farm.edit("duck") { mut duck => duck.set("amount", 0.8) }` changes it.
 
 Shapes, text and maps in the block are drawn as always. A tile of a map has its shader in the `.sprite` file: see [Scenes and maps](#scenes-and-maps). Sprites with the same picture, shader and settings are one draw call, also if their `time` differs.
+
+**The whole picture** goes through a shader with `shade_picture`. It takes all that is drawn so far, and what is drawn after it stays as it is:
+
+```blood
+c.scene(g.village, time: g.time)
+c.shade_picture(g.dusk, time: g.time)
+c.text("apples 3", .{ x: 16.0, y: 16.0 }, 20.0, pulse.Color.WHITE)
+```
+
+Several, one after another, go on top of each other. `pixel`, `thing.size` and `thing.place` are in points then, and beyond its edge the picture goes on with what is at the edge. A shader is for this if its comments say `// for: picture`. [A scene](#scenes-and-maps) can have them in its file. Each costs the graphics device as much as covering the window once more.
 
 A mistake in a shader is a `pulse.Error` with its line, in the same words for you and for whoever wrote it for you: ``frost.wgsl, line 12: no definition in scope for identifier: `gray` ``. What the comments say is checked when the game is made, and the rest before the first picture, since only the graphics device can. Textures cannot be read other than with `pixel`, because browsers refuse much of what a desktop would take. A shader that is right on one system can still be too slow on a small one, above all with loops: only a look at it on a phone tells.
 
@@ -1409,6 +1429,7 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 **A sprite gets a shader** with a click on one of the pictures below the game. They move, and show how this sprite looks with each: those of the project first, and then those that come with Pulse. The panel on the right has the settings of the one that it has, a slider for each number, and "None" takes it off. What a slider does is one step to undo.
 
 - A tile gets one in the same way, such as `water`: choose the map, click the tile, and then "Shaders" above the tiles. All places that have this tile are drawn with it, on every map, since it is in the `.sprite` file. ⌘Z here undoes that too.
+- With nothing chosen (Esc), the shaders are those of the whole picture, such as `dusk` and `crt`. A click adds one on top of those that are there, and the panel on the right has all of them: a click there chooses the one to set, and the arrows move it before or after the next. They are in the `.scene` file.
 - "Make it mine" copies one of Pulse's into the project, as `my_shine.wgsl`, and "new" makes a small one to begin with. The sprite or tile has it at once. Whoever writes in the file then, in another program, sees every version in the pictures and in the game as soon as it is saved, also while the game runs.
 - A version with a mistake is told below the game, with its line. The pictures and the game go on with the last one that was right.
 - The time stands still in the paused game, so there a shader that moves does not. The pictures do.

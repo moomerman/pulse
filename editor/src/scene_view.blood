@@ -120,7 +120,7 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             if e.shows_shaders() { shader_strip(e, width, mut v) } else { tile_palette(e, e.items[i], width, mut v) }
         } else if e.scene() is .Some(d) {
             let placing = if e.placeable_sounds(d).is_empty() { "Click a sprite to place it in the middle" } else { "Click a sprite or a sound to place it in the middle" }
-            if e.has_sprite_chosen() { strip_title(e, mut v, placing) } else { words(mut v, "title", placing, 11.5, ui.FACE_REGULAR, t.subtle) }
+            if e.has_sprite_chosen() || e.is_veiling() { strip_title(e, mut v, placing) } else { words(mut v, "title", placing, 11.5, ui.FACE_REGULAR, t.subtle) }
             if e.shows_shaders() {
                 shader_strip(e, width, mut v)
                 return
@@ -306,7 +306,10 @@ fn scene_side(e: Editor, mut v: ui.View<Msg>) {
             head(mut v, "title", base_name(d.name))
             v.text_box("what", if d.now.things.is_empty() { "There is nothing in this scene yet." } else { "${if d.now.things.len() == 1 { "One thing" } else { "${d.now.things.len()} things" }}. Choose one in the game or in the list to see its settings." }, .Fill, .Hug, quiet)
         }
-        if d.chosen() is .None { new_map_part(e, d, mut v) }
+        if d.chosen() is .None {
+            shader_part(e, mut v)
+            new_map_part(e, d, mut v)
+        }
         ui.kit.divider_h(mut v, "h9", .Dark)
         v.row("codehead", ui.Box { align: .Center }) { mut v =>
             head(mut v, "title", "In your game")

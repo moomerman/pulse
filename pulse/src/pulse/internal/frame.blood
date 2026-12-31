@@ -3,7 +3,8 @@
 ///
 /// 1. Carry out the `TextureCommand`s that have come in since the last picture (../texture.blood).
 /// 2. Upload the vertices, the indices, the settings of shaders and the uniform: once for the whole frame.
-/// 3. Clear, and then for each `Draw`, in order, set what it names and draw its indices.
+/// 3. Clear, and then for each `Draw`, in order, set what it names and draw its indices. One with `whole` first makes all that is there a texture, and goes on
+///    with nothing on top of that: another pass.
 ///
 /// They decide nothing. What goes into one draw, what is cut off and what is not drawn at all has been settled
 /// in Blood by then. Nothing here needs a GPU.
@@ -50,6 +51,8 @@ struct Draw {
     shader: u32 = 0
     /// Which part of `Canvas.settings` is the shader's.
     settings: u32 = 0
+    /// 1 if its texture is not `texture`, but the picture so far, which it replaces. It covers all of the target.
+    whole: u32 = 0
 }
 
 const SAMPLER_COUNT: u32 = 6

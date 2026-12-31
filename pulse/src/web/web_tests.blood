@@ -324,7 +324,7 @@ test "structs have the sizes host.js reads" {
     // `page` at 24, after 5 four-byte fields and a gap; `picture` at 52, after 3 of eight bytes and `focused`.
     assert std.mem.size_of<Call>() == 112
     assert std.mem.size_of<pulse.internal.Vertex>() == pulse.internal.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
-    assert std.mem.size_of<pulse.internal.Draw>() == 44
+    assert std.mem.size_of<pulse.internal.Draw>() == 48
     assert std.mem.size_of<pulse.internal.TextureCommand>() == 28
     assert std.mem.size_of<pulse.internal.SoundCommand>() == 64
 }

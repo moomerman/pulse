@@ -24,7 +24,7 @@ const CREATE = 0, WRITE = 1, DESTROY = 2, SHADER = 3
 /// `SoundCommand.op` in audio.blood. `CREATE` is 0 there, too.
 const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
 /// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
-const CALL_BYTES = 112, SETUP_BYTES = 92, INFO_FIELDS = 15, DRAW_FIELDS = 11, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
+const CALL_BYTES = 112, SETUP_BYTES = 92, INFO_FIELDS = 15, DRAW_FIELDS = 12, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
 /// Of `PadReading` in pad_reader.blood, and the most that are passed on.
 const PAD_FIELDS = 8, PADS = 16
 /// `phase` of `web_touch` in web.blood.
@@ -323,6 +323,8 @@ class Renderer {
     this.indices = null
     // By slot.
     this.textures = []
+    // As large as the canvas: what the shaders of whole pictures read. The second is for one after another.
+    this.pictures = []
     // By slot, too: a pipeline for each blend mode.
     this.shaders = []
     // Opaque, like the native window. The preferred format is never an `-srgb` one, so the module's
@@ -450,11 +452,26 @@ class Renderer {
     return this.device.createBuffer({ label, size: Math.max(bytes * 2, 16384), usage: usage | GPUBufferUsage.COPY_DST })
   }
 
+  picture(k, { width, height }) {
+    if (!this.pictures[k]) {
+      const texture = this.device.createTexture({
+        label: 'pulse picture',
+        size: [width, height],
+        format: this.format,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+      })
+      this.pictures[k] = { texture, group: this.device.createBindGroup({ layout: this.textureLayout, entries: [{ binding: 0, resource: texture.createView() }] }) }
+    }
+    return this.pictures[k].texture
+  }
+
   /// Clears the canvas and draws the frame. Its textures must be there: see `runCommands`.
   render(frame) {
     const target = this.context.getCurrentTexture()
     if (this.msaa?.width !== target.width || this.msaa?.height !== target.height) {
       this.msaa?.destroy()
+      for (const { texture } of this.pictures) texture.destroy()
+      this.pictures = []
       this.msaa = this.device.createTexture({
         label: 'pulse msaa',
         size: [target.width, target.height],
@@ -480,24 +497,38 @@ class Renderer {
     queue.writeBuffer(this.indices, 0, frame.indices)
 
     const encoder = this.device.createCommandEncoder()
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{
-        view: this.msaa.createView(),
-        resolveTarget: target.createView(),
-        clearValue: frame.clear,
-        loadOp: 'clear',
-        storeOp: 'discard',
-      }],
-    })
-    pass.setVertexBuffer(0, this.vertices)
-    pass.setIndexBuffer(this.indices, 'uint32')
+    // A pass ends in the canvas, or in a texture for the next draw of the whole picture.
+    const lastWhole = frame.draws.findLastIndex((field, i) => i % DRAW_FIELDS === DRAW_FIELDS - 1 && field === 1)
+    let passes = 0
+    const begin = (from, clearValue) => {
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{
+          view: this.msaa.createView(),
+          resolveTarget: (from < lastWhole ? this.picture(passes % 2, target) : target).createView(),
+          clearValue,
+          loadOp: 'clear',
+          storeOp: 'discard',
+        }],
+      })
+      pass.setVertexBuffer(0, this.vertices)
+      pass.setIndexBuffer(this.indices, 'uint32')
+      return pass
+    }
+    let pass = begin(0, frame.clear)
     for (let i = 0; i < frame.draws.length; i += DRAW_FIELDS) {
-      const [firstIndex, indexCount, texture, sampler, blend, x, y, width, height, shader, settings] = frame.draws.subarray(i, i + DRAW_FIELDS)
+      const [firstIndex, indexCount, texture, sampler, blend, x, y, width, height, shader, settings, whole] = frame.draws.subarray(i, i + DRAW_FIELDS)
+      let group = this.textures[texture].group
+      if (whole === 1) {
+        pass.end()
+        group = this.pictures[passes % 2].group
+        passes += 1
+        pass = begin(i + DRAW_FIELDS, [0, 0, 0, 0])
+      }
       // Slot 0 holds the white pixel, so there is never a shader.
       pass.setPipeline(shader === 0 ? this.pipelines[blend] : this.shaders[shader][blend])
       if (shader !== 0) pass.setBindGroup(2, this.settingsGroup, [settings * this.setup.settingsBytes])
       pass.setBindGroup(0, this.frameGroups[sampler])
-      pass.setBindGroup(1, this.textures[texture].group)
+      pass.setBindGroup(1, group)
       pass.setScissorRect(x, y, width, height)
       pass.drawIndexed(indexCount, 1, firstIndex)
     }

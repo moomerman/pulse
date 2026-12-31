@@ -2,8 +2,9 @@
 namespace pulse.internal
 
 /// By name. ../shader.blood lists them for games, and README.md too.
-const BUILT_IN_SHADERS: [(str, str); 8] = [
+const BUILT_IN_SHADERS: [(str, str); 12] = [
     ("outline", OUTLINE), ("flash", FLASH), ("sway", SWAY), ("dissolve", DISSOLVE), ("shine", SHINE), ("ghost", GHOST), ("wobble", WOBBLE), ("water", WATER)
+    ("dusk", DUSK), ("vignette", VIGNETTE), ("crt", CRT), ("iris", IRIS)
 ]
 
 priv const WATER: str = r#"// Light moves over it, from tile to tile without a seam.
@@ -25,6 +26,68 @@ fn shade(at: vec2f, s: Settings) -> vec4f {
     // Only what is blue, so that the bank stays dry.
     let wet = step(here.r + 0.2, here.b);
     return vec4f(mix(here.rgb, mix(deep, s.light.rgb, step(0.62, ridge) * 0.7), s.amount * wet), here.a);
+}
+"#
+
+priv const DUSK: str = r#"// Evening: shadows turn to one colour and lights to another.
+// for: picture
+struct Settings {
+    dark: vec4f,   // colour = #1b1464
+    light: vec4f,  // colour = #ffb37a
+    amount: f32,   // 0 to 1 = 0.75
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at).rgb;
+    let grey = dot(here, vec3f(0.3, 0.59, 0.11));
+    let toned = here * mix(s.dark.rgb * 1.6, s.light.rgb, smoothstep(0.1, 0.8, grey));
+    return vec4f(mix(here, toned, s.amount), 1.0);
+}
+"#
+
+priv const VIGNETTE: str = r#"// Darker towards the corners.
+// for: picture
+struct Settings {
+    color: vec4f,  // colour = #0a0618
+    amount: f32,   // 0 to 1 = 0.7
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let away = length(at / thing.size - 0.5) * 1.42;
+    return vec4f(mix(pixel(at).rgb, s.color.rgb, s.amount * smoothstep(0.35, 1.05, away)), 1.0);
+}
+"#
+
+priv const CRT: str = r#"// An old television: bent glass, lines and split colours.
+// for: picture
+struct Settings {
+    bend: f32,   // 0 to 1 = 0.4
+    lines: f32,  // 0 to 1 = 0.35
+    split: f32,  // 0 to 4 = 1.5, in points
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let c = at / thing.size * 2.0 - 1.0;
+    let b = c * (1.0 + dot(c, c) * s.bend * 0.09);
+    let p = (b * 0.5 + 0.5) * thing.size;
+    let r = pixel(p + vec2f(s.split, 0.0));
+    let g = pixel(p);
+    let l = pixel(p - vec2f(s.split, 0.0));
+    let line = 1.0 - s.lines * (0.5 + 0.5 * cos(p.y * 2.0944));
+    let glass = smoothstep(1.0, 0.985, max(abs(b.x), abs(b.y)));
+    return vec4f(vec3f(r.r, g.g, l.b) * line * 1.12 * glass, 1.0);
+}
+"#
+
+priv const IRIS: str = r#"// Closes to a circle, to go from one place to another.
+// for: picture
+struct Settings {
+    color: vec4f,  // colour = #000000
+    closed: f32,   // 0 to 1 = 0.55
+    x: f32,        // 0 to 1 = 0.5
+    y: f32,        // 0 to 1 = 0.5
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let away = distance(at, vec2f(s.x, s.y) * thing.size);
+    let edge = (1.0 - s.closed) * length(thing.size) * 0.75;
+    return mix(s.color, pixel(at), smoothstep(edge, edge - 1.0, away));
 }
 "#
 

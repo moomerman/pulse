@@ -20,7 +20,28 @@ namespace pulse
 /// What is in a `.scene` file. A game has no need of it: `Assets.scene` reads one. It is for tools that write them. Keys that
 /// are not here are the tools' own, and skipped.
 @derive(Eq, std.Json)
-pub struct SceneFile { pub things: Vec<SceneEntry> = [] }
+pub struct SceneFile {
+    pub things: Vec<SceneEntry> = []
+    /// The text of a list, for `picture_shaders`, or "" for none: what the whole picture goes through once the scene is drawn. Each is as `SceneSprite.shader`:
+    /// `[{ "use": "dusk" }, { "use": "vignette", "amount": 0.5 }]`.
+    @std.Json(raw: true, omit_empty)
+    pub shaders: str = ""
+}
+
+/// The text of each of `shaders`, for `ShaderChoice.parse`.
+pub fn SceneFile.picture_shaders(f: SceneFile) -> Vec<str> fails { Error } {
+    if f.shaders == "" { return [] }
+    if (try read_list(std.bytes.of_str(f.shaders))) is .Ok(list) { return list.clone() }
+    fail asset_error("the shaders of a scene should look like [{ \"use\": \"dusk\" }]")
+}
+
+priv fn read_list(bytes: [u8]) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let p = std.json.Pull.new(bytes)
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(_) { out.push(std.text.from_utf8_lossy(p.read_raw()?)) }
+    out
+}
 
 /// One of a `SceneFile`. In JSON all is in one object, and `kind` says which it is.
 @derive(Eq, std.Json) @std.Json(tag: "kind", rename_all: "snake_case")
@@ -106,6 +127,8 @@ pub struct Scene {
     priv added: u64
     /// From the lowest to the highest. All of them are here once.
     priv order: Vec<Place>
+    /// What the whole picture goes through, one after another, by the name that the file has.
+    priv shaders: Vec<(str, Shader)> = []
 }
 
 @derive(Copy, Eq)
@@ -252,6 +275,9 @@ pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> 
             Error { kind, message } => fail Error { kind, message: "$name: ${called(file.things[i], i)}: $message" }
         }
     }
+    try {
+        for text in file.picture_shaders()? { if placed_shader(mut a, text, folder, mut shaders)? is .Some(shader) { s.shaders.push((ShaderChoice.parse(text)?.name, shader.clone())) } }
+    } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
     s
 }
 
@@ -436,6 +462,16 @@ pub fn Scene.edit_map(mut s: Scene, name: str, body: |mut TileMap| -> ()) {
     } }
 }
 
+/// Changes a shader that the scene has for the whole picture, by what the file calls it. If there is none, `body` does not run.
+///
+///     g.village.edit_shader("dusk") { mut s => s.set("amount", g.evening) }
+pub fn Scene.edit_shader(mut s: Scene, name: str, body: |mut Shader| -> ()) {
+    for i in 0..s.shaders.len() { if s.shaders[i].0 == name {
+        body(mut s.shaders[i].1)
+        return
+    } }
+}
+
 /// The sound of this name, if there is one.
 pub fn Scene.sound(s: Scene, name: str) -> Option<view PlacedSound> {
     for p in s.sounds { if p.name == name && name != "" { return .Some(p) } }
@@ -514,7 +550,8 @@ pub struct SceneOptions {
     pub above: view str = ""
 }
 
-/// Draws all that is in a scene, from the first to the last.
+/// Draws all that is in a scene, from the first to the last. If the file has shaders for the whole picture, all that is on the canvas then goes through them:
+/// see `Canvas.shade_picture`. What is drawn later, such as the points, does not. With `below` they wait for the part above.
 ///
 ///     c.transform(g.camera(c)) { mut c => c.scene(g.village, time: g.time) }
 pub fn Canvas.scene(mut c: Canvas, s: Scene, options: SceneOptions = .{}) {
@@ -525,6 +562,7 @@ pub fn Canvas.scene(mut c: Canvas, s: Scene, options: SceneOptions = .{}) {
     for k in first..end {
         match s.order[k] { .Sprite { i } => c.placed(s.sprites[i], options.time), .Map { i } => c.map(s.maps[i], options.time), .Sound { .. } => {} }
     }
+    if end == s.order.len() { for (_, shader) in s.shaders { c.shade_picture(shader, time: options.time) } }
 }
 
 /// Where a scene is in a picture: its file, and what turns its points into those of the canvas. An editor needs to know that to have

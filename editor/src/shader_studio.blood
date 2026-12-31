@@ -17,7 +17,7 @@ struct ShaderItem {
 struct NewShader { of: Option<str>, folder: str, put_on: bool }
 
 const FIRST_SHADER: str = r#"// Gives it another colour.
-// for: sprite, tile
+// for: sprite, tile, picture
 struct Settings {
     color: vec4f,  // colour = #ff8040
     amount: f32,   // 0 to 1 = 0.5
@@ -73,13 +73,56 @@ fn slid(low: f32, high: f32, place: f32) -> f32 {
     std.f32.clamp(std.f32.round((low + (high - low) * std.f32.clamp(place, 0.0, 1.0)) * steps) / steps, low, high)
 }
 
-/// The shader of the chosen sprite or tile, by its name among the assets.
+/// The shader of the chosen sprite or tile, or with nothing chosen one of the whole picture's, by its name among the assets.
 struct Worn { name: str, choice: pulse.ShaderChoice }
 
 fn Editor.worn(e: Editor) -> Option<Worn> {
     if e.dyed_tile() is .Some((i, k)) { return worn_in(e.items[i].dyes[k], folder_of(e.items[i].name)) }
     let d = e.scene()?
-    d.worn_by(d.chosen()?)
+    if d.chosen() is .Some(t) { return d.worn_by(t) }
+    if d.now.veils.is_empty() { return .None }
+    worn_in(d.now.veils[e.veil_at()], folder_of(d.name))
+}
+
+/// Whether the shaders now are those of the whole picture.
+fn Editor.is_veiling(e: Editor) -> bool { e.scene() is .Some(d) && d.chosen() is .None }
+
+/// Undo may have left fewer.
+fn Editor.veil_at(e: Editor) -> u64 { if e.scene() is .Some(d) { std.num.min(e.arranging.veil, std.num.max(d.now.veils.len(), 1) - 1) } else { 0 } }
+
+/// The names of the whole picture's, from the first that it goes through.
+fn Editor.veils(e: Editor) -> Vec<str> {
+    let .Some(d) = e.scene() else { return [] }
+    [if worn_in(v, folder_of(d.name)) is .Some(w) { w.name.clone() } else { "" } for v in d.now.veils]
+}
+
+fn Editor.move_veil(mut e: Editor, later: bool) {
+    let .Some(i) = e.arranging.front else { return }
+    e.apply_typed(true)
+    let at = e.veil_at()
+    let all = e.arranging.scenes[i].now.veils.clone()
+    let to = if later { at + 1 } else if at > 0 { at - 1 } else { return }
+    if to >= all.len() { return }
+    let one = std.mem.replace(mut all[at], "")
+    all[at] = std.mem.replace(mut all[to], move one)
+    e.arranging.scenes[i].turn_veils(move all, "", 0)
+    e.arranging.veil = to
+}
+
+fn Editor.unveil(mut e: Editor) { if e.arranging.front is .Some(i) { e.arranging.scenes[i].turn_veils([], "", 0) } }
+
+/// Puts one on top of the whole picture's, or lets that be set if it is there already.
+priv fn Editor.add_veil(mut e: Editor, name: str, move text: str) {
+    let .Some(i) = e.arranging.front else { return }
+    let all = e.veils()
+    for k in 0..all.len() { if all[k] == name {
+        e.arranging.veil = k
+        return
+    } }
+    let texts = e.arranging.scenes[i].now.veils.clone()
+    texts.push(move text)
+    e.arranging.veil = texts.len() - 1
+    e.arranging.scenes[i].turn_veils(move texts, "", 0)
 }
 
 /// `folder` is that of the file with this text.
@@ -117,6 +160,14 @@ priv fn Editor.put_on(mut e: Editor, text: str, setting: str, now: u64) -> str {
         e.dye(y)
         return ""
     }
+    if e.is_veiling() {
+        let all = e.arranging.scenes[i].now.veils.clone()
+        let at = e.veil_at()
+        if at >= all.len() { return "" }
+        if text == "" { let _ = try all.remove(at) } else { all[at] = text.clone() }
+        e.arranging.scenes[i].turn_veils(move all, "$at $setting", now)
+        return ""
+    }
     if setting == "" && now == 0 { return e.arranging.scenes[i].arrange(.Shader(text.clone())) }
     e.arranging.scenes[i].turn_shader(text, setting, now)
     ""
@@ -136,9 +187,9 @@ fn SceneDoc.worn_by(d: SceneDoc, t: Thing) -> Option<Worn> {
 fn Editor.has_sprite_chosen(e: Editor) -> bool { e.scene() is .Some(d) && d.chosen() is .Some(t) && t.entry is .Sprite { .. } }
 
 /// Whether the shaders are below the game now, and not what can be placed.
-fn Editor.shows_shaders(e: Editor) -> bool { e.is_arranging() && if e.dyed_tile() is .Some(_) { e.arranging.dyeing } else { e.arranging.dressing && e.has_sprite_chosen() } }
+fn Editor.shows_shaders(e: Editor) -> bool { e.is_arranging() && if e.dyed_tile() is .Some(_) { e.arranging.dyeing } else if e.is_veiling() { e.arranging.veiling } else { e.arranging.dressing && e.has_sprite_chosen() } }
 
-fn Editor.show_shaders(mut e: Editor, on: bool) { if e.dyed_tile() is .Some(_) { e.arranging.dyeing = on } else { e.arranging.dressing = on } }
+fn Editor.show_shaders(mut e: Editor, on: bool) { if e.dyed_tile() is .Some(_) { e.arranging.dyeing = on } else if e.is_veiling() { e.arranging.veiling = on } else { e.arranging.dressing = on } }
 
 fn Editor.shader_named(e: Editor, name: str) -> Option<view ShaderItem> {
     for i in 0..e.shaders.len() { if e.shaders[i].name == name { return .Some(e.shaders[i]) } }
@@ -148,7 +199,7 @@ fn Editor.shader_named(e: Editor, name: str) -> Option<view ShaderItem> {
 /// Those for the chosen sprite or tile, by their places in the list: the project's first. Of these only what its file can name.
 fn Editor.shaders_to_wear(e: Editor) -> Vec<u64> {
     let folder = folder_of(e.namer())
-    let what = if e.dyed_tile() is .Some(_) { "tile" } else { "sprite" }
+    let what = if e.dyed_tile() is .Some(_) { "tile" } else if e.is_veiling() { "picture" } else { "sprite" }
     let now = if e.worn() is .Some(w) { w.name.clone() } else { "" }
     [i for i in 0..e.shaders.len() if e.shaders[i].name == now || e.shaders[i].suits(what) && (!e.shaders[i].is_own() || e.shaders[i].name.starts_with(folder))]
 }
@@ -163,8 +214,11 @@ fn value_of(s: pulse.ShaderSetting, choice: pulse.ShaderChoice) -> pulse.ShaderV
 
 fn value_text(v: pulse.ShaderValue) -> str { match v { .Number(x) => setting_text(x), .Color(c) => ink_of(c).hex() } }
 
-/// Puts a shader on the chosen sprite or tile, by its name among the assets, or takes it off with `""`.
-fn Editor.wear(mut e: Editor, name: str) {
+/// Puts a shader on the chosen sprite or tile, by its name among the assets, or takes it off with `""`. With nothing chosen it is one more for the whole picture.
+fn Editor.wear(mut e: Editor, name: str) { e.put(name, false) }
+
+/// With `instead`, one of the whole picture's makes way for it.
+priv fn Editor.put(mut e: Editor, name: str, instead: bool) {
     e.apply_typed(true)
     // The settings that somebody has given it stay.
     if e.worn() is .Some(w) && w.name == name { return }
@@ -180,7 +234,10 @@ fn Editor.wear(mut e: Editor, name: str) {
         }
         choice_text(if is_shader(name) { name[folder.len()..name.len()].clone() } else { name.clone() }, file, [])
     }
-    e.arranging.trouble = e.put_on(text, "", 0)
+    if e.is_veiling() && name != "" && !instead {
+        e.arranging.trouble = ""
+        e.add_veil(name, text)
+    } else { e.arranging.trouble = e.put_on(text, "", 0) }
     if e.arranging.trouble == "" { e.show_shaders(true) }
 }
 
@@ -219,12 +276,14 @@ fn Editor.slide_shader(mut e: Editor, k: u64, place: f32, now: u64) {
     if kind is .Number { low, high, .. } { e.arranging.trouble = e.set_shader(k, .Number(slid(low, high, place)), now) }
 }
 
-/// The things of the open scenes that have it, and the maps with tiles that do: the number of the scene, and that of the thing.
+/// The things of the open scenes that have it, and the maps with tiles that do: the number of the scene, and that of the thing. One more than there are
+/// things is the whole picture.
 fn Editor.wearers(e: Editor, name: str) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     for i in 0..e.arranging.scenes.len() {
         let d = e.arranging.scenes[i]
         for k in 0..d.now.things.len() { if d.worn_by(d.now.things[k]) is .Some(w) && w.name == name || e.tile_with(d, d.now.things[k], name) != "" { out.push((i, k)) } }
+        for v in d.now.veils { if worn_in(v, folder_of(d.name)) is .Some(w) && w.name == name { out.push((i, d.now.things.len())) } }
     }
     out
 }
@@ -241,13 +300,16 @@ priv fn Editor.tile_with(e: Editor, d: SceneDoc, t: Thing, name: str) -> str {
 fn Editor.find_wearer(mut e: Editor, name: str) {
     let all = e.wearers(name)
     if all.is_empty() {
-        e.arranging.trouble = "Nothing in this scene has $name yet. Choose a sprite or a tile, and then the shader below the game."
+        e.arranging.trouble = "Nothing in this scene has $name yet. Choose a sprite or a tile, or nothing for the whole picture, and then the shader below the game."
         return
     }
     let next = 0u64
-    if e.arranging.front is .Some(i) { for k in 0..all.len() { if all[k].0 == i && e.arranging.scenes[i].now.chosen == .Some(all[k].1) { next = (k + 1) % all.len() } } }
+    if e.arranging.front is .Some(i) { for k in 0..all.len() { if all[k].0 == i && (e.arranging.scenes[i].now.chosen ?? e.arranging.scenes[i].now.things.len()) == all[k].1 && (e.worn() is .Some(w) && w.name == name) { next = (k + 1) % all.len() } } }
     e.arranging.front = .Some(all[next].0)
-    e.do_in_scene(.Choose(.Some(all[next].1)))
+    let is_thing = all[next].1 < e.arranging.scenes[all[next].0].now.things.len()
+    e.do_in_scene(.Choose(if is_thing { .Some(all[next].1) } else { .None }))
+    if !is_thing { let names = e.veils()
+        for k in 0..names.len() { if names[k] == name { e.arranging.veil = k } } }
     let tile = if e.scene() is .Some(d) { if d.chosen() is .Some(t) { e.tile_with(d, t, name) } else { "" } } else { "" }
     if tile != "" { e.arranging.tile = move tile }
     e.show_shaders(true)
@@ -259,14 +321,14 @@ fn Editor.ask_shader_file(mut e: Editor, copy: bool) {
     e.apply_typed(true)
     let folder = folder_of(e.namer())
     let of: Option<str> = if copy && e.worn() is .Some(w) && !is_shader(w.name) { .Some(w.name.clone()) } else { .None }
-    e.new_shader = .Some(NewShader { of, folder, put_on: e.is_arranging() && (e.has_sprite_chosen() || e.dyed_tile() is .Some(_)) })
+    e.new_shader = .Some(NewShader { of, folder, put_on: e.is_arranging() && (e.has_sprite_chosen() || e.dyed_tile() is .Some(_) || e.is_veiling()) })
 }
 
 /// The new file has this name. What is chosen keeps the settings that it had.
 fn Editor.wear_new(mut e: Editor, name: str, asked: NewShader) {
     if !asked.put_on { return }
     let settings: Vec<(str, pulse.ShaderValue)> = if asked.of is .Some(of) && e.worn() is .Some(w) && w.name == of { w.choice.settings.clone() } else { [] }
-    e.wear(name)
+    e.put(name, asked.of is .Some(_))
     if settings.is_empty() || e.arranging.trouble != "" { return }
     let .Some(w) = e.worn() else { return }
     let file = if e.shader_named(name) is .Some(s) { s.file.clone() } else { return }

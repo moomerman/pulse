@@ -128,7 +128,17 @@ test "all of Pulse's own shaders are right, and draw something" {
         for name in built_in_shaders() {
             let .Some(text) = built_in_shader(name) else { fail asset_error(name) }
             let f = ShaderFile.parse(text)?
-            assert f.about.ends_with(".") && f.suits.contains("sprite") && !f.settings.is_empty()
+            assert f.about.ends_with(".") && (f.suits.contains("sprite") || f.suits.contains("picture")) && !f.settings.is_empty()
+            if f.suits.contains("picture") {
+                let b = AssetBundle.new()
+                let h = Headless.new({ mut a => Curtain { shaders: [a.shader(name)?] } }, .{ width: 40.0, height: 40.0, assets: move b })?
+                let got = painter.picture(h)?
+                assert got.at(32, 32) == [0, 255, 0, 255] && got.at(15, 20)[0] > 20
+                h.game.shaders.clear()
+                // This one has not begun yet.
+                assert painter.picture(h)?.to_png()? != got.to_png()? || name == "shine"
+            }
+            if !f.suits.contains("sprite") { continue }
             let h = easel_of(text)?
             h.game.time = 0.7
             let got = painter.picture(h)?
@@ -179,5 +189,43 @@ test "with other settings a shader is no change that a running game can take" {
 test "a missing shader is told, and which ones there are" {
     let files = AssetBundle.new()
     let a = Assets { textures: new_textures(), sounds: new_sounds(), bundle: files, kept: Kept.new() }
-    assert (match try a.shader("frost") { .Ok(_) => "", .Err(e) => e.message.clone() }).ends_with("outline, flash, sway, dissolve, shine, ghost, wobble, water")
+    assert (match try a.shader("frost") { .Ok(_) => "", .Err(e) => e.message.clone() }).ends_with("outline, flash, sway, dissolve, shine, ghost, wobble, water, dusk, vignette, crt, iris")
+}
+
+/// The left half of 40 by 40 points is red, then come shaders for all of it, and then a green spot.
+priv struct Curtain { shaders: Vec<Shader>, wrong: bool = false }
+
+impl Game for Curtain {
+    fn draw(g: Curtain, mut c: Canvas) {
+        c.clear(BLUE)
+        c.rect(area(0.0, 0.0, 20.0, 40.0), RED)
+        // What is around it does not matter.
+        c.transform(Transform.IDENTITY.scaled(3.0)) { mut c => c.clip(area(0.0, 0.0, 1.0, 1.0)) { mut c =>
+            for s in g.shaders { c.shade_picture(if g.wrong { s.with("nothing", 1.0) } else { s.clone() }) }
+        } }
+        c.rect(area(30.0, 30.0, 4.0, 4.0), GREEN)
+    }
+}
+
+test "a shader for the whole picture reads what is there, in points, one after another, and leaves alone what comes later" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let b = AssetBundle.new()
+        // Turns it over, and then halves the red. The third moves it by ten points.
+        b.insert("turn.wgsl", std.bytes.of_str("fn shade(at: vec2f, s: Settings) -> vec4f { return pixel(vec2f(thing.size.x - at.x, thing.place.y)); }"))
+        b.insert("half.wgsl", std.bytes.of_str("fn shade(at: vec2f, s: Settings) -> vec4f { return pixel(at) * vec4f(0.5, 1.0, 1.0, 1.0); }"))
+        b.insert("move.wgsl", std.bytes.of_str("fn shade(at: vec2f, s: Settings) -> vec4f { return pixel(at + vec2f(10.0, 0.0)); }"))
+        for scale in [1.0f32, 2.0] {
+            let h = Headless.new({ mut a => Curtain { shaders: [a.shader("turn.wgsl")?, a.shader("half.wgsl")?, a.shader("move.wgsl")?] } }, .{ width: 40.0, height: 40.0, scale, assets: b.clone() })?
+            let p = painter.picture(h)?
+            let k = scale.to_u32()
+            for (x, y, color) in [(5u32, 20u32, [0u8, 0, 255, 255]), (9, 20, [0, 0, 255, 255]), (11, 20, [128, 0, 0, 255]), (0, 39, [0, 0, 255, 255]), (31, 31, [0, 255, 0, 255])] { assert p.at(x * k, y * k) == color }
+            // Beyond the edge it goes on.
+            assert p.at(35 * k, 5 * k) == [128, 0, 0, 255]
+            assert h.draw().draws.len() == 5
+            h.game.wrong = true
+            assert painter.picture(h)?.at(2, 2) == [255, 0, 255, 255]
+        }
+    }
 }

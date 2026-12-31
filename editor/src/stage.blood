@@ -103,6 +103,7 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
 
     let turn = Turn { fresh: s.turn() }
     let t0 = std.perf.now_ns()
+    if s.past() is .None && s.picture() is .Some(p) { st.e.glance_at(p.number, p.width, p.height, s.pixels()) }
     if turn.fresh { if s.past() is .Some(p) {
         st.e.take_study(if s.study() is .Some(x) { .Some(x.to_owned()) } else { .None })
         if p.width > 0 { st.desk.upload(p.width, p.height, s.pixels()) }

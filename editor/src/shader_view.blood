@@ -13,7 +13,7 @@ fn strip_title(e: Editor, mut v: ui.View<Msg>, placing: str) {
             v.on_click(.Scene(.Dress(value)))
             v.describe_click_label(name)
         }
-        let what = if !on { placing.clone() } else if e.worn() is .Some(w) && e.shader_named(w.name) is .Some(s) && s.file.about != "" { s.file.about.clone() } else { "How it looks with this project's, and with those that come with Pulse" }
+        let what = if !on { placing.clone() } else if e.worn() is .Some(w) && e.shader_named(w.name) is .Some(s) && s.file.about != "" { s.file.about.clone() } else { if e.is_veiling() { "How the whole picture looks with one more. A click adds it" } else { "How it looks with this project's, and with those that come with Pulse" } }
         v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.subtle) }))
     }
 }
@@ -22,6 +22,8 @@ fn shader_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let shown = e.shaders_to_wear()
     let now = if e.worn() is .Some(w) { w.name.clone() } else { "" }
+    let is_all = e.is_veiling()
+    let there = if is_all { e.veils() } else { [] }
     let side = LOOK_W + 8.0
     let room = std.f32.max((width - 2.0 * PAD) / (side + 5.0), 1.0).to_u64()
     // None, those, and a new one.
@@ -33,14 +35,14 @@ fn shader_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
                     let is_new = i == count - 1
                     let name = if i == 0 || is_new { "" } else { e.shaders[shown[i - 1]].name.clone() }
                     let is_wrong = i > 0 && !is_new && e.shaders[shown[i - 1]].trouble != ""
-                    let lit = !is_new && name == now
+                    let lit = !is_new && (if is_all && i > 0 { there.contains(name) } else { name == now })
                     let ground = ui.Color.from_rgb(0x34343a, 1.0)
                     let back = v.style(ui.Style { bg: .Some(ground), hover_bg: .Some(t.border), radius: 5.0, clip_children: true, border_w: 2.0, border: .Some(if lit { t.accent } else { ground }) })
                     v.col_ix(i, ui.Box { w: fixed_pt(side), h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: back }) { mut v =>
                         if is_new { v.row("picture", ui.Box { h: fixed_pt(LOOK_H), align: .Center, justify: .Center }) { mut v => icon(e, mut v, "icon", .Plus, 0.8) } } else { v.image("picture", ui.Size { w: LOOK_W, h: LOOK_H }, if i < e.pictures.shaders.len() { e.pictures.shaders[i] } else { ui.ImageId.none() }) }
                         words(mut v, "name", if is_new { "new" } else if i == 0 { "none" } else { without_ending(base_name(name)) }, 10.0, ui.FACE_REGULAR, if is_wrong { tone_color(.Bad) } else if lit { t.text } else { t.muted })
                     }
-                    v.on_click(.Scene(if is_new { .ShaderFile(false) } else { .Wear(name.clone()) }))
+                    v.on_click(.Scene(if is_new { .ShaderFile(false) } else if is_all && i == 0 { .Unveil } else { .Wear(name.clone()) }))
                     v.describe_click_label(if is_new { "New shader" } else if name == "" { "No shader" } else { "Shader $name" })
                 }
             }
@@ -54,19 +56,21 @@ fn shader_part(e: Editor, mut v: ui.View<Msg>) {
     let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     ui.kit.divider_h(mut v, "h5", .Dark)
     let worn = e.worn()
-    v.row("shader", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-        head(mut v, "title", if e.dyed_tile() is .Some(_) { "Shader of ${e.tile()}" } else { "Shader" })
+    let is_all = e.is_veiling()
+    if is_all { veil_list(e, mut v) }
+    if !is_all || worn is .Some(_) { v.row("shader", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        head(mut v, "title", if is_all { "Settings" } else if e.dyed_tile() is .Some(_) { "Shader of ${e.tile()}" } else { "Shader" })
         if worn is .Some(w) {
             v.text_box("file", w.choice.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.muted) }))
             if !is_shader(w.name) { ui.kit.button(mut v, "copy", "Make it mine", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.ShaderFile(true))) }
-            ui.kit.button(mut v, "none", "None", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Wear("")))
+            ui.kit.button(mut v, "none", if is_all { "Remove" } else { "None" }, ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Wear("")))
         } else {
             v.space()
             if !e.shows_shaders() { ui.kit.button(mut v, "choose", "Choose", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Dress(true))) }
         }
-    }
+    } }
     let .Some(w) = worn else {
-        v.text_box("why", if e.dyed_tile() is .Some(_) { "With a shader, all places that have this tile move or shine, on every map. Another tile below the game has its own." } else { "A shader makes it glow, sway, freeze or crumble. Choose one below the game." }, .Fill, .Hug, quiet)
+        v.text_box("why", if is_all { "A shader over the whole picture makes it evening, or an old television. What the game draws after the scene, such as points, stays as it is." } else if e.dyed_tile() is .Some(_) { "With a shader, all places that have this tile move or shine, on every map. Another tile below the game has its own." } else { "A shader makes it glow, sway, freeze or crumble. Choose one below the game." }, .Fill, .Hug, quiet)
         return
     }
     let .Some(s) = e.shader_named(w.name) else {
@@ -95,6 +99,34 @@ fn shader_part(e: Editor, mut v: ui.View<Msg>) {
         if x.note != "" { v.text_box("note $k", x.note, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.subtle), pad: ui.Insets { left: 70.0 } })) }
     }
     if s.is_own() { v.text_box("own", "Whoever changes assets/${s.name}, you or your agent, sees it here at once.", .Fill, .Hug, quiet) }
+}
+
+/// The whole picture's, in the order in which it goes through them.
+priv fn veil_list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let all = e.veils()
+    v.row("veilhead", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        head(mut v, "title", "Over the whole picture")
+        v.space()
+        if all.len() > 1 {
+            small_button(e, mut v, "earlier", .Left, "Earlier: before the one above it", .Scene(.MoveVeil(false)))
+            small_button(e, mut v, "later", .Right, "Later: after the one below it", .Scene(.MoveVeil(true)))
+        }
+        if !e.shows_shaders() { ui.kit.button(mut v, "choose", if all.is_empty() { "Choose" } else { "Add" }, ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Dress(true))) }
+    }
+    if all.is_empty() { return }
+    let at = e.veil_at()
+    v.col("veils", ui.Box { gap: 1.0 }) { mut v =>
+        for i in 0..all.len() {
+            let back = v.style(ui.Style { bg: .Some(if i == at { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0 })
+            v.row_ix(i, ui.Box { h: fixed_pt(26.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                words(mut v, "number", "${i + 1}", 11.0, ui.FACE_MONO, t.subtle)
+                v.text_box("name", without_ending(base_name(all[i])), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+            }
+            v.on_click(.Scene(.Veil(i)))
+            v.describe_click_label("Set ${all[i]}")
+        }
+    }
 }
 
 priv fn capital(name: str) -> str { if name == "" { "" } else { "${name[0..1].upper()}${name[1..name.len()]}" } }
