@@ -307,17 +307,10 @@ WATER_SECONDS = 6
 
 
 def water_sound():
-    """A WAV file with a soft rush and many small bubbles, that ends where it begins."""
+    """A WAV file with many small bubbles and nothing else, that ends where it begins."""
     rng = random.Random(4)
     count = WATER_RATE * WATER_SECONDS
-    noise = [rng.uniform(-1, 1) for _ in range(count)]
     out = [0.0] * count
-    low = [0.0, 0.0]
-    # The filter knows in the second round how the first has ended.
-    for i in list(range(count)) * 2:
-        low[0] += 0.3 * (noise[i] - low[0])
-        low[1] += 0.03 * (low[0] - low[1])
-        out[i] = 0.35 * (low[0] - low[1])
     # A bubble is a short tone that gets higher. Those at the end go on at the start.
     for _ in range(34 * WATER_SECONDS):
         start, hertz, fall = rng.randrange(count), rng.uniform(350, 1500), rng.uniform(0.012, 0.045)
