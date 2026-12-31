@@ -60,7 +60,8 @@ pub enum ToEditor {
     Loaded { number: u32, state: State, took_ns: u64 }
     /// The build cannot be used. If there is a game already, that goes on.
     Refused { number: u32, why: str }
-    Picture(Picture)
+    /// With the parts of it that the game has named.
+    Picture { picture: Picture, parts: Vec<Part> }
     /// Sent about once a second while the game moves on, and when it is paused.
     Snapshot { text: str }
     /// The game has quit by itself. Its last picture stays.
@@ -103,6 +104,22 @@ pub struct Picture {
     /// reading the picture back.
     pub draw_ns: u64
     pub graphics_ns: u64
+    pub draw_calls: u32
+    pub triangles: u32
+    /// Blocks of memory that the game's `update` and `draw` have asked for.
+    pub update_allocs: u64
+    pub draw_allocs: u64
+}
+
+/// `pulse.Part`.
+@derive(Eq, Show, bind.Pack)
+pub struct Part {
+    pub name: str
+    pub in_draw: bool
+    pub inside: Option<u32>
+    pub times: u32
+    pub ns: u64
+    pub allocs: u64
     pub draw_calls: u32
     pub triangles: u32
 }

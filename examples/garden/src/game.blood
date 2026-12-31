@@ -71,12 +71,15 @@ pub fn Garden.update(mut g: Garden, mut w: pulse.Window, dt: f32) {
         s.flowers.push(Flower { at: w.mouse.position() })
         w.sounds.play(g.plant, pan: side_of(w.mouse.position(), w))
     }
-    for f in mut s.flowers {
-        f.age += dt
-        if f.blooms() && f.at.distance(s.bee) < REACH {
-            f.age = 0.0
-            s.nectar += 1
-            w.sounds.play(g.nectar, pan: side_of(f.at, w))
+    let nectar = g.nectar
+    w.part("flowers") { mut w =>
+        for f in mut s.flowers {
+            f.age += dt
+            if f.blooms() && f.at.distance(s.bee) < REACH {
+                f.age = 0.0
+                s.nectar += 1
+                w.sounds.play(nectar, pan: side_of(f.at, w))
+            }
         }
     }
     g.state = move s
@@ -88,7 +91,7 @@ fn side_of(at: pulse.Vec2, w: pulse.Window) -> f32 { (2.0 * at.x / w.width() - 1
 impl pulse.Game for Garden {
     fn draw(g: Garden, mut c: pulse.Canvas) {
         c.clear(pulse.Color.hex(MEADOW))
-        for f in g.state.flowers { c.sprite(g.flower, f.at, play: if f.blooms() { "bloom" } else { "bud" }, scale: SCALE) }
+        c.part("flowers") { mut c => for f in g.state.flowers { c.sprite(g.flower, f.at, play: if f.blooms() { "bloom" } else { "bud" }, scale: SCALE) } }
         let bob = std.f64.sin(g.state.time * 9.0).to_f32() * 3.0
         c.sprite(g.bee, g.state.bee.add(.{ x: 0.0, y: bob }), play: "fly", time: g.state.time, scale: SCALE, flip_x: g.state.goes_left)
         c.text("nectar ${g.state.nectar}", .{ x: 16.0, y: 12.0 }, 24.0, pulse.Color.WHITE)

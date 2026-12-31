@@ -42,6 +42,7 @@ fn step<G>(mut game: G, mut w: pulse.Window, screen: Screen, dt: f64, events: [p
 fn paint<G: pulse.Game>(game: G, mut c: pulse.Canvas, screen: Screen) {
     Access.begin_picture<Granted>(mut c, screen)
     pulse.Game.draw<G>(game, mut c)
+    Access.end_picture<Granted>(mut c)
 }
 
 /// `paint`, for a game in a box of `std.hot`. False if it is not there, because it is being updated.

@@ -23,9 +23,13 @@ impl internal.Access for internal.Granted {
         w.wanted_size = .None
         take_events(mut w, events)
         pass_time(mut w.sounds, dt)
+        start_timers(mut w.timers)
     }
 
-    fn end_update(mut w: Window) { w.frame += 1 }
+    fn end_update(mut w: Window) {
+        stop_timers(mut w.timers)
+        w.frame += 1
+    }
 
     fn forget_commands(mut w: Window) { forget_commands(mut w.textures) }
 
@@ -35,8 +39,11 @@ impl internal.Access for internal.Granted {
 
     fn learn_textures(mut c: Canvas, t: Textures) { learn_textures(mut c, t) }
 
+    fn end_picture(mut c: Canvas) { stop_timers(mut c.timers) }
+
     fn begin_picture(mut c: Canvas, screen: internal.Screen) {
         c.screen = screen
         c.clear(Color.BLACK)
+        start_timers(mut c.timers)
     }
 }

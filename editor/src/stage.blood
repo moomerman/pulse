@@ -93,7 +93,7 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
     if turn.fresh { if s.picture() is .Some(p) {
         st.desk.upload(p, s.pixels())
         turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
-        st.e.speed.take(p, std.perf.now_ns() - t0 + st.own_ns, t0)
+        st.e.speed.take(p, s.parts(), std.perf.now_ns() - t0 + st.own_ns, t0)
     } }
     // Neither a pause nor loading is the game's slowness.
     let (loaded, loaded_ns) = if s.loaded() is .Some(l) { (l.number, l.took_ns) } else { (0u32, 0u64) }

@@ -50,6 +50,8 @@ pub struct Headless.Config {
     pub assets: AssetBundle = AssetBundle.new()
     /// What `Headless.save_sounds` has said of the same game before, whose music then goes on.
     pub sounds: str = ""
+    /// Measures each `Window.part` and `Canvas.part`, for `Painter.parts`.
+    pub parts: bool = false
 }
 
 /// Makes the game with `new`, as `run` does, and fails if that does.
@@ -60,6 +62,7 @@ pub fn Headless.new<G: Game>(new: |mut Assets| -> G fails E, config: Headless.Co
         window: new_window(config.start, true, move textures, move sounds), events: [], kept: [], files: digests_of(config.assets)
     }
     h.window.frame = config.frame
+    h.window.timers.on = config.parts
     if config.sounds != "" { load_sounds(mut h.window.sounds, config.sounds) }
     h.note_sounds()
     h.run_commands()
@@ -188,9 +191,15 @@ priv fn Headless.screen<G>(h: Headless<G>) -> internal.Screen {
 /// Draws the game as it is now, for `picture` or to check that it can be drawn. Needs no GPU.
 pub fn Headless.draw<G: Game>(h: Headless<G>) -> Canvas {
     let c = new_canvas()
+    draw_on(h, mut c)
+    c
+}
+
+/// `draw` on a canvas that has been used before, which saves its memory.
+priv fn draw_on<G: Game>(h: Headless<G>, mut c: Canvas) {
+    c.timers.on = h.window.timers.on
     learn_textures(mut c, h.window.textures)
     internal.paint(h.game, mut c, h.screen())
-    c
 }
 
 /// The game as a window would show it now. Unlike the rest, this needs a GPU, and opens it each time: for many pictures,
