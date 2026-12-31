@@ -66,7 +66,7 @@ priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proces
         fail Refused { why: "cannot open a window that shows pictures" }
     }
     let e = Editor { name: project.name.clone(), pad: Pad { width: game.w, height: game.h }, image: desk.image, top }
-    let stage = match move std.hot.try_box_new(Stage { desk: move desk, e: move e }) {
+    let stage = match move std.hot.try_box_new(Stage { desk: move desk, e: move e, workshop: Workshop.new(project) }) {
         .Ok(stage) => stage
         .Err(st) => {
             st.desk.window.close()
@@ -109,7 +109,7 @@ priv fn prepare(project: Project, stage: u64) -> bool needs { std.sys.Clock, std
             let st = std.hot.box_take<Stage>(stage)
             st.e.asked.clear()
             let new = st.e.look(Facts { player: player.clone() }, [])
-            st.desk.show(st.e, new, false)
+            st.show(new, false)
             std.hot.box_put(stage, move st)
         }
         if player is .Ready { return true }
@@ -120,7 +120,8 @@ priv fn prepare(project: Project, stage: u64) -> bool needs { std.sys.Clock, std
             if st.e.asked.contains(.Copy) { let _ = st.desk.window.clipboard_write(st.e.report()) }
             again = st.e.asked.contains(.Reload)
             st.e.asked.clear()
-            if again { let _ = st.e.look(Facts {}, []) } else { st.desk.show(st.e, false, false) }
+            if again { let _ = st.e.look(Facts {}, []) }
+            st.show(again, false)
             std.hot.box_put(stage, move st)
         }
     }

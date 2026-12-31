@@ -1,0 +1,90 @@
+namespace editor
+
+/// A folder of assets with a sprite of two frames, and a picture without one.
+priv fn shelf(root: str) -> Library needs { std.sys.Fs } fails { std.sys.IoError, pulse.Error } {
+    let l = Library { folder: "$root/assets", staging: "$root/out" }
+    std.sys.Fs.make_dir_all("$root/assets/art")?
+    std.sys.Fs.write("$root/assets/art/bee.png", pulse.Pixels.filled(4, 2, [9, 9, 9, 255]).to_png()?)?
+    std.sys.Fs.write("$root/assets/art/bee.sprite", std.bytes.of_str(r#"{ "image": "bee.png", "width": 2, "height": 2, "mine": true }"#))?
+    std.sys.Fs.write("$root/assets/sky.png", pulse.Pixels.new(3, 5).to_png()?)?
+    let _ = l.look(true)
+    l
+}
+
+test "the list has the sprites and then the pictures that belong to none" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-library")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = shelf(dir.path())?
+        let list: Vec<str> = ["${i.name} ${i.note}" for i in l.items]
+        assert list == ["art/bee.sprite 2 frames", "sky.png 3 × 5"]
+        assert !l.look(true)
+        std.sys.Fs.write(l.path("art/bee.sprite"), std.bytes.of_str(r#"{ "image": "wasp.png" }"#))?
+        assert l.look(true) && l.items.len() == 3 && l.items[0].problem.contains("wasp.png")
+    }
+}
+
+test "a stroke is in the files at once, and what is not pulse's stays there" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-library")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = shelf(dir.path())?
+        let d = l.open("art/bee.sprite")?
+        let _ = d.press(Spot { x: 0, y: 0 }, Brush { tool: .Pencil, ink: opaque(0xff0000), mirror: false }, false, false)
+        l.save(mut d)
+        assert d.saves == 0
+        d.release()
+        let text = std.sys.Fs.read_text(l.path("art/bee.sprite"))?
+        l.save(mut d)
+        assert d.saves == 1 && std.sys.Fs.read_text(l.path("art/bee.sprite"))? == text
+        assert l.open("art/bee.sprite")?.art.sheet.at(0, 0) == [255u8, 0, 0, 255]
+        d.add_animation()
+        l.save(mut d)
+        let again = l.open("art/bee.sprite")?
+        assert again.art.file == d.art.file && again.text.contains("\"mine\": true")
+        // Its own writing is no news.
+        l.follow(mut d)
+        assert d.undo.len() == 2
+    }
+}
+
+test "what another program does to the files is taken in, and can be undone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-library")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = shelf(dir.path())?
+        let d = l.open("art/bee.sprite")?
+        std.sys.Fs.write(l.path("art/bee.png"), [1u8, 2, 3])?
+        l.follow(mut d)
+        assert d.undo.is_empty()
+        std.sys.Fs.write(l.path("art/bee.png"), pulse.Pixels.filled(6, 2, [7, 7, 7, 255]).to_png()?)?
+        l.follow(mut d)
+        assert d.art.count() == 3 && !d.unsaved_image
+        d.step_back()
+        l.save(mut d)
+        assert l.open("art/bee.sprite")?.art.count() == 2
+    }
+}
+
+test "two sprites of one picture know of each other" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-library")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = shelf(dir.path())?
+        assert l.partner(l.open("art/bee.sprite")?) == ""
+        std.sys.Fs.write(l.path("art/wasp.sprite"), std.bytes.of_str(r#"{ "image": "bee.png" }"#))?
+        let _ = l.look(true)
+        assert l.partner(l.open("art/bee.sprite")?) == "art/wasp.sprite"
+    }
+}
+
+test "a new sprite has both files, and never takes the place of another" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-library")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = shelf(dir.path())?
+        let d = l.create("art/moth", 24)?
+        assert d.name == "art/moth.sprite" && l.open("art/moth.sprite")?.art.width() == 24
+        for bad in ["", "art/bee", "sky", "art/moth.sprite", "../out", "a b", "/x", "x/"] { assert (try l.create(bad, 8)) is .Err(_) }
+    }
+}

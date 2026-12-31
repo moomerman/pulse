@@ -20,17 +20,19 @@ test "the game keeps its shape in every window, also in one with no room" {
             assert drawn(e, w, h).rect_of(game_id()) is .Some(_)
         }
     }
-    assert share(.{ w: 1304.0, h: 608.0 }, .{ w: 960.0, h: 540.0 }, false) == Shares { game: .{ w: 960.0, h: 540.0 }, side: 320.0, problems: 0.0 }
+    assert share(.{ w: 1504.0, h: 666.0 }, .{ w: 960.0, h: 540.0 }, false) == Shares {
+        game: .{ w: 960.0, h: 540.0 }, middle: .{ w: 984.0, h: 564.0 }, list: 200.0, side: 320.0, problems: 0.0
+    }
 }
 
 test "nothing is under the title bar, and the game is still as large as it is" {
-    let e = Editor { top: 28.0, ..editor(running()) }
-    let size = window_size(.{ w: 960.0, h: 540.0 }, 28.0)
+    let e = Editor { top: 28.0, pad: Pad { width: 800.0, height: 600.0 }, ..editor(running()) }
+    let size = window_size(.{ w: 800.0, h: 600.0 }, 28.0)
     let scene = drawn(e, size.w, size.h)
     let .Some(bar) = scene.rect_of(ui.key("root").child("toolbar")) else { assert false }
     let .Some(game) = scene.rect_of(game_id()) else { assert false }
     assert bar.y == 28.0 && bar.h == 44.0
-    assert game.w == 960.0 && game.h == 540.0 && game.y + game.h <= size.h
+    assert game.w == 800.0 && game.h == 600.0 && game.y + game.h <= size.h
 }
 
 test "the buttons ask, and give the keyboard back to the game" {

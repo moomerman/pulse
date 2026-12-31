@@ -1,0 +1,347 @@
+/// The screen for a sprite: tools, canvas, frames, and what else there is to know about it.
+namespace editor
+
+/// A button with the gap below it, and all of them in one column.
+priv const TOOL: f32 = 35.0
+priv const ALL_TOOLS: f32 = 440.0
+priv const STRIP: f32 = 112.0
+priv const INFO: f32 = 20.0
+priv const GAP: f32 = 10.0
+/// A side of a frame below the canvas.
+const FRAME_SIDE: f32 = 56.0
+
+const PALETTE: [u32; 24] = [
+    0x221820, 0x4a3b48, 0x7d6b78, 0xb9adb6, 0xe8f4ff, 0xffffff, 0x2c6830, 0x46963c, 0x86c95a, 0xd2ee8c, 0x2c5a34, 0x173a22
+    0xffcd3c, 0xffe26e, 0xf59b36, 0xc2622a, 0x7a3b22, 0x4a2318, 0xee6096, 0xffaac8, 0xd12f2e, 0x6b1c28, 0x4d7fd6, 0x2b3f86
+]
+
+fn sprite_id() -> ui.Id { ui.key("root").child("body").child("sprite") }
+fn canvas_id() -> ui.Id { sprite_id().child("work").child("middle").child("canvas") }
+
+/// Two columns of tools, if one is too long.
+fn tool_columns(middle: ui.Size) -> u64 { if middle.h - STRIP - 2.0 * GAP >= ALL_TOOLS { 1 } else { 2 } }
+
+/// How many pixels of the display a pixel of the sprite is wide on the canvas: as many as there is room for.
+fn canvas_cell(middle: ui.Size, width: u32, height: u32, scale: f32) -> u32 {
+    let w = (middle.w - tool_columns(middle).to_f32() * TOOL - 3.0 * GAP) * scale
+    let h = (middle.h - STRIP - INFO - 3.0 * GAP) * scale
+    std.f32.max(std.f32.min(w / width.to_f32(), h / height.to_f32()), 1.0).to_u32()
+}
+
+fn Doc.is_too_large(d: Doc) -> bool { d.art.width() > MAX_SIDE || d.art.height() > MAX_SIDE }
+
+/// Shortcuts. A field that is typed in comes first.
+fn sprite_keys(mut v: ui.View<Msg>) {
+    for tool in [Tool.Pencil, .Eraser, .Fill, .Picker, .Line, .Select, .Hold] { v.key(.Char { ch: tool.words().1.byte(0).to_u32() }, ui.Mods {}, .Do(.Take(tool))) }
+    for (key, dx, dy) in [(ui.KeyIn.Left, -1i32, 0i32), (.Right, 1, 0), (.Up, 0, -1), (.Down, 0, 1)] {
+        v.key(key, ui.Mods {}, .Do(.Nudge(dx, dy)))
+        v.key(key, ui.Mods { shift: true }, .Do(.Nudge(8 * dx, 8 * dy)))
+    }
+    v.key(.Char { ch: 44 }, ui.Mods {}, .Do(.Previous))
+    v.key(.Char { ch: 46 }, ui.Mods {}, .Do(.Next))
+    v.key(.Space, ui.Mods {}, .Do(.PlayPause))
+    v.key(.Delete, ui.Mods {}, .Do(.Wipe))
+    v.key(.Backspace, ui.Mods {}, .Do(.Wipe))
+    v.key(.Escape, ui.Mods {}, .Do(.SelectNone))
+    // `ui` calls Ctrl `cmd` on Linux.
+    let mods = ui.Mods { cmd: true }
+    for (letter, what) in [(122u32, Do.Undo), (121, .Redo), (120, .Cut), (99, .Copy), (118, .Paste), (97, .SelectAll)] {
+        v.key(.Char { ch: letter }, mods, .Do(what))
+    }
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Do(.Redo))
+}
+
+fn sprite_view(e: Editor, d: Doc, shares: Shares, mut v: ui.View<Msg>) {
+    v.col("sprite", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("work", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(GAP) }) { mut v =>
+            tools(e, tool_columns(shares.middle), mut v)
+            v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+                if d.is_too_large() { too_large(d, mut v) } else { canvas(e, d, shares, mut v) }
+            }
+        }
+        ui.kit.divider_h(mut v, "line", .Dark)
+        if d.plain { plain_strip(mut v) } else { strip(e, d, shares.middle.w, mut v) }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge2", .Dark)
+        sprite_side(e, d, mut v)
+    }
+}
+
+/// What is said about a tool or a switch, by its name.
+fn hint_for(name: str) -> Option<str> {
+    for tool in [Tool.Pencil, .Eraser, .Fill, .Picker, .Line, .Select, .Hold] {
+        if tool.words().0 == name { return .Some("${tool.words().0}, key ${tool.words().1.upper()}: ${tool.words().2}") }
+    }
+    match name {
+        "Mirror" => .Some("Mirror: draws on both sides of the middle")
+        "Grid" => .Some("Grid: lines between the pixels")
+        "Frame before" => .Some("Frame before: it shines through")
+        "Undo" => .Some("Undo, ⌘Z")
+        "Redo" => .Some("Redo, ⇧⌘Z")
+        _ => .None
+    }
+}
+
+/// The hint for the button under the pointer, or for the tool in hand.
+priv fn hint(e: Editor, mut v: ui.View<Msg>, columns: u64) -> str {
+    let at = sprite_id().child("work").child("tools")
+    let names = [Tool.Pencil.words().0, Tool.Eraser.words().0, Tool.Fill.words().0, Tool.Picker.words().0, Tool.Line.words().0, Tool.Select.words().0, Tool.Hold.words().0, "Mirror", "Grid", "Frame before", "Undo", "Redo"]
+    for i in 0..names.len() {
+        if v.is_hovered(at.index(i / columns).child(names[i])) { return hint_for(names[i]) ?? "" }
+    }
+    hint_for(e.studio.tool.words().0) ?? ""
+}
+
+priv fn tools(e: Editor, columns: u64, mut v: ui.View<Msg>) {
+    let s = e.studio
+    let all = [
+        (Tool.Pencil.words().0, Icon.Pencil, s.tool == .Pencil, Do.Take(.Pencil)), (Tool.Eraser.words().0, .Eraser, s.tool == .Eraser, .Take(.Eraser))
+        (Tool.Fill.words().0, .Fill, s.tool == .Fill, .Take(.Fill)), (Tool.Picker.words().0, .Picker, s.tool == .Picker, .Take(.Picker))
+        (Tool.Line.words().0, .Line, s.tool == .Line, .Take(.Line)), (Tool.Select.words().0, .Select, s.tool == .Select, .Take(.Select))
+        (Tool.Hold.words().0, .Hold, s.tool == .Hold, .Take(.Hold)), ("Mirror", .Mirror, s.mirror, .Mirror)
+        ("Grid", .Grid, s.grid, .Grid), ("Frame before", .Onion, s.onion, .Onion)
+        ("Undo", .Undo, false, .Undo), ("Redo", .Redo, false, .Redo)
+    ]
+    let rows = (all.len() + columns - 1) / columns
+    v.col("tools", ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+        for r in 0..rows {
+            v.row_ix(r, ui.Box { w: .Hug, gap: 5.0, pad: ui.Insets { top: if columns == 1 && (r == 7 || r == 10) { 7.0 } else { 0.0 } } }) { mut v =>
+                for i in r * columns..std.num.min((r + 1) * columns, all.len()) { tool_button(e, mut v, all[i].0, all[i].1, all[i].2, all[i].0, all[i].3) }
+            }
+        }
+    }
+}
+
+priv fn tool_button(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, lit: bool, label: str, what: Do) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style {
+        bg: .Some(if lit { t.accent } else { t.surface }), hover_bg: .Some(if lit { t.accent } else { t.border }), radius: 6.0
+        border_w: 1.0, border: .Some(t.subtle.with_alpha(if lit { 0.0 } else { 0.25 }))
+    })
+    v.row(key, ui.Box { w: fixed_pt(30.0), h: fixed_pt(30.0), align: .Center, justify: .Center, style: back }) { mut v => icon(e, mut v, "icon", which, if lit { 1.0 } else { 0.75 }) }
+    v.on_click(.Do(what))
+    v.describe_click_label(label)
+}
+
+priv fn canvas(e: Editor, d: Doc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let (w, h) = (d.art.width(), d.art.height())
+    let cell = canvas_cell(shares.middle, w, h, e.scale).to_f32() / e.scale
+    let size = ui.Size { w: w.to_f32() * cell, h: h.to_f32() * cell }
+    v.stack("canvas", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h) }) { mut v =>
+        v.image("pixels", size, e.pictures.canvas)
+        if d.selection is .Some(a) { outline(mut v, "selection", a, cell, t.accent, ui.Color.from_rgb(0xffffff, 0.03)) }
+        if e.studio.under is .Some(s) {
+            let shown = if e.studio.tool is .Pencil | .Fill | .Line { e.studio.ink } else { CLEAR }
+            outline(mut v, "under", Area { x: s.x, y: s.y, w: 1, h: 1 }, cell, ui.Color.from_rgb(0xffffff, 0.9), color_of(shown).with_alpha(shown.rgba[3].to_f32() / 510.0))
+            if e.studio.mirror { outline(mut v, "other", Area { x: w.to_i32() - 1 - s.x, y: s.y, w: 1, h: 1 }, cell, ui.Color.from_rgb(0xffffff, 0.4), ui.Color.clear()) }
+        }
+        if !d.plain && (e.studio.tool == .Hold || d.art.file.hold is .Some(_)) {
+            let at = d.art.hold()
+            let half: f32 = 6.0
+            v.row("hold", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), pad: ui.Insets { left: std.f32.max(at.x * cell - half, 0.0), top: std.f32.max(at.y * cell - half, 0.0) } }) { mut v =>
+                v.rect("dot", ui.Box { w: fixed_pt(2.0 * half), h: fixed_pt(2.0 * half), style: v.style(ui.Style { corners: .Circle, border_w: 2.0, border: .Some(ui.Color.from_rgb(0xffffff, 1.0)), bg: .Some(t.accent) }) })
+            }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { .. } | .Move | .Up { .. } | .Cancel | .Leave => .Send(.Canvas(ev))
+            _ => .Pass
+        }
+    }
+    v.row("info", ui.Box { h: fixed_pt(INFO), gap: 14.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let place = if e.studio.under is .Some(s) {
+            let ink = ink_at(d.art.sheet, Spot { x: s.x + (d.art.frame() % d.art.columns() * w).to_i32(), y: s.y + (d.art.frame() / d.art.columns() * h).to_i32() }) ?? CLEAR
+            "${s.x}, ${s.y}   ${if ink.rgba[3] == 0 { "clear" } else { ink.hex() }}"
+        } else { "$w × $h" }
+        v.text_box("place", place, fixed_pt(130.0), .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) }))
+        if d.trouble == "" { v.text_box("hint", hint(e, mut v, tool_columns(shares.middle)), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })) } else {
+            v.text_box("trouble", d.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) }))
+        }
+    }
+}
+
+priv fn outline(mut v: ui.View<Msg>, key: str, a: Area, cell: f32, color: ui.Color, inside: ui.Color) {
+    v.row(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: a.x.to_f32() * cell, top: a.y.to_f32() * cell } }) { mut v =>
+        v.rect("box", ui.Box { w: fixed_pt(a.w.to_f32() * cell), h: fixed_pt(a.h.to_f32() * cell), style: v.style(ui.Style { bg: .Some(inside), border_w: 1.5, border: .Some(color) }) })
+    }
+}
+
+priv fn color_of(c: Ink) -> ui.Color { ui.Color.from_rgb((c.rgba[0].to_u32() << 16) + (c.rgba[1].to_u32() << 8) + c.rgba[2].to_u32(), 1.0) }
+
+priv fn too_large(d: Doc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    words(mut v, "large", "${d.art.width()} × ${d.art.height()} pixels are too many to draw on here.", 13.0, ui.FACE_REGULAR, t.text)
+    words(mut v, "advice", if d.plain { "If it is a sheet of frames, cut it into them on the right." } else { "A frame can have $MAX_SIDE on a side." }, 12.0, ui.FACE_REGULAR, t.muted)
+}
+
+priv fn plain_strip(mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("frames", ui.Box { h: fixed_pt(STRIP), gap: 6.0, justify: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+        words(mut v, "what", "This is a picture, and no sprite yet.", 13.0, ui.FACE_REGULAR, t.text)
+        words(mut v, "how", "Give the size of a frame on the right to have frames, animations and a point to hold it at.", 12.0, ui.FACE_REGULAR, t.muted)
+    }
+}
+
+/// The first of the frames to show, so that the one in hand is among the `room` that fit.
+fn first_shown(at: u64, count: u64, room: u64) -> u64 {
+    if count <= room { return 0 }
+    std.num.min(if at > room / 2 { at - room / 2 } else { 0 }, count - room)
+}
+
+priv fn strip(e: Editor, d: Doc, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let frames = d.art.strip()
+    let at = std.num.min(d.art.at, frames.len() - 1)
+    v.col("frames", ui.Box { h: fixed_pt(STRIP), gap: 6.0, pad: ui.Insets.xy(GAP, 7.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        v.row("animations", ui.Box { h: fixed_pt(24.0), gap: 4.0, align: .Center }) { mut v =>
+            chip(mut v, 0, "All frames", d.art.play is .None, .Show(.None))
+            for i in 0..d.art.file.animations.len() { chip(mut v, i + 1, d.art.file.animations[i].name, d.art.play == .Some(i), .Show(.Some(i))) }
+            small_button(e, mut v, "add", .Plus, "New animation", .Do(.AddAnimation))
+            v.space()
+            small_button(e, mut v, "left", .Left, "Move the frame to the left", .Do(.MoveLeft))
+            small_button(e, mut v, "right", .Right, "Move the frame to the right", .Do(.MoveRight))
+            small_button(e, mut v, "copy", .Copy, "Copy the frame", .Do(.CopyFrame))
+            if d.art.play is .Some(_) { small_button(e, mut v, "again", .Loop, "Show the frame once more", .Do(.RepeatFrame)) }
+            small_button(e, mut v, "bin", .Bin, "Remove the frame", .Do(.RemoveFrame))
+        }
+        v.row("row", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            if d.art.animation() is .Some(_) && frames.len() > 1 {
+                let k = d.preview(e.seconds)
+                frame_box(e, mut v, "preview", frames[k], false)
+                small_button(e, mut v, "play", if d.playing { .Pause } else { .Play }, "Play or pause, Space", .Do(.PlayPause))
+            }
+            let taken: f32 = if d.art.play is .Some(_) && frames.len() > 1 { 200.0 } else { 110.0 }
+            let room = std.f32.max((width - taken) / (FRAME_SIDE + 9.0), 1.0).to_u64()
+            let first = first_shown(at, frames.len(), room)
+            if first > 0 { words(mut v, "before", "$first +", 11.0, ui.FACE_MONO, t.subtle) }
+            for i in first..std.num.min(first + room, frames.len()) {
+                v.row_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => frame_box(e, mut v, "frame", frames[i], i == at) }
+                v.on_click(.Do(.Frame(i)))
+                v.describe_click_label("Frame ${frames[i]}")
+            }
+            if first + room < frames.len() { words(mut v, "after", "+ ${frames.len() - first - room}", 11.0, ui.FACE_MONO, t.subtle) }
+            small_button(e, mut v, "new", .Plus, "New frame", .Do(.AddFrame))
+        }
+    }
+}
+
+priv fn chip(mut v: ui.View<Msg>, ix: u64, name: str, lit: bool, what: Do) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.border }), hover_bg: .Some(if lit { t.accent } else { t.subtle.with_alpha(0.5) }), radius: 5.0 })
+    v.row_ix(ix, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v => words(mut v, "name", name, 12.0, ui.FACE_MEDIUM, t.text) }
+    v.on_click(.Do(what))
+    v.describe_click_label(name)
+}
+
+priv fn frame_box(e: Editor, mut v: ui.View<Msg>, key: str, frame: u32, lit: bool) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34343a, 1.0)), radius: 5.0, border_w: 2.0, border: .Some(if lit { t.accent } else { t.border }) })
+    let side = FRAME_SIDE + 4.0
+    v.stack(key, ui.Box { w: fixed_pt(side), h: fixed_pt(side), pad: ui.Insets.all(2.0), style: back }) { mut v =>
+        let k = frame.to_u64()
+        if k < e.pictures.frames.len() { v.image("picture", ui.Size { w: FRAME_SIDE, h: FRAME_SIDE }, e.pictures.frames[k]) }
+        if key == "frame" { v.text("number", "$frame", v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MONO), color: .Some(if lit { t.text } else { t.muted }), pad: ui.Insets.xy(3.0, 1.0) })) }
+    }
+}
+
+priv fn head(mut v: ui.View<Msg>, key: str, text: str) { words(mut v, key, text, 12.5, ui.FACE_SEMIBOLD, ui.Theme.dark().text) }
+
+priv fn label(mut v: ui.View<Msg>, text: str) {
+    v.text_box("label", text, fixed_pt(64.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
+}
+
+priv fn swatch(mut v: ui.View<Msg>, ix: u64, ink: Ink, size: f32, lit: bool) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let st = v.style(ui.Style { bg: .Some(color_of(ink).with_alpha(ink.rgba[3].to_f32() / 255.0)), radius: 3.0, border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { white } else { white.with_alpha(0.14) }) })
+    v.row_ix(ix, ui.Box { w: fixed_pt(size), h: fixed_pt(size), style: st }) { mut _v => }
+    v.on_click(.Do(.Ink(ink)))
+    v.describe_click_label(ink.hex())
+}
+
+priv fn small_text_button(mut v: ui.View<Msg>, key: str, text: str, what: Do) { ui.kit.button(mut v, key, text, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Do(what)) }
+
+priv fn sprite_side(e: Editor, d: Doc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.scroll("panel", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+        let inside = SIDE - 24.0
+        if e.facts.picture is .Some(_) {
+            let w = std.f32.min(inside, 160.0 * e.pad.width / e.pad.height)
+            v.row("live", ui.Box { justify: .Center }) { mut v => v.image_styled("game", ui.Size { w, h: w * e.pad.height / e.pad.width }, e.image, v.style(ui.Style { radius: 4.0, opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })) }
+        }
+        v.row("ink", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            label(mut v, "Colour")
+            swatch(mut v, 0, e.studio.ink, 28.0, true)
+            v.field("hex", "#rrggbb", e.studio.hex, field_spec(mut v, .Fill)) { move s => .Type(.Ink, move s) }
+            v.on_key(.Enter, ui.Mods {}, .Do(.ApplyInk))
+        }
+        v.row("used", ui.Box { h: fixed_pt(21.0), gap: 4.0, align: .Center }) { mut v =>
+            label(mut v, "In use")
+            if e.inks.is_empty() { words(mut v, "none", "nothing yet", 12.0, ui.FACE_REGULAR, t.subtle) }
+            for i in 0..std.num.min(e.inks.len(), 9) { swatch(mut v, i, e.inks[i], 21.0, e.inks[i] == e.studio.ink) }
+        }
+        for r in 0..2u64 {
+            v.row_ix(r, ui.Box { gap: 4.0 }) { mut v =>
+                for i in 0..12u64 {
+                    let ink = opaque(PALETTE[r * 12 + i])
+                    swatch(mut v, i, ink, 21.0, ink == e.studio.ink)
+                }
+            }
+        }
+        ui.kit.divider_h(mut v, "h1", .Dark)
+        if d.art.animation() is .Some(a) { animation_part(e, d, a, mut v) }
+        v.row("size", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, if d.plain { "A frame" } else { "Size" })
+            v.field("w", "Width", d.typed_width, field_spec(mut v, .Fill)) { move s => .Type(.Width, move s) }
+            v.on_key(.Enter, ui.Mods {}, .Do(if d.plain { .CutIntoFrames } else { .ApplySize }))
+            words(mut v, "x", "×", 12.0, ui.FACE_REGULAR, t.muted)
+            v.field("h", "Height", d.typed_height, field_spec(mut v, .Fill)) { move s => .Type(.Height, move s) }
+            v.on_key(.Enter, ui.Mods {}, .Do(if d.plain { .CutIntoFrames } else { .ApplySize }))
+            if d.plain { small_text_button(mut v, "cut", "Make a sprite", .CutIntoFrames) } else { small_text_button(mut v, "apply", "Resize", .ApplySize) }
+        }
+        if !d.plain {
+            v.row("held", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                label(mut v, "Held at")
+                let at = d.art.hold()
+                v.text_box("at", if d.art.file.hold is .None { "the middle" } else { "${number_text(at.x.to_f64())}, ${number_text(at.y.to_f64())}" }, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.text) }))
+                small_text_button(mut v, "set", "Point", .Take(.Hold))
+                small_text_button(mut v, "middle", "Middle", .HoldMiddle)
+            }
+        }
+        ui.kit.divider_h(mut v, "h2", .Dark)
+        v.row("codehead", ui.Box { align: .Center }) { mut v =>
+            head(mut v, "title", "In your game")
+            v.space()
+            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .CopyCode)
+        }
+        v.col("code", ui.Box { gap: 3.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0 }) }) { mut v =>
+            let lines = d.code()
+            for i in 0..lines.len() {
+                let color = if lines[i].starts_with("//") { t.subtle } else { ui.Color.from_rgb(0xc8d4e3, 1.0) }
+                v.col_ix(i, ui.Box {}) { mut v => v.text_box("line", lines[i], .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(color) })) }
+            }
+        }
+    }
+}
+
+priv fn animation_part(e: Editor, d: Doc, a: pulse.Animation, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("name", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Animation")
+        v.field("text", "Name", d.typed_name, field_spec(mut v, .Fill)) { move s => .Type(.Name, move s) }
+        v.on_key(.Enter, ui.Mods {}, .Do(.ApplyName))
+        if d.typed_name.trim() != a.name { small_text_button(mut v, "apply", "Rename", .ApplyName) } else { small_button(e, mut v, "bin", .Bin, "Remove the animation", .Do(.RemoveAnimation)) }
+    }
+    v.row("speed", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        label(mut v, "Speed")
+        small_button(e, mut v, "slower", .Minus, "Slower", .Do(.Slower))
+        words(mut v, "fps", "${number_text(a.fps)} a second", 12.0, ui.FACE_REGULAR, t.text)
+        small_button(e, mut v, "faster", .Plus, "Faster", .Do(.Faster))
+        v.space()
+        words(mut v, "loop", "Loops", 12.0, ui.FACE_REGULAR, t.muted)
+        ui.kit.checkbox(mut v, "loops", "Loops", if a.loops { .Checked } else { .Unchecked }, .Do(.Loop), .Dark)
+    }
+    ui.kit.divider_h(mut v, "h3", .Dark)
+}

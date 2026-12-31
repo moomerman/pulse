@@ -1,0 +1,79 @@
+/// Pictures of pixels: enlarged without blur, and the canvas with its grid. And the images of them that the window has.
+namespace editor
+
+/// So large that it fits in a square of this side, centred, each pixel as sharp as it can be.
+fn thumbnail(p: pulse.Pixels, side: u32) -> pulse.Pixels {
+    let out = pulse.Pixels.new(side, side)
+    let longest = std.num.max(p.width(), p.height())
+    // Whole pixels, if there is room for them.
+    let (w, h) = if longest <= side { (p.width() * (side / longest), p.height() * (side / longest)) } else {
+        (std.num.max(p.width() * side / longest, 1), std.num.max(p.height() * side / longest, 1))
+    }
+    let (left, top) = ((side - w) / 2, (side - h) / 2)
+    for y in 0..h { for x in 0..w { out.set(left + x, top + y, p.at(x * p.width() / w, y * p.height() / h)) } }
+    out
+}
+
+priv const SQUARES: [[u8; 3]; 2] = [[43, 43, 48], [52, 52, 58]]
+
+/// A frame as it is drawn on: `cell` by `cell` for each pixel, and squares where it is clear. `before` is another frame that shines
+/// through.
+fn canvas_pixels(p: pulse.Pixels, before: Option<pulse.Pixels>, cell: u32, grid: bool) -> Vec<u8> requires cell >= 1 {
+    let (w, h) = (p.width(), p.height())
+    let out: Vec<u8> = []
+    out.reserve(w.to_u64() * h.to_u64() * cell.to_u64() * cell.to_u64() * 4)
+    let half = std.num.max(cell / 2, 1)
+    let has_lines = grid && cell >= 6
+    for y in 0..h {
+        // The rows of a pixel are of three kinds.
+        let rows: Vec<Vec<u8>> = []
+        for kind in 0..2u32 {
+            let row: Vec<u8> = []
+            row.reserve(w.to_u64() * cell.to_u64() * 4)
+            for x in 0..w {
+                let ink = p.at(x, y)
+                let old = if before is .Some(b) { b.at(x, y) } else { CLEAR.rgba }
+                let shades = [over(over(SQUARES[(kind % 2).to_u64()], old, 70), ink, 255), over(over(SQUARES[((kind + 1) % 2).to_u64()], old, 70), ink, 255)]
+                for i in 0..cell {
+                    let c = shades[if i < half { 0u64 } else { 1 }]
+                    if has_lines && i + 1 == cell { push_line(mut row, c) } else { row.push_bytes([c[0], c[1], c[2], 255][..]) }
+                }
+            }
+            rows.push(move row)
+        }
+        let line: Vec<u8> = []
+        if has_lines { for i in 0..rows[1].len() / 4 { push_line(mut line, [rows[1][4 * i], rows[1][4 * i + 1], rows[1][4 * i + 2]]) } }
+        for j in 0..cell {
+            if has_lines && j + 1 == cell { out.push_bytes(line[..]) } else { out.push_bytes(rows[if j < half { 0u64 } else { 1 }][..]) }
+        }
+    }
+    out
+}
+
+priv fn push_line(mut row: Vec<u8>, c: [u8; 3]) {
+    // Lighter on dark and darker on light, so that it is seen on every colour.
+    let light = c[0].to_u32() + c[1].to_u32() + c[2].to_u32()
+    for k in 0..3u64 { row.push(if light < 380 { (c[k].to_u32() + 24).to_u8() } else { (c[k].to_u32() * 7 / 8).to_u8() }) }
+    row.push(255)
+}
+
+/// `c` with an opacity, on `under`.
+priv fn over(under: [u8; 3], c: [u8; 4], opacity: u32) -> [u8; 3] {
+    let a = c[3].to_u32() * opacity / 255
+    let out = under
+    for k in 0..3u64 { out[k] = ((c[k].to_u32() * a + under[k].to_u32() * (255 - a)) / 255).to_u8() }
+    out
+}
+
+/// What `draw` shows them by. `ui.ImageId.none()` where there is nothing yet, and always in a test.
+struct Pictures {
+    icons: Vec<ui.ImageId> = []
+    canvas: ui.ImageId = ui.ImageId.none()
+    /// Of the frames of the sprite that is open, by their numbers in its picture.
+    frames: Vec<ui.ImageId> = []
+    /// Of the assets in the list, in its order.
+    items: Vec<ui.ImageId> = []
+}
+
+/// How many frames have one.
+const MOST_THUMBNAILS: u64 = 256

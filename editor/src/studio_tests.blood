@@ -1,0 +1,166 @@
+namespace editor
+
+priv fn sprite(name: str, width: u32, height: u32) -> Doc {
+    let file = pulse.SpriteFile { image: "x.png", width: .Some(width), height: .Some(height), animations: [pulse.Animation { name: "go", frames: [0, 1] }] }
+    Doc.open("$name.sprite", "$name.png", pulse.Pixels.filled(2 * width, height, [9, 9, 9, 255]), .Some(move file), "{}")
+}
+
+/// Two sprites are open, and the first is in front.
+priv fn with_sprites() -> Editor {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 }, docs: [sprite("bee", 16, 16), sprite("flower", 8, 24)] }
+    e.go_to_tab(.Some(0))
+    e
+}
+
+priv fn drawn_at(e: Editor, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene
+}
+
+test "the canvas is inside the middle at every size, with whole pixels" {
+    for (w, h) in [(1344.0f32, 754.0f32), (700.0, 500.0), (2400.0, 1300.0), (900.0, 560.0)] {
+        for scale in [1.0f32, 1.5, 2.0] {
+            for which in 0..2u64 {
+                let e = with_sprites()
+                e.go_to_tab(.Some(which))
+                e.scale = scale
+                let scene = drawn_at(e, w, h)
+                let .Some(r) = scene.rect_of(canvas_id()) else { assert false }
+                let .Some(around) = scene.rect_of(sprite_id().child("work").child("middle")) else { assert false }
+                let .Some(frames) = scene.rect_of(sprite_id().child("frames")) else { assert false }
+                assert r.x >= around.x - 0.1 && r.x + r.w <= around.x + around.w + 0.1 && r.y >= around.y - 0.1 && r.y + r.h <= frames.y
+                let cell = r.w * scale / e.docs[which].art.width().to_f32()
+                assert cell >= 1.0 && std.f32.abs(cell - std.f32.round(cell)) < 0.01
+                assert scene.rect_of(game_id()) is .None
+            }
+        }
+    }
+}
+
+/// An event at a place in pixels of a sprite of 16 by 16.
+priv fn pointer(r: ui.Rect, move kind: ui.InputKind, x: f32, y: f32) -> ui.InputEvent {
+    ui.InputEvent { kind, x: x * r.w / 16.0, y: y * r.h / 16.0, rect: r, mods: ui.Mods {}, time_ns: 0 }
+}
+
+test "a press, a drag and a release on the canvas are a stroke" {
+    let e = with_sprites()
+    e.studio.take_ink(opaque(0xff0000))
+    let scene = drawn_at(e, 1344.0, 754.0)
+    let .Some(r) = scene.rect_of(canvas_id()) else { assert false }
+    e.point(pointer(r, .Down { button: .Left, clicks: 1 }, 1.5, 2.5))
+    e.point(pointer(r, .Move, 4.9, 2.1))
+    e.point(pointer(r, .Up { button: .Left }, 4.9, 2.1))
+    let p = e.docs[0].art.pixels(0)
+    assert [p.at(x, 2)[0] for x in 0..6u32] == [9u8, 255, 255, 255, 255, 9] && e.docs[0].undo.len() == 1
+    assert e.studio.under == .Some(Spot { x: 4, y: 2 })
+    // The point to hold it at may be between two pixels.
+    e.carry_out(.Take(.Hold))
+    e.point(pointer(r, .Down { button: .Left, clicks: 1 }, 8.1, 15.9))
+    assert e.docs[0].art.file.hold == .Some(pulse.Vec2 { x: 8.0, y: 16.0 })
+}
+
+test "the game lets go of its keys when a sprite comes to the front" {
+    let e = with_sprites()
+    e.go_to_tab(.None)
+    e.pad.set_focus(true, true)
+    e.pad.held.push(.A)
+    e.go_to_tab(.Some(1))
+    assert e.pad.held.is_empty() && !e.pad.picture
+}
+
+test "the game has the keyboard again when its tab is clicked" {
+    let e = with_sprites()
+    let scene = drawn_at(e, 1344.0, 754.0)
+    scene.input_with(mut e, .Activate { id: tab_id(0) }, draw, on)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert e.front is .None && scene.focused() == game_id()
+}
+
+test "closing a tab leaves the one that is in front there, or takes the one beside it" {
+    let e = with_sprites()
+    e.go_to_tab(.Some(1))
+    e.close_tab(0)
+    assert e.front == .Some(0) && e.docs[0].name == "flower.sprite"
+    e.close_tab(0)
+    assert e.front is .None && e.docs.is_empty()
+    e.close_tab(0)
+}
+
+test "a name from the list is opened once" {
+    let e = with_sprites()
+    e.open_named("flower.sprite")
+    assert e.front == .Some(1) && e.wanted.is_empty()
+    e.open_named("moth.sprite")
+    assert e.wanted == ["moth.sprite"]
+}
+
+test "Escape takes back a stroke, and nothing else happens during one" {
+    let e = with_sprites()
+    let _ = e.docs[0].press(Spot { x: 0, y: 0 }, e.studio.brush(), false, false)
+    e.carry_out(.AddFrame)
+    e.carry_out(.Undo)
+    assert e.docs[0].art.count() == 2 && e.docs[0].stroke is .Some(_)
+    e.carry_out(.SelectNone)
+    assert e.docs[0].stroke is .None && e.docs[0].art.sheet == sprite("bee", 16, 16).art.sheet
+}
+
+test "a colour that is typed counts when it is one" {
+    let e = with_sprites()
+    e.type_in(.Ink, "#12345")
+    assert e.studio.ink == opaque(0xffffff) && e.studio.hex == "#12345"
+    e.type_in(.Ink, "#123456")
+    assert e.studio.ink == opaque(0x123456)
+}
+
+test "a letter in a field is no shortcut" {
+    let e = with_sprites()
+    let scene = drawn_at(e, 1344.0, 754.0)
+    let name = ui.key("root").child("body").child("panel").child("name").child("text")
+    assert scene.rect_of(name) is .Some(_)
+    scene.input_with(mut e, .Focus { id: name }, draw, on)
+    scene.input_with(mut e, .Commit { text: "e", composed: false }, draw, on)
+    assert e.studio.tool == .Pencil && e.docs[0].typed_name.contains("e")
+    scene.input_with(mut e, .Focus { id: canvas_id() }, draw, on)
+    scene.input_with(mut e, .Key { key: .Char { ch: 101 } }, draw, on)
+    assert e.studio.tool == .Eraser
+}
+
+test "the plus asks for a name, and Enter makes the sprite" {
+    let e = with_sprites()
+    e.go_to_tab(.None)
+    let scene = drawn_at(e, 1344.0, 754.0)
+    let shell = ui.FakeShell {}
+    let plus = ui.key("root").child("body").child("list").child("head").child("plus")
+    scene.input_with(mut e, .Activate { id: plus }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == new_name_id()
+    scene.input_with(mut e, .Commit { text: "moth" }, draw, on)
+    scene.input_with(mut e, .Key { key: .Enter }, draw, on)
+    assert e.creating && e.new_sprite is .Some(n) && n.name == "moth" && e.pad.events.is_empty()
+    // Without one, the game has the keyboard again.
+    scene.input_with(mut e, .Activate { id: plus }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert e.new_sprite is .None && scene.focused() == game_id()
+}
+
+test "the frame in hand is among those that are shown" {
+    for count in 1..30u64 { for at in 0..count {
+        let first = first_shown(at, count, 7)
+        assert first <= at && at < first + 7 && (count <= 7 || first + 7 <= count)
+    } }
+}
+
+test "the canvas is as large as its cells, and lines and squares are in it" {
+    let p = pulse.Pixels.new(2, 1)
+    p.set(0, 0, [255, 0, 0, 255])
+    let out = canvas_pixels(p, .None, 8, true)
+    assert out.len() == 2 * 8 * 8 * 4
+    assert out[0..4] == [255u8, 0, 0, 255] && out[4 * 7..4 * 7 + 3] != [255u8, 0, 0]
+    assert out[4 * 8..4 * 8 + 3] != out[4 * 12..4 * 12 + 3]
+    assert canvas_pixels(p, .None, 8, false)[4 * 7..4 * 7 + 3] == [255u8, 0, 0]
+}
+
+test "every button has its picture" { for i in 0..icon_count() { assert inks_of(icon_pixels(i), 4).len() >= 1 } }

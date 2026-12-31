@@ -5,7 +5,15 @@ namespace editor
 @derive(Copy, Eq, Show)
 enum Ask { PlayPause, Step, Reload, Restart, Copy }
 
-enum Msg { Ask(Ask), Input(ui.InputEvent), Dismiss }
+enum Msg {
+    Ask(Ask), Input(ui.InputEvent), Dismiss
+    /// `.None` is the game's.
+    Tab(Option<u64>), Close(u64)
+    /// One of the list, by its name.
+    Open(str)
+    Plus, NewName(str), NewSide(u32), Create
+    Canvas(ui.InputEvent), Do(Do), Type(Field, str), CopyCode
+}
 
 /// All that `draw` needs.
 struct Editor {
@@ -25,12 +33,35 @@ struct Editor {
     seen: u64 = 0
     /// The build that was loaded when the last failure came.
     failed_with: u32 = 0
+    /// The sprites that are open, one tab each after the game's, and the one in front. `.None` is the game.
+    docs: Vec<Doc> = []
+    front: Option<u64> = .None
+    studio: Studio = Studio {}
+    /// What the list on the left has.
+    items: Vec<Item> = []
+    new_sprite: Option<NewSprite> = .None
+    /// For the loop: names to open, whether to make the new sprite, and a text for the clipboard.
+    wanted: Vec<str> = []
+    creating: bool = false
+    to_clipboard: Option<str> = .None
+    /// Why the last name could not be opened.
+    refused: str = ""
+    pictures: Pictures = Pictures {}
+    /// The colours of the sprite in front, the most used first.
+    inks: Vec<Ink> = []
+    /// Seconds, for the preview, and pixels of the display to a point.
+    seconds: f64 = 0.0
+    scale: f32 = 1.0
 }
 
 priv const TOOLBAR: f32 = 44.0
 /// Of a window on macOS. `ui` draws under it, and the buttons to close, hide and enlarge the window are on top.
 priv const TITLE_BAR: f32 = 28.0
-priv const SIDE: f32 = 320.0
+priv const TABS: f32 = 34.0
+priv const STATUS: f32 = 24.0
+/// The list on the left.
+priv const LIST: f32 = 200.0
+const SIDE: f32 = 320.0
 priv const PAD: f32 = 12.0
 priv const GAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
 /// Lines of the log in the window.
@@ -40,7 +71,10 @@ priv const LOG_LINES: u64 = 200
 @derive(Copy, Eq, Show)
 struct Shares {
     game: ui.Size
-    /// 0 if there is no room for it.
+    /// What is left for the middle, between the list and the panel.
+    middle: ui.Size
+    /// These are 0 if there is no room for them.
+    list: f32
     side: f32
     /// Of the panel with the problems, 0 without one.
     problems: f32
@@ -49,11 +83,12 @@ struct Shares {
 /// The game keeps its shape, and is never smaller than a point: its node has to stay, or the keyboard would be lost.
 fn share(window: ui.Size, game: ui.Size, has_problems: bool) -> Shares {
     let side = if window.w >= 2.0 * SIDE { SIDE } else { 0.0 }
-    let below = std.f32.max(window.h - TOOLBAR, 0.0)
+    let list = if window.w >= 2.0 * SIDE + LIST { LIST } else { 0.0 }
+    let below = std.f32.max(window.h - TOOLBAR - TABS - STATUS, 0.0)
     let problems = if has_problems { std.f32.min(std.f32.max(below * 0.45, 180.0), below) } else { 0.0 }
-    let (w, h) = (window.w - side - 2.0 * PAD, below - problems - 2.0 * PAD)
-    let scale = std.f32.max(std.f32.min(w / game.w, h / game.h), 0.0)
-    Shares { side, problems, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
+    let middle = ui.Size { w: std.f32.max(window.w - side - list, 0.0), h: below - problems }
+    let scale = std.f32.max(std.f32.min((middle.w - 2.0 * PAD) / game.w, (middle.h - 2.0 * PAD) / game.h), 0.0)
+    Shares { side, list, middle, problems, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
 }
 
 /// What the system's title bar covers of the editor, at the top.
@@ -61,7 +96,7 @@ fn title_bar(offscreen: bool) -> f32 { if std.os.target() is .MacOs && !offscree
 
 /// So large that the game is shown as large as it is, if that is not too large for a laptop.
 fn window_size(game: ui.Size, top: f32) -> ui.Size {
-    ui.Size { w: std.f32.clamp(game.w + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + 2.0 * PAD, 560.0, 860.0) }
+    ui.Size { w: std.f32.clamp(game.w + LIST + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + TABS + STATUS + 2.0 * PAD, 560.0, 900.0) }
 }
 
 fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("game") }
@@ -93,13 +128,43 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Input(event) => e.pad.take(event)
         .Dismiss => {
             e.seen = e.facts.failures
-            cmds.focus(game_id())
+            if e.front is .None { cmds.focus(game_id()) }
         }
         .Ask(ask) => {
             e.asked.push(ask)
             // A button takes the keyboard from the game, which can have it back.
-            cmds.focus(game_id())
+            if e.front is .None { cmds.focus(game_id()) }
         }
+        .Tab(tab) => {
+            e.go_to_tab(tab)
+            if e.front is .None { cmds.focus(game_id()) }
+        }
+        .Close(tab) => {
+            e.close_tab(tab)
+            if e.front is .None { cmds.focus(game_id()) }
+        }
+        .Open(name) => e.open_named(name)
+        .Plus => {
+            if e.new_sprite is .Some(_) {
+                e.new_sprite = .None
+                if e.front is .None { cmds.focus(game_id()) }
+            } else {
+                e.new_sprite = .Some(NewSprite {})
+                e.pad.set_focus(false, e.pad.window)
+                cmds.focus(new_name_id())
+            }
+        }
+        .NewName(name) => { if e.new_sprite.take() is .Some(n) { e.new_sprite = .Some(NewSprite { name, trouble: "", ..n }) } }
+        .NewSide(side) => { if e.new_sprite.take() is .Some(n) { e.new_sprite = .Some(NewSprite { side, ..n }) } }
+        .Create => { e.creating = true }
+        .Canvas(event) => e.point(event)
+        .Do(what) => {
+            e.carry_out(what)
+            // Or the next letter would be typed.
+            if what is .ApplyInk | .ApplyName | .ApplySize | .CutIntoFrames { cmds.focus(canvas_id()) }
+        }
+        .Type(field, text) => e.type_in(field, move text)
+        .CopyCode => { if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
     }
     move cmds
 }
@@ -114,18 +179,159 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
         v.key(.F { n: 6 }, ui.Mods {}, .Ask(.PlayPause))
         v.key(.F { n: 7 }, ui.Mods {}, .Ask(.Step))
+        if e.front is .Some(_) { sprite_keys(mut v) }
         if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }
         toolbar(e, mut v)
+        tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
-            v.col("view", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
-                let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
-                v.image_styled("game", shares.game, e.image, faint)
-                v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+            if shares.list > 0.0 { list(e, mut v) }
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else {
+                v.col("view", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
+                    let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
+                    v.image_styled("game", shares.game, e.image, faint)
+                    v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+                }
+                if shares.side > 0.0 { side(e, mut v) }
             }
-            if shares.side > 0.0 { side(e, mut v) }
         }
         if shares.problems > 0.0 { trouble(problems, shares.problems, mut v) }
+        status_line(e, mut v)
+    }
+}
+
+fn fixed_pt(pt: f32) -> ui.Sizing { ui.Sizing.Fixed { pt } }
+
+/// Text in one of the few sizes that there are.
+fn words(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    v.text(key, text, v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }))
+}
+
+fn icon(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, opacity: f32) {
+    let k = which.place()
+    let side = icon_side(e.scale)
+    let id = if k < e.pictures.icons.len() { e.pictures.icons[k] } else { ui.ImageId.none() }
+    v.image_styled(key, ui.Size { w: side, h: side }, id, v.style(ui.Style { opacity }))
+}
+
+/// How many pixels of the display one of an icon is wide. Whole ones, or it would be blurred.
+fn icon_zoom(scale: f32) -> u32 { std.f32.max(std.f32.round(scale * 1.25), 1.0).to_u32() }
+fn icon_side(scale: f32) -> f32 { (ICON_SIDE * icon_zoom(scale)).to_f32() / scale }
+
+/// The game's tab, and one for each sprite.
+priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let bar = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
+    v.row("tabs", ui.Box { h: fixed_pt(TABS), gap: 2.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: bar }) { mut v =>
+        tab(e, mut v, 0, .Game, "Game", e.front is .None)
+        for i in 0..e.docs.len() { tab(e, mut v, i + 1, .Picture, e.docs[i].name, e.front == .Some(i)) }
+    }
+}
+
+/// Of the game's with 0, and of the sprites' from 1.
+fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
+
+priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 6.0 })
+    v.row_ix(ix, ui.Box { w: .Hug, h: fixed_pt(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: back }) { mut v =>
+        icon(e, mut v, "icon", which, if lit { 0.9 } else { 0.5 })
+        words(mut v, "name", name, 12.0, ui.FACE_MEDIUM, if lit { t.text } else { t.muted })
+        if ix > 0 {
+            v.row("close", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { hover_bg: .Some(t.subtle.with_alpha(0.4)), radius: 4.0 }) }) { mut v => icon(e, mut v, "x", .Close, 0.6) }
+            v.on_click(.Close(ix - 1))
+            v.describe_click_label("Close $name")
+        }
+    }
+    v.on_click(.Tab(if ix == 0 { .None } else { .Some(ix - 1) }))
+    v.describe_click_label(name)
+}
+
+/// What the game is made of. So far these are its sprites and pictures.
+priv fn list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Sprites", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            small_button(e, mut v, "plus", if e.new_sprite is .Some(_) { .Close } else { .Plus }, "New sprite", .Plus)
+        }
+        if e.new_sprite is .Some(n) { new_form(n, mut v) }
+        v.scroll("items", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            if e.items.is_empty() { v.text_box("none", "This project has no sprites yet. The plus makes one.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+            for i in 0..e.items.len() {
+                let item = e.items[i]
+                let lit = e.doc() is .Some(d) && d.name == item.name
+                let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+                v.row_ix(i, ui.Box { h: fixed_pt(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                    let id = if i < e.pictures.items.len() { e.pictures.items[i] } else { ui.ImageId.none() }
+                    v.image("picture", ui.Size { w: 24.0, h: 24.0 }, id)
+                    v.text_box("name", base_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
+                    words(mut v, "note", if item.problem == "" { item.note } else { "broken" }, 11.0, ui.FACE_REGULAR, t.subtle)
+                }
+                v.on_click(.Open(item.name.clone()))
+                v.describe_click_label("Open ${item.name}")
+            }
+        }
+    }
+    ui.kit.divider_v(mut v, "edge", .Dark)
+}
+
+fn new_name_id() -> ui.Id { ui.key("root").child("body").child("list").child("new").child("name") }
+
+priv fn new_form(n: NewSprite, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let card = v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
+    v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: card }) { mut v =>
+        v.field("name", "Name", n.name, field_spec(mut v, .Fill)) { move s => .NewName(move s) }
+        v.on_key(.Enter, ui.Mods {}, .Create)
+        v.on_key(.Escape, ui.Mods {}, .Plus)
+        let labels: Vec<str> = ["$s" for s in SIDES]
+        let chosen = 0u64
+        for i in 0..SIDES.len() { if SIDES[i] == n.side { chosen = i } }
+        ui.kit.segments(mut v, "side", labels, chosen, LIST - 34.0, .Dark) { i => .NewSide(SIDES[i]) }
+        if n.trouble != "" { v.text_box("why", n.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) })) }
+        ui.kit.button(mut v, "create", "Create, ${n.side} × ${n.side}", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Create)
+    }
+}
+
+/// A line of text to type in.
+fn field_spec(mut v: ui.View<Msg>, w: ui.Sizing) -> ui.FieldSpec {
+    let t = ui.Theme.dark()
+    ui.FieldSpec {
+        w, h: fixed_pt(28.0), font: .Some(ui.Font.sized(12.0, ui.FACE_MONO))
+        style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0, border_w: 1.0, border: .Some(t.subtle.with_alpha(0.35)), pad: ui.Insets.xy(8.0, 0.0) })
+    }
+}
+
+/// A picture to click on.
+fn small_button(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, label: str, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { hover_bg: .Some(t.border), radius: 5.0 })
+    v.row(key, ui.Box { w: fixed_pt(24.0), h: fixed_pt(24.0), align: .Center, justify: .Center, style: back }) { mut v => icon(e, mut v, "icon", which, 0.8) }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+/// How the game is, whichever tab is in front.
+priv fn status_line(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("status", ui.Box { h: fixed_pt(STATUS), gap: 18.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        let (build, build_tone) = e.facts.build_line()
+        let (state, state_tone) = e.facts.state_line()
+        status_part(mut v, "build", "Build", build, build_tone)
+        status_part(mut v, "state", "State", state, state_tone)
+        if e.facts.picture is .Some(p) { status_part(mut v, "update", "Update", "${p.frame}, at ${fixed(p.time, 1)} s", .Plain) }
+        if e.refused != "" { words(mut v, "refused", e.refused, 11.5, ui.FACE_REGULAR, tone_color(.Bad)) }
+        v.space()
+        words(mut v, "rate", "${fixed(e.rates.pictures, 0)} pictures a second", 11.5, ui.FACE_REGULAR, t.muted)
+    }
+}
+
+priv fn status_part(mut v: ui.View<Msg>, key: str, name: str, what: str, tone: Tone) {
+    v.row(key, ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+        words(mut v, "name", name, 11.5, ui.FACE_REGULAR, ui.Theme.dark().muted)
+        words(mut v, "what", what, 11.5, ui.FACE_REGULAR, tone_color(tone))
     }
 }
 
@@ -147,7 +353,7 @@ priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
 
 priv fn badge_tone(t: Tone) -> ui.kit.BadgeTone { match t { .Plain => .Neutral, .Good => .Ok, .Notice => .Warn, .Bad => .Danger } }
 
-priv fn ink(tone: Tone) -> ui.Color {
+priv fn tone_color(tone: Tone) -> ui.Color {
     match tone {
         .Plain => ui.Theme.dark().text
         .Good => ui.Color.from_rgb(0x86efac, 1.0)
@@ -156,18 +362,13 @@ priv fn ink(tone: Tone) -> ui.Color {
     }
 }
 
-/// How it is, how fast, and what the game prints.
+/// How fast it is, and what it prints.
 priv fn side(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let panel = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
     v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 5.0, pad: ui.Insets.all(PAD), style: panel }) { mut v =>
         heading(mut v, "game", e.name)
-        line(mut v, "build", "Build", e.facts.build_line())
-        line(mut v, "kept", "State", e.facts.state_line())
-        if e.facts.picture is .Some(p) {
-            line(mut v, "frame", "Update", ("${p.frame}, at ${fixed(p.time, 2)} s", .Plain))
-            line(mut v, "size", "Picture", ("${p.width} × ${p.height} pixels", .Plain))
-        }
+        if e.facts.picture is .Some(p) { line(mut v, "size", "Picture", ("${p.width} × ${p.height} pixels", .Plain)) }
         heading(mut v, "speed", "Speed")
         let r = e.rates
         line(mut v, "pictures", "Game", ("${fixed(r.pictures, 1)} pictures a second", .Plain))
@@ -193,7 +394,7 @@ priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
 priv fn line(mut v: ui.View<Msg>, key: str, name: str, what: (str, Tone)) {
     v.row(key, ui.Box { gap: 8.0 }) { mut v =>
         v.text_box("name", name, .Fixed { pt: 84.0 }, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
-        v.text_box("what", what.0, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(what.1)) }))
+        v.text_box("what", what.0, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(what.1)) }))
     }
 }
 
@@ -206,7 +407,7 @@ priv fn trouble(problems: [Problem], height: f32, mut v: ui.View<Msg>) {
             for i in 0..problems.len() {
                 let p = problems[i]
                 v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
-                    v.text("title", p.title, v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(ink(.Bad)) }))
+                    v.text("title", p.title, v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(tone_color(.Bad)) }))
                     v.text_box("text", p.text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.text) }))
                     if p.advice != "" { v.text_box("advice", p.advice, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })) }
                 }

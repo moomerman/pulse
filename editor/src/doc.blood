@@ -1,0 +1,617 @@
+/// A sprite that is open: its pixels, what they mean, and what has been done to them. Nothing here reads or writes a file.
+namespace editor
+
+@derive(Copy, Eq, Show)
+enum Tool { Pencil, Eraser, Fill, Picker, Line, Select, Hold }
+
+/// Everything that undo brings back.
+@derive(Eq)
+struct Art {
+    sheet: pulse.Pixels
+    /// Its `width` and `height` are always there, and no animation has an empty list of frames.
+    file: pulse.SpriteFile
+    /// The animation whose frames are shown. `.None` is all frames of the picture.
+    play: Option<u64> = .None
+    /// The place in `strip` of the frame that is drawn on.
+    at: u64 = 0
+}
+
+/// Between a press on the canvas and its release.
+struct Stroke {
+    /// The frame as it was.
+    base: pulse.Pixels
+    from: Spot
+    last: Spot
+    ink: Ink
+    tool: Tool
+    /// What is being moved, if this is about the selection.
+    lifted: Option<Lifted> = .None
+}
+struct Lifted { part: pulse.Pixels, area: Area }
+
+struct Doc {
+    /// Of the `.sprite` file among the assets, or of the picture if that is all there is.
+    name: str
+    /// Of the picture among the assets.
+    image: str
+    /// A picture without a `.sprite` file.
+    plain: bool
+    /// The text of the `.sprite` file, for the keys in it that are not pulse's.
+    text: str = "{}"
+    art: Art
+    undo: Vec<Art> = []
+    redo: Vec<Art> = []
+    /// Another number whenever what is on the canvas may be another.
+    rev: u64 = 1
+    unsaved_image: bool = false
+    unsaved_file: bool = false
+    /// Its files as they were when they were read or written last, and how often they have been written.
+    stamp: str = ""
+    saves: u64 = 0
+    /// Another sprite that uses the same picture. The frames stay where they are then.
+    partner: str = ""
+    /// Why it could not be saved, or something not be done.
+    trouble: str = ""
+    /// Something is not in the files that should be.
+    failed: bool = false
+    selection: Option<Area> = .None
+    stroke: Option<Stroke> = .None
+    /// The preview's animation is running.
+    playing: bool = true
+    /// What is typed in the fields for the name of the animation, and for the size of a frame.
+    typed_name: str = ""
+    typed_width: str = ""
+    typed_height: str = ""
+}
+
+/// The longest side of a frame that can be drawn on.
+const MAX_SIDE: u32 = 256
+priv const MAX_STEPS: u64 = 200
+priv const MAX_STEP_BYTES: u64 = 67_108_864
+
+/// `file` has to have passed its `check` with this picture.
+fn Doc.open(name: str, image: str, move sheet: pulse.Pixels, move file: Option<pulse.SpriteFile>, text: str) -> Doc {
+    let plain = file is .None
+    let f = file ?? pulse.SpriteFile { image: base_name(image) }
+    f.width = .Some(f.width ?? sheet.width())
+    f.height = .Some(f.height ?? sheet.height())
+    let art = Art { sheet: move sheet, file: move f }
+    let count = art.count()
+    for a in mut art.file.animations { if a.frames.is_empty() { a.frames = [i for i in 0..count] } }
+    if !art.file.animations.is_empty() { art.play = .Some(0) }
+    let d = Doc { name: name.clone(), image: image.clone(), plain, text: text.clone(), art: move art }
+    d.fill_fields()
+    d
+}
+
+fn base_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+fn Art.width(a: Art) -> u32 { a.file.width ?? a.sheet.width() }
+fn Art.height(a: Art) -> u32 { a.file.height ?? a.sheet.height() }
+fn Art.columns(a: Art) -> u32 { a.sheet.width() / a.width() }
+/// Frames in the picture.
+fn Art.count(a: Art) -> u32 { a.columns() * (a.sheet.height() / a.height()) }
+
+fn Art.animation(a: Art) -> Option<view pulse.Animation> {
+    let .Some(i) = a.play else { return .None }
+    if i < a.file.animations.len() { .Some(a.file.animations[i]) } else { .None }
+}
+
+/// The frames below the canvas, by their numbers in the picture.
+fn Art.strip(a: Art) -> Vec<u32> { if a.animation() is .Some(x) { x.frames.clone() } else { [i for i in 0..a.count()] } }
+
+/// The one that is drawn on.
+fn Art.frame(a: Art) -> u32 {
+    let s = a.strip()
+    s[std.num.min(a.at, s.len() - 1)]
+}
+
+fn Art.pixels(a: Art, frame: u32) -> pulse.Pixels {
+    a.sheet.crop(frame % a.columns() * a.width(), frame / a.columns() * a.height(), a.width(), a.height())
+}
+
+priv fn Art.set_pixels(mut a: Art, frame: u32, p: pulse.Pixels) {
+    put(mut a.sheet, p, (frame % a.columns() * a.width()).to_i32(), (frame / a.columns() * a.height()).to_i32(), false)
+}
+
+/// Where the sprite is held, in pixels of a frame.
+fn Art.hold(a: Art) -> pulse.Vec2 { a.file.hold ?? pulse.Vec2 { x: a.width().to_f32() / 2.0, y: a.height().to_f32() / 2.0 } }
+
+/// Puts the frames of the picture in this order, side by side, and has the animations go along. `.None` is a new, clear one. False,
+/// changing nothing, if there is no room.
+priv fn Art.arrange(mut a: Art, order: [Option<u32>]) -> bool {
+    let (w, h) = (a.width(), a.height())
+    if order.is_empty() || order.len() * w.to_u64() > pulse.MAX_TEXTURE_SIDE.to_u64() { return false }
+    let sheet = pulse.Pixels.new(w * order.len().to_u32(), h)
+    let places: Vec<Option<u32>> = [.None for _i in 0..a.count()]
+    for i in 0..order.len() {
+        let .Some(old) = order[i] else { continue }
+        put(mut sheet, a.pixels(old), (i.to_u32() * w).to_i32(), 0, false)
+        places[old.to_u64()] = .Some(i.to_u32())
+    }
+    a.sheet = move sheet
+    for x in mut a.file.animations {
+        let frames: Vec<u32> = []
+        for f in x.frames { if places[f.to_u64()] is .Some(p) { frames.push(p) } }
+        x.frames = move frames
+    }
+    let shown = if a.animation() is .Some(x) { x.name.clone() } else { "" }
+    a.file.animations.retain { x => !x.frames.is_empty() }
+    a.play = .None
+    for i in 0..a.file.animations.len() { if a.file.animations[i].name == shown { a.play = .Some(i) } }
+    true
+}
+
+fn Doc.failed_to_save(mut d: Doc, why: str) {
+    d.trouble = "Not saved: $why."
+    // The next change tries again, and not every turn.
+    d.unsaved_image = false
+    d.unsaved_file = false
+    d.failed = true
+}
+
+/// Whether the frames of the picture may change places or size. No, if another sprite counts them too.
+priv fn Doc.may_rearrange(mut d: Doc) -> bool {
+    if d.partner != "" { d.trouble = "${d.partner} uses the same picture, so its frames stay where they are." }
+    d.partner == ""
+}
+
+/// Before every change: what undo goes back to.
+priv fn Doc.remember(mut d: Doc) {
+    d.trouble = ""
+    d.redo.clear()
+    d.undo.push(d.art.clone())
+    let bytes = d.art.sheet.as_rgba().len()
+    let most = std.num.clamp(MAX_STEP_BYTES / std.num.max(bytes, 1), 4, MAX_STEPS)
+    if d.undo.len() > most { let _ = try d.undo.remove(0) }
+}
+
+/// After every change.
+priv fn Doc.changed(mut d: Doc, image: bool, file: bool) {
+    d.rev += 1
+    if image || d.failed { d.unsaved_image = true }
+    if (file || d.failed) && !d.plain { d.unsaved_file = true }
+    d.failed = false
+    d.fill_fields()
+}
+
+fn Doc.fill_fields(mut d: Doc) {
+    d.typed_name = if d.art.animation() is .Some(a) { a.name.clone() } else { "" }
+    d.typed_width = "${d.art.width()}"
+    d.typed_height = "${d.art.height()}"
+}
+
+fn Doc.step_back(mut d: Doc) {
+    if (try d.undo.pop()) is .Ok(before) {
+        d.redo.push(std.mem.replace(mut d.art, move before))
+        d.stepped()
+    }
+}
+fn Doc.step_forward(mut d: Doc) {
+    if (try d.redo.pop()) is .Ok(after) {
+        d.undo.push(std.mem.replace(mut d.art, move after))
+        d.stepped()
+    }
+}
+priv fn Doc.stepped(mut d: Doc) {
+    d.stroke = .None
+    d.selection = .None
+    d.changed(true, true)
+}
+
+/// The files have been changed by another program. That can be undone, like a change made here.
+fn Doc.reload(mut d: Doc, move newer: Doc) {
+    if newer.art.sheet == d.art.sheet && newer.art.file == d.art.file {
+        d.text = newer.text.clone()
+        return
+    }
+    d.remember()
+    let (play, at) = (d.art.play, d.art.at)
+    d.art = newer.art.clone()
+    d.text = newer.text.clone()
+    d.plain = newer.plain
+    if play is .Some(i) { if i < d.art.file.animations.len() { d.art.play = play } }
+    d.art.at = std.num.min(at, d.art.strip().len() - 1)
+    d.stroke = .None
+    d.selection = .None
+    d.changed(false, false)
+}
+
+// What a press, a move and a release on the canvas do.
+
+struct Brush { tool: Tool, ink: Ink, mirror: bool }
+
+/// Returns a colour if it was picked. The right button erases, and with `pick` it picks whatever the tool.
+fn Doc.press(mut d: Doc, at: Spot, brush: Brush, right: bool, pick: bool) -> Option<Ink> {
+    if d.stroke is .Some(_) { return .None }
+    let base = d.art.pixels(d.art.frame())
+    if pick || brush.tool == .Picker {
+        let found = ink_at(base, at)?
+        return if found.rgba[3] == 0 { .None } else { .Some(found) }
+    }
+    if brush.tool == .Hold { return .None }
+    let erases = right || brush.tool == .Eraser
+    let ink = if erases { CLEAR } else { brush.ink }
+    let tool = if right && brush.tool == .Pencil { Tool.Eraser } else { brush.tool }
+    let s = Stroke { base: move base, from: at, last: at, ink, tool }
+    if tool == .Select {
+        let inside = d.selection is .Some(a) && a.contains(at)
+        if !inside {
+            d.selection = .None
+            d.stroke = .Some(move s)
+            return .None
+        }
+        if d.selection is .Some(a) { s.lifted = .Some(Lifted { part: cut_out(s.base, a), area: a }) }
+    }
+    d.remember()
+    d.stroke = .Some(move s)
+    if tool != .Select { d.draw_stroke(at, brush.mirror) }
+    .None
+}
+
+fn Doc.drag(mut d: Doc, at: Spot, brush: Brush) {
+    let moved = d.stroke is .Some(s) && s.last != at
+    if moved { d.draw_stroke(at, brush.mirror) }
+}
+
+priv fn Doc.draw_stroke(mut d: Doc, at: Spot, mirror: bool) {
+    let .Some(s) = d.stroke.take() else { return }
+    let number = d.art.frame()
+    let p = if s.tool == .Pencil || s.tool == .Eraser { d.art.pixels(number) } else { s.base.clone() }
+    match s.tool {
+        .Pencil | .Eraser => stroke_line(mut p, s.last, at, s.ink, mirror)
+        .Line => stroke_line(mut p, s.from, at, s.ink, mirror)
+        .Fill => flood(mut p, s.from, s.ink)
+        .Select => {
+            if s.lifted is .Some(l) {
+                let to = l.area.moved(at.x - s.from.x, at.y - s.from.y)
+                erase(mut p, l.area)
+                put(mut p, l.part, to.x, to.y, true)
+                d.selection = .Some(to)
+            } else { d.selection = Area.of(s.from, at).within(p.width(), p.height()) }
+        }
+        .Picker | .Hold => {}
+    }
+    s.last = at
+    d.stroke = .Some(move s)
+    d.art.set_pixels(number, p)
+    d.rev += 1
+}
+
+fn Doc.release(mut d: Doc) {
+    let .Some(s) = d.stroke.take() else { return }
+    // Only the frame around it: nothing to undo.
+    if s.tool == .Select && s.lifted is .None { return }
+    if d.art.pixels(d.art.frame()) == s.base {
+        let _ = try d.undo.pop()
+        return
+    }
+    d.changed(true, false)
+}
+
+/// Goes back to how it was before the press.
+fn Doc.give_up(mut d: Doc) {
+    let .Some(s) = d.stroke.take() else { return }
+    if s.tool == .Select && s.lifted is .None { return }
+    if (try d.undo.pop()) is .Ok(before) { d.art = move before }
+    if s.lifted is .Some(l) { d.selection = .Some(l.area) }
+    d.rev += 1
+}
+
+/// Changes the frame, unless that leaves it as it was.
+priv fn Doc.edit_frame(mut d: Doc, change: |mut pulse.Pixels| -> ()) {
+    if d.stroke is .Some(_) { return }
+    let number = d.art.frame()
+    let p = d.art.pixels(number)
+    change(mut p)
+    if p == d.art.pixels(number) { return }
+    d.remember()
+    d.art.set_pixels(number, p)
+    d.changed(true, false)
+}
+
+/// Moves the selection, or all of the frame.
+fn Doc.nudge(mut d: Doc, dx: i32, dy: i32) {
+    let area = d.selection ?? Area { x: 0, y: 0, w: d.art.width().to_i32(), h: d.art.height().to_i32() }
+    d.edit_frame { mut p =>
+        let part = cut_out(p, area)
+        erase(mut p, area)
+        put(mut p, part, area.x + dx, area.y + dy, true)
+    }
+    if d.selection is .Some(a) { d.selection = a.moved(dx, dy).within(d.art.width(), d.art.height()) }
+}
+
+/// Clears the selection, or all of the frame.
+fn Doc.wipe(mut d: Doc) {
+    let area = d.selection ?? Area { x: 0, y: 0, w: d.art.width().to_i32(), h: d.art.height().to_i32() }
+    d.edit_frame { mut p => erase(mut p, area) }
+}
+
+/// What `paste` takes: the selection, or all of the frame.
+fn Doc.copied(d: Doc) -> Clip {
+    let area = d.selection ?? Area { x: 0, y: 0, w: d.art.width().to_i32(), h: d.art.height().to_i32() }
+    Clip { part: cut_out(d.art.pixels(d.art.frame()), area), x: area.x, y: area.y }
+}
+
+struct Clip { part: pulse.Pixels, x: i32, y: i32 }
+
+/// Puts it where it was copied from, in this frame, and selects it.
+fn Doc.paste(mut d: Doc, c: Clip) {
+    d.edit_frame { mut p => put(mut p, c.part, c.x, c.y, true) }
+    d.selection = Area { x: c.x, y: c.y, w: c.part.width().to_i32(), h: c.part.height().to_i32() }.within(d.art.width(), d.art.height())
+}
+
+fn Doc.hold_at(mut d: Doc, at: Option<pulse.Vec2>) {
+    if d.plain || d.art.file.hold == at { return }
+    d.remember()
+    d.art.file.hold = at
+    d.changed(false, true)
+}
+
+// Frames and animations.
+
+fn Doc.go_to(mut d: Doc, at: u64) {
+    if at >= d.art.strip().len() || d.stroke is .Some(_) { return }
+    d.art.at = at
+    d.rev += 1
+}
+
+fn Doc.show_animation(mut d: Doc, which: Option<u64>) {
+    if d.stroke is .Some(_) { return }
+    // On the same frame, if it is there.
+    let frame = d.art.frame()
+    d.art.play = which
+    let strip = d.art.strip()
+    d.art.at = 0
+    for i in 0..strip.len() { if strip[i] == frame { d.art.at = i; break } }
+    d.trouble = ""
+    d.fill_fields()
+    d.rev += 1
+}
+
+/// Adds a frame after this one: a clear one, or a copy.
+fn Doc.add_frame(mut d: Doc, copy: bool) {
+    if d.plain || d.stroke is .Some(_) || !d.may_rearrange() { return }
+    let before = d.art.clone()
+    let (frame, count) = (d.art.frame(), d.art.count())
+    let pixels = d.art.pixels(frame)
+    let playing = d.art.play is .Some(_)
+    // In an animation it goes to the end of the picture, so that the numbers of the others stay.
+    let place = if playing { count } else { frame + 1 }
+    let order: Vec<Option<u32>> = [.Some(i) for i in 0..count]
+    let _ = try order.insert(place.to_u64(), .None)
+    if !d.art.arrange(order) {
+        d.trouble = "There is no room for more frames in one picture."
+        return
+    }
+    if copy { d.art.set_pixels(place, pixels) }
+    d.art.at = std.num.min(before.at, before.strip().len() - 1) + 1
+    if d.art.play is .Some(i) { let _ = try d.art.file.animations[i].frames.insert(d.art.at, place) }
+    d.done(move before)
+}
+
+/// Shows this frame once more in the animation.
+fn Doc.repeat_frame(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    if d.stroke is .Some(_) { return }
+    let before = d.art.clone()
+    let frame = d.art.frame()
+    d.art.at = std.num.min(d.art.at, d.art.strip().len() - 1) + 1
+    let _ = try d.art.file.animations[i].frames.insert(d.art.at, frame)
+    d.done(move before)
+}
+
+/// Takes this frame out of the animation, or out of the picture if all are shown. The picture keeps at least one, and so does an
+/// animation.
+fn Doc.remove_frame(mut d: Doc) {
+    let strip = d.art.strip()
+    if d.plain || d.stroke is .Some(_) || strip.len() < 2 { return }
+    if d.art.play is .None && !d.may_rearrange() { return }
+    let before = d.art.clone()
+    let at = std.num.min(d.art.at, strip.len() - 1)
+    if d.art.play is .Some(i) { let _ = try d.art.file.animations[i].frames.remove(at) } else {
+        let order: Vec<Option<u32>> = [.Some(f) for f in strip if f != strip[at]]
+        let _ = d.art.arrange(order)
+    }
+    d.art.at = std.num.min(at, strip.len() - 2)
+    d.done(move before)
+}
+
+/// Changes places with the next frame, or the one before.
+fn Doc.move_frame(mut d: Doc, right: bool) {
+    let strip = d.art.strip()
+    let at = std.num.min(d.art.at, strip.len() - 1)
+    if d.plain || d.stroke is .Some(_) || (if right { at + 1 >= strip.len() } else { at == 0 }) { return }
+    if d.art.play is .None && !d.may_rearrange() { return }
+    let to = if right { at + 1 } else { at - 1 }
+    let before = d.art.clone()
+    let (a, b) = (strip[at], strip[to])
+    strip[at] = b
+    strip[to] = a
+    if d.art.play is .Some(i) { d.art.file.animations[i].frames = move strip } else {
+        let order: Vec<Option<u32>> = [.Some(f) for f in strip]
+        let _ = d.art.arrange(order)
+    }
+    d.art.at = to
+    d.done(move before)
+}
+
+/// `before` is what undo goes back to.
+priv fn Doc.done(mut d: Doc, move before: Art) {
+    let after = std.mem.replace(mut d.art, move before)
+    d.remember()
+    let image = after.sheet != d.art.sheet
+    d.art = move after
+    d.selection = .None
+    d.changed(image, true)
+}
+
+/// A new animation, of the frame that is drawn on.
+fn Doc.add_animation(mut d: Doc) {
+    if d.plain || d.stroke is .Some(_) { return }
+    let n = d.art.file.animations.len() + 1
+    while has_animation(d.art.file, "animation $n") { n += 1 }
+    let before = d.art.clone()
+    d.art.file.animations.push(pulse.Animation { name: "animation $n", frames: [d.art.frame()] })
+    d.art.play = .Some(d.art.file.animations.len() - 1)
+    d.art.at = 0
+    d.done(move before)
+}
+
+fn has_animation(f: pulse.SpriteFile, name: str) -> bool { std.slice.any(f.animations) { a => a.name == name } }
+
+/// Its frames stay in the picture.
+fn Doc.remove_animation(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    if d.stroke is .Some(_) { return }
+    let before = d.art.clone()
+    let frame = d.art.frame()
+    let _ = try d.art.file.animations.remove(i)
+    d.art.play = .None
+    d.art.at = frame.to_u64()
+    d.done(move before)
+}
+
+fn Doc.change_speed(mut d: Doc, by: f64) {
+    let .Some(i) = d.art.play else { return }
+    let fps = std.f64.clamp(std.f64.round(d.art.file.animations[i].fps + by), 1.0, 60.0)
+    if fps == d.art.file.animations[i].fps { return }
+    let before = d.art.clone()
+    d.art.file.animations[i].fps = fps
+    d.done(move before)
+}
+
+fn Doc.change_loop(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    let before = d.art.clone()
+    d.art.file.animations[i].loops = !d.art.file.animations[i].loops
+    d.done(move before)
+}
+
+/// What is typed becomes the animation's name.
+fn Doc.apply_name(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    let name = d.typed_name.trim().clone()
+    if name == d.art.file.animations[i].name || name == "" {
+        d.fill_fields()
+        return
+    }
+    if has_animation(d.art.file, name) {
+        d.trouble = "There is a \"$name\" already."
+        return
+    }
+    let before = d.art.clone()
+    d.art.file.animations[i].name = name
+    d.done(move before)
+}
+
+/// The size that is typed, if it is one.
+fn Doc.typed_size(d: Doc) -> Option<(u32, u32)> {
+    let w = std.num.parse_u64(d.typed_width.trim()) catch { _ => return .None }
+    let h = std.num.parse_u64(d.typed_height.trim()) catch { _ => return .None }
+    if w < 1 || h < 1 || w > MAX_SIDE.to_u64() || h > MAX_SIDE.to_u64() { .None } else { .Some((w.to_u32(), h.to_u32())) }
+}
+
+/// Gives all frames the size that is typed. What is drawn stays in the middle, on the same ground.
+fn Doc.apply_size(mut d: Doc) {
+    if d.plain || d.stroke is .Some(_) { return }
+    let .Some((w, h)) = d.typed_size() else {
+        d.trouble = "A side has 1 to $MAX_SIDE pixels."
+        return
+    }
+    let count = d.art.count()
+    if (w, h) == (d.art.width(), d.art.height()) || !d.may_rearrange() { return }
+    if count.to_u64() * w.to_u64() > pulse.MAX_TEXTURE_SIDE.to_u64() {
+        d.trouble = "There is no room for $count frames of that size in one picture."
+        return
+    }
+    let before = d.art.clone()
+    let sheet = pulse.Pixels.new(count * w, h)
+    let dx = floor_half(w.to_i32() - before.width().to_i32())
+    let dy = h.to_i32() - before.height().to_i32()
+    for i in 0..count {
+        // Through a frame of its own, or what is cut off would be in the next one.
+        let p = pulse.Pixels.new(w, h)
+        put(mut p, before.pixels(i), dx, dy, false)
+        put(mut sheet, p, (i * w).to_i32(), 0, false)
+    }
+    d.art.sheet = move sheet
+    d.art.file.width = .Some(w)
+    d.art.file.height = .Some(h)
+    if d.art.file.hold is .Some(at) { d.art.file.hold = .Some(at.add(.{ x: dx.to_f32(), y: dy.to_f32() })) }
+    d.done(move before)
+}
+
+priv fn floor_half(n: i32) -> i32 { if n < 0 { (n - 1) / 2 } else { n / 2 } }
+
+/// Makes a sprite of a picture, with frames of the size that is typed.
+fn Doc.cut_into_frames(mut d: Doc) {
+    if !d.plain || d.stroke is .Some(_) { return }
+    let .Some((w, h)) = d.typed_size() else {
+        d.trouble = "A side of a frame has 1 to $MAX_SIDE pixels."
+        return
+    }
+    if w > d.art.sheet.width() || h > d.art.sheet.height() {
+        d.trouble = "The picture is smaller than that."
+        return
+    }
+    let before = d.art.clone()
+    d.plain = false
+    d.name = "${without_ending(d.image)}.sprite"
+    d.art.file.width = .Some(w)
+    d.art.file.height = .Some(h)
+    d.art.at = 0
+    d.done(move before)
+    // There is no way back to no file.
+    d.undo.clear()
+}
+
+/// `art/bee.png` is `art/bee`.
+fn without_ending(name: str) -> str {
+    let end = name.len()
+    for i in 0..name.len() {
+        if name.byte(i) == '/' { end = name.len() }
+        if name.byte(i) == '.' { end = i }
+    }
+    name[0..end].clone()
+}
+
+/// The place in the strip that the preview shows after so many seconds. The one that is drawn on, if it stands still.
+fn Doc.preview(d: Doc, seconds: f64) -> u64 {
+    let n = d.art.strip().len()
+    let here = std.num.min(d.art.at, n - 1)
+    let .Some(a) = d.art.animation() else { return here }
+    if !d.playing || n < 2 { return here }
+    let k = std.f64.floor(std.f64.max(seconds, 0.0) * a.fps).to_u64()
+    // One that does not loop rests for a second, and begins again.
+    if a.loops { k % n } else { std.num.min(k % (n + std.f64.ceil(a.fps).to_u64()), n - 1) }
+}
+
+/// The lines of Blood that show it in a game.
+fn Doc.code(d: Doc) -> Vec<str> {
+    let field = field_name(d.name)
+    if d.plain {
+        return [
+            "// in ASSETS", ".{ name: \"${d.image}\" }", "// in new", "$field: assets.texture(\"${d.image}\")?"
+            "// in draw", "c.image(g.$field, .{ x: 40.0, y: 40.0,", "    w: ${d.art.width() * 3}.0, h: ${d.art.height() * 3}.0 })"
+        ]
+    }
+    let play = if d.art.animation() is .Some(a) { "play: \"${a.name}\", time: g.state.time, " } else { "" }
+    [
+        "// in ASSETS", ".{ name: \"${d.name}\" }, .{ name: \"${d.image}\" }", "// in new", "$field: assets.sprite(\"${d.name}\")?"
+        "// in draw", "c.sprite(g.$field, at, ${play}scale: 3.0)"
+    ]
+}
+
+priv fn field_name(name: str) -> str {
+    let out = ""
+    for c in without_ending(base_name(name)).chars() {
+        let n: u32 = c
+        let is_letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
+        if is_letter || n >= 48 && n <= 57 && out != "" { out.push_char(c) } else if out != "" { out.push("_") }
+    }
+    if out == "" { "sprite" } else { out.lower() }
+}

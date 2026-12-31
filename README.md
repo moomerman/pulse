@@ -423,7 +423,7 @@ Both files go in the list. `play` is the name of an animation, and `time` the se
 | `hold` | The point of a frame that `sprite` puts where it is told, and turns it round when it is flipped: between the feet of someone who walks, for instance. Without it, the middle |
 | `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame |
 
-Other keys are skipped, so a tool may keep its own there. A mistake is a `pulse.Error` when the game is made: `bee.sprite: "fly" shows frame 7, but the last one in bee.png is 3`.
+Other keys are skipped, so a tool may keep its own there. [The editor](#drawing-sprites) writes such files, and `pulse.SpriteFile` is for other tools that do. A mistake is a `pulse.Error` when the game is made: `bee.sprite: "fly" shows frame 7, but the last one in bee.png is 3`.
 
 | Option of `sprite` | |
 |---|---|
@@ -676,13 +676,37 @@ The editor builds the player and the game itself, into `.editor/` in the project
 
 All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
-At the side are the last build, what became of the state, the speed, and what the game prints. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
+The line at the bottom has the last build and what became of the state, and the panel on the right the speed and what the game prints. On the left are the project's [sprites](#drawing-sprites), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
 
 **Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end (on Linux only with `--offscreen`), and `--do` carries out actions (`--do help` lists them):
 
 ```sh
 editor/editor examples/garden --offscreen --do "until running; down d; wait 30; up d; screenshot /tmp/a.png; print"
+editor/editor examples/garden --offscreen --do "open bee.sprite; wait 3; colour d12f2e; click 4 9; wait 2; print"
 ```
+
+The second one changes `bee.png`.
+
+### Drawing sprites
+
+A click in the list opens a sprite, and the plus makes a new one, `NAME.sprite` with a clear `NAME.png`. The game goes on meanwhile, small on the right. **Every stroke is saved at once**, and is in the game about a tenth of a second later. Undo goes back 200 steps, fewer in a very large picture, and is gone when the tab is closed. If another program changes the files, the editor takes that in, as one more step to undo.
+
+| Tool | Key | |
+|---|---|---|
+| Pencil, Eraser | B, E | The right button erases, also with Fill and Line |
+| Fill | G | What has one colour and hangs together |
+| Pick a colour | I | Alt does it with every tool |
+| Line | L | |
+| Select | M | Drag inside to move it. Delete clears it, Esc lets go. ⌘C, ⌘X, ⌘V and ⌘A, also from one sprite to another |
+| Held at | H | The point `hold`, on a pixel's middle or edge |
+| Mirror, grid, frame before | | |
+| Undo, redo | ⌘Z, ⇧⌘Z | Ctrl on Linux |
+
+The arrows move the selection or the whole frame by a pixel, and by eight with Shift. Comma and full stop go from frame to frame, and Space stops the preview.
+
+Below the canvas are the frames of an animation, or all that the picture has. In an animation, the bin takes a frame only out of the animation, and the round arrow shows it once more, without a copy. In "All frames" the bin takes it out of the picture, and the animations are numbered anew. On the right are the colours, the animation's name and speed, the size of a frame, and the lines of code that show the sprite in a game: a new one has to be in `ASSETS`, like every asset.
+
+A picture without a `.sprite` file can be drawn on too, and becomes a sprite when you give the size of its frames. A frame can have 256 pixels on a side. Adding, removing or resizing frames puts them all in one row; the editor refuses that if a second `.sprite` file uses the same picture. It writes `.sprite` files with one animation on each line, and leaves keys that it does not know as they are.
 
 ### A project
 
@@ -807,7 +831,7 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 | `player/` | The program that runs a game for an editor |
 | `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
 | `watch/` | `supervisor` as a program that prints, without a window |
-| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do` |
+| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them |
 | `templates/game/`, `tools/new_game.sh` | [A new project](#a-project), and what makes one |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |

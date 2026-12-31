@@ -1,0 +1,221 @@
+/// What a click or a key does while a sprite is open. Nothing here draws, or touches a file.
+namespace editor
+
+/// How sprites are drawn, whichever is open.
+struct Studio {
+    tool: Tool = .Pencil
+    ink: Ink = Ink { rgba: [255, 255, 255, 255] }
+    /// As it is typed.
+    hex: str = "#ffffff"
+    mirror: bool = false
+    grid: bool = true
+    /// The frame before shines through.
+    onion: bool = false
+    clip: Option<Clip> = .None
+    /// The pixel under the pointer.
+    under: Option<Spot> = .None
+}
+
+/// The form for a new sprite.
+struct NewSprite { name: str = "", side: u32 = 16, trouble: str = "" }
+
+const SIDES: [u32; 5] = [8, 16, 24, 32, 48]
+
+/// What the buttons and keys of a sprite ask for.
+@derive(Copy, Eq, Show)
+enum Do {
+    Take(Tool), Mirror, Grid, Onion
+    Ink(Ink), ApplyInk
+    Undo, Redo, Nudge(i32, i32), Wipe, Cut, Copy, Paste, SelectAll, SelectNone
+    Frame(u64), Next, Previous, AddFrame, CopyFrame, RepeatFrame, RemoveFrame, MoveLeft, MoveRight
+    Show(Option<u64>), AddAnimation, RemoveAnimation, Faster, Slower, Loop, PlayPause, ApplyName
+    ApplySize, CutIntoFrames, HoldMiddle
+}
+
+/// A field that is typed in.
+@derive(Copy, Eq, Show)
+enum Field { Ink, Name, Width, Height }
+
+/// The sprite whose tab is in front.
+fn Editor.doc(e: Editor) -> Option<view Doc> {
+    let i = e.front?
+    if i < e.docs.len() { .Some(e.docs[i]) } else { .None }
+}
+
+/// To another tab: `.None` is the game.
+fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
+    e.stop_stroke()
+    let to: Option<u64> = if tab is .Some(i) && i < e.docs.len() { .Some(i) } else { .None }
+    // The picture is no longer there, and does not say so.
+    if to is .Some(_) { e.pad.set_focus(false, e.pad.window) }
+    e.front = to
+    e.studio.under = .None
+    e.new_sprite = .None
+}
+
+/// Brings its tab to the front, or asks for it to be read.
+fn Editor.open_named(mut e: Editor, name: str) {
+    e.refused = ""
+    for i in 0..e.docs.len() {
+        if e.docs[i].name == name {
+            e.go_to_tab(.Some(i))
+            return
+        }
+    }
+    e.wanted.push(name.clone())
+}
+
+fn Editor.stop_stroke(mut e: Editor) { if e.front is .Some(i) { if i < e.docs.len() { e.docs[i].release() } } }
+
+/// Its changes are in the files already.
+fn Editor.close_tab(mut e: Editor, tab: u64) {
+    if tab >= e.docs.len() { return }
+    e.stop_stroke()
+    let _ = try e.docs.remove(tab)
+    let to: Option<u64> = match e.front {
+        .None => .None
+        .Some(i) => if i > tab { .Some(i - 1) } else if i < tab { .Some(i) } else if tab > 0 { .Some(tab - 1) } else if e.docs.is_empty() { .None } else { .Some(0) }
+    }
+    e.go_to_tab(to)
+}
+
+fn Editor.type_in(mut e: Editor, field: Field, move text: str) {
+    if field == .Ink {
+        e.studio.hex = move text
+        // While it is no colour, the one before stays.
+        if Ink.from_hex(e.studio.hex) is .Some(ink) { e.studio.ink = ink }
+        return
+    }
+    let .Some(i) = e.front else { return }
+    match field {
+        .Name => { e.docs[i].typed_name = move text }
+        .Width => { e.docs[i].typed_width = move text }
+        .Height => { e.docs[i].typed_height = move text }
+        .Ink => {}
+    }
+}
+
+fn Studio.take_ink(mut s: Studio, ink: Ink) {
+    s.ink = ink
+    s.hex = ink.hex()
+    // Whoever takes a colour wants to draw with it.
+    if s.tool == .Eraser || s.tool == .Picker || s.tool == .Hold || s.tool == .Select { s.tool = .Pencil }
+}
+
+fn Studio.brush(s: Studio) -> Brush { Brush { tool: s.tool, ink: s.ink, mirror: s.mirror } }
+
+/// The pointer on the canvas.
+fn Editor.point(mut e: Editor, ev: ui.InputEvent) {
+    let .Some(i) = e.front else { return }
+    let (w, h) = (e.docs[i].art.width(), e.docs[i].art.height())
+    if ev.rect.w < 1.0 || ev.rect.h < 1.0 { return }
+    let spot = Spot { x: std.f32.floor(ev.x * w.to_f32() / ev.rect.w).to_i32(), y: std.f32.floor(ev.y * h.to_f32() / ev.rect.h).to_i32() }
+    let brush = e.studio.brush()
+    match ev.kind {
+        .Down { button, .. } => {
+            if button == .Middle { return }
+            e.studio.under = .Some(spot)
+            if e.studio.tool == .Hold && !ev.mods.opt {
+                // Also between two pixels: feet are often there.
+                e.docs[i].hold_at(.Some(pulse.Vec2 { x: to_half(ev.x, ev.rect.w, w), y: to_half(ev.y, ev.rect.h, h) }))
+                return
+            }
+            let picked = e.docs[i].press(spot, brush, button == .Right, ev.mods.opt)
+            if picked is .Some(ink) { e.studio.take_ink(ink) }
+        }
+        .Move => {
+            e.studio.under = if spot.x >= 0 && spot.y >= 0 && spot.x < w.to_i32() && spot.y < h.to_i32() { .Some(spot) } else { .None }
+            e.docs[i].drag(spot, brush)
+        }
+        .Up { .. } => {
+            e.docs[i].drag(spot, brush)
+            e.docs[i].release()
+        }
+        .Cancel => e.docs[i].release()
+        .Leave => { e.studio.under = .None }
+        _ => {}
+    }
+}
+
+/// A place on a side of `n` pixels that is so long, to half a pixel.
+priv fn to_half(at: f32, side: f32, n: u32) -> f32 { std.f32.clamp(std.f32.round(at * 2.0 * n.to_f32() / side) / 2.0, 0.0, n.to_f32()) }
+
+fn Editor.carry_out(mut e: Editor, what: Do) {
+    match what {
+        .Take(tool) => { e.studio.tool = tool; return }
+        .Mirror => { e.studio.mirror = !e.studio.mirror; return }
+        .Grid => { e.studio.grid = !e.studio.grid; return }
+        .Onion => { e.studio.onion = !e.studio.onion; return }
+        .Ink(ink) => { e.studio.take_ink(ink); return }
+        .ApplyInk => { e.studio.hex = e.studio.ink.hex(); return }
+        _ => {}
+    }
+    let .Some(i) = e.front else { return }
+    // Escape takes back the stroke, and everything else waits for its end.
+    if e.docs[i].stroke is .Some(_) {
+        if what == .SelectNone { e.docs[i].give_up() }
+        return
+    }
+    let n = e.docs[i].art.strip().len()
+    let at = std.num.min(e.docs[i].art.at, n - 1)
+    match what {
+        .Undo => e.docs[i].step_back()
+        .Redo => e.docs[i].step_forward()
+        .Nudge(dx, dy) => e.docs[i].nudge(dx, dy)
+        .Wipe => e.docs[i].wipe()
+        .Copy => { e.studio.clip = .Some(e.docs[i].copied()) }
+        .Cut => {
+            e.studio.clip = .Some(e.docs[i].copied())
+            e.docs[i].wipe()
+        }
+        .Paste => {
+            if e.studio.clip is .Some(c) {
+                e.docs[i].paste(c)
+                // It is there to be moved.
+                e.studio.tool = .Select
+            }
+        }
+        .SelectAll => {
+            e.studio.tool = .Select
+            e.docs[i].selection = .Some(Area { x: 0, y: 0, w: e.docs[i].art.width().to_i32(), h: e.docs[i].art.height().to_i32() })
+        }
+        .SelectNone => { e.docs[i].selection = .None }
+        .Frame(k) => e.docs[i].go_to(k)
+        .Next => e.docs[i].go_to((at + 1) % n)
+        .Previous => e.docs[i].go_to((at + n - 1) % n)
+        .AddFrame => e.docs[i].add_frame(false)
+        .CopyFrame => e.docs[i].add_frame(true)
+        .RepeatFrame => e.docs[i].repeat_frame()
+        .RemoveFrame => e.docs[i].remove_frame()
+        .MoveLeft => e.docs[i].move_frame(false)
+        .MoveRight => e.docs[i].move_frame(true)
+        .Show(which) => e.docs[i].show_animation(which)
+        .AddAnimation => e.docs[i].add_animation()
+        .RemoveAnimation => e.docs[i].remove_animation()
+        .Faster => e.docs[i].change_speed(1.0)
+        .Slower => e.docs[i].change_speed(-1.0)
+        .Loop => e.docs[i].change_loop()
+        .PlayPause => { e.docs[i].playing = !e.docs[i].playing }
+        .ApplyName => e.docs[i].apply_name()
+        .ApplySize => e.docs[i].apply_size()
+        .CutIntoFrames => e.docs[i].cut_into_frames()
+        .HoldMiddle => e.docs[i].hold_at(.None)
+        .Take(_) | .Mirror | .Grid | .Onion | .Ink(_) | .ApplyInk => {}
+    }
+}
+
+/// Whether the preview wants another picture before anything else happens.
+fn Editor.is_moving(e: Editor) -> bool { if e.doc() is .Some(d) { d.playing && d.art.animation() is .Some(_) && d.art.strip().len() > 1 } else { false } }
+
+/// What a tool is called, its key, and what one does with it.
+fn Tool.words(t: Tool) -> (view str, view str, view str) {
+    match t {
+        .Pencil => ("Pencil", "b", "The right button erases, Alt picks a colour")
+        .Eraser => ("Eraser", "e", "The right button does this with Fill and Line too")
+        .Fill => ("Fill", "g", "Everything of one colour that hangs together")
+        .Picker => ("Pick a colour", "i", "Alt does this with every tool")
+        .Line => ("Line", "l", "Drag from one end to the other")
+        .Select => ("Select", "m", "Drag inside to move, Delete clears, Esc lets go")
+        .Hold => ("Held at", "h", "Click the point that c.sprite puts where it is told")
+    }
+}
