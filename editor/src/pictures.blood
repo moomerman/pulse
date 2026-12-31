@@ -111,6 +111,11 @@ struct Pictures {
     beside: ui.ImageId = ui.ImageId.none()
     beside_w: u32 = 0
     beside_h: u32 = 0
+    /// Of the sound in front, and of those like it.
+    wave: ui.ImageId = ui.ImageId.none()
+    shape: ui.ImageId = ui.ImageId.none()
+    pitch: ui.ImageId = ui.ImageId.none()
+    likes: Vec<ui.ImageId> = []
 }
 
 /// How many frames have one.

@@ -134,7 +134,7 @@ const DRAW: u32 = 0x78a5eb
 const GRAPHICS: u32 = 0xb28cf0
 const EDITOR: u32 = 0x686c74
 const WAITING: u32 = 0x27292e
-priv const BACK: u32 = 0x141518
+priv const SPEED_BACK: u32 = 0x141518
 priv const LINE: u32 = 0x969aa2
 priv const LATE: u32 = 0xf05550
 priv const MARK: u32 = 0x7ccd8e
@@ -149,7 +149,7 @@ fn Look.room(l: Look) -> u64 { (l.width / l.bar).to_u64() }
 /// The bars as an image of whole pixels, the newest at the right edge. Twice the budget fills its height. RGBA rows, top first.
 fn graph_pixels(bars: [Bar], l: Look) -> Vec<u8> requires l.gap < l.bar {
     let g = Graph { out: Vec.zeroed_u8(l.width.to_u64() * l.height.to_u64() * 4), width: l.width, height: l.height }
-    g.fill(0, 0, l.width, l.height, BACK)
+    g.fill(0, 0, l.width, l.height, SPEED_BACK)
     let first = bars.len() - std.num.min(bars.len(), l.room())
     let line_y = l.height - level(BUDGET_NS, l.height)
     for i in first..bars.len() {

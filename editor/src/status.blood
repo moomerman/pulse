@@ -122,6 +122,12 @@ fn Editor.words(e: Editor) -> str {
     if f.picture is .Some(p) { out.push("; update ${p.frame}, at ${fixed(p.time, 2)} s, by build ${p.build}") }
     if e.doc() is .Some(d) { out.push("\n${d.line()}") }
     if e.importing is .Some(i) { out.push("\n${i.line()}") }
+    if e.sound() is .Some(d) {
+        out.push("\n${d.line()}")
+        if e.ears.at is .Some(at) { out.push("; playing, at ${fixed(at, 2)} s") }
+        out.push("; played ${e.ears.played} times")
+    }
+    if e.new_sound is .Some(n) && n.trouble != "" { out.push("\ncannot make \"${n.name}\": ${n.trouble}") }
     if e.refused != "" { out.push("\ncannot open ${e.refused}") }
     if e.new_sprite is .Some(n) && n.trouble != "" { out.push("\ncannot make \"${n.name}\": ${n.trouble}") }
     for p in f.problems(e.seen) { out.push("\n${p.title}: ${p.text}\n${p.advice}") }

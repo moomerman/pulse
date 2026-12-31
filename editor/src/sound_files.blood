@@ -1,0 +1,183 @@
+/// Sounds among the assets of a project, and recordings from outside it.
+namespace editor
+
+const SOUND_ENDINGS: [str; 3] = ["wav", "mp3", "flac"]
+/// What macOS can make a WAV file of.
+const FOREIGN_ENDINGS: [str; 8] = ["m4a", "aac", "aif", "aiff", "caf", "mp4", "m4r", "au"]
+/// Ten minutes: more would take too long to draw.
+priv const MOST_SECONDS: f64 = 600.0
+
+/// In small letters, without the dot.
+fn ending_of(name: str) -> str {
+    let base = base_name(name)
+    let stem = without_ending(base)
+    if stem.len() < base.len() { base[stem.len() + 1..base.len()].lower() } else { "" }
+}
+
+fn is_recording(name: str) -> bool { let e = ending_of(name); std.slice.any(SOUND_ENDINGS) { x => x == e } }
+fn is_sound(name: str) -> bool { name.ends_with(".sound") || is_recording(name) }
+/// Whether somebody who chooses this file wants a sound of it.
+fn is_foreign_sound(name: str) -> bool { let e = ending_of(name); is_recording(name) || e == "ogg" || e == "opus" || (std.slice.any(FOREIGN_ENDINGS) { x => x == e }) }
+
+/// A row in the list.
+fn read_sound_item(l: Library, name: str, stamp: str) -> Item needs { std.sys.Fs } {
+    try {
+        let (f, recording, bytes) = read_sound(l, name)?
+        let seconds = if f.effect is .Some(e) { e.duration() } else { seconds_of(recording, bytes)? }
+        f.check(seconds) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+        Item { name: name.clone(), stamp: stamp.clone(), note: length_text(seconds), made: recording == "" }
+    } catch { NoDoc { why } => Item { name: name.clone(), stamp: stamp.clone(), problem: why } }
+}
+
+fn length_text(seconds: f64) -> str {
+    if seconds < 10.0 { return "${fixed(seconds, 1)} s" }
+    let n = (seconds + 0.5).to_u64()
+    "${n / 60}:${if n % 60 < 10 { "0" } else { "" }}${n % 60}"
+}
+
+/// The recording's name among the assets, or nothing.
+fn recording_of(l: Library, name: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(l.path(name)) catch { _ => return "" }
+    let f = pulse.SoundFile.parse(bytes) catch { _ => return "" }
+    f.recording_name(name) ?? ""
+}
+
+/// What the file says, its recording's name, and the bytes of that.
+priv fn read_sound(l: Library, name: str) -> (pulse.SoundFile, str, Vec<u8>) needs { std.sys.Fs } fails { NoDoc } {
+    if !name.ends_with(".sound") { return (pulse.SoundFile { file: .Some(base_name(name)) }, name.clone(), l.read(name)?) }
+    let text = l.read(name)?
+    let f = pulse.SoundFile.parse(text) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    if f.effect is .Some(e) {
+        if f.file is .Some(_) { fail NoDoc { why: "it has a file and an effect, but can be only one of them" } }
+        e.check() catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+        return (move f, "", [])
+    }
+    let .Some(recording) = f.recording_name(name) else { fail NoDoc { why: "it has neither a file nor an effect" } }
+    let bytes = l.read(recording)?
+    (move f, recording, move bytes)
+}
+
+priv fn seconds_of(name: str, bytes: [u8]) -> f64 fails { NoDoc } {
+    let seconds = pulse.recording_seconds(bytes) catch { pulse.Error { message, .. } => fail NoDoc { why: "$name: $message" } }
+    seconds
+}
+
+/// Reads a sound, or a recording that has no `.sound` file.
+fn open_sound(l: Library, name: str) -> SoundDoc needs { std.sys.Fs, pulse.Offscreen } fails { NoDoc } {
+    let text = if name.ends_with(".sound") { std.text.from_utf8_lossy(l.read(name)?) } else { "{}" }
+    let (f, recording, bytes) = read_sound(l, name)?
+    let about = ""
+    let wave = if f.effect is .Some(e) { Wave.of_effect(e) } else {
+        if seconds_of(recording, bytes)? > MOST_SECONDS { fail NoDoc { why: "$recording is longer than ten minutes, which is too much to draw" } }
+        let s = pulse.Samples.decode(bytes) catch { pulse.Error { message, .. } => fail NoDoc { why: "$recording: $message" } }
+        about = "$recording, ${if s.channels == 1 { "mono" } else if s.channels == 2 { "stereo" } else { "${s.channels} channels" }}, ${number_text(s.rate.to_f64() / 1000.0)} kHz, ${bytes.len() / 1024} KB"
+        Wave.of_samples(s)
+    }
+    f.check(if f.effect is .Some(e) { e.duration() } else { wave.seconds() }) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    let d = SoundDoc.open(name, recording, move f, text, move wave, move bytes)
+    d.about = about
+    if !name.ends_with(".sound") {
+        d.plain = true
+        d.later = free_sound_file(l, without_ending(name))
+    }
+    d.stamp = sound_stamp(l, d)
+    d
+}
+
+fn sound_stamp(l: Library, d: SoundDoc) -> str needs { std.sys.Fs } { "${stamp_of(l.path(d.name))} ${if d.recording == "" { "" } else { stamp_of(l.path(d.recording)) }}" }
+
+/// Writes what is not saved yet, once a slider has stood still for a moment: the game loads each version.
+fn save_sound(l: Library, mut d: SoundDoc, now: u64) needs { std.sys.Fs } {
+    if !d.unsaved || d.held is .Some(_) || now - std.num.min(d.changed_ns, now) < SETTLED_NS { return }
+    let text = sound_text(d.file, d.text)
+    if !l.write(d.name, std.bytes.of_str(text)) {
+        d.failed_to_save("cannot write ${d.name}")
+        return
+    }
+    d.text = move text
+    d.unsaved = false
+    d.stamp = sound_stamp(l, d)
+    d.saves += 1
+}
+
+/// So long after the last change it is taken for done.
+const SETTLED_NS: u64 = 150_000_000
+
+/// Takes in what another program has done to its files.
+fn follow_sound(l: Library, mut d: SoundDoc) needs { std.sys.Fs, pulse.Offscreen } {
+    if d.unsaved || d.failed || d.held is .Some(_) { return }
+    let stamp = sound_stamp(l, d)
+    if stamp == d.stamp { return }
+    let newer = open_sound(l, d.name) catch { NoDoc { .. } => return }
+    d.reload(move newer)
+    d.stamp = stamp
+}
+
+/// The name of a new `.sound` file, from what somebody has typed, or why it cannot be.
+fn sound_name(l: Library, typed: str) -> str needs { std.sys.Fs } fails { NoDoc } {
+    let name = plain_path(if typed.trim().ends_with(".sound") { without_ending(typed.trim()) } else { typed.trim().clone() })?
+    for ending in ["sound", "wav", "mp3", "flac"] {
+        if std.sys.Fs.exists(l.path("$name.$ending")) ?? false { fail NoDoc { why: "There is a $name.$ending already." } }
+    }
+    "$name.sound"
+}
+
+/// The `.sound` file for a recording: with its name, unless that is an effect's.
+priv fn free_sound_file(l: Library, stem: str) -> str needs { std.sys.Fs } {
+    for n in 1..100u32 {
+        let name = if n == 1 { "$stem.sound" } else { "${stem}_$n.sound" }
+        if !(std.sys.Fs.exists(l.path(name)) ?? false) { return name }
+    }
+    "$stem.sound"
+}
+
+/// A new effect.
+fn create_sound(l: Library, typed: str, which: u64, seed: u64) -> SoundDoc needs { std.sys.Fs } fails { NoDoc } {
+    let name = sound_name(l, typed)?
+    let e = preset(which, mut std.rand.seeded(seed))
+    let d = SoundDoc.open(name, "", pulse.SoundFile { effect: .Some(e.clone()) }, "{}", Wave.of_effect(e), [])
+    d.unsaved = true
+    save_sound(l, mut d, SETTLED_NS)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    d
+}
+
+/// Copies a recording from outside into the assets, and returns its name there. One that is there already stays where it is.
+fn import_sound(l: Library, path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { NoDoc } {
+    let inside = "${l.folder}/"
+    if path.starts_with(inside) && is_sound(path) && (std.sys.Fs.exists(path) ?? false) { return path[inside.len()..path.len()].clone() }
+    let bytes = std.sys.Fs.read(path) catch { _ => fail NoDoc { why: "There is no file $path." } }
+    let ending = ending_of(path)
+    if !is_recording(path) {
+        bytes = as_wav(l, path)?
+        ending = "wav"
+    }
+    if seconds_of(base_name(path), bytes)? > MOST_SECONDS { fail NoDoc { why: "${base_name(path)} is longer than ten minutes, which is too much for a game." } }
+    let stem = plain_name(path)
+    for n in 1..100u32 {
+        let wanted = if n == 1 { stem.clone() } else { "${stem}_$n" }
+        if (try sound_name(l, wanted)) is .Ok(_) {
+            let name = "$wanted.$ending"
+            if !l.write(name, bytes) { fail NoDoc { why: "cannot write $name" } }
+            return name
+        }
+    }
+    fail NoDoc { why: "There are too many called $stem." }
+}
+
+/// With what macOS has for that. A game itself reads only `SOUND_ENDINGS`.
+priv fn as_wav(l: Library, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { NoDoc } {
+    let name = base_name(path)
+    let refusal = "$name is no WAV, MP3 or FLAC file. Export it as one of them first."
+    let e = ending_of(path)
+    if !(std.os.target() is .MacOs) || !(std.slice.any(FOREIGN_ENDINGS) { x => x == e }) { fail NoDoc { why: refusal } }
+    let out = std.path.join(l.staging, "converted.wav")
+    let _ = std.sys.Fs.make_dir_all(l.staging) catch { _ => () }
+    let c = std.sys.command("afconvert")
+    for a in ["-f", "WAVE", "-d", "LEI16", path.clone(), out.clone()] { std.sys.arg(mut c, a) }
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(c)
+    if ran is .None { fail NoDoc { why: refusal } }
+    let bytes = std.sys.Fs.read(out) catch { _ => fail NoDoc { why: refusal } }
+    let _ = std.sys.Fs.remove(out) catch { _ => () }
+    bytes
+}

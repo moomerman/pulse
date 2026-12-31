@@ -1,0 +1,697 @@
+/// A sound that is open, and what can be done to it. Nothing here reads a file, draws, or is heard.
+namespace editor
+
+/// The samples of a recording or an effect, in one channel.
+struct Wave { rate: u32, data: Vec<f32> }
+
+fn Wave.of_effect(e: pulse.Effect) -> Wave { Wave { rate: pulse.Effect.RATE, data: e.samples() } }
+
+/// All channels as one.
+fn Wave.of_samples(s: pulse.Samples) -> Wave {
+    let n = std.num.max(s.channels.to_u64(), 1)
+    if n == 1 { return Wave { rate: s.rate, data: s.data.clone() } }
+    let data = Vec.with_capacity<f32>(s.data.len() / n)
+    for i in 0..s.data.len() / n {
+        let sum = 0.0f32
+        for k in 0..n { sum += s.data[i * n + k] }
+        data.push(sum / n.to_f32())
+    }
+    Wave { rate: s.rate, data }
+}
+
+fn Wave.seconds(w: Wave) -> f64 { w.data.len().to_f64() / std.num.max(w.rate, 1).to_f64() }
+
+priv fn Wave.place(w: Wave, seconds: f64) -> u64 { std.num.min((std.f64.max(seconds, 0.0) * w.rate.to_f64()).to_u64(), w.data.len()) }
+
+/// How loud it is at most in each of `n` parts of what is between two times.
+fn Wave.peaks(w: Wave, begin: f64, end: f64, n: u64) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        let a = w.place(begin + (end - begin) * i.to_f64() / n.to_f64())
+        let b = std.num.min(std.num.max(w.place(begin + (end - begin) * (i + 1).to_f64() / n.to_f64()), a + 1), w.data.len())
+        // A long part has far more samples than it takes to see how loud it is.
+        let step = std.num.max((b - std.num.min(a, b)) / 400, 1)
+        let most = 0.0f32
+        let k = a
+        while k < b {
+            most = std.f32.max(most, std.f32.abs(w.data[k]))
+            k += step
+        }
+        out.push(most)
+    }
+    out
+}
+
+/// Where it begins and ends to be heard, between two times.
+fn Wave.heard(w: Wave, begin: f64, end: f64) -> (f64, f64) {
+    let (a, b) = (w.place(begin), w.place(end))
+    let most = 0.0f32
+    for i in a..b { most = std.f32.max(most, std.f32.abs(w.data[i])) }
+    let least = std.f32.max(most * 0.02, 0.003)
+    let (first, last) = (b, a)
+    for i in a..b {
+        if std.f32.abs(w.data[i]) < least { continue }
+        first = std.num.min(first, i)
+        last = i
+    }
+    if first >= last { return (begin, end) }
+    // Not so close that it would click.
+    (std.f64.max(first.to_f64() / w.rate.to_f64() - 0.005, begin), std.f64.min(last.to_f64() / w.rate.to_f64() + 0.02, end))
+}
+
+/// The volume at which its loudest moment is as loud as that of other sounds, without going past what there is room for.
+fn Wave.even_volume(w: Wave, begin: f64, end: f64) -> f64 {
+    let (a, b) = (w.place(begin), w.place(end))
+    let part = std.num.max(w.rate.to_u64() / 20, 1)
+    let (loudest, peak) = (0.0f64, 0.0f64)
+    let k = a
+    while k < b {
+        let sum = 0.0f64
+        let to = std.num.min(k + part, b)
+        for i in k..to {
+            let x = w.data[i].to_f64()
+            sum += x * x
+            peak = std.f64.max(peak, std.f64.abs(x))
+        }
+        loudest = std.f64.max(loudest, std.f64.sqrt(sum / part.to_f64()))
+        k = to
+    }
+    if loudest <= 0.0 { return 1.0 }
+    std.f64.clamp(std.f64.round(std.f64.min(0.22 / loudest, 1.0 / peak) * 100.0) / 100.0, 0.05, MOST_VOLUME)
+}
+
+/// Samples that are compared to find a loop: about a fortieth of a second.
+priv const LIKENESS: u64 = 1024
+
+/// Two times between which it can go round without being heard to: what comes after both is as alike as can be. `.None` if it is too short.
+fn Wave.find_loop(w: Wave, begin: f64, end: f64) -> Option<(f64, f64)> {
+    let (a, b) = (w.place(begin), w.place(end))
+    if b < a + 8 * LIKENESS { return .None }
+    let all = b - a
+    let (best, least) = ((0u64, 0u64), 1.0e30f64)
+    // From somewhere in the first third to somewhere in the last fifth.
+    let step = std.num.max(all / 3 / 4000, 1)
+    for i in 0..12u64 {
+        let to = b - LIKENESS - all / 5 * i / 12
+        // The loud and the quiet parts are not compared by how loud they are.
+        let k = a
+        while k < a + all / 3 {
+            let d = w.unlikeness(k, to, 16)
+            if d < least {
+                least = d
+                best = (k, to)
+            }
+            k += step
+        }
+    }
+    let (near, to) = best
+    least = 1.0e30
+    for k in std.num.max(near, a + step) - step..std.num.min(near + step + 1, to) {
+        let d = w.unlikeness(k, to, 1)
+        if d < least {
+            least = d
+            best = (k, to)
+        }
+    }
+    .Some((best.0.to_f64() / w.rate.to_f64(), best.1.to_f64() / w.rate.to_f64()))
+}
+
+priv fn Wave.unlikeness(w: Wave, i: u64, j: u64, step: u64) -> f64 {
+    let (apart, loud) = (0.0f64, 0.000001f64)
+    let k = 0u64
+    while k < LIKENESS {
+        let (x, y) = (w.data[i + k].to_f64(), w.data[j + k].to_f64())
+        apart += (x - y) * (x - y)
+        loud += x * x + y * y
+        k += step
+    }
+    apart / loud
+}
+
+/// Ends of what is played, and of what goes round.
+@derive(Copy, Eq, Show)
+enum Mark { From, To, LoopFrom, LoopTo }
+
+/// Times that are typed in.
+@derive(Copy, Eq, Show)
+enum Span { From, To, LoopFrom, LoopTo, FadeIn, FadeOut }
+const SPANS: [Span; 6] = [.From, .To, .LoopFrom, .LoopTo, .FadeIn, .FadeOut]
+fn Span.place(s: Span) -> u64 { match s { .From => 0, .To => 1, .LoopFrom => 2, .LoopTo => 3, .FadeIn => 4, .FadeOut => 5 } }
+
+/// What has a slider.
+@derive(Copy, Eq, Show)
+enum Knob { Volume, Vary, Rise, Hold, Fall, Punch, Note, Slide, Jump, JumpAt, Width, LowCut, HighCut, Wobble, WobbleSpeed }
+
+const MOST_VOLUME: f64 = 2.0
+priv const MOST_VARY: f64 = 12.0
+
+/// A sound somewhat like the one that is open.
+struct Like { effect: pulse.Effect, wave: Wave }
+
+struct SoundDoc {
+    /// Of the `.sound` file among the assets. Of a recording that has none, its own.
+    name: str
+    /// Among the assets, and nothing for an effect.
+    recording: str = ""
+    /// A recording without a `.sound` file. It gets one with the first change, with the name `later`.
+    plain: bool = false
+    later: str = ""
+    /// The file as it was read or written last.
+    text: str = "{}"
+    file: pulse.SoundFile
+    /// Of the recording, to play it.
+    bytes: Vec<u8> = []
+    /// Of all that there is, also what is not played.
+    wave: Wave
+    /// The kind of the recording, its rate and how large it is.
+    about: str = ""
+    undo: Vec<pulse.SoundFile> = []
+    redo: Vec<pulse.SoundFile> = []
+    /// What was changed last, and when: a slider that is dragged is one step.
+    last: str = ""
+    changed_ns: u64 = 0
+    /// Another number after every change.
+    rev: u64 = 1
+    unsaved: bool = false
+    stamp: str = ""
+    saves: u64 = 0
+    trouble: str = ""
+    failed: bool = false
+    /// By the place of the `Span`.
+    typed: Vec<str> = []
+    /// Where the next play begins, if not at the start.
+    cursor: Option<f64> = .None
+    held: Option<Mark> = .None
+    likes: Vec<Like> = []
+    /// Another number for other `likes`.
+    round: u64 = 0
+    /// How much those differ, from 0 to 1.
+    how_far: f32 = 0.3
+}
+
+fn SoundDoc.open(name: str, recording: str, move file: pulse.SoundFile, text: str, move wave: Wave, move bytes: Vec<u8>) -> SoundDoc {
+    let d = SoundDoc { name: name.clone(), recording: recording.clone(), file: move file, text: text.clone(), wave: move wave, bytes: move bytes }
+    d.fill_times()
+    if d.file.effect is .Some(_) { d.more_like_this() }
+    d
+}
+
+fn SoundDoc.is_effect(d: SoundDoc) -> bool { d.file.effect is .Some(_) }
+fn SoundDoc.effect(d: SoundDoc) -> pulse.Effect { d.file.effect.clone() ?? pulse.Effect {} }
+fn SoundDoc.seconds(d: SoundDoc) -> f64 { if d.file.effect is .Some(e) { e.duration() } else { d.wave.seconds() } }
+
+/// Does something to it, as one more step to undo unless the same has just been changed. `key` says what that is.
+priv fn SoundDoc.change(mut d: SoundDoc, key: str, now: u64, change: |mut pulse.SoundFile| -> ()) {
+    let after = d.file.clone()
+    change(mut after)
+    tidy(mut after, if after.effect is .Some(e) { e.duration() } else { d.wave.seconds() })
+    if after == d.file {
+        d.fill_times()
+        return
+    }
+    d.trouble = ""
+    d.redo.clear()
+    let goes_on = key != "" && key == d.last && (d.held is .Some(_) || now - std.num.min(d.changed_ns, now) < 1_000_000_000) && !d.undo.is_empty()
+    d.last = key.clone()
+    let before = std.mem.replace(mut d.file, move after)
+    if !goes_on { d.undo.push(move before) }
+    if d.undo.len() > MAX_STEPS { let _ = try d.undo.remove(0) }
+    d.changed(now)
+}
+
+priv fn SoundDoc.changed(mut d: SoundDoc, now: u64) {
+    if d.plain {
+        d.plain = false
+        d.name = d.later.clone()
+        d.stamp = ""
+    }
+    d.rev += 1
+    d.changed_ns = now
+    d.unsaved = true
+    d.failed = false
+    if d.file.effect is .Some(e) { d.wave = Wave.of_effect(e) }
+    d.fill_times()
+}
+
+fn SoundDoc.step_back(mut d: SoundDoc, now: u64) {
+    if (try d.undo.pop()) is .Ok(before) {
+        d.redo.push(std.mem.replace(mut d.file, move before))
+        d.last = ""
+        d.changed(now)
+    }
+}
+fn SoundDoc.step_forward(mut d: SoundDoc, now: u64) {
+    if (try d.redo.pop()) is .Ok(after) {
+        d.undo.push(std.mem.replace(mut d.file, move after))
+        d.last = ""
+        d.changed(now)
+    }
+}
+
+fn SoundDoc.failed_to_save(mut d: SoundDoc, why: str) {
+    d.trouble = "Not saved: $why."
+    d.unsaved = false
+    d.failed = true
+}
+
+/// The files have been changed by another program. That can be undone.
+fn SoundDoc.reload(mut d: SoundDoc, move newer: SoundDoc) {
+    d.text = newer.text.clone()
+    if newer.file == d.file && newer.bytes == d.bytes { return }
+    d.undo.push(d.file.clone())
+    d.redo.clear()
+    d.last = ""
+    d.file = newer.file.clone()
+    d.wave = Wave { rate: newer.wave.rate, data: newer.wave.data.clone() }
+    d.bytes = newer.bytes.clone()
+    d.about = newer.about.clone()
+    d.recording = newer.recording.clone()
+    d.rev += 1
+    d.fill_times()
+}
+
+/// Puts its times in order, and leaves out what goes without saying.
+fn tidy(mut f: pulse.SoundFile, seconds: f64) {
+    if f.effect is .Some(_) {
+        f.from = .None
+        f.to = .None
+    }
+    let from = neat(std.f64.clamp(f.from ?? 0.0, 0.0, std.f64.max(seconds - SHORTEST, 0.0)))
+    // The end is not rounded: it may not be past that of the recording.
+    let end = f.to ?? seconds
+    let to = if end >= seconds - 0.0005 { seconds } else { neat(std.f64.max(end, from + SHORTEST)) }
+    f.from = if from > 0.0 { .Some(from) } else { .None }
+    f.to = if to < seconds { .Some(to) } else { .None }
+    if !f.loops {
+        f.loop_from = .None
+        f.loop_to = .None
+        return
+    }
+    let first = fine(std.f64.clamp(f.loop_from ?? from, from, std.f64.max(to - SHORTEST, from)))
+    let last = std.f64.min(fine(std.f64.max(f.loop_to ?? to, first + SHORTEST)), to)
+    f.loop_from = if first > from { .Some(first) } else { .None }
+    f.loop_to = if last < to { .Some(last) } else { .None }
+}
+
+/// The least that is played, in seconds.
+priv const SHORTEST: f64 = 0.01
+fn neat(x: f64) -> f64 { std.f64.round(x * 1000.0) / 1000.0 }
+/// A loop has to fit to the sample.
+priv fn fine(x: f64) -> f64 { std.f64.round(x * 100000.0) / 100000.0 }
+
+fn SoundDoc.at(d: SoundDoc, m: Mark) -> f64 {
+    let (from, to) = d.file.part(d.seconds())
+    let (loop_from, loop_to) = d.file.round(d.seconds())
+    match m { .From => from, .To => to, .LoopFrom => loop_from, .LoopTo => loop_to }
+}
+
+fn SoundDoc.move_mark(mut d: SoundDoc, m: Mark, at: f64, now: u64) {
+    let x = std.f64.clamp(at, 0.0, d.seconds())
+    let (to, loop_to) = (d.at(.To), d.at(.LoopTo))
+    d.change("$m", now) { mut f =>
+        match m {
+            .From => { f.from = .Some(std.f64.min(x, to - SHORTEST)) }
+            .To => { f.to = .Some(x) }
+            .LoopFrom => { f.loop_from = .Some(std.f64.min(x, loop_to - SHORTEST)) }
+            .LoopTo => { f.loop_to = .Some(x) }
+        }
+    }
+}
+
+/// The mark at a place on the picture of the recording, from 0 to 1 across and down. `reach` is how far from it that may be.
+fn SoundDoc.mark_at(d: SoundDoc, x: f64, y: f64, reach: f64) -> Option<Mark> {
+    let marks: Vec<Mark> = if !d.file.loops { [.From, .To] } else if y < 0.5 { [.From, .To, .LoopFrom, .LoopTo] } else { [.LoopFrom, .LoopTo, .From, .To] }
+    let best: Option<Mark> = .None
+    let least = reach
+    for m in marks {
+        let far = std.f64.abs(d.at(m) / d.seconds() - x)
+        // Where two are in one place, the first is the upper one.
+        if far < least - 0.000001 {
+            least = far
+            best = .Some(m)
+        }
+    }
+    best
+}
+
+priv fn time_of(f: pulse.SoundFile, seconds: f64, s: Span) -> f64 {
+    match s {
+        .From => f.part(seconds).0, .To => f.part(seconds).1, .LoopFrom => f.round(seconds).0, .LoopTo => f.round(seconds).1
+        .FadeIn => f.fade_in, .FadeOut => f.fade_out
+    }
+}
+
+priv fn SoundDoc.fill_times(mut d: SoundDoc) { d.typed = [time_text(time_of(d.file, d.seconds(), s)) for s in SPANS] }
+
+fn SoundDoc.apply_time(mut d: SoundDoc, s: Span, now: u64) {
+    let .Some(x) = parse_time(d.typed[s.place()]) else {
+        d.fill_times()
+        d.trouble = "A time is seconds, such as 4.3, or minutes and seconds, such as 1:04.3."
+        return
+    }
+    match s {
+        .From => d.move_mark(.From, x, now), .To => d.move_mark(.To, x, now), .LoopFrom => d.move_mark(.LoopFrom, x, now), .LoopTo => d.move_mark(.LoopTo, x, now)
+        .FadeIn => d.change("fade in", now) { mut f => f.fade_in = std.f64.min(neat(x), 60.0) }
+        .FadeOut => d.change("fade out", now) { mut f => f.fade_out = std.f64.min(neat(x), 60.0) }
+    }
+}
+
+/// `4.3`, or `1:04.3` from a minute on.
+fn time_text(x: f64) -> str {
+    let minutes = (x / 60.0).to_u64()
+    let rest = x - minutes.to_f64() * 60.0
+    let seconds = number_text(neat(rest))
+    if minutes == 0 { seconds } else if rest < 10.0 { "$minutes:0$seconds" } else { "$minutes:$seconds" }
+}
+
+fn parse_time(s: str) -> Option<f64> {
+    let parts = s.trim().split(":")
+    if parts.len() > 2 { return .None }
+    let seconds = std.num.parse_f64(parts[parts.len() - 1].trim()) catch { _ => return .None }
+    let minutes = if parts.len() == 2 { (std.num.parse_u64(parts[0].trim()) catch { _ => return .None }).to_f64() } else { 0.0f64 }
+    if seconds >= 0.0 && seconds < 1.0e6 { .Some(minutes * 60.0 + seconds) } else { .None }
+}
+
+fn SoundDoc.toggle_loop(mut d: SoundDoc, now: u64) { d.change("", now) { mut f => f.loops = !f.loops } }
+fn SoundDoc.set_group(mut d: SoundDoc, group: str, now: u64) { d.change("", now) { mut f => f.group = group.clone() } }
+
+fn SoundDoc.trim_silence(mut d: SoundDoc, now: u64) {
+    let (from, to) = d.wave.heard(d.at(.From), d.at(.To))
+    d.change("", now) { mut f =>
+        f.from = .Some(from)
+        f.to = .Some(to)
+    }
+}
+
+fn SoundDoc.even_out(mut d: SoundDoc, now: u64) {
+    let (from, to) = d.file.part(d.seconds())
+    let volume = d.wave.even_volume(from, to)
+    d.change("", now) { mut f => f.volume = volume }
+}
+
+fn SoundDoc.find_loop(mut d: SoundDoc, now: u64) {
+    let (from, to) = d.file.part(d.seconds())
+    let .Some((a, b)) = d.wave.find_loop(from, to) else {
+        d.trouble = "That is too short to find a loop in."
+        return
+    }
+    d.change("", now) { mut f =>
+        f.loops = true
+        f.loop_from = .Some(a)
+        f.loop_to = .Some(b)
+    }
+}
+
+// Sliders.
+
+fn Knob.name(k: Knob) -> str {
+    match k {
+        .Volume => "Volume", .Vary => "Vary pitch", .Rise => "Rise", .Hold => "Hold", .Fall => "Fall", .Punch => "Punch", .Note => "Note", .Slide => "Slide", .Jump => "Jump"
+        .JumpAt => "Jump at", .Width => "Width", .LowCut => "Low cut", .HighCut => "High cut", .Wobble => "Wobble", .WobbleSpeed => "How fast"
+    }
+}
+
+/// From how much to how much it goes.
+priv fn Knob.range(k: Knob) -> (f64, f64) {
+    match k {
+        .Volume => (0.0, MOST_VOLUME), .Vary => (0.0, MOST_VARY), .Rise => (0.0, 1.0), .Hold => (0.0, 1.0), .Fall => (0.0, 2.0), .Punch => (0.0, 1.0), .Note => (24.0, 108.0), .Slide => (-48.0, 48.0)
+        .Jump => (-24.0, 24.0), .JumpAt => (0.0, 1.0), .Width => (0.05, 0.95), .LowCut => (20.0, 10000.0), .HighCut => (100.0, 20000.0), .Wobble => (0.0, 12.0), .WobbleSpeed => (1.0, 40.0)
+    }
+}
+
+/// Small numbers have more room on the slider.
+priv fn Knob.is_curved(k: Knob) -> bool { k is .Vary | .Rise | .Hold | .Fall | .JumpAt | .Wobble }
+priv fn Knob.is_cut(k: Knob) -> bool { k is .LowCut | .HighCut }
+
+fn Knob.value(k: Knob, f: pulse.SoundFile) -> f64 {
+    let e = f.effect.clone() ?? pulse.Effect {}
+    match k {
+        .Volume => f.volume, .Vary => f.vary, .Rise => e.rise, .Hold => e.hold, .Fall => e.fall, .Punch => e.punch, .Note => e.note, .Slide => e.slide, .Jump => e.jump, .JumpAt => e.jump_at
+        .Width => e.width, .LowCut => e.low_cut, .HighCut => e.high_cut, .Wobble => e.wobble, .WobbleSpeed => e.wobble_speed
+    }
+}
+
+/// Where its slider is, from 0 to 1.
+fn Knob.place(k: Knob, f: pulse.SoundFile) -> f32 {
+    let (least, most) = k.range()
+    let x = k.value(f)
+    if k.is_cut() {
+        // 0 takes away nothing: the lowest of one, and the highest of the other.
+        if x <= 0.0 { return if k == .LowCut { 0.0 } else { 1.0 } }
+        return std.f64.clamp(std.f64.log2(x / least) / std.f64.log2(most / least), 0.0, 1.0).to_f32()
+    }
+    let at = std.f64.clamp((x - least) / (most - least), 0.0, 1.0)
+    (if k.is_curved() { std.f64.sqrt(at) } else { at }).to_f32()
+}
+
+/// What it is for a place of the slider, rounded to what one can hear.
+fn Knob.value_at(k: Knob, place: f32) -> f64 {
+    let (least, most) = k.range()
+    let at = std.f64.clamp(place.to_f64(), 0.0, 1.0)
+    if k.is_cut() {
+        if k == .LowCut && at <= 0.01 || k == .HighCut && at >= 0.99 { return 0.0 }
+        return std.f64.round(least * std.f64.exp2(at * std.f64.log2(most / least)))
+    }
+    k.rounded(least + (most - least) * (if k.is_curved() { at * at } else { at }))
+}
+
+priv fn Knob.rounded(k: Knob, x: f64) -> f64 {
+    match k {
+        .Volume | .Punch | .Width => std.f64.round(x * 100.0) / 100.0
+        .Rise | .Hold | .Fall | .JumpAt => neat(x)
+        .Vary | .Wobble => std.f64.round(x * 10.0) / 10.0
+        _ => std.f64.round(x)
+    }
+}
+
+fn SoundDoc.turn_knob(mut d: SoundDoc, k: Knob, x: f64, now: u64) {
+    let (least, most) = k.range()
+    let x = if k.is_cut() && x <= 0.0 { 0.0 } else { k.rounded(std.f64.clamp(x, least, most)) }
+    d.change(k.name(), now) { mut f =>
+        if k == .Volume { f.volume = x } else if k == .Vary { f.vary = x } else if f.effect is .Some(e) {
+            let e = e.clone()
+            match k {
+                .Rise => { e.rise = x }
+                .Hold => { e.hold = x }
+                .Fall => { e.fall = x }
+                .Punch => { e.punch = x }
+                .Note => { e.note = x }
+                .Slide => { e.slide = x }
+                .Jump => { e.jump = x }
+                .JumpAt => { e.jump_at = x }
+                .Width => { e.width = x }
+                .LowCut => { e.low_cut = x }
+                .HighCut => { e.high_cut = x }
+                .Wobble => { e.wobble = x }
+                .WobbleSpeed => { e.wobble_speed = x }
+                .Volume | .Vary => {}
+            }
+            // Something has to be left.
+            if e.duration() < SHORTEST { e.fall = SHORTEST }
+            f.effect = .Some(move e)
+        }
+    }
+}
+
+priv const NOTES: [str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+
+/// What stands beside the slider.
+fn Knob.text(k: Knob, f: pulse.SoundFile) -> str {
+    let x = k.value(f)
+    let signed = if x > 0.0 { "+${number_text(x)}" } else { number_text(x) }
+    match k {
+        .Volume | .Punch => fixed(x, 2)
+        .Vary => if x == 0.0 { "off" } else { "± ${number_text(x)}" }
+        .Rise | .Hold | .Fall | .JumpAt => "${std.f64.round(x * 1000.0).to_u64()} ms"
+        .Note => {
+            let n = std.f64.round(x).to_u64()
+            "${NOTES[n % 12]}${(n / 12).to_i64() - 1}"
+        }
+        .Slide | .Jump => signed
+        .Width => "${std.f64.round(x * 100.0).to_u64()}%"
+        .LowCut | .HighCut => if x <= 0.0 { "off" } else if x < 1000.0 { "${x.to_u64()} Hz" } else { "${fixed(x / 1000.0, 1)} kHz" }
+        .Wobble => if x == 0.0 { "off" } else { "± ${number_text(x)}" }
+        .WobbleSpeed => "${number_text(x)} Hz"
+    }
+}
+
+fn knob_named(name: str) -> Option<Knob> {
+    for k in [Knob.Volume, .Vary, .Rise, .Hold, .Fall, .Punch, .Note, .Slide, .Jump, .JumpAt, .Width, .LowCut, .HighCut, .Wobble, .WobbleSpeed] {
+        if k.name().lower().replace(" ", "-") == name { return .Some(k) }
+    }
+    .None
+}
+
+// Effects to begin with.
+
+const PRESETS: [str; 8] = ["Pickup", "Jump", "Laser", "Hit", "Explosion", "Power up", "Blip", "Step"]
+
+/// One of its kind, and another each time.
+fn preset(which: u64, mut rng: std.rand.Rng) -> pulse.Effect {
+    let e = match which {
+        0 => pulse.Effect { tone: "square", width: rng.range_f64(0.2, 0.5), note: rng.range_f64(76.0, 88.0), jump: std.f64.round(rng.range_f64(3.0, 8.0)), jump_at: rng.range_f64(0.05, 0.09), hold: rng.range_f64(0.05, 0.1), fall: rng.range_f64(0.2, 0.4), punch: rng.range_f64(0.2, 0.5) }
+        1 => pulse.Effect { tone: "square", width: rng.range_f64(0.2, 0.5), note: rng.range_f64(56.0, 68.0), slide: rng.range_f64(10.0, 22.0), hold: rng.range_f64(0.05, 0.15), fall: rng.range_f64(0.1, 0.25), low_cut: rng.range_f64(60.0, 300.0) }
+        2 => pulse.Effect { tone: if rng.range_f64(0.0, 1.0) < 0.5 { "saw" } else { "square" }, width: rng.range_f64(0.2, 0.5), note: rng.range_f64(84.0, 100.0), slide: rng.range_f64(-44.0, -20.0), hold: rng.range_f64(0.04, 0.12), fall: rng.range_f64(0.08, 0.25), punch: rng.range_f64(0.0, 0.3) }
+        3 => pulse.Effect { tone: if rng.range_f64(0.0, 1.0) < 0.6 { "noise" } else { "saw" }, note: rng.range_f64(58.0, 76.0), slide: rng.range_f64(-30.0, -12.0), hold: rng.range_f64(0.01, 0.05), fall: rng.range_f64(0.08, 0.2), punch: rng.range_f64(0.2, 0.6), low_cut: rng.range_f64(0.0, 200.0) }
+        4 => pulse.Effect { tone: "noise", note: rng.range_f64(40.0, 56.0), slide: rng.range_f64(-24.0, -8.0), hold: rng.range_f64(0.1, 0.3), fall: rng.range_f64(0.4, 1.1), punch: rng.range_f64(0.4, 0.8), high_cut: rng.range_f64(1800.0, 7000.0) }
+        5 => pulse.Effect { tone: if rng.range_f64(0.0, 1.0) < 0.5 { "square" } else { "triangle" }, note: rng.range_f64(60.0, 70.0), slide: rng.range_f64(10.0, 24.0), hold: rng.range_f64(0.1, 0.25), fall: rng.range_f64(0.25, 0.5), wobble: rng.range_f64(1.0, 5.0), wobble_speed: rng.range_f64(8.0, 20.0) }
+        6 => pulse.Effect { tone: if rng.range_f64(0.0, 1.0) < 0.5 { "square" } else { "sine" }, width: rng.range_f64(0.2, 0.5), note: rng.range_f64(70.0, 90.0), hold: rng.range_f64(0.03, 0.07), fall: rng.range_f64(0.02, 0.08) }
+        _ => pulse.Effect { tone: "noise", note: rng.range_f64(48.0, 62.0), slide: rng.range_f64(-10.0, 0.0), hold: rng.range_f64(0.005, 0.02), fall: rng.range_f64(0.03, 0.09), high_cut: rng.range_f64(1500.0, 5000.0), low_cut: rng.range_f64(80.0, 250.0) }
+    }
+    rounded_effect(e)
+}
+
+/// Nothing, but for this share of them.
+priv fn some(mut rng: std.rand.Rng, share: f64, a: f64, b: f64) -> f64 { if rng.range_f64(0.0, 1.0) < share { rng.range_f64(a, b) } else { 0.0 } }
+priv fn by(mut rng: std.rand.Rng, most: f64) -> f64 { rng.range_f64(-most, most) }
+
+/// Anything at all.
+fn surprise(mut rng: std.rand.Rng) -> pulse.Effect {
+    let e = pulse.Effect {
+        tone: pulse.Effect.TONES[rng.range_f64(0.0, 5.999).to_u64()].clone(), width: rng.range_f64(0.1, 0.6), rise: some(mut rng, 0.3, 0.01, 0.3), hold: rng.range_f64(0.01, 0.25), fall: rng.range_f64(0.05, 0.7), punch: some(mut rng, 0.4, 0.1, 0.8), note: rng.range_f64(42.0, 92.0)
+        slide: some(mut rng, 0.7, -30.0, 30.0), jump: some(mut rng, 0.4, -12.0, 12.0), jump_at: rng.range_f64(0.03, 0.2), wobble: some(mut rng, 0.35, 0.5, 6.0), wobble_speed: rng.range_f64(4.0, 25.0), low_cut: some(mut rng, 0.3, 60.0, 800.0), high_cut: some(mut rng, 0.4, 1500.0, 9000.0)
+    }
+    rounded_effect(e)
+}
+
+/// One that differs from `e` by about so much, from 0 to 1.
+fn effect_like(e: pulse.Effect, how_far: f64, mut rng: std.rand.Rng) -> pulse.Effect {
+    let out = e.clone()
+    out.width = std.f64.clamp(e.width + by(mut rng, how_far * 0.4), 0.05, 0.95)
+    out.rise = std.f64.max(e.rise * std.f64.exp2(by(mut rng, how_far * 2.0)), 0.0)
+    out.hold = std.f64.clamp(e.hold * std.f64.exp2(by(mut rng, how_far * 2.0)), 0.005, 2.0)
+    out.fall = std.f64.clamp(e.fall * std.f64.exp2(by(mut rng, how_far * 2.0)), 0.02, 4.0)
+    out.punch = std.f64.clamp(e.punch + by(mut rng, how_far * 0.6), 0.0, 1.0)
+    out.note = std.f64.clamp(e.note + by(mut rng, how_far * 14.0), 24.0, 108.0)
+    out.slide = std.f64.clamp(e.slide + by(mut rng, how_far * 16.0), -48.0, 48.0)
+    // What it does not do it begins to do only if it may be far off.
+    if e.jump != 0.0 || how_far > 0.6 { out.jump = std.f64.clamp(e.jump + by(mut rng, how_far * 8.0), -24.0, 24.0) }
+    out.jump_at = std.f64.max(e.jump_at * std.f64.exp2(by(mut rng, how_far * 1.5)), 0.0)
+    if e.wobble != 0.0 || how_far > 0.6 { out.wobble = std.f64.clamp(e.wobble + by(mut rng, how_far * 4.0), 0.0, 12.0) }
+    if e.high_cut > 0.0 { out.high_cut = std.f64.clamp(e.high_cut * std.f64.exp2(by(mut rng, how_far * 2.0)), 100.0, 20000.0) }
+    if e.low_cut > 0.0 { out.low_cut = std.f64.clamp(e.low_cut * std.f64.exp2(by(mut rng, how_far * 2.0)), 20.0, 10000.0) }
+    if how_far > 0.7 && rng.range_f64(0.0, 1.0) < 0.4 { out.tone = pulse.Effect.TONES[rng.range_f64(0.0, 5.999).to_u64()].clone() }
+    rounded_effect(out)
+}
+
+/// To what the sliders have, so that the file is easy to read.
+fn rounded_effect(e: pulse.Effect) -> pulse.Effect {
+    let out = e.clone()
+    // Only this tone has one.
+    out.width = if e.tone == "square" { Knob.Width.rounded(e.width) } else { pulse.Effect {}.width }
+    out.rise = neat(e.rise)
+    out.hold = neat(e.hold)
+    out.fall = neat(e.fall)
+    out.punch = Knob.Punch.rounded(e.punch)
+    out.note = std.f64.round(e.note)
+    out.slide = std.f64.round(e.slide)
+    out.jump = std.f64.round(e.jump)
+    // When there is none, it says nothing.
+    out.jump_at = if out.jump == 0.0 { 0.0 } else { neat(e.jump_at) }
+    out.wobble = Knob.Wobble.rounded(e.wobble)
+    out.wobble_speed = if out.wobble == 0.0 { 8.0 } else { std.f64.round(e.wobble_speed) }
+    out.low_cut = if e.low_cut < 25.0 { 0.0 } else { std.f64.round(e.low_cut) }
+    out.high_cut = std.f64.round(e.high_cut)
+    out
+}
+
+const LIKES: u64 = 8
+
+/// Others that are somewhat like it.
+fn SoundDoc.more_like_this(mut d: SoundDoc) {
+    let e = d.effect()
+    d.round += 1
+    let rng = std.rand.seeded(d.round * 977 + d.rev)
+    d.likes = []
+    for _ in 0..LIKES {
+        let other = effect_like(e, d.how_far.to_f64(), mut rng)
+        d.likes.push(Like { wave: Wave.of_effect(other), effect: move other })
+    }
+}
+
+fn SoundDoc.set_how_far(mut d: SoundDoc, x: f32) {
+    d.how_far = x
+    d.more_like_this()
+}
+
+fn SoundDoc.set_effect(mut d: SoundDoc, e: pulse.Effect, now: u64) {
+    if !d.is_effect() { return }
+    d.change("", now) { mut f => f.effect = .Some(e.clone()) }
+    d.more_like_this()
+}
+
+fn SoundDoc.set_tone(mut d: SoundDoc, tone: str, now: u64) {
+    d.change("", now) { mut f => if f.effect is .Some(e) { f.effect = .Some(pulse.Effect { tone: tone.clone(), ..e.clone() }) } }
+}
+
+/// How much others differ, in words.
+fn far_words(x: f32) -> str { if x < 0.2 { "hardly" } else if x < 0.45 { "a little" } else if x < 0.7 { "a lot" } else { "wildly" } }
+
+/// The times and numbers of a `.sound` file, and what `before` has besides kept as it was.
+fn sound_text(f: pulse.SoundFile, before: str) -> str {
+    let old = std.json.decode<std.json.Value>(before) catch { _ => std.json.Value.Null }
+    let lines: Vec<str> = []
+    if f.file is .Some(file) { lines.push("\"file\": ${std.json.encode(file)}") }
+    if f.effect is .Some(e) { lines.push("\"effect\": { ${effect_text(e)} }") }
+    if f.group != "effects" { lines.push("\"group\": \"${f.group}\"") }
+    if f.volume != 1.0 { lines.push("\"volume\": ${number_text(f.volume)}") }
+    if f.vary != 0.0 { lines.push("\"vary\": ${number_text(f.vary)}") }
+    if f.from is .Some(x) { lines.push("\"from\": ${number_text(x)}") }
+    if f.to is .Some(x) { lines.push("\"to\": ${number_text(x)}") }
+    if f.loops { lines.push("\"loops\": true") }
+    if f.loop_from is .Some(x) { lines.push("\"loop_from\": ${number_text(x)}") }
+    if f.loop_to is .Some(x) { lines.push("\"loop_to\": ${number_text(x)}") }
+    if f.fade_in != 0.0 { lines.push("\"fade_in\": ${number_text(f.fade_in)}") }
+    if f.fade_out != 0.0 { lines.push("\"fade_out\": ${number_text(f.fade_out)}") }
+    add_others(mut lines, .Some(move old), ["file", "effect", "group", "volume", "vary", "from", "to", "loops", "loop_from", "loop_to", "fade_in", "fade_out"])
+    "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
+}
+
+/// What differs from an effect about which nothing is said, but always what it is most.
+priv fn effect_text(e: pulse.Effect) -> str {
+    let usual = pulse.Effect {}
+    let fields: Vec<str> = ["\"tone\": \"${e.tone}\"", "\"note\": ${number_text(e.note)}"]
+    if e.width != usual.width { fields.push("\"width\": ${number_text(e.width)}") }
+    let numbers: [(view str, f64, f64); 11] = [
+        ("rise", e.rise, usual.rise), ("hold", e.hold, -1.0), ("fall", e.fall, -1.0), ("punch", e.punch, usual.punch), ("slide", e.slide, usual.slide), ("jump", e.jump, usual.jump)
+        ("jump_at", e.jump_at, usual.jump_at), ("wobble", e.wobble, usual.wobble), ("wobble_speed", e.wobble_speed, usual.wobble_speed), ("low_cut", e.low_cut, usual.low_cut), ("high_cut", e.high_cut, usual.high_cut)
+    ]
+    for (name, x, without) in numbers { if x != without { fields.push("\"$name\": ${number_text(x)}") } }
+    std.text.join(fields, ", ")
+}
+
+/// The lines of Blood that play it in a game.
+fn SoundDoc.code(d: SoundDoc) -> Vec<str> {
+    let field = field_name(d.name)
+    let files = if d.recording == "" || d.plain { ".{ name: \"${d.name}\" }" } else { ".{ name: \"${d.name}\" }, .{ name: \"${d.recording}\" }" }
+    let out = ["// in ASSETS", files, "// in new", "$field: assets.sound(\"${d.name}\")?", "// in update"]
+    if d.file.group == "music" { out.push("w.sounds.music(g.$field)") } else {
+        out.push("w.sounds.play(g.$field)")
+        if d.file.loops { out.push("w.sounds.stop(g.$field)") }
+    }
+    out
+}
+
+/// Where a sound is that has been playing for so long since `at`.
+fn place_after(f: pulse.SoundFile, seconds: f64, at: f64, elapsed: f64) -> f64 {
+    let x = at + elapsed
+    let (from, to) = f.round(seconds)
+    if !f.loops { return std.f64.min(x, f.part(seconds).1) }
+    if x < to || to <= from { x } else { from + std.f64.rem_euclid(x - from, to - from) }
+}
+
+fn SoundDoc.line(d: SoundDoc) -> str {
+    let out = "${d.name}: ${fixed(d.seconds(), 2)} s"
+    if d.file.effect is .Some(e) { out.push(", ${effect_text(e)}") } else {
+        let (from, to) = d.file.part(d.seconds())
+        out.push(", ${d.about}, played from ${time_text(from)} to ${time_text(to)}")
+        if d.file.loops {
+            let (a, b) = d.file.round(d.seconds())
+            out.push(", round from ${time_text(a)} to ${time_text(b)}")
+        }
+    }
+    out.push(", volume ${fixed(d.file.volume, 2)}, vary ${number_text(d.file.vary)}, ${d.file.group}")
+    out.push(if d.unsaved || d.failed { ", not saved" } else { ", saved ${d.saves} times" })
+    if d.trouble != "" { out.push("; ${d.trouble}") }
+    out
+}

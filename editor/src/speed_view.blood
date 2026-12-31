@@ -3,12 +3,12 @@ namespace editor
 
 /// Of the graph under the game with what is above and below it.
 const GRAPH_PART: f32 = 144.0
-priv const GRAPH: f32 = 84.0
+priv const SPEED_GRAPH: f32 = 84.0
 priv const CORNER: ui.Size = ui.Size { w: 90.0, h: 16.0 }
 
 priv fn strip_look(width: f32, scale: f32) -> Look {
     let px = std.f32.max(std.f32.round(scale), 1.0).to_u32()
-    Look { width: std.f32.max((width - 2.0 * PAD) * scale, 1.0).to_u32(), height: (GRAPH * scale).to_u32(), bar: 3 * px + px / 2, gap: 1, line: px, marks: true }
+    Look { width: std.f32.max((width - 2.0 * PAD) * scale, 1.0).to_u32(), height: (SPEED_GRAPH * scale).to_u32(), bar: 3 * px + px / 2, gap: 1, line: px, marks: true }
 }
 
 priv fn corner_look(scale: f32) -> Look {
@@ -85,7 +85,7 @@ fn speed_corner(e: Editor, mut v: ui.View<Msg>) {
 /// What the game takes of a frame, part by part, beside the build before.
 fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
     let .Some(now) = e.speed.now else {
-        note(mut v, "none", if e.speed.bars.is_empty() { "The numbers come with the first frames." } else { "Measuring this build." })
+        speed_note(mut v, "none", if e.speed.bars.is_empty() { "The numbers come with the first frames." } else { "Measuring this build." })
         return
     }
     let old = e.speed.before
@@ -101,13 +101,13 @@ fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { w: fixed_pt(w), h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)) }) }) { mut _v => }
         }
     }
-    note(mut v, "budget", if now.game() > BUDGET_NS { "That is more than the 16.7 ms of a frame at 60 fps." } else { "of the 16.7 ms that a frame has at 60 fps." })
+    speed_note(mut v, "budget", if now.game() > BUDGET_NS { "That is more than the 16.7 ms of a frame at 60 fps." } else { "of the 16.7 ms that a frame has at 60 fps." })
     titles(mut v, "where", "Where it goes", old)
     let parts = [("Update", UPDATE, now.update, if old is .Some(o) { o.update } else { 0 }), ("Draw", DRAW, now.draw, if old is .Some(o) { o.draw } else { 0 }), ("Graphics", GRAPHICS, now.graphics, if old is .Some(o) { o.graphics } else { 0 })]
     for (name, color, ns, was) in parts { number_row(mut v, name, .Some(color), name, if old is .Some(_) { ms(was) } else { "" }, ms(ns), if old is .Some(_) { compared(was, ns) } else { .Plain }) }
     ui.kit.divider_h(mut v, "own", .Dark)
     number_row(mut v, "Editor", .Some(EDITOR), "Editor", if old is .Some(o) { ms(o.editor) } else { "" }, ms(now.editor), .Plain)
-    note(mut v, "alone", "Getting the picture into this window. Your game does not pay for it when it runs alone.")
+    speed_note(mut v, "alone", "Getting the picture into this window. Your game does not pay for it when it runs alone.")
     ui.kit.divider_h(mut v, "each", .Dark)
     titles(mut v, "frame", "In each frame", old)
     number_row(mut v, "calls", .None, "Draw calls", if old is .Some(o) { "${o.draw_calls}" } else { "" }, "${now.draw_calls}", .Plain)
@@ -115,7 +115,7 @@ fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
     if e.facts.picture is .Some(p) { number_row(mut v, "size", .None, "Pixels", "", "${p.width} × ${p.height}", .Plain) }
 }
 
-priv fn note(mut v: ui.View<Msg>, key: str, text: str) {
+priv fn speed_note(mut v: ui.View<Msg>, key: str, text: str) {
     v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
 }
 

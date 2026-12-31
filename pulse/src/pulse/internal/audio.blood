@@ -54,6 +54,8 @@ extern service Audio {
     priv fn pause(audio: u64, paused: u32) = "pulse_audio_pause"
     priv fn is_heard(audio: u64) -> u32 = "pulse_audio_is_heard"
     priv fn render(audio: u64, mut out: [f32]) = "pulse_audio_render"
+    priv fn unpack(bytes: [u8], mut info: [u32]) -> u64 = "pulse_audio_unpack"
+    priv fn unpacked(unpacked: u64, mut out: [f32]) = "pulse_audio_unpacked"
 }
 
 /// The system's sound device, or none: whoever has no loudspeaker can play all the same. It is opened for the first sound, since many games
@@ -96,4 +98,14 @@ fn AudioDevice.render(d: AudioDevice, seconds: f64) -> Vec<f32> needs { Audio } 
     let out = Vec.filled<f32>((seconds * 48000.0).to_u64() * 2, 0.0)
     if d.handle != 0 { Audio.render(d.handle, mut out) }
     out
+}
+
+/// Channels, rate, and the numbers of a WAV, MP3 or FLAC file.
+fn unpack_recording(bytes: [u8]) -> Option<(u32, u32, Vec<f32>)> needs { Audio } {
+    let info: [u32; 3] = [0, 0, 0]
+    let unpacked = Audio.unpack(bytes, mut info)
+    if unpacked == 0 { return .None }
+    let out = Vec.filled<f32>(info[2].to_u64(), 0.0)
+    Audio.unpacked(unpacked, mut out)
+    .Some((info[0], info[1], move out))
 }

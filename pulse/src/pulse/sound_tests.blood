@@ -292,6 +292,34 @@ priv fn wav(samples: [f32]) -> Vec<u8> {
     out
 }
 
+test "a sound begins where it is told to" {
+    provide { internal.Audio } {
+        let s = new_sounds()
+        let d = internal.AudioDevice.without_device()
+        defer internal.AudioDevice.release(move d)
+        let a = s.create(block(600, 1000, 0.4), ONE)
+        s.play(a, at: .Some(0.6))
+        let (left, _) = hear(mut d, mut s, 0.5)
+        assert close_to(peak(left, 0.05, 0.35), 0.4) && peak(left, 0.41, 0.5) == 0.0
+        passes(mut s, 0.45)
+        assert !s.is_playing(a)
+    }
+}
+
+test "a recording can be looked at" {
+    provide { Offscreen } {
+        let b = recordings()
+        for a in internal.sound_tests.ASSETS {
+            let x = Samples.decode(contents_of(b, a.name)?)?
+            assert a.name.contains("-${x.channels}-${x.rate}.") && x.data.len() >= x.channels.to_u64() * x.rate.to_u64() / 11
+            let most = 0.0f32
+            for n in x.data { most = std.f32.max(most, n) }
+            assert most > 0.42 && most < 0.58
+        }
+        assert (try Samples.decode(b"RIFF nothing")) is .Err(_)
+    }
+}
+
 test "fades, groups and a pause are heard, and nothing clicks" {
     provide { internal.Audio } {
         let s = new_sounds()
