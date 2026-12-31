@@ -1,0 +1,118 @@
+/// A village to walk around in. Arrows or WASD move the gardener, who looks for five apples.
+///
+/// Where all things are, and what the ground is, says assets/village.scene. The game finds in it what it needs by name, and
+/// the apples by their tag.
+namespace village
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [
+    .{ name: "village.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "gardener.sprite" }, .{ name: "gardener.png" }
+    .{ name: "apple.sprite" }, .{ name: "apple.png" }, .{ name: "duck.sprite" }, .{ name: "duck.png" }
+]
+
+const FOREST: u32 = 0x173a22
+const SPEED: f32 = 150.0
+const SPEED_ON_A_PATH: f32 = 220.0
+/// From the gardener's feet to an apple.
+const REACH: f32 = 30.0
+
+pub struct World {
+    village: pulse.Scene
+    /// Where the gardener is in the file.
+    start: pulse.Vec2
+    pub state: State
+}
+
+/// What the file does not say, or not any longer. A new field needs a default, or a state that was saved before it was there
+/// cannot be loaded.
+@derive(Eq, Show, std.Json)
+pub struct State {
+    /// How far the gardener went. So one who is moved in the file moves in a game that goes on, too.
+    pub went: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    /// "down", "up" or "side".
+    pub faces: str = "down"
+    pub goes_left: bool = false
+    pub walks: bool = false
+    /// The names of the apples.
+    pub found: Vec<str> = []
+    pub time: f64 = 0.0
+}
+
+pub fn World.new(mut assets: pulse.Assets) -> World fails { pulse.Error } {
+    let village = assets.scene("village.scene")?
+    village.need(["ground", "gardener"])?
+    let start = if village.get("gardener") is .Some(s) { s.at } else { pulse.Vec2.ZERO }
+    World { village: move village, start, state: State {} }
+}
+
+pub fn World.save(g: World) -> str { std.json.encode(g.state) }
+pub fn World.load(mut g: World, text: str) fails { std.json.Bad } {
+    g.state = std.json.decode<State>(text)?
+    g.arrange()
+}
+
+/// Puts what is in `state` into the scene.
+fn World.arrange(mut g: World) {
+    let at = g.start.add(g.state.went)
+    let play = if g.state.walks { "walk ${g.state.faces}" } else { "stand ${g.state.faces}" }
+    let goes_left = g.state.goes_left
+    g.village.edit("gardener") { mut gardener => {
+        gardener.at = at
+        gardener.play = play.clone()
+        gardener.flip_x = goes_left
+    } }
+    for name in g.state.found { g.village.edit(name) { mut apple => apple.hidden = true } }
+}
+
+/// The part of the gardener that nothing solid gets into: the feet.
+fn feet(at: pulse.Vec2) -> pulse.Rect { pulse.Rect { x: at.x - 12.0, y: at.y - 14.0, w: 24.0, h: 14.0 } }
+
+pub fn World.update(mut g: World, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    g.state.time = w.time()
+    let way = pulse.Vec2.ZERO
+    if w.keys.any_held([.Left, .A]) { way.x -= 1.0 }
+    if w.keys.any_held([.Right, .D]) { way.x += 1.0 }
+    if w.keys.any_held([.Up, .W]) { way.y -= 1.0 }
+    if w.keys.any_held([.Down, .S]) { way.y += 1.0 }
+    g.state.walks = way != pulse.Vec2.ZERO
+    if way.y != 0.0 { g.state.faces = if way.y < 0.0 { "up" } else { "down" } }
+    if way.x != 0.0 { g.state.faces = "side" }
+    g.state.goes_left = way.x < 0.0 || (way.x == 0.0 && g.state.goes_left && g.state.faces == "side")
+
+    let at = g.start.add(g.state.went)
+    let speed = if g.village.map("ground") is .Some(ground) && ground.tile(feet(at).center()) == "path" { SPEED_ON_A_PATH } else { SPEED }
+    let step = g.village.slide(feet(at), way.normalize_or_zero().scale(speed * dt))
+    g.state.went = g.state.went.add(step)
+    let at = at.add(step)
+    for s in g.village.sprites() { if s.has_tag("apple") && !s.hidden && s.at.distance(at) < REACH { g.state.found.push(s.name.clone()) } }
+    g.arrange()
+}
+
+/// Follows the gardener, but not beyond the edges of the village. If that is smaller than the canvas, it is in the middle.
+fn World.camera(g: World, c: pulse.Canvas) -> pulse.Vec2 {
+    let .Some(ground) = g.village.map("ground") else { return pulse.Vec2.ZERO }
+    let area = ground.bounds()
+    let at = g.start.add(g.state.went)
+    // Whole pixels, or the edges of the drawn ones shimmer.
+    let whole = c.scale()
+    pulse.Vec2 {
+        x: std.f32.round(scrolled(c.width(), area.w, at.x) * whole) / whole
+        y: std.f32.round(scrolled(c.height(), area.h, at.y) * whole) / whole
+    }
+}
+
+fn scrolled(view_size: f32, size: f32, middle: f32) -> f32 {
+    if view_size > size { (view_size - size) / 2.0 } else { std.f32.clamp(view_size / 2.0 - middle, view_size - size, 0.0) }
+}
+
+impl pulse.Game for World {
+    fn draw(g: World, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(FOREST))
+        c.transform(pulse.Transform.from_translation(g.camera(c))) { mut c => c.scene(g.village, time: g.state.time) }
+        let apples = 0u64
+        for s in g.village.sprites() { if s.has_tag("apple") { apples += 1 } }
+        let found = g.state.found.len()
+        c.text(if found == apples { "All the apples!" } else { "apples $found of $apples" }, .{ x: 16.0, y: 12.0 }, 24.0, pulse.Color.WHITE)
+    }
+}

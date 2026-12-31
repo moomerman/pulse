@@ -1,0 +1,19 @@
+{
+    "image": "ground.png",
+    "width": 16,
+    "height": 16,
+    "animations": [
+        { "name": "grass", "frames": [0, 0, 1, 2, 3], "mix": true },
+        { "name": "flowers", "frames": [4] },
+        { "name": "path", "frames": [5, 6, 7], "mix": true },
+        { "name": "water", "frames": [8, 9], "fps": 1.5, "solid": true },
+        { "name": "trunk", "frames": [10], "solid": true },
+        { "name": "crown", "frames": [11] },
+        { "name": "fence", "frames": [12], "solid": true },
+        { "name": "wall", "frames": [13], "solid": true },
+        { "name": "window", "frames": [14], "solid": true },
+        { "name": "door", "frames": [15], "solid": true },
+        { "name": "roof", "frames": [16], "solid": true },
+        { "name": "stone", "frames": [17], "solid": true }
+    ]
+}

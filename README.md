@@ -81,6 +81,13 @@ blood build garden.main -o examples/garden/garden
 examples/garden/garden
 ```
 
+**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys or WASD move the gardener, who looks for five apples; walls, fences, trees and water are in the way. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. `python3 -I tools/draw_village.py examples/village/assets` draws its pictures.
+
+```sh
+blood build village.main -o examples/village/village
+examples/village/village
+```
+
 **In a browser**, all at once:
 
 ```sh
@@ -89,10 +96,11 @@ blood build thirst.web --target wasm32-unknown-unknown --emit cdylib -o examples
 blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites.wasm
 blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites-embedded.wasm
 blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples/garden/web/garden.wasm
+blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites` or `garden`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden` or `village`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -356,6 +364,7 @@ test "the cat walks to the mouse" {
 |---|---|
 | `texture(name, options)` | A texture of a PNG file. The options are those of `create` |
 | `sprite(name, options)` | A [sprite](#sprites), from a `.sprite` file and its picture |
+| `scene(name, options)` | [A scene](#scenes-and-maps), from a `.scene` file and all that it names |
 | `sound(name)` | A [sound](#sound), from a WAV, MP3 or FLAC file, or a `.sound` file |
 | `pixels(name)` | Its pixels, to cut up, change or read as a map |
 | `read(name)` | The bytes of any file |
@@ -424,7 +433,7 @@ Both files go in the list. `play` is the name of an animation, and `time` the se
 | `image` | The PNG file, seen from the folder that this file is in |
 | `width`, `height` | Of a frame, in pixels. Without them, all of the picture is one frame. Frames count from 0, row after row from the top left |
 | `hold` | The point of a frame that `sprite` puts where it is told, and turns it round when it is flipped: between the feet of someone who walks, for instance. Without it, the middle |
-| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame |
+| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame. `solid` and `mix` are for [maps](#scenes-and-maps) |
 
 Other keys are skipped, so a tool may keep its own there. [The editor](#drawing-sprites) writes such files, and `pulse.SpriteFile` is for other tools that do. A mistake is a `pulse.Error` when the game is made: `bee.sprite: "fly" shows frame 7, but the last one in bee.png is 3`.
 
@@ -437,6 +446,92 @@ Other keys are skipped, so a tool may keep its own there. [The editor](#drawing-
 `assets.sprite` takes the options of `create` too. A `pulse.Sprite` has `width` and `height`, `bounds`, which takes the arguments of `sprite` and returns the area that it fills, `has(name)`, and `duration(name)`, to know when an animation is over. If `play` names none that there is, `sprite` draws a pink box. To turn a sprite, draw it at `Vec2.ZERO` in a [transform](#transforms). For one without a `.sprite` file, there is `image` with a `source`.
 
 A game with a `.sprite` file takes about 120 KB more in a browser, or 50 KB compressed, for reading JSON. Others do not pay for it.
+
+### Scenes and maps
+
+What is placed where can be in a file as well, `farm.scene`: maps made of tiles, and sprites. What comes later in it is drawn on top.
+
+```json
+{
+    "things": [
+        {
+            "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 3, "base": "grass",
+            "key": { "#": "wall", "=": "path" },
+            "rows": [
+                "########",
+                "#..==..#",
+                "#..==..#",
+                "########"
+            ]
+        },
+        { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 100, "y": 90 }, "scale": 3 }
+    ]
+}
+```
+
+```blood
+namespace farm
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [
+    .{ name: "farm.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "hen.sprite" }, .{ name: "hen.png" }
+]
+
+pub struct Farm { farm: pulse.Scene, time: f64 = 0.0 }
+
+fn Farm.new(mut assets: pulse.Assets) -> Farm fails { pulse.Error } {
+    let farm = assets.scene("farm.scene")?
+    farm.need(["ground", "hen"])?
+    Farm { farm: move farm }
+}
+
+fn Farm.update(mut f: Farm, mut w: pulse.Window, dt: f32) {
+    f.time = w.time()
+    let .Some(hen) = f.farm.get("hen") else { return }
+    let way = pulse.Vec2 { x: if w.keys.any_held([.Right]) { 90.0 } else { 0.0 }, y: 0.0 }
+    // As far as nothing solid is in the way.
+    let step = f.farm.slide(hen.bounds(), way.scale(dt))
+    f.farm.edit("hen") { mut hen => hen.at = hen.at.add(step) }
+}
+
+impl pulse.Game for Farm {
+    fn draw(f: Farm, mut c: pulse.Canvas) { c.scene(f.farm, time: f.time) }
+}
+```
+
+The `.scene` file, the `.sprite` files that it names and their pictures all go in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
+
+| A map in a `.scene` file | |
+|---|---|
+| `tiles` | A `.sprite` file. Each of its animations is a tile |
+| `key`, `rows` | A letter for each tile, and which tile a letter is. A dot or a space is none, unless the key has it |
+| `base` | The tile that is there where there is none, and shows through the clear pixels of the others |
+| `name`, `at`, `scale` | `at` is the top left corner: 0, 0. `scale` is points for each pixel: 1 |
+
+| A sprite in a `.scene` file | |
+|---|---|
+| `sprite` | A `.sprite` file |
+| `name`, `at`, `scale` | `at` is where the point goes that it is held at |
+| `turn` | Degrees, clockwise |
+| `play`, `tint`, `flip_x`, `flip_y` | As for `sprite`, and `tint` is like `"#ff8000"` |
+| `hidden`, `tags` | Not drawn. Words of your own |
+
+Two settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
+
+| `pulse.Scene` | |
+|---|---|
+| `need(names)` | Fails if something with one of these names is missing. In the function that makes the game, it finds a name that is not the same in the file and in the code |
+| `get(name)`, `sprites()` | A sprite as it is placed, or all of them, to look for a tag: `s.has_tag("apple")` |
+| `edit(name) { mut s => ... }` | Moves or changes a sprite, if there is one of this name |
+| `add(sprite)`, `remove(name)` | Another `pulse.PlacedSprite` on top, or one less |
+| `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps. It slides along walls, and nothing is too fast for it |
+| `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
+
+A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)`, `bounds`, `columns`, `rows` and `slide`, and `set(at, tile)` changes one. Only the tiles in view are drawn, all in one draw call, so a large map costs no more than a small one.
+
+`c.scene(g.farm, below: "hen")` draws only what is below the hen, and `above: "hen"` what is above it: with both, a game can draw something of its own in between.
+
+Nothing of this changes the file, and what a game changes in its scene is not saved with the game: [`examples/village`](#the-examples) keeps the position of its gardener in its state, and puts it into the scene. A mistake in the file is a `pulse.Error` when the game is made: `farm.scene: "ground": row 2 has a "x", which is not in the key`.
 
 ### Blending and clipping
 
@@ -950,6 +1045,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
+| `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
 | `pulse/src/pulse/sound.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
 | `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
@@ -970,6 +1066,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `examples/thirst/` | Thirst, the same way |
 | `examples/sprites/` | The page of textures. Files in `assets/`, and in the program in `src/embedded_assets.blood`; what is made in code is in `src/art.blood` |
 | `examples/garden/` | A small game with every file that a game can have. The tests of `supervisor` change a copy of it |
+| `examples/village/` | A scene with maps, and a game that finds in it what it needs |
 | `pulse/src/hot/` | `pulse.hot`: a `pulse` game as a library that is loaded again after each build. `hot.blood` is the game's side, `instance.blood` the player's |
 | `wire/` | The messages between an editor and a player, and the shared memory for pictures |
 | `player/` | The program that runs a game for an editor |

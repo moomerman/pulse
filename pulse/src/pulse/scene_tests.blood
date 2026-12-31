@@ -1,0 +1,256 @@
+namespace pulse
+
+/// Four tiles of 4 by 4 in a row: grass in two kinds, a wall, and water in two frames.
+priv const GROUND: str = """
+{ "image": "ground.png", "width": 4, "height": 4, "animations": [
+    { "name": "grass", "frames": [0, 0, 0, 1], "mix": true },
+    { "name": "wall", "frames": [2], "solid": true },
+    { "name": "water", "frames": [3, 4], "fps": 1, "solid": true },
+    { "name": "bridge", "frames": [1] }
+] }
+"""
+
+priv const HEN: str = r#"{ "image": "hen.png", "width": 2, "height": 2, "hold": { "x": 1, "y": 2 }, "animations": [{ "name": "peck", "fps": 1 }] }"#
+
+/// Tiles of 8 points, from 10, 20 on.
+priv const YARD: str = """
+{ "things": [
+    { "kind": "map", "name": "ground", "tiles": "ground.sprite", "at": { "x": 10, "y": 20 }, "scale": 2, "base": "grass",
+        "key": { "#": "wall", "~": "water", "=": "bridge" },
+        "rows": [
+            "######",
+            "#    #",
+            "#.#=.#",
+            "#..~",
+            "######"
+        ] },
+    { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 30, "y": 40 }, "scale": 2, "tags": ["bird", "hungry"] },
+    { "kind": "sprite", "sprite": "hen.sprite", "turn": 90, "flip_x": true, "tint": "#ff800080", "zoo": [1] },
+    { "kind": "map", "name": "top", "tiles": "ground.sprite", "key": { "g": "grass" }, "rows": ["g"] }
+] }
+"""
+
+priv struct Yard { yard: Scene, below: str = "", above: str = "", time: f64 = 0.0, zoom: f32 = 1.0, from: Vec2 = Vec2.ZERO }
+
+priv fn Yard.new(mut a: Assets) -> Yard fails { Error } { Yard { yard: a.scene("yard/yard.scene")? } }
+
+impl Game for Yard {
+    fn draw(s: Yard, mut c: Canvas) {
+        c.transform(Transform.IDENTITY.scaled(s.zoom).translated(s.from)) { mut c => c.scene(s.yard, time: s.time, below: s.below, above: s.above) }
+    }
+}
+
+priv fn yard_files(scene: str) -> AssetBundle fails { Error } {
+    let b = AssetBundle.new()
+    b.insert("yard/yard.scene", std.bytes.of_str(scene))
+    b.insert("yard/ground.sprite", std.bytes.of_str(GROUND))
+    b.insert("yard/ground.png", Pixels.filled(20, 4, NAVY).to_png()?)
+    b.insert("yard/hen.sprite", std.bytes.of_str(HEN))
+    b.insert("yard/hen.png", Pixels.filled(4, 2, RUBY).to_png()?)
+    b
+}
+
+priv fn yard_of(scene: str) -> Headless<Yard> fails { Error } { Headless.new(Yard.new, .{ width: 100.0, height: 80.0, assets: yard_files(scene)? })? }
+
+priv fn yard_message(old: str, new: str) -> str fails { Error } {
+    match try yard_of(YARD.replace(old, new)) { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+/// Where the left edges of what is drawn are in their pictures, in tiles of `ground.png`, for each quad in turn.
+priv fn frames_drawn(h: Headless<Yard>) -> Vec<f32> {
+    let v = debug.vertices(h.draw())
+    [std.f32.round(v[i * 32 + 2] * 5.0) for i in 0..v.len() / 32]
+}
+
+test "what a scene file says is what is there" {
+    let y = yard_of(YARD)?.game.yard
+    let .Some(hen) = y.get("hen") else { fail asset_error("no hen") }
+    assert hen.at == Vec2 { x: 30.0, y: 40.0 } && hen.scale == 2.0 && hen.has_tag("hungry") && !hen.has_tag("hung") && hen.tint == Color.WHITE
+    assert hen.bounds() == Rect { x: 28.0, y: 36.0, w: 4.0, h: 4.0 }
+    assert y.sprites().len() == 2 && y.has("top") && y.has("hen") && !y.has("") && !y.has("cow")
+    let second = y.sprites()[1].clone()
+    assert second.flip_x && !second.flip_y && std.f32.abs(second.turn - std.f32.PI / 2.0) < 0.0001 && second.at == Vec2.ZERO
+    assert second.tint == Color { r: 1.0, g: 128.0 / 255.0, b: 0.0, a: 128.0 / 255.0 }
+    let .Some(m) = y.map("ground") else { fail asset_error("no ground") }
+    assert m.columns() == 6 && m.rows() == 5 && m.bounds() == Rect { x: 10.0, y: 20.0, w: 48.0, h: 40.0 }
+    // The same picture is there once.
+    assert map_of(y, "top")?.tiles.sheet == m.tiles.sheet && y.sprites()[0].sprite.sheet == y.sprites()[1].sprite.sheet
+    assert y.get("cow") is .None && y.get("") is .None && y.get("ground") is .None && y.map("hen") is .None && y.map("") is .None
+    y.need(["ground", "hen"])?
+    assert (match try y.need(["hen", "cow"]) { .Ok(_) => "", .Err(e) => e.message.clone() }) == "yard/yard.scene has nothing called \"cow\""
+}
+
+test "a map knows its tiles" {
+    let y = yard_of(YARD)?.game.yard
+    let .Some(m) = y.map("ground") else { fail asset_error("no ground") }
+    assert m.tile(.{ x: 10.0, y: 20.0 }) == "wall" && m.tile(.{ x: 17.9, y: 27.9 }) == "wall"
+    // A space, a dot and what a short row leaves out are the base.
+    assert m.tile(.{ x: 18.0, y: 28.0 }) == "grass" && m.tile(.{ x: 18.0, y: 36.0 }) == "grass" && m.tile(.{ x: 57.0, y: 45.0 }) == "grass"
+    assert m.tile(.{ x: 35.0, y: 45.0 }) == "water" && m.tile(.{ x: 35.0, y: 37.0 }) == "bridge"
+    assert m.tile(.{ x: 9.9, y: 30.0 }) == "" && m.tile(.{ x: 58.0, y: 30.0 }) == "" && m.tile(.{ x: std.f32.NAN, y: 30.0 }) == ""
+    assert m.is_solid(.{ x: 35.0, y: 45.0 }) && !m.is_solid(.{ x: 35.0, y: 37.0 }) && !m.is_solid(.{ x: 0.0, y: 0.0 })
+    assert m.area(.{ x: 35.0, y: 45.0 }) == .Some(Rect { x: 34.0, y: 44.0, w: 8.0, h: 8.0 }) && m.area(.{ x: 0.0, y: 0.0 }) is .None
+    // Here nothing is below the others.
+    assert map_of(y, "top")?.tile(.{ x: 3.0, y: 3.0 }) == "grass"
+}
+
+priv fn map_of(s: Scene, name: str) -> TileMap fails { Error } {
+    let .Some(m) = s.map(name) else { fail asset_error("no map $name") }
+    m.to_owned()
+}
+
+priv fn where_is(h: Headless<Yard>, name: str) -> f32 { if h.game.yard.get(name) is .Some(p) { p.at.x } else { -1.0 } }
+
+test "a tile can be changed" {
+    let y = yard_of(YARD)?.game.yard
+    let water = Vec2 { x: 35.0, y: 45.0 }
+    y.edit_map("ground") { mut m => {
+        assert m.set(water, "bridge") && !m.set(water, "lava") && !m.set(.{ x: 0.0, y: 0.0 }, "wall")
+    } }
+    assert map_of(y, "ground")?.tile(water) == "bridge" && !map_of(y, "ground")?.is_solid(water)
+    y.edit_map("ground") { mut m => { assert m.set(water, "") } }
+    assert map_of(y, "ground")?.tile(water) == "grass"
+}
+
+test "a box stops at what is solid, and slides along it" {
+    let y = yard_of(YARD)?.game.yard
+    let .Some(m) = y.map("ground") else { fail asset_error("no ground") }
+    // In the open row: tiles from 18 to 50, and 28 to 36.
+    let box = Rect { x: 20.0, y: 29.0, w: 4.0, h: 4.0 }
+    assert m.slide(box, .{ x: 3.0, y: 1.0 }) == Vec2 { x: 3.0, y: 1.0 }
+    assert m.slide(box, .{ x: -9.0, y: -9.0 }) == Vec2 { x: -2.0, y: -1.0 }
+    // However fast. Down it goes past the tile at its left, which ends at 26, and stops at the wall below all.
+    assert m.slide(box, .{ x: 1000.0, y: 0.0 }) == Vec2 { x: 26.0, y: 0.0 }
+    assert m.slide(box, .{ x: 0.0, y: 1000.0 }) == Vec2 { x: 0.0, y: 19.0 }
+    assert m.slide(box, .{ x: 3.0, y: 1000.0 }) == Vec2 { x: 3.0, y: 3.0 }
+    // It touches the wall on its left and the one above: that is no reason to stop.
+    let corner = Rect { x: 18.0, y: 28.0, w: 8.0, h: 8.0 }
+    assert m.slide(corner, .{ x: -1.0, y: 5.0 }) == Vec2 { x: 0.0, y: 5.0 } && m.slide(corner, .{ x: 5.0, y: -1.0 }) == Vec2 { x: 5.0, y: 0.0 }
+    // From inside a wall it gets out, and beyond the edges nothing is in the way.
+    assert m.slide(.{ x: 11.0, y: 22.0, w: 4.0, h: 4.0 }, .{ x: -20.0, y: 0.0 }) == Vec2 { x: -20.0, y: 0.0 }
+    assert m.slide(.{ x: 0.0, y: 0.0, w: 4.0, h: 4.0 }, .{ x: 90.0, y: 0.0 }) == Vec2 { x: 90.0, y: 0.0 }
+    assert m.slide(.{ x: 0.0, y: 30.0, w: 4.0, h: 4.0 }, .{ x: 90.0, y: 0.0 }) == Vec2 { x: 6.0, y: 0.0 }
+    assert y.slide(box, .{ x: -9.0, y: 1000.0 }) == Vec2 { x: -2.0, y: 19.0 }
+}
+
+test "many small steps get through no wall" {
+    // With the gap at the right closed.
+    let y = yard_of(YARD.replace("#..~\"", "#..~.#\"").replace("\"x\": 10, \"y\": 20", "\"x\": 9000.3, \"y\": -7000.7").replace("\"scale\": 2, \"base\"", "\"scale\": 2.7, \"base\""))?.game.yard
+    let .Some(m) = y.map("ground") else { fail asset_error("no ground") }
+    let .Some(inside) = m.area(.{ x: m.at.x + 15.0, y: m.at.y + 15.0 }) else { fail asset_error("no tile") }
+    for way in [Vec2 { x: 0.37, y: 0.0 }, Vec2 { x: -0.37, y: -0.11 }, Vec2 { x: -0.2, y: 0.7 }, Vec2 { x: 0.9, y: 0.9 }] {
+        let box = Rect.from_center(inside.center(), 7.3, 5.9)
+        for _ in 0..400u32 { box = box.translated(y.slide(box, way)) }
+        // It leans on a wall, and is in none of them.
+        let b = box.inset(0.03)
+        for p in b.corners() { assert !m.is_solid(p) }
+        assert m.bounds().contains(b.center())
+        assert y.slide(box, way).length() < 0.02
+    }
+}
+
+priv fn count_of(frames: [f32], wanted: f32) -> u64 {
+    let n = 0u64
+    for f in frames { if f == wanted { n += 1 } }
+    n
+}
+
+test "a map draws its base, then its tiles, and a mix stays as it is" {
+    let h = yard_of(YARD)?
+    h.game.below = "hen"
+    let now = frames_drawn(h)
+    // 30 times the base, and above it 18 walls, a bridge and the water.
+    assert now.len() == 50
+    h.game.time = 1.0
+    let later = frames_drawn(h)
+    let changed: Vec<u64> = [i for i in 0..now.len() if now[i] != later[i]]
+    assert changed.len() == 1 && now[changed[0]] == 3.0 && later[changed[0]] == 4.0
+    // Both kinds of grass are there, and the wall in between.
+    assert count_of(now, 2.0) == 18 && count_of(now, 3.0) == 1 && count_of(now, 0.0) > count_of(now, 1.0) && count_of(now, 1.0) > 1
+}
+
+test "only what is in view is drawn" {
+    let h = yard_of(YARD)?
+    h.game.below = "hen"
+    h.game.zoom = 10.0
+    // 10 by 8 points from 27, 29 on: two tiles by two, and one of them is a wall.
+    h.game.from = .{ x: -19.0, y: -29.0 }
+    assert frames_drawn(h).len() == 5
+    h.game.from = .{ x: 500.0, y: 0.0 }
+    assert frames_drawn(h).is_empty()
+    h.game.zoom = 0.0
+    assert frames_drawn(h).is_empty()
+}
+
+test "things are drawn in their order, and a game can draw in between" {
+    let h = yard_of(YARD)?
+    let all = frames_drawn(h).len()
+    h.game.below = "hen"
+    let below = frames_drawn(h).len()
+    h.game.below = ""
+    h.game.above = "hen"
+    assert frames_drawn(h).len() == 2 && below == all - 3
+    h.game.above = "cow"
+    assert frames_drawn(h).is_empty()
+    h.game.above = ""
+    h.game.below = "cow"
+    assert frames_drawn(h).len() == all
+}
+
+test "sprites can be moved, added and taken away" {
+    let h = yard_of(YARD)?
+    h.game.yard.edit("hen") { mut hen => {
+        hen.at.x += 5.0
+        hen.since = 3.0
+    } }
+    assert where_is(h, "hen") == 35.0
+    let hen = h.game.yard.sprites()[0].clone()
+    h.game.yard.add(.{ name: "chick", sprite: hen.sprite.clone(), at: .{ x: 1.0, y: 2.0 } })
+    let all = frames_drawn(h).len()
+    assert h.game.yard.remove("ground") && !h.game.yard.remove("ground") && !h.game.yard.remove("") && h.game.yard.remove("hen")
+    assert frames_drawn(h).len() == 3 && all > 3
+    assert map_of(h.game.yard, "top")?.name == "top" && where_is(h, "chick") == 1.0
+    h.game.above = "top"
+    assert frames_drawn(h).len() == 1
+    let found = false
+    h.game.yard.edit("hen") { mut _hen => found = true }
+    assert !found
+}
+
+test "a hidden sprite is there, but not drawn" {
+    let h = yard_of(YARD.replace("\"tags\"", "\"hidden\": true, \"tags\""))?
+    let hidden = frames_drawn(h).len()
+    assert h.game.yard.sprites()[0].hidden
+    h.game.yard.edit("hen") { mut hen => hen.hidden = false }
+    assert frames_drawn(h).len() == hidden + 1
+}
+
+test "a turned sprite turns about the point that it is held at" {
+    let h = yard_of(YARD)?
+    h.game.yard.edit("hen") { mut hen => hen.turn = std.f32.PI / 2.0 }
+    h.game.yard.remove("ground")
+    h.game.below = "top"
+    let v = debug.vertices(h.draw())
+    // Its top left corner was 2 to the left and 4 above.
+    assert std.f32.abs(v[0] - 34.0) < 0.001 && std.f32.abs(v[1] - 38.0) < 0.001
+}
+
+test "a mistake in a scene file is found when the game is made" {
+    assert yard_message("\"kind\": \"sprite\", \"name\"", "\"kind\": \"spirit\", \"name\"")?.starts_with("yard/yard.scene: ")
+    assert yard_message("\"name\": \"top\"", "\"name\": \"hen\"")? == "yard/yard.scene: \"hen\": two things have this name"
+    assert yard_message("\"#..~\"", "\"#..x\"")? == "yard/yard.scene: \"ground\": row 4 has a \"x\", which is not in the key"
+    assert yard_message("\"bridge\" }", "\"brigde\" }")? == "yard/yard.scene: \"ground\": there is no tile called \"brigde\""
+    assert yard_message("\"base\": \"grass\"", "\"base\": \"gras\"")? == "yard/yard.scene: \"ground\": there is no tile called \"gras\""
+    assert yard_message("\"g\": \"grass\"", "\"gg\": \"grass\"")? == "yard/yard.scene: \"top\": \"gg\" in the key should be one letter"
+    assert yard_message("\"tint\": \"#ff800080\"", "\"tint\": \"red\"")? == "yard/yard.scene: thing 3: the tint should look like #ff8000, not \"red\""
+    assert yard_message("\"tint\"", "\"play\": \"fly\", \"tint\"")? == "yard/yard.scene: thing 3: hen.sprite has no animation called \"fly\""
+    assert yard_message("\"scale\": 2, \"tags\"", "\"scale\": 0, \"tags\"")? == "yard/yard.scene: \"hen\": the scale should be more than 0"
+    assert yard_message("\"sprite\": \"hen.sprite\", \"turn\"", "\"sprite\": \"cow.sprite\", \"turn\"")? == "yard/cow.sprite: not in the game's list of assets"
+}
+
+test "a scene file can be written and read again" {
+    let f = SceneFile.parse(std.bytes.of_str(YARD))?
+    assert f.things.len() == 4
+    assert SceneFile.parse(std.bytes.of_str(std.json.encode(f)))? == f
+    assert SceneFile.parse(std.bytes.of_str("{}"))?.things.is_empty()
+}

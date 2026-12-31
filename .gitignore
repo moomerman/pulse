@@ -25,3 +25,4 @@
 /templates/game/starter
 /templates/*/web/*.wasm
 /examples/garden/garden
+/examples/village/village
