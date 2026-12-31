@@ -1,6 +1,6 @@
 namespace editor
 
-fn a_picture(build: u32) -> wire.Picture { wire.Picture { width: 1920, height: 1080, build, frame: 70, time: 1.166, update_ns: 9_000, picture_ns: 5_000_000, copy_ns: 300_000, draw_ns: 200_000, graphics_ns: 1_000_000, draw_calls: 3, triangles: 40, update_allocs: 2, draw_allocs: 3 } }
+fn a_picture(build: u32) -> wire.Picture { wire.Picture { number: 1, width: 1920, height: 1080, build, frame: 70, time: 1.166, update_ns: 9_000, picture_ns: 5_000_000, copy_ns: 300_000, draw_ns: 200_000, graphics_ns: 1_000_000, draw_calls: 3, triangles: 40, update_allocs: 2, draw_allocs: 3 } }
 fn died() -> supervisor.Failure { supervisor.Failure { kind: .Died, message: "blood trap: bounds_check in bat at bat/src/bat.blood:12\nbacktrace:\n  #0 bat.update" } }
 fn failed() -> supervisor.Build { .Failed { text: "error: unbound name `spede`\n  --> bat/src/bat.blood:9:5" } }
 fn loaded(number: u32, state: wire.State) -> Option<supervisor.Loaded> { .Some(supervisor.Loaded { number, state: state.clone(), took_ns: 5_000_000 }) }

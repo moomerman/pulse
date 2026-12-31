@@ -1,0 +1,27 @@
+namespace pulse
+
+priv struct Flicker { texture: Texture }
+priv fn Flicker.update(mut f: Flicker, mut w: Window, _dt: f32) { w.textures.update(f.texture, Pixels.filled(16, 16, [(w.frame() % 200).to_u8(), 0, 0, 255])) }
+impl Game for Flicker { fn draw(f: Flicker, mut c: Canvas) { c.image(f.texture, area(0.0, 0.0, 4.0, 4.0)) } }
+
+test "a painter keeps no more than it has room for" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        painter.keep(20_000)
+        let h = Headless.new({ a => Flicker { texture: a.textures.create(Pixels.filled(16, 16, [9, 9, 9, 255])) } }, .{ width: 4.0, height: 4.0 })
+        for i in 0..60u64 {
+            let _ = h.step(Flicker.update)
+            let _ = painter.picture(h)?
+            assert painter.past.bytes <= 20_000
+        }
+        // About 1 KB for each version of the texture. The other one is the white pixel that shapes use.
+        let n = painter.past.frames.len()
+        assert n > 10 && n < 20 && painter.past.textures.len() == n + 1
+        let .Some(old) = painter.past_picture(61 - n)? else { assert false }
+        assert old.as_rgba()[20] == (60 - n).to_u8() && painter.past_picture(60 - n)? is .None
+        painter.keep(100)
+        let _ = painter.picture(h)?
+        assert painter.past.frames.len() == 0 && painter.number() == 1
+    }
+}

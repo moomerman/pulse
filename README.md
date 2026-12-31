@@ -949,6 +949,8 @@ Under the game is a graph with a bar for each of its last frames, a few seconds 
 
 The panel has the usual time of each, a median, beside that of the build before; one that ran for less than half a second is skipped. What has become more than a fifth slower is yellow, what is as much faster green. The graph is also in the corner at the bottom, small, while you draw a sprite. A pause and the loading of a build count as nothing.
 
+**One frame.** Click a bar and the game pauses and shows that very frame, from before a new build too. Drag along the graph, or press Left and Right, with Shift for ten at a time. The panel then has what this frame took beside what is usual for its build, so you see what made it slow. Play goes on from the newest frame, not from the one you look at. The player keeps the last 600 frames, or as many as go into 256 MB, as what was drawn and not as pixels. When the game has died or been restarted, those from before are gone, but not their times.
+
 **Parts.** To see where the time goes inside `update` and `draw`, give a piece of them a name:
 
 ```blood
@@ -967,7 +969,7 @@ The panel lists each under Update or Draw, beside its time in the build before. 
 
 **Allocations** are the blocks of memory that `update` and `draw` ask for in a frame. A `Vec` that is made anew in each frame is one or more, and one that is kept and cleared is none.
 
-A program of your own gets the same from a `pulse.Painter`, `cost` and `parts`, for a `pulse.Headless` made with `parts: true`.
+A program of your own gets the same from a `pulse.Painter`, `cost` and `parts`, for a `pulse.Headless` made with `parts: true`. After `keep`, `past_picture` makes its last pictures again.
 
 ### Drawing sprites
 

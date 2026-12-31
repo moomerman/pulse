@@ -93,12 +93,17 @@ fn Link.receive(mut l: Link, mut log: Vec<str>) {
     l.stderr = move rest
 }
 
-/// The next message. A `Picture` is in `pixels` by then, and the player may draw the next one.
+/// The next message. A `Picture`, or a `Past`, is in `pixels` by then, and the player may draw the next one.
 fn Link.next(mut l: Link, mut pixels: Vec<u8>) -> Option<wire.ToEditor> needs { wire.Posix } fails { std.Malformed } {
     let m = l.inbox.next<wire.ToEditor>()?
     if m is .Some(.Mapped) { wire.unlink(l.memory) }
-    if m is .Some(.Picture { picture: p, .. }) {
-        let bytes = p.width.to_u64() * p.height.to_u64() * 4
+    let (width, height) = match m {
+        .Some(.Picture { picture, .. }) => (picture.width, picture.height)
+        .Some(.Past(p)) => (p.width, p.height)
+        _ => (0u32, 0u32)
+    }
+    if width > 0 {
+        let bytes = width.to_u64() * height.to_u64() * 4
         if bytes > l.shared.len() { fail std.Malformed { at: 0 } }
         if pixels.len() != bytes { pixels = Vec.zeroed_u8(bytes) }
         l.shared.read(mut pixels)

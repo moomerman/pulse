@@ -2,8 +2,8 @@ namespace editor
 
 priv const MS: u64 = 1_000_000
 
-priv fn shown(build: u32, update_ns: u64) -> wire.Picture {
-    wire.Picture { width: 800, height: 600, build, frame: 1, time: 0.0, update_ns, picture_ns: 5 * MS, copy_ns: MS, draw_ns: MS, graphics_ns: 2 * MS, draw_calls: 65, triangles: 2620, update_allocs: 2, draw_allocs: 3 }
+fn shown(build: u32, update_ns: u64) -> wire.Picture {
+    wire.Picture { number: 1, width: 800, height: 600, build, frame: 1, time: 0.0, update_ns, picture_ns: 5 * MS, copy_ns: MS, draw_ns: MS, graphics_ns: 2 * MS, draw_calls: 65, triangles: 2620, update_allocs: 2, draw_allocs: 3 }
 }
 
 /// `n` more pictures, each `every` after the last. Returns when the next is due.
@@ -18,7 +18,7 @@ test "a frame is as long as the time since the last, and its parts fit in there"
     // The first follows nothing.
     assert s.bars[0].whole == 0 && s.bars[0].total() == 4 * MS + 6 * MS && !s.bars[0].is_late()
     // Reading back, the copy and the editor's own.
-    assert s.bars[1] == Bar { build: 1, update: MS, draw: MS, graphics: 2 * MS, editor: 6 * MS, whole: 16 * MS, draw_calls: 65, triangles: 2620, allocs: 5 }
+    assert s.bars[1] == Bar { number: 1, frame: 1, build: 1, update: MS, draw: MS, graphics: 2 * MS, editor: 6 * MS, whole: 16 * MS, draw_calls: 65, triangles: 2620, allocs: 5 }
     s.take(shown(1, 12 * MS), [], 3 * MS, 132 * MS)
     assert s.bars[2].editor == MS && s.bars[2].total() == 16 * MS
     s.take(shown(1, MS), [], 3 * MS, 165 * MS)
@@ -62,7 +62,7 @@ test "the graph has the newest frame at the right, a line at the budget, and a c
     let l = Look { width: 12, height: 40, bar: 4, gap: 1, line: 1, marks: true }
     // Half the budget is 10 pixels.
     let half = BUDGET_NS / 2
-    let p = graph_pixels([Bar { build: 1, update: half }, Bar { build: 2, draw: half, graphics: half / 2, whole: 2 * BUDGET_NS }], l)
+    let p = graph_pixels([Bar { number: 1, frame: 1, build: 1, update: half }, Bar { build: 2, draw: half, graphics: half / 2, whole: 2 * BUDGET_NS }], l)
     assert p.len() == 12 * 40 * 4
     let empty = colour_at(p, 0, 39)
     assert colour_at(p, 4, 39) == UPDATE && colour_at(p, 4, 30) == UPDATE && colour_at(p, 4, 29) == WAITING && colour_at(p, 4, 19) == empty
@@ -120,4 +120,47 @@ test "the parts of a build are compared with those of the last" {
     for i in 0..80u64 { s.take(shown(if i < 40 { 1 } else { 2 }, MS), [part("bees", if i < 40 { MS } else { 3 * MS })], MS, i * 16 * MS) }
     s.settle()
     assert s.now_parts.len() == 1 && s.now_parts[0].ns == 3 * MS && s.now_parts[0].of == 40 && time_in(s.before_parts, s.now_parts[0].path) == .Some(MS)
+}
+
+/// Bars numbered from 1.
+fn numbered(n: u64, build: |u64| -> u32) -> Speed {
+    let s = Speed {}
+    for i in 0..n { s.take(wire.Picture { number: i + 1, frame: 100 + i, ..shown(build(i), (i % 5 + 1) * MS) }, [part("bees", i * MS)], MS, (i + 1) * 16 * MS) }
+    s
+}
+
+test "a picked frame stands out in the graph" {
+    let l = Look { width: 12, height: 40, bar: 4, gap: 1, line: 1, marks: false }
+    let bars = [Bar { number: 1, whole: 16 * MS }, Bar { number: 2, whole: 16 * MS }, Bar { number: 3, whole: 16 * MS }]
+    let p = graph_pixels(bars, l, .Some(2))
+    assert colour_at(p, 5, 10) == PICKED && colour_at(p, 9, 10) != PICKED && colour_at(p, 5, 0) == 0xffffff && colour_at(p, 5, 39) == 0xffffff
+}
+
+test "a frame is picked by how far back it is, and stays the same when others come" {
+    let s = numbered(50, { _ => 1 })
+    assert s.pick(3) && s.picked == .Some(47) && s.place() == .Some(46) && !s.pick(3)
+    s.take(wire.Picture { number: 51, ..shown(1, MS) }, [], MS, 900 * MS)
+    assert s.place() == .Some(46) && s.pick(1000) && s.picked == .Some(1)
+    let none = Speed {}
+    assert !none.pick(0) && none.place() is .None
+}
+
+test "a picked frame is compared with what is usual for its build" {
+    let s = numbered(120, { i => if i < 60 { 1 } else { 2 } })
+    s.settle()
+    let _ = s.pick(80)
+    let .Some(c) = s.compare() else { assert false }
+    assert c.now.number == 40 && c.now.frame == 139 && c.now.build == 1 && c.parts[0].ns == 39 * MS && c.old_name == "usual"
+    assert c.old is .Some(o) && o.build == 1 && o.update == 3 * MS && c.old_parts[0].ns == 30 * MS
+    s.picked = .None
+    assert s.compare() is .Some(d) && d.now.build == 2 && d.old_name == "build 1"
+}
+
+test "a scene is arranged on the picture of now, not on a picked one" {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 800.0, height: 600.0 } }
+    e.speed = numbered(50, { _ => 1 })
+    e.facts.picture = .Some(wire.Picture { number: 50, ..shown(1, MS) })
+    let _ = e.speed.pick(20)
+    e.start_arranging()
+    assert e.speed.picked is .None && e.to_show == .Some(50)
 }

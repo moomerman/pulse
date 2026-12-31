@@ -5,6 +5,9 @@ namespace editor
 /// A frame of the game, in nanoseconds.
 @derive(Copy, Eq, Show)
 struct Bar {
+    /// Of the picture, `wire.Picture.number`, and of the game's update.
+    number: u64 = 0
+    frame: u64 = 0
     build: u32 = 0
     /// The game's own: its `update`, its `draw`, and the graphics device.
     update: u64 = 0
@@ -55,6 +58,11 @@ struct Speed {
     /// How many bars had come when they were made, and how wide the large one was in pixels.
     painted: u64 = 0
     painted_width: u32 = 0
+    /// The number of the frame that somebody has picked in the graph, to see it again.
+    picked: Option<u64> = .None
+    painted_pick: Option<u64> = .None
+    /// The button is down on the graph.
+    held: bool = false
     /// Bars taken in so far.
     count: u64 = 0
 }
@@ -72,7 +80,7 @@ fn Speed.take(mut s: Speed, p: wire.Picture, parts: [wire.Part], editor_ns: u64,
         s.last_ns = 0
     }
     let bar = Bar {
-        build: p.build, update: p.update_ns, draw: p.draw_ns, graphics: p.graphics_ns
+        number: p.number, frame: p.frame, build: p.build, update: p.update_ns, draw: p.draw_ns, graphics: p.graphics_ns
         whole: if s.last_ns == 0 || now_ns < s.last_ns { 0 } else { now_ns - s.last_ns }
         draw_calls: p.draw_calls.to_u64(), triangles: p.triangles.to_u64(), allocs: p.update_allocs + p.draw_allocs
     }
@@ -102,10 +110,14 @@ fn Speed.settle(mut s: Speed) {
 /// The median of each part, for the build that runs.
 priv fn Speed.typical(s: Speed) -> Option<Bar> {
     if s.bars.is_empty() { return .None }
-    let build = s.bars[s.bars.len() - 1].build
-    let from = s.bars.len() - std.num.min(s.bars.len(), TYPICAL)
-    let own = [b for b in s.bars[from..s.bars.len()] if b.build == build]
+    s.usual_before(s.bars.len())
+}
+
+/// The medians of the build of the last bar before place `end`, from its last bars up to there.
+priv fn Speed.usual_before(s: Speed, end: u64) -> Option<Bar> {
+    let own = s.bars[s.first_alike(end)..end]
     if own.len() < FEW { return .None }
+    let build = own[0].build
     .Some(Bar {
         build, update: median([b.update for b in own]), draw: median([b.draw for b in own]), graphics: median([b.graphics for b in own])
         editor: median([b.editor for b in own]), whole: median([b.whole for b in own if b.whole > 0])
@@ -115,10 +127,58 @@ priv fn Speed.typical(s: Speed) -> Option<Bar> {
 
 /// The parts of the same frames.
 priv fn Speed.usual_parts(s: Speed) -> Vec<PartTime> {
-    let from = s.bars.len() - std.num.min(s.bars.len(), TYPICAL)
-    // The frames of one build follow each other.
-    while from < s.bars.len() && s.bars[from].build != s.bars[s.bars.len() - 1].build { from += 1 }
-    typical_parts(s.parts[from..s.parts.len()])
+    typical_parts(s.parts[s.first_alike(s.bars.len())..s.parts.len()])
+}
+
+/// Where the bars begin that say what is usual for the one before place `end`: its build's, which follow each other, and not too many.
+priv fn Speed.first_alike(s: Speed, end: u64) -> u64 {
+    let from = end - std.num.min(end, TYPICAL)
+    while from < end && s.bars[from].build != s.bars[end - 1].build { from += 1 }
+    from
+}
+
+/// Where the picked frame is in `bars`, if it still is.
+fn Speed.place(s: Speed) -> Option<u64> {
+    let .Some(number) = s.picked else { return .None }
+    for i in 0..s.bars.len() { if s.bars[i].number == number { return .Some(i) } }
+    .None
+}
+
+/// Picks the frame that is `back` before the newest, or the oldest. True if that is another one than before.
+fn Speed.pick(mut s: Speed, back: u64) -> bool {
+    if s.bars.is_empty() { return false }
+    let number = s.bars[s.bars.len() - 1 - std.num.min(back, s.bars.len() - 1)].number
+    let other = s.picked != .Some(number)
+    s.picked = .Some(number)
+    other
+}
+
+/// The numbers that the panel shows, and beside them what they are compared with.
+struct Compared {
+    now: Bar
+    parts: Vec<PartTime>
+    old: Option<Bar>
+    old_parts: Vec<PartTime>
+    /// Above the two columns.
+    old_name: str
+    now_name: str
+}
+
+/// The picked frame beside what is usual for its build, or else the build that runs beside the one before.
+fn Speed.compare(s: Speed) -> Option<Compared> {
+    if s.place() is .Some(i) {
+        // Up to the end of its build, so that they do not change from frame to frame.
+        let end = i + 1
+        while end < s.bars.len() && s.bars[end].build == s.bars[i].build { end += 1 }
+        return .Some(Compared {
+            now: s.bars[i], parts: typical_parts(s.parts[i..i + 1]), old: s.usual_before(end), old_parts: typical_parts(s.parts[s.first_alike(end)..end])
+            old_name: "usual", now_name: "this frame"
+        })
+    }
+    let .Some(now) = s.now else { return .None }
+    .Some(Compared {
+        now, parts: s.now_parts.clone(), old: s.before, old_parts: s.before_parts.clone(), old_name: if s.before is .Some(b) { "build ${b.build}" } else { "" }, now_name: "now"
+    })
 }
 
 /// How a number compares with that of the build before.
@@ -164,6 +224,8 @@ priv const SPEED_BACK: u32 = 0x141518
 priv const LINE: u32 = 0x969aa2
 priv const LATE: u32 = 0xf05550
 priv const MARK: u32 = 0x7ccd8e
+priv const PICKED: u32 = 0x565b66
+priv const PICKED_END: u32 = 0xffffff
 
 /// How a graph is drawn, in pixels.
 @derive(Copy)
@@ -173,7 +235,8 @@ struct Look { width: u32, height: u32, bar: u32, gap: u32, line: u32, marks: boo
 fn Look.room(l: Look) -> u64 { (l.width / l.bar).to_u64() }
 
 /// The bars as an image of whole pixels, the newest at the right edge. Twice the budget fills its height. RGBA rows, top first.
-fn graph_pixels(bars: [Bar], l: Look) -> Vec<u8> requires l.gap < l.bar {
+/// `picked` is the number of a frame that stands out.
+fn graph_pixels(bars: [Bar], l: Look, picked: Option<u64> = .None) -> Vec<u8> requires l.gap < l.bar {
     let g = Graph { out: Vec.zeroed_u8(l.width.to_u64() * l.height.to_u64() * 4), width: l.width, height: l.height }
     g.fill(0, 0, l.width, l.height, SPEED_BACK)
     let first = bars.len() - std.num.min(bars.len(), l.room())
@@ -182,7 +245,9 @@ fn graph_pixels(bars: [Bar], l: Look) -> Vec<u8> requires l.gap < l.bar {
         let b = bars[i]
         let x = l.width - (bars.len() - i).to_u32() * l.bar
         let right = x + l.bar - l.gap
-        g.fill(x, l.height - level(std.num.max(b.total(), BUDGET_NS), l.height), right, l.height, WAITING)
+        let is_picked = picked == .Some(b.number)
+        if is_picked { g.fill(x, 0, right, l.height, PICKED) }
+        g.fill(x, l.height - level(std.num.max(b.total(), BUDGET_NS), l.height), right, l.height, if is_picked { PICKED } else { WAITING })
         let sum = 0u64
         for (ns, color) in [(b.update, UPDATE), (b.draw, DRAW), (b.graphics, GRAPHICS), (b.editor, EDITOR)] {
             // From one rounded edge to the next, so that nothing is lost between them.
@@ -193,6 +258,12 @@ fn graph_pixels(bars: [Bar], l: Look) -> Vec<u8> requires l.gap < l.bar {
         if b.is_late() {
             let top = l.height - level(b.total(), l.height)
             g.fill(x, top, right, std.num.min(top + 2 * l.line, l.height), LATE)
+        }
+        if is_picked {
+            // Wider than the bar, so that it can be found.
+            let (from, to) = (if x > l.bar { x - l.bar } else { 0 }, std.num.min(right + l.bar, l.width))
+            g.fill(from, 0, to, 2 * l.line, PICKED_END)
+            g.fill(from, l.height - 2 * l.line, to, l.height, PICKED_END)
         }
     }
     g.fill(0, line_y, l.width, line_y + l.line, LINE)
