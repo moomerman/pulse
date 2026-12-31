@@ -49,6 +49,11 @@ pub struct Animation {
     pub fps: f64 = 10.0
     /// Without this it stays on its last frame.
     pub loops: bool = true
+    /// For a tile of a `TileMap`: nothing gets into it that `slide` moves.
+    pub solid: bool = false
+    /// For a tile too: its frames are not played, but every place on the map has one of them for good. So grass does not look
+    /// stamped. A frame that is in the list twice is there twice as often.
+    pub mix: bool = false
 }
 
 /// Fails if this is no such JSON. Whether it goes with its picture, `check` says.
@@ -104,17 +109,17 @@ pub fn Sprite.height(s: Sprite) -> u32 { s.height }
 pub fn Sprite.texture(s: Sprite) -> Texture { s.sheet }
 
 /// Whether there is an animation of this name.
-pub fn Sprite.has(s: Sprite, play: str) -> bool { s.find(play) is .Some(_) }
+pub fn Sprite.has(s: Sprite, play: str) -> bool { find_animation(s, play) is .Some(_) }
 
 /// Seconds from the first frame of an animation to the end of its last, once through. 0 if there is none of this name.
 ///
 ///     if w.time() - s.landed > g.bee.duration("land") { ... }
 pub fn Sprite.duration(s: Sprite, play: str) -> f64 {
-    let .Some(i) = s.find(play) else { return 0.0 }
+    let .Some(i) = find_animation(s, play) else { return 0.0 }
     s.animations[i].frames.len().to_f64() / s.animations[i].fps
 }
 
-priv fn Sprite.find(s: Sprite, play: str) -> Option<u64> {
+priv fn find_animation(s: Sprite, play: str) -> Option<u64> {
     for i in 0..s.animations.len() { if s.animations[i].name == play { return .Some(i) } }
     .None
 }
@@ -146,11 +151,13 @@ pub fn Canvas.sprite(mut c: Canvas, s: Sprite, at: Vec2, options: SpriteOptions 
         c.rect(area, MISSING)
         return
     }
+    c.image(s.sheet, area, source: .Some(place_of(s, frame)), tint: options.tint, flip_x: options.flip_x, flip_y: options.flip_y)
+}
+
+/// Of a frame, in the picture.
+priv fn place_of(s: Sprite, frame: u32) -> Rect {
     let columns = s.sheet.width / s.width
-    let source = Rect {
-        x: (frame % columns * s.width).to_f32(), y: (frame / columns * s.height).to_f32(), w: s.width.to_f32(), h: s.height.to_f32()
-    }
-    c.image(s.sheet, area, source: .Some(source), tint: options.tint, flip_x: options.flip_x, flip_y: options.flip_y)
+    Rect { x: (frame % columns * s.width).to_f32(), y: (frame / columns * s.height).to_f32(), w: s.width.to_f32(), h: s.height.to_f32() }
 }
 
 priv const MISSING: Color = Color { r: 1.0, g: 0.0, b: 1.0 }
@@ -167,12 +174,16 @@ pub fn Sprite.bounds(s: Sprite, at: Vec2, options: SpriteOptions = .{}) -> Rect 
 /// Which frame to show. `.None` if there is no animation of this name.
 priv fn frame_of(s: Sprite, play: str, time: f64) -> Option<u32> {
     if play == "" && s.animations.is_empty() { return .Some(0) }
-    let i = if play == "" { 0u64 } else { s.find(play)? }
+    .Some(nth_frame(s, if play == "" { 0u64 } else { find_animation(s, play)? }, time))
+}
+
+/// The same for the animation at `i`.
+priv fn nth_frame(s: Sprite, i: u64, time: f64) -> u32 {
     let count = s.animations[i].frames.len()
     let n = count.to_f64()
     // A little more, or a time that is a whole number of frames, but for the last bit, would show the one before.
     let k = std.f64.floor(time * s.animations[i].fps + 1.0e-6)
     let k = if s.animations[i].loops { k - std.f64.floor(k / n) * n } else { std.f64.clamp(k, 0.0, n - 1.0) }
     // Also for times that are no numbers.
-    .Some(s.animations[i].frames[if k > 0.0 { std.num.min(k.to_u64(), count - 1) } else { 0 }])
+    s.animations[i].frames[if k > 0.0 { std.num.min(k.to_u64(), count - 1) } else { 0 }]
 }

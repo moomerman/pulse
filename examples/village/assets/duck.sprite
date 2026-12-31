@@ -1,0 +1,8 @@
+{
+    "image": "duck.png",
+    "width": 12,
+    "height": 10,
+    "animations": [
+        { "name": "swim", "fps": 1.5 }
+    ]
+}

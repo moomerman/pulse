@@ -1,0 +1,243 @@
+/// Maps: a grid of tiles, and what is solid in it. A map is part of a `Scene`, and `SceneMap` is what a `.scene` file says of it.
+///
+/// Its tiles are a sprite, and each animation of that is one tile. So they are all in one picture, and a map is one draw.
+namespace pulse
+
+/// Made by `Assets.scene`.
+pub struct TileMap {
+    pub name: str
+    /// Of its top left corner.
+    pub at: Vec2
+    /// Points for each pixel of its tiles.
+    pub scale: f32
+    priv tiles: Sprite
+    priv columns: u32
+    priv rows: u32
+    /// Row after row. The number of an animation of `tiles`, or `NO_TILE`.
+    priv cells: Vec<u32>
+    /// The same, for all that shows through.
+    priv base: u32
+}
+
+priv const NO_TILE: u32 = 0xffffffff
+
+/// Fails if the file has letters or tiles that there are not.
+priv fn new_map(f: SceneMap, tiles: Sprite) -> TileMap fails { Error } {
+    let base = if f.base == "" { NO_TILE } else { tile_called(tiles, f.base)? }
+    let letters: Vec<std.text.Char> = []
+    let meant: Vec<u32> = []
+    for (letter, name) in f.key.entries() {
+        let of_it: Vec<std.text.Char> = [c for c in std.text.chars(letter)]
+        if of_it.len() != 1 { fail asset_error("\"$letter\" in the key should be one letter") }
+        letters.push(of_it[0])
+        meant.push(tile_called(tiles, name)?)
+    }
+    let lines: Vec<Vec<u32>> = []
+    for i in 0..f.rows.len() {
+        let line: Vec<u32> = []
+        for c in std.text.chars(f.rows[i]) {
+            let found = NO_TILE
+            for k in 0..letters.len() { if letters[k] == c { found = meant[k] } }
+            if found == NO_TILE && c != '.' && c != ' ' { fail asset_error("row ${i + 1} has a \"${std.text.from_scalar(c)}\", which is not in the key") }
+            line.push(found)
+        }
+        lines.push(move line)
+    }
+    let columns = 0u64
+    for l in lines { columns = std.num.max(columns, l.len()) }
+    let cells: Vec<u32> = []
+    for l in lines { for x in 0..columns { cells.push(if x < l.len() { l[x] } else { NO_TILE }) } }
+    TileMap { name: f.name.clone(), at: f.at, scale: f.scale, tiles: tiles.clone(), columns: columns.to_u32(), rows: lines.len().to_u32(), cells: move cells, base }
+}
+
+priv fn tile_called(tiles: Sprite, name: str) -> u32 fails { Error } {
+    let .Some(i) = find_animation(tiles, name) else { fail asset_error("there is no tile called \"$name\"") }
+    i.to_u32()
+}
+
+/// How many tiles it is wide and high: the longest row, and the number of rows.
+pub fn TileMap.columns(m: TileMap) -> u32 { m.columns }
+pub fn TileMap.rows(m: TileMap) -> u32 { m.rows }
+
+/// The area that it covers.
+pub fn TileMap.bounds(m: TileMap) -> Rect {
+    let size = tile_size(m)
+    Rect { x: m.at.x, y: m.at.y, w: size.x * m.columns.to_f32(), h: size.y * m.rows.to_f32() }
+}
+
+/// Of a tile, in points.
+priv fn tile_size(m: TileMap) -> Vec2 { Vec2 { x: m.tiles.width.to_f32() * m.scale, y: m.tiles.height.to_f32() * m.scale } }
+
+/// The name of the tile at a point: `""` where there is none, or beyond the edges.
+///
+///     let slow = ground.tile(g.at) == "sand"
+pub fn TileMap.tile(m: TileMap, at: Vec2) -> view str {
+    let .Some(i) = cell_at(m, at) else { return "" }
+    let t = shown(m, m.cells[i])
+    if t == NO_TILE { "" } else { m.tiles.animations[t.to_u64()].name }
+}
+
+/// The area of the tile at a point, also where there is none. `.None` beyond the edges.
+pub fn TileMap.area(m: TileMap, at: Vec2) -> Option<Rect> {
+    let i = cell_at(m, at)?.to_u32()
+    .Some(area_of(m, i % m.columns, i / m.columns))
+}
+
+/// Whether the tile at a point is solid. Beyond the edges nothing is.
+pub fn TileMap.is_solid(m: TileMap, at: Vec2) -> bool {
+    let .Some(i) = cell_at(m, at) else { return false }
+    is_wall(m, i)
+}
+
+/// Puts another tile at a point, or none for `""`. False beyond the edges, or if there is no tile of this name. The file does
+/// not change, so a game that is saved has to remember it.
+///
+///     g.village.edit_map("ground") { mut m => m.set(door, "open door") }
+pub fn TileMap.set(mut m: TileMap, at: Vec2, tile: str) -> bool {
+    let .Some(i) = cell_at(m, at) else { return false }
+    let t = if tile == "" { NO_TILE } else {
+        let .Some(t) = find_animation(m.tiles, tile) else { return false }
+        t.to_u32()
+    }
+    m.cells[i] = t
+    true
+}
+
+/// How far `box` gets if it wants to move `by`: all the way, or until it touches a solid tile. Sideways and up or down are
+/// apart, so it slides along a wall that it meets at an angle.
+///
+///     g.at = g.at.add(ground.slide(g.box(), .{ x: 90.0 * dt, y: 0.0 }))
+///
+/// Nothing is too fast for it. What a box is already in does not hold it, so it can always get out. `Scene.slide` heeds
+/// all maps of a scene.
+pub fn TileMap.slide(m: TileMap, box: Rect, by: Vec2) -> Vec2 {
+    let x = across(m, box, by.x)
+    Vec2 { x, y: down(m, box.translated(.{ x, y: 0.0 }), by.y) }
+}
+
+/// In tiles: how deep a box may be in one that it only touches. Points far from 0, 0 are not exact.
+priv const SLACK: f32 = 0.002
+
+priv fn across(m: TileMap, box: Rect, by: f32) -> f32 {
+    let size = tile_size(m)
+    let low = (box.x - m.at.x) / size.x
+    let high = (box.x + box.w - m.at.x) / size.x
+    let top = up_to(std.f32.floor((box.y - m.at.y) / size.y + SLACK), m.rows)
+    let bottom = up_to(std.f32.ceil((box.y + box.h - m.at.y) / size.y - SLACK), m.rows)
+    if by > 0.0 {
+        for x in up_to(std.f32.ceil(high - SLACK), m.columns)..up_to(std.f32.ceil(high + by / size.x), m.columns) {
+            for y in top..bottom { if is_wall(m, cell(m, x, y)) { return (x.to_f32() - high) * size.x } }
+        }
+    } else if by < 0.0 {
+        let first = up_to(std.f32.floor(low + by / size.x), m.columns)
+        let x = up_to(std.f32.floor(low + SLACK), m.columns)
+        while x > first {
+            x -= 1
+            for y in top..bottom { if is_wall(m, cell(m, x, y)) { return ((x + 1).to_f32() - low) * size.x } }
+        }
+    }
+    by
+}
+
+/// `across`, with x and y the other way round.
+priv fn down(m: TileMap, box: Rect, by: f32) -> f32 {
+    let size = tile_size(m)
+    let low = (box.y - m.at.y) / size.y
+    let high = (box.y + box.h - m.at.y) / size.y
+    let left = up_to(std.f32.floor((box.x - m.at.x) / size.x + SLACK), m.columns)
+    let right = up_to(std.f32.ceil((box.x + box.w - m.at.x) / size.x - SLACK), m.columns)
+    if by > 0.0 {
+        for y in up_to(std.f32.ceil(high - SLACK), m.rows)..up_to(std.f32.ceil(high + by / size.y), m.rows) {
+            for x in left..right { if is_wall(m, cell(m, x, y)) { return (y.to_f32() - high) * size.y } }
+        }
+    } else if by < 0.0 {
+        let first = up_to(std.f32.floor(low + by / size.y), m.rows)
+        let y = up_to(std.f32.floor(low + SLACK), m.rows)
+        while y > first {
+            y -= 1
+            for x in left..right { if is_wall(m, cell(m, x, y)) { return ((y + 1).to_f32() - low) * size.y } }
+        }
+    }
+    by
+}
+
+/// From 0 to `count`, also for what is no number.
+priv fn up_to(x: f32, count: u32) -> u32 { if x > 0.0 { if x < count.to_f32() { x.to_u32() } else { count } } else { 0 } }
+
+priv fn cell(m: TileMap, x: u32, y: u32) -> u64 { y.to_u64() * m.columns.to_u64() + x.to_u64() }
+
+priv fn cell_at(m: TileMap, at: Vec2) -> Option<u64> {
+    if !m.bounds().contains(at) { return .None }
+    let size = tile_size(m)
+    // The last ones also if a point just before the edge is rounded to it.
+    let x = std.num.min(up_to((at.x - m.at.x) / size.x, m.columns), m.columns - 1)
+    let y = std.num.min(up_to((at.y - m.at.y) / size.y, m.rows), m.rows - 1)
+    .Some(cell(m, x, y))
+}
+
+priv fn shown(m: TileMap, tile: u32) -> u32 { if tile == NO_TILE { m.base } else { tile } }
+
+priv fn is_wall(m: TileMap, i: u64) -> bool {
+    let t = shown(m, m.cells[i])
+    t != NO_TILE && m.tiles.animations[t.to_u64()].solid
+}
+
+priv fn area_of(m: TileMap, x: u32, y: u32) -> Rect {
+    let size = tile_size(m)
+    Rect { x: m.at.x + x.to_f32() * size.x, y: m.at.y + y.to_f32() * size.y, w: size.x, h: size.y }
+}
+
+/// Draws the part of a map that is in view, so a large one costs no more than a small one. `time` is that of its animations.
+/// `Canvas.scene` draws all that is in a scene.
+pub fn Canvas.map(mut c: Canvas, m: TileMap, time: f64 = 0.0) {
+    let .Some(seen) = in_view(c) else { return }
+    let size = tile_size(m)
+    // Of each tile, but for a mix.
+    let frames: Vec<u32> = [nth_frame(m.tiles, i, time) for i in 0..m.tiles.animations.len()]
+    let left = up_to(std.f32.floor((seen.x - m.at.x) / size.x), m.columns)
+    let right = up_to(std.f32.ceil((seen.x + seen.w - m.at.x) / size.x), m.columns)
+    for y in up_to(std.f32.floor((seen.y - m.at.y) / size.y), m.rows)..up_to(std.f32.ceil((seen.y + seen.h - m.at.y) / size.y), m.rows) {
+        for x in left..right {
+            let t = m.cells[cell(m, x, y)]
+            if m.base != NO_TILE && m.base != t { draw_tile(mut c, m, m.base, frames, x, y) }
+            if t != NO_TILE { draw_tile(mut c, m, t, frames, x, y) }
+        }
+    }
+}
+
+priv fn draw_tile(mut c: Canvas, m: TileMap, tile: u32, frames: [u32], x: u32, y: u32) {
+    let i = tile.to_u64()
+    let list: [u32] = m.tiles.animations[i].frames
+    let frame = if m.tiles.animations[i].mix { list[mixed(x, y) % list.len()] } else { frames[i] }
+    c.image_quad(m.tiles.sheet, corners_of(m, x, y), place_of(m.tiles, frame).corners(), Color.WHITE)
+}
+
+/// Each corner is worked out in the same way for all four tiles that meet there, so that no gap can be between them.
+priv fn corners_of(m: TileMap, x: u32, y: u32) -> [Vec2; 4] {
+    let p = area_of(m, x, y)
+    let q = area_of(m, x + 1, y + 1)
+    [Vec2 { x: p.x, y: p.y }, Vec2 { x: q.x, y: p.y }, Vec2 { x: q.x, y: q.y }, Vec2 { x: p.x, y: q.y }]
+}
+
+/// A number that a place always has, and that says nothing about those beside it.
+priv fn mixed(x: u32, y: u32) -> u64 {
+    let n = std.u32.wrapping_add(std.u32.wrapping_mul(x, 0x9e3779b1), std.u32.wrapping_mul(y, 0x85ebca77))
+    let n = std.u32.wrapping_mul(n ^ (n >> 15), 0x2c1b3c6d)
+    let n = std.u32.wrapping_mul(n ^ (n >> 12), 0x297a2d39)
+    (n ^ (n >> 15)).to_u64()
+}
+
+/// The canvas, in the units of the transform around. `.None` if that shows nothing.
+priv fn in_view(c: Canvas) -> Option<Rect> {
+    let .Some(t) = c.scope.transform else { return .Some(c.bounds()) }
+    let back = t.try_inverse()?
+    let corners = c.bounds().corners()
+    let low = back.transform_point(corners[0])
+    let high = low
+    for p in corners {
+        let q = back.transform_point(p)
+        low = Vec2 { x: std.f32.min(low.x, q.x), y: std.f32.min(low.y, q.y) }
+        high = Vec2 { x: std.f32.max(high.x, q.x), y: std.f32.max(high.y, q.y) }
+    }
+    .Some(Rect { x: low.x, y: low.y, w: high.x - low.x, h: high.y - low.y })
+}
