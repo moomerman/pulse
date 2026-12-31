@@ -3,7 +3,7 @@ namespace thirst
 
 /// A starved vampire wyrm hunts drops of blood in a crypt
 @derive(cli.Command)
-@cli.Command(name: "thirst", after_help: "Arrow keys or WASD steer, Space or P pauses, Escape quits.")
+@cli.Command(name: "thirst", after_help: "Arrow keys or WASD steer, Space or P pauses, Escape quits. A gamepad steers with its stick, and Start pauses.")
 pub struct Options {
     /// The same drops in the same places every time
     @cli.Command(value_name: "N")

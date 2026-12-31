@@ -112,6 +112,21 @@ pub fn Headless.tap<G>(mut h: Headless<G>, key: Key) {
     h.send(.Key { key, down: false })
 }
 
+/// The same for a button of the first player's gamepad.
+pub fn Headless.tap_pad<G>(mut h: Headless<G>, button: PadButton) {
+    h.send(.PadButton { pad: 0, button, down: true })
+    h.send(.PadButton { pad: 0, button, down: false })
+}
+
+/// No finger that a test sends by itself has this number.
+priv const TAPPING: u32 = std.u32.MAX
+
+/// The same for a finger on the screen, which is the mouse too if it is the only one.
+pub fn Headless.touch<G>(mut h: Headless<G>, at: Vec2) {
+    h.send(.TouchDown { id: TAPPING, at })
+    h.send(.TouchUp { id: TAPPING })
+}
+
 /// Runs one update, `Config.dt` after the last. False, running nothing, once the game has quit. If `update` fails, the
 /// update does not count.
 pub fn Headless.step<G: Game>(mut h: Headless<G>, update: |mut G, mut Window, f32| -> () fails E) -> bool fails E {

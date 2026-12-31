@@ -107,3 +107,26 @@ test "all of the village is one draw for each map and each run of sprites" {
         assert pulse.debug.draw_calls(h.draw()) <= 7
     }
 }
+
+test "a stick moves the gardener as far as it is pushed, on a gamepad or on the screen" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let _ = h.step(World.update)
+        hold(mut h, .Right, 4)
+        let by_key = h.game.state.went.x
+        let _ = h.step(World.update)
+        put(mut h.game, h.game.start.x, h.game.start.y)
+        h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.575, y: 0.1 } })
+        let _ = h.run(4, World.update)
+        assert h.game.state.faces == "side" && h.game.state.went.x > 0.0 && h.game.state.went.x < by_key
+        h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.0, y: 0.0 } })
+        put(mut h.game, h.game.start.x, h.game.start.y)
+        h.send(.TouchDown { id: 0, at: .{ x: 100.0, y: 200.0 } })
+        h.send(.TouchMove { id: 0, to: .{ x: 180.0, y: 200.0 } })
+        let _ = h.run(4, World.update)
+        assert h.game.state.went.x > 0.0 && h.game.state.walks
+        h.send(.TouchUp { id: 0 })
+        let _ = h.step(World.update)
+        assert !h.game.state.walks
+    }
+}
