@@ -1,0 +1,122 @@
+/// A picture as data: what a `Canvas` records, and all that whoever draws it has to know. renderer.blood does
+/// so with wgpu-native and web/host.js with a browser's WebGPU, both in the same steps:
+///
+/// 1. Carry out the `TextureCommand`s that have come in since the last picture (texture.blood).
+/// 2. Upload the vertices, the indices and the uniform: once for the whole frame.
+/// 3. Clear, and then for each `Draw`, in order, set what it names and draw its indices.
+///
+/// They decide nothing. What goes into one draw, what is cut off and what is not drawn at all has been settled
+/// in Blood by then. Nothing here needs a GPU.
+///
+/// WebGPU carries out every `queue.writeBuffer` and `writeTexture` before any of the frame's draws. So nothing
+/// may be written twice for one frame: whatever differs between draws goes in the `Draw`, or in a part of a
+/// buffer that no other draw uses.
+namespace pulse
+
+/// The corner of a triangle: 32 bytes, eight `f32`s.
+@repr(C) @derive(Copy, Eq, Show)
+struct Vertex {
+    /// In points, after every transform.
+    at: Vec2
+    /// On the texture: 0, 0 is its top left corner and 1, 1 its bottom right one.
+    uv: Vec2
+    /// With straight alpha.
+    color: Color
+}
+
+const VERTEX_STRIDE: u64 = 32
+const POSITION_OFFSET: u64 = 0
+const UV_OFFSET: u64 = 8
+const COLOR_OFFSET: u64 = 16
+
+/// Whole pixels of the target, never outside it. What a scissor takes.
+@repr(C) @derive(Copy, Eq, Show)
+struct PixelRect { x: u32, y: u32, width: u32, height: u32 }
+
+/// Triangles that can be drawn in one go. All fields are `u32`: host.js reads them by position.
+@repr(C) @derive(Copy, Eq, Show)
+struct Draw {
+    first_index: u32
+    index_count: u32
+    /// A slot, as in `TextureCommand`. It always holds a texture.
+    texture: u32
+    /// Its filter is `sampler % 2` and its wrap is `sampler / 2`: see `sampler_index`.
+    sampler: u32
+    /// A place in `BLENDS`.
+    blend: u32
+    /// Never empty.
+    clip: PixelRect
+}
+
+const SAMPLER_COUNT: u32 = 6
+fn sampler_index(filter: Filter, wrap: Wrap) -> u32 {
+    (match filter { .Nearest => 0, .Linear => 1 }) + 2 * (match wrap { .Clamp => 0, .Repeat => 1, .Mirror => 2 })
+}
+
+/// How what is drawn combines with what is there already.
+@derive(Copy, Eq, Show)
+pub enum BlendMode {
+    /// Covers it, as far as it is opaque.
+    Alpha
+    /// Adds light to it, for glows, fire and sparks. Black adds nothing.
+    Additive
+    /// Darkens it, for shadows and tints. White changes nothing.
+    Multiply
+}
+
+/// `src * src_color + dst * dst_color`, and the same for alpha. `src` has been multiplied by its alpha already.
+/// The factors are the numbers below.
+@repr(C) @derive(Copy, Eq, Show)
+struct Blend { src_color: u32, dst_color: u32, src_alpha: u32, dst_alpha: u32 }
+
+// Both executors have a table in this order. Numbers and not an enum, like all that host.js reads: an export
+// looks at the memory it is to fill first, and an enum in there that is not one yet traps.
+const Blend.ZERO: u32 = 0
+const Blend.ONE: u32 = 1
+const Blend.DST: u32 = 2
+const Blend.ONE_MINUS_SRC_ALPHA: u32 = 3
+
+const BLENDS: [Blend; 3] = [
+    // src + dst * (1 - a)
+    Blend { src_color: Blend.ONE, dst_color: Blend.ONE_MINUS_SRC_ALPHA, src_alpha: Blend.ONE, dst_alpha: Blend.ONE_MINUS_SRC_ALPHA },
+    // src + dst. Light covers nothing, so alpha stays.
+    Blend { src_color: Blend.ONE, dst_color: Blend.ONE, src_alpha: Blend.ZERO, dst_alpha: Blend.ONE },
+    // dst * (src + 1 - a), which is dst times something between white and the colour before it was multiplied.
+    Blend { src_color: Blend.DST, dst_color: Blend.ONE_MINUS_SRC_ALPHA, src_alpha: Blend.ZERO, dst_alpha: Blend.ONE },
+]
+fn BlendMode.index(b: BlendMode) -> u32 { match b { .Alpha => 0, .Additive => 1, .Multiply => 2 } }
+
+/// 4x multisampling gives every shape smooth edges; WebGPU guarantees it for the 8-bit colour formats.
+const SAMPLES: u32 = 4
+
+/// `vs_main` and `fs_main`. Group 0 is the same for all draws with the same sampler, and group 1 for all with the
+/// same texture. Shapes without one use a texture of a single white pixel.
+///
+/// Colours go in with straight alpha and are multiplied by it here, after a gradient has been worked out from
+/// them, so a gradient shows what `Color.mix` returns. The pixels of textures are multiplied already.
+const WGSL: str = r#"
+struct Screen { scale: vec2f, offset: vec2f }
+@group(0) @binding(0) var<uniform> screen: Screen;
+@group(0) @binding(1) var image_sampler: sampler;
+@group(1) @binding(0) var image: texture_2d<f32>;
+
+// At the edge of a shape a pixel's middle can be outside it. `centroid` keeps `uv` inside, off the next sprite.
+struct VsOut {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(perspective, centroid) uv: vec2f,
+    @location(1) color: vec4f,
+}
+
+// Points, origin top left, y down -> clip space, y up. The `fma` is for native and web to agree to the last bit:
+// shader compilers round `a * b + c` as they like, and a texture shows that at the edges of its pixels.
+@vertex fn vs_main(@location(0) pos: vec2f, @location(1) uv: vec2f, @location(2) color: vec4f) -> VsOut {
+    return VsOut(vec4f(fma(pos, screen.scale, screen.offset), 0.0, 1.0), uv, color);
+}
+@fragment fn fs_main(in: VsOut) -> @location(0) vec4f {
+    let color = saturate(in.color);
+    return textureSampleLevel(image, image_sampler, in.uv, 0.0) * vec4f(color.rgb * color.a, color.a);
+}
+"#
+
+/// The bytes of the shader's `Screen` uniform.
+const UNIFORM_BYTES: u64 = 16

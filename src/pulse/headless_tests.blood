@@ -56,7 +56,7 @@ test "drawing changes nothing, and takes no time or input" {
     let first = h.draw()
     for _ in 0..5u32 {
         let again = h.draw()
-        assert again.vertices == first.vertices && again.indices == first.indices && again.background == first.background
+        assert again.vertices == first.vertices && again.triangles == first.triangles && again.draws == first.draws && again.background == first.background
     }
     assert h.frame() == 2 && h.game.taps == 0
     let _ = h.step(Log.update)

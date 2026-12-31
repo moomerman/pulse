@@ -124,9 +124,9 @@ priv fn draw_glyph(mut c: Canvas, char: u32, at: Vec2, dot: f32, color: Color) {
 
 /// `p`, or if squares of `dot` are whole pixels, the nearest place where they fill them exactly.
 priv fn snap(c: Canvas, p: Vec2, dot: f32) -> Vec2 {
-    let t = c.transform ?? Transform.IDENTITY
+    let t = c.scope.transform ?? Transform.IDENTITY
     if t.x_axis.y != 0.0 || t.y_axis.x != 0.0 { return p }
-    let pixels = c.screen.scale
+    let pixels = c.screen.scale()
     let x = t.x_axis.x * pixels
     let y = t.y_axis.y * pixels
     if !is_whole(dot * x) || !is_whole(dot * y) { return p }

@@ -1,0 +1,9 @@
+/// What `pulse` does with textures, one card for each thing. All of them are made in code: see src/art.blood.
+Package {
+    name: "sprites"
+    version: "0.1.0"
+    entry: "sprites.main"
+    // The export in src/web.blood. `std.Unsafe`, which `pulse.run` needs, takes an `ffi` too, if only an empty one.
+    ffi: Ffi { symbols: ["web_*"] }
+    deps: [Dep { name: "pulse", source: .Path { path: "../.." }, allow_ffi: true }]
+}

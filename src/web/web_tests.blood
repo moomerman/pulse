@@ -26,7 +26,7 @@ impl pulse.Game for Sketch {
 priv fn web_game(mut call: Call) -> bool needs { Browser } { handle(mut call, Sketch.new, Sketch.update) }
 
 priv fn opened(start: f64, seed: u64) -> Call needs { Browser } {
-    let call = Call { time: start, seed, width: 800.0, height: 600.0, scale: 2.0 }
+    let call = Call { time: start, seed, width: 800.0, height: 600.0, pixel_width: 1600, pixel_height: 1200 }
     assert web_game(mut call) && call.page != 0
     call
 }
@@ -49,27 +49,34 @@ priv fn native(t: f64, seed: u64) -> pulse.Headless<Sketch> {
     h
 }
 
+priv const NO_VERTEX: pulse.Vertex = pulse.Vertex { at: pulse.Vec2.ZERO, uv: pulse.Vec2.ZERO, color: pulse.Color.BLACK }
+priv const NO_DRAW: pulse.Draw = pulse.Draw { first_index: 0, index_count: 0, texture: 0, sampler: 0, blend: 0, clip: pulse.PixelRect { x: 0, y: 0, width: 0, height: 0 } }
+
 test "a picture is the native canvas, value for value" {
     provide { Browser } {
-        let previous: Vec<f32> = []
+        let previous: Vec<pulse.Vertex> = []
         for (t, seed) in [(0.0f64, 3u64), (1.5, 3), (1.5, 4), (3600.25, 3)] {
             let call = opened(t, seed)
             let c = native(t, seed).draw()
             // The page's clock may start anywhere.
             assert frame(mut call, 77.0)
             let f = call.picture
-            assert f.vertex_floats.to_u64() == c.vertices.len() && f.vertex_floats > 0
-            assert f.index_count.to_u64() == c.indices.len() && f.index_count > 0
+            assert f.vertex_floats.to_u64() == c.vertices.len() * FLOATS_PER_VERTEX && f.vertex_floats > 0
+            assert f.triangle_count.to_u64() == c.triangles.len() && f.triangle_count > 0
+            assert f.draw_count.to_u64() == c.draws.len() && f.draw_count == 1
             assert pulse.Color { r: f.clear_r, g: f.clear_g, b: f.clear_b, a: f.clear_a } == c.background
             assert f.quit == 0
 
-            let vertices = [0.0f32 for _ in 0..f.vertex_floats]
-            let indices = [0u32 for _ in 0..f.index_count]
+            let vertices = [NO_VERTEX for _ in 0..c.vertices.len()]
+            let triangles = [[0u32, 0, 0] for _ in 0..f.triangle_count]
+            let draws = [NO_DRAW for _ in 0..f.draw_count]
             let uniform: [f32; 4] = [9.0, 9.0, 9.0, 9.0]
-            assert copy_picture(call.page, mut vertices, mut indices, mut uniform) == 1
+            assert copy_picture(call.page, mut vertices, mut triangles, mut draws, mut uniform) == 1
             assert vertices == c.vertices
-            assert indices == c.indices
-            assert uniform == [800.0, 600.0, 0.0, 0.0]
+            assert triangles == c.triangles
+            // The page has two pixels for each point, and the native canvas one.
+            assert draws == [pulse.Draw { clip: .{ x: 0, y: 0, width: 1600, height: 1200 }, ..c.draw_at(0) }]
+            assert uniform == [2.0 / 800.0, -2.0 / 600.0, -1.0, 1.0]
             assert vertices != previous
             previous = vertices
             assert run(mut call, .Close)
@@ -145,16 +152,71 @@ test "closed handles and wrong lengths are refused" {
     provide { Browser } {
         let call = opened(0.0, 0)
         assert frame(mut call, 0.0)
-        let short: [f32; 3] = [7.0, 7.0, 7.0]
-        let index: [u32; 1] = [7]
+        let short: [pulse.Vertex; 1] = [NO_VERTEX]
+        let triangle: [[u32; 3]; 1] = [[7, 7, 7]]
+        let draws: [pulse.Draw; 1] = [NO_DRAW]
         let uniform: [f32; 4] = [7.0, 7.0, 7.0, 7.0]
-        assert copy_picture(call.page, mut short, mut index, mut uniform) == 0
-        assert short == [7.0, 7.0, 7.0]
+        assert copy_picture(call.page, mut short, mut triangle, mut draws, mut uniform) == 0
+        assert short == [NO_VERTEX]
         assert run(mut call, .Close)
         for page in [call.page, 0] {
             call.page = page
             for op in [Op.Update, Op.Draw, Op.Close] { assert !run(mut call, op) }
         }
+    }
+}
+
+/// Makes a texture in its first update, and destroys it in its third.
+@derive(Copy)
+priv struct Painter { texture: pulse.Texture = pulse.Texture.NONE }
+
+priv fn Painter.update(mut p: Painter, mut w: pulse.Window, _dt: f32) {
+    if w.frame() == 0 { p.texture = w.textures.create([10, 20, 30, 255, 40, 50, 60, 0], 2, 1, filter: .Linear) }
+    if w.frame() == 2 { w.textures.destroy(p.texture) }
+}
+
+impl pulse.Game for Painter { fn draw(p: Painter, mut c: pulse.Canvas) { c.image(p.texture, c.bounds()) } }
+
+/// What host.js does before it draws a picture.
+priv fn commands_for(call: Call) -> (Vec<pulse.TextureCommand>, Vec<u8>) needs { Browser } {
+    let commands = [pulse.TextureCommand { op: pulse.TextureCommand.DESTROY, slot: 99 } for _ in 0..call.picture.texture_commands]
+    let bytes = [9u8 for _ in 0..call.picture.texture_bytes]
+    assert Browser.copy_textures(call.page, mut commands, mut bytes) == 1
+    (move commands, move bytes)
+}
+
+test "texture commands reach the page once, in order, before the picture that needs them" {
+    provide { Browser } {
+        let call = Call { width: 80.0, height: 60.0 }
+        for op in [Op.Open, .Update, .Draw, .Draw] {
+            call.op = op
+            assert handle(mut call, { _seed => Painter {} }, Painter.update)
+        }
+        assert call.picture.texture_commands == 4 && call.picture.texture_bytes == 12
+        let short: [pulse.TextureCommand; 1] = [pulse.TextureCommand { op: pulse.TextureCommand.WRITE, slot: 7 }]
+        let none: [u8; 0] = []
+        assert copy_textures(call.page, mut short, mut none) == 0 && short[0].slot == 7
+        let (commands, bytes) = commands_for(call)
+        assert commands == [
+            // The white pixel of shapes without a texture.
+            pulse.TextureCommand { op: pulse.TextureCommand.CREATE, slot: 0, width: 1, height: 1 }, pulse.TextureCommand { op: pulse.TextureCommand.WRITE, slot: 0, width: 1, height: 1 },
+            pulse.TextureCommand { op: pulse.TextureCommand.CREATE, slot: 1, width: 2, height: 1 }, pulse.TextureCommand { op: pulse.TextureCommand.WRITE, slot: 1, width: 2, height: 1, first_byte: 4 },
+        ]
+        // Multiplied by their alpha.
+        assert bytes == [255, 255, 255, 255, 10, 20, 30, 255, 0, 0, 0, 0]
+
+        for turn in 0..2u32 {
+            for op in [Op.Update, .Draw] {
+                call.op = op
+                assert handle(mut call, { _seed => Painter {} }, Painter.update)
+            }
+            assert call.picture.texture_commands == turn && call.picture.draw_count == 1 - turn
+        }
+        let (last, _) = commands_for(call)
+        assert last == [pulse.TextureCommand { op: pulse.TextureCommand.DESTROY, slot: 1 }]
+        call.op = .Close
+        assert handle(mut call, { _seed => Painter {} }, Painter.update)
+        assert copy_textures(call.page, mut short, mut none) == 0
     }
 }
 
@@ -164,17 +226,26 @@ test "setup describes the shared shader and vertex layout" {
     let text = [0u8 for _ in 0..s.shader_bytes]
     assert shader(mut text) == 1
     assert text == std.bytes.of_str(pulse.WGSL)
-    assert s.vertex_stride == 24
+    assert s.vertex_stride == 32 && s.position_offset == 0 && s.uv_offset == 8 && s.color_offset == 16
     assert s.samples == 4 && s.uniform_bytes == 16
     let short: [u8; 2] = [0, 0]
     assert shader(mut short) == 0
+    assert s.blends == pulse.BLENDS
+    // host.js has these numbers.
+    assert pulse.TextureCommand.CREATE == 0 && pulse.TextureCommand.WRITE == 1 && pulse.TextureCommand.DESTROY == 2
+    assert pulse.Blend.ZERO == 0 && pulse.Blend.ONE == 1 && pulse.Blend.DST == 2 && pulse.Blend.ONE_MINUS_SRC_ALPHA == 3
+    // `frameGroups` in host.js is in this order.
+    assert pulse.sampler_index(.Linear, .Clamp) == 1 && pulse.sampler_index(.Nearest, .Repeat) == 2 && pulse.sampler_index(.Linear, .Mirror) == 5
 }
 
 test "structs have the sizes host.js reads" {
-    assert std.mem.size_of<Setup>() == 24
-    assert std.mem.size_of<FrameInfo>() == 28
-    // `picture` at 44, after 4 four-byte fields, 3 of eight bytes, and `focused`.
-    assert std.mem.size_of<Call>() == 72
+    assert std.mem.size_of<Setup>() == 76
+    assert std.mem.size_of<FrameInfo>() == 40
+    // `page` at 24, after 5 four-byte fields and a gap; `picture` at 52, after 3 of eight bytes and `focused`.
+    assert std.mem.size_of<Call>() == 96
+    assert std.mem.size_of<pulse.Vertex>() == pulse.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
+    assert std.mem.size_of<pulse.Draw>() == 36
+    assert std.mem.size_of<pulse.TextureCommand>() == 28
 }
 
 /// Any function that takes a service.

@@ -1,0 +1,57 @@
+/// Drawing with textures.
+namespace pulse
+
+@derive(Copy, Eq, Show)
+pub struct ImageOptions {
+    /// The part of the texture to draw, in its pixels: a sprite in a sheet, for instance. `.None` is all of it.
+    /// What is beyond its edges depends on its `Wrap`.
+    source: Option<Rect> = .None
+    /// Multiplies every pixel. `Color.WHITE.with_alpha(0.5)` makes it half transparent.
+    tint: Color = Color.WHITE
+    /// Left for right.
+    flip_x: bool = false
+    /// Upside down.
+    flip_y: bool = false
+}
+
+/// Fills `area` with a texture, or with a part of it.
+///
+///     c.image(g.sheet, .{ x: 40.0, y: 40.0, w: 64.0, h: 64.0 }, source: .Some(BAT), flip_x: g.goes_left)
+///
+/// It is stretched to fit. `c.image(t, t.bounds().translated(at))` is a point for each of its pixels.
+pub fn Canvas.image(mut c: Canvas, texture: Texture, area: Rect, options: ImageOptions = .{}) {
+    let all = options.source ?? texture.bounds()
+    let left = all.x
+    let right = all.x + all.w
+    let top = all.y
+    let bottom = all.y + all.h
+    if options.flip_x { std.mem.swap(mut left, mut right) }
+    if options.flip_y { std.mem.swap(mut top, mut bottom) }
+    let source = [Vec2 { x: left, y: top }, Vec2 { x: right, y: top }, Vec2 { x: right, y: bottom }, Vec2 { x: left, y: bottom }]
+    c.image_quad(texture, area.corners(), source, options.tint)
+}
+
+/// A quad with a corner of a texture's part at each of its own. `source` is in the pixels of the texture. The two
+/// triangles are filled apart, so only in a parallelogram the picture runs on without a bend.
+pub fn Canvas.image_quad(mut c: Canvas, texture: Texture, corners: [Vec2; 4], source: [Vec2; 4], tint: Color) {
+    if !is_current(c.generations, texture) || !begin(mut c, texture.slot, texture.sampler()) { return }
+    let i = image_vertex(mut c, texture, corners[0], source[0], tint)
+    let j = image_vertex(mut c, texture, corners[1], source[1], tint)
+    let k = image_vertex(mut c, texture, corners[2], source[2], tint)
+    let l = image_vertex(mut c, texture, corners[3], source[3], tint)
+    face(mut c, i, j, k)
+    face(mut c, i, k, l)
+}
+
+/// The same with three corners.
+pub fn Canvas.image_triangle(mut c: Canvas, texture: Texture, corners: [Vec2; 3], source: [Vec2; 3], tint: Color) {
+    if !is_current(c.generations, texture) || !begin(mut c, texture.slot, texture.sampler()) { return }
+    let i = image_vertex(mut c, texture, corners[0], source[0], tint)
+    let j = image_vertex(mut c, texture, corners[1], source[1], tint)
+    let k = image_vertex(mut c, texture, corners[2], source[2], tint)
+    face(mut c, i, j, k)
+}
+
+priv fn image_vertex(mut c: Canvas, t: Texture, point: Vec2, source: Vec2, tint: Color) -> u32 {
+    vertex(mut c, point, .{ x: source.x / t.width.to_f32(), y: source.y / t.height.to_f32() }, tint)
+}

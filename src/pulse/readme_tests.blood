@@ -87,6 +87,38 @@ fn aim(w: pulse.Window) -> Option<pulse.Vec2> {
     .Some(back.transform_point(w.mouse.position()))
 }
 
+const CHECKER: [u8; 16] = [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255]
+
+@derive(Copy)
+pub struct Board { tiles: pulse.Texture = pulse.Texture.NONE }
+
+fn Board.update(mut b: Board, mut w: pulse.Window, _dt: f32) {
+    if w.frame() == 0 { b.tiles = w.textures.create(CHECKER, 2, 2, wrap: .Repeat) }
+}
+
+impl pulse.Game for Board {
+    fn draw(b: Board, mut c: pulse.Canvas) {
+        // Eight tiles across and down: the source goes on past the edge of the texture, which repeats.
+        c.image(b.tiles, .{ x: 40.0, y: 40.0, w: 320.0, h: 320.0 }, source: .Some(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }))
+    }
+}
+
+test "tiles" {
+    provide { std.Unsafe, pulse.Offscreen } {
+        let h = pulse.Headless.new(Board {}, .{ width: 400, height: 400 })
+        let _ = h.step(Board.update)
+        let p = h.picture()?
+        // The second tile of the first row, and the first of the third.
+        assert p.rgba[(60 * 400 + 100) * 4] == 60 && p.rgba[(140 * 400 + 60) * 4] == 230
+    }
+}
+
+fn draw_lamp(mut c: pulse.Canvas, room: pulse.Rect, glow: pulse.Texture, lamp: pulse.Vec2) {
+    c.with_clip(room) { mut c =>
+        c.with_blend(.Additive) { mut c => c.image(glow, pulse.Rect.from_center(lamp, 200.0, 200.0), tint: pulse.Color.hex(0xffa53c)) }
+    }
+}
+
 @derive(Copy)
 priv struct Room { aimed: Option<pulse.Vec2> = .None }
 
@@ -95,6 +127,7 @@ fn Room.update(mut r: Room, mut w: pulse.Window, _dt: f32) { r.aimed = aim(w) }
 impl pulse.Game for Room {
     fn draw(_r: Room, mut c: pulse.Canvas) {
         draw_room(mut c, .{ x: 400.0, y: 300.0 }, 1.0, 12)
+        draw_lamp(mut c, ROOM, pulse.Texture.NONE, .{ x: 1.0, y: 1.0 })
         c.text("GAME OVER\nPress Space", c.bounds().center(), 40.0, pulse.Color.WHITE, align: .Center, vertical: .Middle)
     }
 }

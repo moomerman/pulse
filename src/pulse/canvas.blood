@@ -1,9 +1,6 @@
-/// `Canvas` collects shapes as triangles on the CPU. A `Renderer` (renderer.blood) or a browser page
-/// (web/host.js) then draws them.
+/// `Canvas` records shapes as triangles, and sorts them into draws: runs of triangles with the same texture,
+/// sampling, blend mode and clip. frame.blood says what becomes of them.
 namespace pulse
-
-/// x, y, r, g, b, a
-priv const FLOATS_PER_VERTEX: u64 = 6
 
 /// What `Game.draw` draws on. It starts out black, and shapes land on top of earlier ones.
 ///
@@ -13,23 +10,45 @@ priv const FLOATS_PER_VERTEX: u64 = 6
 pub struct Canvas {
     priv screen: Screen
     priv background: Color
-    /// Of the `with_transform` blocks around the call. `.None` outside them, where points stay exactly as they are.
-    priv transform: Option<Transform>
-    priv vertices: Vec<f32>
-    priv indices: Vec<u32>
+    priv scope: Scope
+    /// `Textures.generations`, to tell which textures there are.
+    priv generations: Vec<u32>
+    priv vertices: Vec<Vertex>
+    priv triangles: Vec<[u32; 3]>
+    /// In order. `index_count` is not filled in: `draw_at` works it out.
+    priv draws: Vec<Draw>
+    /// Whether the next triangle still belongs to the last of `draws`, if it has the same texture and sampler.
+    priv open: bool
+}
+
+/// What the `with_` blocks around a call have set.
+@derive(Copy, Eq)
+priv struct Scope {
+    /// `.None` outside `with_transform`, where points stay exactly as they are.
+    transform: Option<Transform> = .None
+    blend: BlendMode = .Alpha
+    /// `.None` is all of the canvas.
+    clip: Option<PixelRect> = .None
 }
 
 fn new_canvas() -> Canvas {
-    Canvas { screen: Screen { width: 1.0, height: 1.0 }, background: Color.BLACK, transform: .None, vertices: [], indices: [] }
+    Canvas {
+        screen: Screen.new(1.0, 1.0, 1.0), background: Color.BLACK, scope: Scope {}, generations: []
+        vertices: [], triangles: [], draws: [], open: false
+    }
 }
 
-priv fn Canvas.vertex_count(c: Canvas) -> u64 { c.vertices.len() / FLOATS_PER_VERTEX }
+/// Tells it which textures there are now. After every update that made or destroyed one.
+fn Canvas.learn_textures(mut c: Canvas, t: Textures) {
+    c.generations.clear()
+    for g in t.generations { c.generations.push(g) }
+}
 
 /// Size in points, whatever the transform.
 pub fn Canvas.width(c: Canvas) -> f32 { c.screen.width }
 pub fn Canvas.height(c: Canvas) -> f32 { c.screen.height }
 /// Pixels per point: 2 on most Macs.
-pub fn Canvas.scale(c: Canvas) -> f32 { c.screen.scale }
+pub fn Canvas.scale(c: Canvas) -> f32 { c.screen.scale() }
 /// All of it.
 pub fn Canvas.bounds(c: Canvas) -> Rect { c.screen.bounds() }
 
@@ -42,39 +61,137 @@ pub fn Canvas.bounds(c: Canvas) -> Rect { c.screen.bounds() }
 /// The picture is stretched as a whole, so lines get thicker and text larger. If `t` stretches the axes
 /// differently, circles become ellipses, and a line is thicker one way than the other.
 pub fn Canvas.with_transform(mut c: Canvas, t: Transform, body: |mut Canvas| -> () fails E) fails E {
-    let before = c.transform
-    let after = if before is .Some(outer) { outer.mul(t) } else { t }
-    c.transform = if after == Transform.IDENTITY { .None } else { .Some(after) }
-    defer { c.transform = before }
+    let before = c.scope
+    let after = if before.transform is .Some(outer) { outer.mul(t) } else { t }
+    c.enter(.{ transform: if after == Transform.IDENTITY { .None } else { .Some(after) }, ..before })
+    defer { c.enter(before) }
     body(mut c)?
 }
 
+/// Combines what `body` draws with what is there already in another way than by covering it.
+///
+///     c.with_blend(.Additive) { mut c => c.image(glow, around(lamp), tint: AMBER) }
+///
+/// In a block in a block, the inner one counts.
+pub fn Canvas.with_blend(mut c: Canvas, blend: BlendMode, body: |mut Canvas| -> () fails E) fails E {
+    let before = c.scope
+    c.enter(.{ blend, ..before })
+    defer { c.enter(before) }
+    body(mut c)?
+}
+
+/// Cuts off whatever `body` draws outside `area`, and outside the clips of the blocks around it.
+///
+/// `area` is where the transform around the block puts it, and stays there whatever transforms are in the
+/// block. It is always upright: if that transform turns, it is the smallest upright area around the turned one.
+/// Its edges move to the nearest whole pixel, and are not smoothed.
+pub fn Canvas.with_clip(mut c: Canvas, area: Rect, body: |mut Canvas| -> () fails E) fails E {
+    let before = c.scope
+    c.enter(.{ clip: .Some(c.clip_to(area)), ..before })
+    defer { c.enter(before) }
+    body(mut c)?
+}
+
+/// At the start and end of every block.
+priv fn Canvas.enter(mut c: Canvas, scope: Scope) {
+    if scope.blend != c.scope.blend || scope.clip != c.scope.clip { c.open = false }
+    c.scope = scope
+}
+
+/// The pixels of `area` that the clip so far leaves.
+priv fn Canvas.clip_to(c: Canvas, area: Rect) -> PixelRect {
+    let outer = c.clip()
+    if !(area.w > 0.0 && area.h > 0.0) { return PixelRect { width: 0, height: 0, ..outer } }
+    let corners = area.corners()
+    if c.scope.transform is .Some(t) { for p in mut corners { p = t.transform_point(p) } }
+    let low = corners[0]
+    let high = corners[0]
+    for p in corners {
+        low = Vec2 { x: std.f32.min(low.x, p.x), y: std.f32.min(low.y, p.y) }
+        high = Vec2 { x: std.f32.max(high.x, p.x), y: std.f32.max(high.y, p.y) }
+    }
+    let x = c.screen.pixel_width.to_f32() / c.screen.width
+    let y = c.screen.pixel_height.to_f32() / c.screen.height
+    let left = nearest_pixel(low.x * x, outer.x, outer.x + outer.width)
+    let top = nearest_pixel(low.y * y, outer.y, outer.y + outer.height)
+    PixelRect {
+        x: left, y: top
+        width: nearest_pixel(high.x * x, left, outer.x + outer.width) - left
+        height: nearest_pixel(high.y * y, top, outer.y + outer.height) - top
+    }
+}
+
+/// From `low` to `high`.
+priv fn nearest_pixel(x: f32, low: u32, high: u32) -> u32 { std.num.clamp(std.f32.round(x).to_u32(), low, high) }
+
+priv fn Canvas.clip(c: Canvas) -> PixelRect {
+    c.scope.clip ?? PixelRect { x: 0, y: 0, width: c.screen.pixel_width, height: c.screen.pixel_height }
+}
+
+/// Before the first vertex of every shape: makes sure that its triangles go in a draw of this texture. False if
+/// none of it can be seen, and then the shape stops there.
+priv fn begin(mut c: Canvas, texture: u32, sampler: u32) -> bool {
+    if c.open {
+        let last = c.draws.len() - 1
+        if c.draws[last].texture == texture && c.draws[last].sampler == sampler { return true }
+    }
+    begin_draw(mut c, texture, sampler)
+}
+
+/// Starts another draw, unless the last one will do after all, as after a block in which nothing was drawn.
+@inline(never)
+priv fn begin_draw(mut c: Canvas, texture: u32, sampler: u32) -> bool {
+    let clip = c.clip()
+    if clip.width == 0 || clip.height == 0 { return false }
+    let next = Draw { first_index: c.index_count(), index_count: 0, texture, sampler, blend: c.scope.blend.index(), clip }
+    let same = c.draws.len() > 0 && Draw { first_index: next.first_index, ..c.draws[c.draws.len() - 1] } == next
+    if !same { c.draws.push(next) }
+    c.open = true
+    true
+}
+
+/// Three for each triangle.
+fn Canvas.index_count(c: Canvas) -> u32 { (c.triangles.len() * 3).to_u32() }
+
+/// One of `c.draws`, complete.
+fn Canvas.draw_at(c: Canvas, i: u64) -> Draw {
+    let d = c.draws[i]
+    let end = if i + 1 < c.draws.len() { c.draws[i + 1].first_index } else { c.index_count() }
+    Draw { index_count: end - d.first_index, ..d }
+}
+
+/// The contents of the shader's `Screen` uniform: from points to clip space, scale and then offset.
+fn Canvas.uniform(c: Canvas) -> [f32; 4] { [2.0 / c.screen.width, -2.0 / c.screen.height, -1.0, 1.0] }
+/// The background, multiplied by its alpha like all that is drawn over it.
+fn Canvas.clear_color(c: Canvas) -> Color {
+    let b = c.background
+    Color { r: b.r * b.a, g: b.g * b.a, b: b.b * b.a, a: b.a }
+}
+
 /// Appends a vertex and returns its index. Everything drawn goes through here, and is transformed here.
-priv fn vertex(mut c: Canvas, point: Vec2, color: Color) -> u32 {
-    let p = if c.transform is .Some(t) { t.transform_point(point) } else { point }
-    let i = c.vertex_count().to_u32()
-    c.vertices.push(p.x)
-    c.vertices.push(p.y)
-    c.vertices.push(color.r)
-    c.vertices.push(color.g)
-    c.vertices.push(color.b)
-    c.vertices.push(color.a)
+priv fn vertex(mut c: Canvas, point: Vec2, uv: Vec2, color: Color) -> u32 {
+    let at = if c.scope.transform is .Some(t) { t.transform_point(point) } else { point }
+    let i = c.vertices.len().to_u32()
+    c.vertices.push(Vertex { at, uv, color })
     i
 }
 
-priv fn face(mut c: Canvas, i: u32, j: u32, k: u32) {
-    c.indices.push(i)
-    c.indices.push(j)
-    c.indices.push(k)
-}
+/// Appends a triangle between three vertices, to the draw that `begin` chose.
+priv fn face(mut c: Canvas, i: u32, j: u32, k: u32) { c.triangles.push([i, j, k]) }
 
-/// Fills everything, over anything drawn so far. In a `with_transform` block, the rest of the block is drawn
-/// without a transform.
+/// `begin` and `vertex` for shapes of one colour or a gradient, which are white pixels, tinted.
+priv fn begin_plain(mut c: Canvas) -> bool { begin(mut c, WHITE_SLOT, 0) }
+priv fn plain_vertex(mut c: Canvas, point: Vec2, color: Color) -> u32 { vertex(mut c, point, Vec2.ZERO, color) }
+
+/// Fills everything, over anything drawn so far. In a `with_transform`, `with_blend` or `with_clip` block, the
+/// rest of the block is drawn as if there were none around it.
 pub fn Canvas.clear(mut c: Canvas, color: Color) {
-    c.transform = .None
+    c.scope = Scope {}
     c.background = color
     c.vertices.clear()
-    c.indices.clear()
+    c.triangles.clear()
+    c.draws.clear()
+    c.open = false
 }
 
 pub fn Canvas.rect(mut c: Canvas, r: Rect, color: Color) { c.gradient_rect(r, color, color) }
@@ -96,13 +213,14 @@ pub fn Canvas.rotated_rect(mut c: Canvas, r: Rect, radians: f32, color: Color) {
 
 pub fn Canvas.circle(mut c: Canvas, center: Vec2, radius: f32, color: Color) {
     if radius <= 0.0 { return }
+    if !begin_plain(mut c) { return }
     // Enough segments to look round at 2 pixels per point, once stretched.
-    let stretch = if c.transform is .Some(t) { t.max_stretch() } else { 1.0 }
+    let stretch = if c.scope.transform is .Some(t) { t.max_stretch() } else { 1.0 }
     let segments = std.f32.clamp(std.f32.sqrt(radius * stretch) * 8.0, 12.0, 256.0).to_u32()
-    let hub = vertex(mut c, center, color)
+    let hub = plain_vertex(mut c, center, color)
     for i in 0..segments {
         let (sin, cos) = std.f32.sin_cos(i.to_f32() / segments.to_f32() * std.f32.TAU)
-        let _ = vertex(mut c, Vec2 { x: center.x + cos * radius, y: center.y + sin * radius }, color)
+        let _ = plain_vertex(mut c, Vec2 { x: center.x + cos * radius, y: center.y + sin * radius }, color)
         face(mut c, hub, hub + 1 + i, hub + 1 + (i + 1) % segments)
     }
 }
@@ -118,9 +236,10 @@ pub fn Canvas.line(mut c: Canvas, p: Vec2, q: Vec2, thickness: f32, color: Color
 }
 
 pub fn Canvas.triangle(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, color: Color) {
-    let i = vertex(mut c, p, color)
-    let j = vertex(mut c, q, color)
-    let k = vertex(mut c, r, color)
+    if !begin_plain(mut c) { return }
+    let i = plain_vertex(mut c, p, color)
+    let j = plain_vertex(mut c, q, color)
+    let k = plain_vertex(mut c, r, color)
     face(mut c, i, j, k)
 }
 
@@ -129,10 +248,11 @@ pub fn Canvas.quad(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, s: Vec2, color: Col
 
 /// Fades from `start`, the colour of the edge from `p` to `q`, to `end`, that of the edge from `r` to `s`.
 pub fn Canvas.gradient_quad(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, s: Vec2, start: Color, end: Color) {
-    let i = vertex(mut c, p, start)
-    let j = vertex(mut c, q, start)
-    let k = vertex(mut c, r, end)
-    let l = vertex(mut c, s, end)
+    if !begin_plain(mut c) { return }
+    let i = plain_vertex(mut c, p, start)
+    let j = plain_vertex(mut c, q, start)
+    let k = plain_vertex(mut c, r, end)
+    let l = plain_vertex(mut c, s, end)
     face(mut c, i, j, k)
     face(mut c, i, k, l)
 }

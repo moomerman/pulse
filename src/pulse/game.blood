@@ -23,6 +23,8 @@ pub trait Game {
 pub struct Window {
     pub keys: Keys
     pub mouse: Mouse
+    /// Makes, changes and destroys textures.
+    pub textures: Textures
     priv screen: Screen
     priv time: f64
     priv frame: u64
@@ -35,7 +37,7 @@ pub struct Window {
 /// Before the first update. `start` is what `Window.time` will be in it.
 fn new_window(start: f64, focused: bool) -> Window {
     Window {
-        keys: new_keys(), mouse: new_mouse(), screen: Screen { width: 1.0, height: 1.0 }
+        keys: new_keys(), mouse: new_mouse(), textures: new_textures(), screen: Screen.new(1.0, 1.0, 1.0)
         time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None
     }
 }
@@ -46,7 +48,7 @@ pub fn Window.height(w: Window) -> f32 { w.screen.height }
 /// All of it, as `Canvas.bounds` will be.
 pub fn Window.bounds(w: Window) -> Rect { w.screen.bounds() }
 /// Pixels per point: 2 on most Macs.
-pub fn Window.scale(w: Window) -> f32 { w.screen.scale }
+pub fn Window.scale(w: Window) -> f32 { w.screen.scale() }
 
 /// Seconds played: the sum of every `dt` so far, this one included. It stands still while the window is
 /// hidden.

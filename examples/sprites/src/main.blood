@@ -1,0 +1,87 @@
+/// The program: a window showing the cards, or one frame of them written to a file. See `USAGE`.
+namespace sprites
+
+const USAGE: str = r#"usage: sprites [--frames N]
+       sprites --snapshot PATH [--time SECONDS] [--scale N]
+
+  --frames N       close the window after N frames
+  --snapshot PATH  write one frame as a binary PPM without opening a window
+  --time SECONDS   the time of the snapshot (default 0)
+  --scale N        pixels per point of the snapshot, 1 to 8 (default 1)
+
+Space pauses, Escape quits.
+"#
+
+const WIDTH: u32 = 800
+const HEIGHT: u32 = 600
+
+@derive(Show)
+pub struct UsageError { message: str }
+
+pub struct Options { frames: Option<u64> = .None, snapshot: Option<str> = .None, time: f64 = 0.0, scale: u32 = 1, help: bool = false }
+
+pub fn parse_options(args: [str]) -> Options fails { UsageError } {
+    let o = Options {}
+    loop (i: u64 = 0) {
+        if i >= args.len() { break }
+        let flag: view str = args[i]
+        if flag == "--help" || flag == "-h" {
+            o.help = true
+            continue(i + 1)
+        }
+        if flag != "--frames" && flag != "--snapshot" && flag != "--time" && flag != "--scale" { fail UsageError { message: "unknown argument $flag" } }
+        if i + 1 >= args.len() { fail UsageError { message: "$flag needs a value" } }
+        let value: view str = args[i + 1]
+        if flag == "--snapshot" {
+            o.snapshot = .Some(value.to_owned())
+        } else if flag == "--time" {
+            o.time = std.num.parse_f64(value) catch { std.Malformed { .. } => -1.0 }
+            if !(o.time >= 0.0 && o.time < 1.0e9) { fail UsageError { message: "$flag needs a number of seconds, not $value" } }
+        } else {
+            let n = std.num.parse_u64(value) catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail UsageError { message: "$flag needs a whole number, not $value" }
+            }
+            if flag == "--frames" {
+                o.frames = .Some(n)
+            } else {
+                if n < 1 || n > 8 { fail UsageError { message: "$flag must be 1 to 8" } }
+                o.scale = n.to_u32()
+            }
+        }
+        continue(i + 2)
+    }
+    o
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { std.Unsafe, pulse.Desktop } {
+            try {
+                let o = parse_options(std.os.args())?
+                if o.help {
+                    std.sys.Stdio.write_out(USAGE)?
+                } else if o.snapshot is .Some(path) {
+                    let h = pulse.Headless.new(Sprites.new(), .{ width: WIDTH, height: HEIGHT, scale: o.scale, start: o.time })
+                    let _ = h.step(Sprites.update)
+                    std.sys.Fs.write(path, h.picture()?.to_ppm())?
+                } else {
+                    let _ = pulse.run(.{ title: "pulse sprites", width: WIDTH, height: HEIGHT, max_frames: o.frames }, Sprites.new(), Sprites.update)?
+                }
+                0
+            } catch {
+                UsageError { message } => {
+                    std.sys.Stdio.eprintln("sprites: $message\n$USAGE")
+                    2
+                }
+                pulse.Error.Window { message } | pulse.Error.Gpu { message } => {
+                    std.sys.Stdio.eprintln("sprites: $message")
+                    1
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("sprites: cannot write $path")
+                    1
+                }
+            }
+        }
+    }
+}

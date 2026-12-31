@@ -1,6 +1,6 @@
 # wgpu
 
-The start of a 2D game library in Blood, `pulse`, with two examples: a [demo](#the-examples) and a game, Thirst. It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window. The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU.
+The start of a 2D game library in Blood, `pulse`, with three examples: a [demo](#the-examples), a game, Thirst, and a page of [textures](#textures). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window. The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU.
 
 ## Setup
 
@@ -34,7 +34,7 @@ GLFW chooses Wayland or X11 when the program starts. Without a display, the demo
 The library is the package at the root, which has no program of its own. The examples are packages that use only `pulse` and `std`, as [a game elsewhere](#in-a-package-of-its-own) would. Run everything from the root of the repository:
 
 ```sh
-blood check                     # the library and both examples
+blood check                     # the library and the examples
 blood test                      # draws offscreen; a few tests briefly open a window, so it needs a display
 ```
 
@@ -57,15 +57,24 @@ examples/thirst/thirst
 
 Arrow keys or WASD steer, Space or P pauses, Space starts again after the end, Escape quits. It also pauses when you go to another window. `--seed N` puts the drops in the same places every time, `--frames N` quits by itself, and `--shots DIR` plays without a window and saves pictures.
 
-**In a browser**, both at once:
+**Sprites**, in `examples/sprites`, shows what textures can do: sprites from a sheet, filters, tiles, blend modes, clips, and one that changes in every frame. They are all made in code. Space pauses, Escape quits.
+
+```sh
+blood build sprites.main -o examples/sprites/sprites
+examples/sprites/sprites
+examples/sprites/sprites --snapshot out.ppm --time 1.5 --scale 2
+```
+
+**In a browser**, all at once:
 
 ```sh
 blood build demo.web --target wasm32-unknown-unknown --emit cdylib -o examples/demo/web/demo.wasm
 blood build thirst.web --target wasm32-unknown-unknown --emit cdylib -o examples/thirst/web/thirst.wasm
+blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/> or <http://127.0.0.1:8000/examples/thirst/web/>. The whole repository is served because the pages share `web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst` or `sprites`. The whole repository is served because the pages share `web/host.js`.
 
 ## Writing a game
 
@@ -129,6 +138,7 @@ Set up the struct before `run`, and clean up after it: `run` returns the game as
 | `mouse.pressed`, `mouse.released`, `mouse.is_held` | `.Left`, `.Right`, `.Middle`, `.Back`, `.Forward` |
 | `mouse.position`, `mouse.delta`, `mouse.scroll` | Points, and wheel steps |
 | `width`, `height`, `scale`, `bounds` | Size in points, pixels per point, and all of it as a `Rect` |
+| `textures.create`, `update`, `destroy`, `contains` | Pictures for `draw` to use: [textures](#textures) |
 | `time`, `frame` | Seconds played, and updates before this one |
 | `is_focused`, `lost_focus` | Whether the keyboard is the game's, and whether the user just went to another window |
 | `quit`, `resize` | After this update. The close button also ends `run` |
@@ -139,13 +149,16 @@ A game that should wait for its player pauses itself: `if w.lost_focus() { g.pau
 
 | `pulse.Canvas`, in `draw` | |
 |---|---|
-| `clear(color)` | A picture starts out black. Also drops the transform, for the rest of its block |
+| `clear(color)` | A picture starts out black. Also drops the transform, blend mode and clip, for the rest of its block |
 | `rect(rect, color)`, `rotated_rect(rect, radians, color)` | About its centre, clockwise |
 | `circle(center, radius, color)`, `line(p, q, thickness, color)` | |
 | `triangle(p, q, r, color)`, `quad(p, q, r, s, color)` | |
 | `gradient_rect(rect, top, bottom)`, `gradient_quad(p, q, r, s, start, end)` | |
+| `image(texture, rect)` | [Textures](#textures), with options |
+| `image_quad(texture, corners, source, tint)`, `image_triangle(...)` | The same for any four or three points |
 | `text(text, at, size, color)` | [Text](#text), with options |
 | `with_transform(transform) { mut c => ... }` | Moves, turns and scales what the block draws: [transforms](#transforms) |
+| `with_blend(mode) { mut c => ... }`, `with_clip(rect) { mut c => ... }` | How it combines with what is there, and where it is cut off: [blending and clipping](#blending-and-clipping) |
 | `width`, `height`, `scale`, `bounds` | As in `Window`, whatever the transform |
 
 Points are `pulse.Vec2`, areas `pulse.Rect` and colours `pulse.Color`. In a call, `.{ x: 10.0, y: 20.0 }` is enough.
@@ -184,9 +197,66 @@ fn aim(w: pulse.Window) -> Option<pulse.Vec2> {
 }
 ```
 
-A `pulse.Transform` starts with `from_translation`, `fit` or `IDENTITY`, and goes on with `translated`, `rotated`, `scaled` and `stretched`, each inside the ones before it. Blocks in blocks do the same, and `outer.mul(inner)` does it to two values. `fit` shows all of a rect in the middle of another, as large as possible without distortion; nothing cuts off what is drawn past its edges. When its block ends, a transform ends too.
+A `pulse.Transform` starts with `from_translation`, `fit` or `IDENTITY`, and goes on with `translated`, `rotated`, `scaled` and `stretched`, each inside the ones before it. Blocks in blocks do the same, and `outer.mul(inner)` does it to two values. `fit` shows all of a rect in the middle of another, as large as possible without distortion. To cut off what is drawn past its edges, put `c.with_clip(ROOM)` inside. When its block ends, a transform ends too.
 
 Everything is scaled: the thickness of lines, the radius of circles, and text. `stretched(x, y)` treats the axes differently, and the picture with them, so circles become ellipses, and an upright line gets another thickness than a level one.
+
+### Textures
+
+`update` makes textures and keeps their handles in the game; `draw` draws them:
+
+```blood
+const CHECKER: [u8; 16] = [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255]
+
+@derive(Copy)
+pub struct Board { tiles: pulse.Texture = pulse.Texture.NONE }
+
+fn Board.update(mut b: Board, mut w: pulse.Window, _dt: f32) {
+    if w.frame() == 0 { b.tiles = w.textures.create(CHECKER, 2, 2, wrap: .Repeat) }
+}
+
+impl pulse.Game for Board {
+    fn draw(b: Board, mut c: pulse.Canvas) {
+        // Eight tiles across and down: the source goes on past the edge of the texture, which repeats.
+        c.image(b.tiles, .{ x: 40.0, y: 40.0, w: 320.0, h: 320.0 }, source: .Some(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }))
+    }
+}
+```
+
+`create` takes RGBA pixels: four bytes each, with straight alpha, row after row from the top left. There is no loader for image files yet: whatever decodes one only has to give those bytes to `create`. A `pulse.Texture` is a small value to copy and keep anywhere. `w.textures.update(t, pixels, width, height, x: 8, y: 0)` replaces a part of its pixels, and `destroy` gives back its memory. A handle to a destroyed texture draws nothing, and never the one that came after it, so it is safe to keep. Textures end with `run`.
+
+| Option of `image` | |
+|---|---|
+| `source` | The part to draw, as a `Rect` in the texture's pixels, for a sheet of sprites. Without it, all |
+| `tint` | Multiplies every pixel. White sprites take any colour, and `Color.WHITE.with_alpha(0.5)` fades |
+| `flip_x`, `flip_y` | Left for right, and upside down |
+
+| Option of `create` | |
+|---|---|
+| `filter` | `.Nearest`, sharp squares for pixel art, or `.Linear`, smooth |
+| `wrap` | Past the edges: `.Clamp` goes on with the last pixels, `.Repeat` and `.Mirror` tile |
+
+These two belong to the handle, not to the pixels: `t.with_filter(.Linear)` is the same texture looked at in another way. In a sheet for `.Linear`, leave a clear pixel around each sprite, or its edges mix with its neighbour's. There are no mipmaps, so a texture drawn at less than half its size flickers when it moves.
+
+### Blending and clipping
+
+```blood
+fn draw_lamp(mut c: pulse.Canvas, room: pulse.Rect, glow: pulse.Texture, lamp: pulse.Vec2) {
+    c.with_clip(room) { mut c =>
+        c.with_blend(.Additive) { mut c => c.image(glow, pulse.Rect.from_center(lamp, 200.0, 200.0), tint: pulse.Color.hex(0xffa53c)) }
+    }
+}
+```
+
+| `BlendMode` | |
+|---|---|
+| `.Alpha` | Covers what is there, as far as it is opaque. The default |
+| `.Additive` | Adds light, for glows and sparks. Black adds nothing |
+| `.Multiply` | Darkens, for shadows. White changes nothing |
+
+Both work on everything a canvas draws, and end with their block. In blocks in blocks, the inner blend mode counts, and a clip leaves only what the outer one does too. A clip is an upright area on whole pixels: the transform around it moves it, and if that turns, it is the smallest upright area around the turned one.
+
+**What is fast.** What follows on each other with the same texture, filter, wrap, blend mode and clip is one draw call, whatever its transforms and colours. All shapes and text share one texture. So a game with its sprites in one sheet needs few draw calls, and one that goes back and forth between textures many. `pulse.debug.draw_calls(h.draw())` counts them in a test.
 
 ### Text
 
@@ -329,13 +399,29 @@ pulse.web.handle(mut call, cave.Cave.new, cave.Cave.update)
 
 Add `?seed=7` to a page's address for the same random numbers every time, as with `--seed 7` in Thirst, and `?t=1.5` to freeze the time at 1.5 seconds.
 
-wgpu-native does not run in a browser, so `web/host.js` takes the place of `run.blood` and `renderer.blood`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, triangles, uniform contents and clear colour, and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `package.blood` needs no wasm-only linker flags, which would break the native link.
+wgpu-native does not run in a browser, so `web/host.js` takes the place of `run.blood` and `renderer.blood`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `package.blood` needs no wasm-only linker flags, which would break the native link.
 
-A module has ten of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to open, update, draw or close. The others are the same for every game and stay in `src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
+A module has eleven of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to open, update, draw or close. The others are the same for every game and stay in `src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
 
 An export cannot declare `needs { std.sys.Random }`, but it can `provide` a layer in its body, next to `pulse.web.Browser`, for an `update` that has such `needs`. Only layers written in Blood will do: `std.sys.Random.Live` calls the system's `getentropy`, which a page does not have, so the module does not link. That is why the page passes a seed.
 
-If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, change the numbers in `host.js` too. The blend state is also written twice, in `wgpu.alpha_blend` and in `host.js`.
+If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, `Draw` or the numbers in `Blend` in `src/pulse/frame.blood`, or `TextureCommand` in `src/pulse/texture.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
+
+## A frame
+
+`Canvas` is the only front end. It records a picture as data, and `renderer.blood` and `host.js` carry it out, in the same steps and without deciding anything:
+
+| | |
+|---|---|
+| Texture commands | Create, write or destroy the texture in a slot. Queued by `Window.textures`, and carried out once, before the next picture |
+| Vertices | 32 bytes: position in points after all transforms, place on the texture, colour with straight alpha |
+| Indices | Three for each triangle |
+| Draws | A range of the indices, and their texture slot, sampler, blend mode and clip in pixels |
+| Uniform, clear colour | From points to clip space, and the background |
+
+`begin` in `canvas.blood` starts a new draw when the state differs from the last draw's. Slot 0 is a white pixel, which shapes and text are drawn with, so there is one shader and no special case. Each blend mode is a pipeline, each sampler a bind group with the uniform (group 0), and each texture a bind group (group 1).
+
+WebGPU carries out all of a frame's buffer and texture writes before its first draw. So nothing is written twice for one frame, and what differs between draws has to be in the `Draw`. Texture changes come from `update` only, which has ended by then.
 
 ## Code
 
@@ -348,12 +434,14 @@ If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, chang
 | `src/pulse/run.blood` | `run`: the loop, and GLFW's callbacks |
 | `src/pulse/headless.blood` | `Headless`: games without a window |
 | `src/pulse/debug.blood` | `pulse.debug`: `run` with counters, and a canvas's vertices, for tests |
-| `src/pulse/shader.blood` | The WGSL shader, vertex layout and sample count, shared by both renderers |
+| `src/pulse/frame.blood` | [A frame](#a-frame) as data: vertices, draws, blend modes and the WGSL shader, shared by both renderers |
+| `src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, with the commands for the GPU. `Canvas.image` |
 | `src/pulse/renderer.blood` | `Renderer`: draws a canvas into a window's surface or an offscreen texture |
 | `src/web/` | `pulse.web`: a `pulse` game as a WebAssembly module |
 | `web/host.js` | The page's half of that: feeds the module input and draws its frames with WebGPU |
 | `examples/demo/` | The demo: command line, the game, its scene, its export and page |
 | `examples/thirst/` | Thirst, the same way |
+| `examples/sprites/` | The page of textures. Their pixels are in `src/art.blood` |
 | `src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
 | `src/wgpu/gpu.blood`, `surface.blood` | Typed helpers over the raw API |
@@ -364,7 +452,7 @@ If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, chang
 
 **Coordinates** are points, with the origin at the top left and y down. The canvas is the window's logical size and is stretched to the framebuffer, so shapes keep their size on a high-density screen and are drawn at its full resolution. GLFW itself counts pixels on Windows and X11; `glfw.WindowPtr.size` and `resize` convert, and so does the mouse position. A snapshot has one pixel per point.
 
-**Colours** are sRGB values with straight alpha, written unchanged and blended as they are, like CSS. The surface therefore uses `BGRA8Unorm`, not `BGRA8UnormSrgb`, which would encode them twice.
+**Colours** are sRGB values with straight alpha, blended as they are, like CSS. A picture itself has its alpha multiplied in: textures are multiplied when they are created, so that smooth filtering brings in no colour from clear pixels, shapes in the shader, after a gradient has been worked out, and the background in `clear`. The surface therefore uses `BGRA8Unorm`, not `BGRA8UnormSrgb`, which would encode them twice.
 
 ## Platform-specific code
 
@@ -386,7 +474,8 @@ The second needs `clang`, and also checks that every size and offset is the same
 - `vendor/<os>/lib` holds one architecture at a time: fetch again to switch.
 - One window per process, and one after another does not work reliably either: on macOS, GLFW can hang when it starts a second time.
 - Drawing while a window edge is dragged has been checked on macOS with resizes made by the program, including an animated one that blocks GLFW as a drag does. It has not been checked by hand, nor at all on Windows.
-- One built-in font, with printable ASCII only. Shapes cannot be clipped to an area.
+- One built-in font, with printable ASCII only.
+- Textures come from pixels in memory: no image files, mipmaps or drawing into a texture. A clip is always upright.
 - The numeric keypad, gamepads, touch and key repeats are not covered. In a browser, how far one wheel step scrolls is a guess.
 - A lost surface is configured again, not created again.
 - In a browser the scene needs WebGPU, on `localhost` or over HTTPS, and has no fallback. After a lost device or any other error it stops and says so; reload to start again.

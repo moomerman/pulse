@@ -1,0 +1,173 @@
+/// Eight cards, each with something that `pulse` does with textures. Space pauses and Escape quits. The picture
+/// depends only on the time and the size.
+namespace sprites
+
+pub struct Sprites {
+    priv time: f64 = 0.0
+    priv time_paused: f64 = 0.0
+    priv paused_at: Option<f64> = .None
+    priv sheet: pulse.Texture = pulse.Texture.NONE
+    priv glow: pulse.Texture = pulse.Texture.NONE
+    priv tile: pulse.Texture = pulse.Texture.NONE
+    priv fire: pulse.Texture = pulse.Texture.NONE
+}
+
+pub fn Sprites.new() -> Sprites { Sprites {} }
+
+pub fn Sprites.update(mut s: Sprites, mut w: pulse.Window, _dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    if w.keys.pressed(.Space) {
+        if s.paused_at is .Some(since) {
+            s.time_paused += w.time() - since
+            s.paused_at = .None
+        } else { s.paused_at = .Some(w.time()) }
+    }
+    s.time = (s.paused_at ?? w.time()) - s.time_paused
+
+    if w.frame() == 0 {
+        s.sheet = w.textures.create(sheet_pixels(), SHEET_WIDTH, SHEET_HEIGHT)
+        s.glow = w.textures.create(glow_pixels(), GLOW_SIDE, GLOW_SIDE, filter: .Linear)
+        s.tile = w.textures.create(tile_pixels(), TILE_SIDE, TILE_SIDE, wrap: .Repeat)
+        s.fire = w.textures.create(fire_pixels(s.time), FIRE_SIDE, FIRE_SIDE, filter: .Linear)
+    } else {
+        w.textures.update(s.fire, fire_pixels(s.time), FIRE_SIDE, FIRE_SIDE)
+    }
+}
+
+const NIGHT: pulse.Color = pulse.Color.hex(0x0d0710)
+const CARD: pulse.Color = pulse.Color.hex(0x1f1326)
+const BONE: pulse.Color = pulse.Color.hex(0xe6d5c6)
+const DIM: pulse.Color = pulse.Color.hex(0x9b7f8f)
+const BLOOD: pulse.Color = pulse.Color.hex(0xd3122e)
+const AMBER: pulse.Color = pulse.Color.hex(0xffa53c)
+const VIOLET: pulse.Color = pulse.Color.hex(0x9a7bff)
+const TEAL: pulse.Color = pulse.Color.hex(0x35c9b5)
+
+/// What is always in the picture.
+const PAGE: pulse.Rect = pulse.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
+/// The picture of a card, around 0, 0.
+const STAGE: pulse.Rect = pulse.Rect { x: -85.0, y: -85.0, w: 170.0, h: 170.0 }
+
+impl pulse.Game for Sprites {
+    fn draw(s: Sprites, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.BLACK)
+        c.with_transform(pulse.Transform.fit(PAGE, c.bounds())) { mut c =>
+            c.with_clip(PAGE) { mut c =>
+                c.rect(PAGE, NIGHT)
+                c.text("TEXTURES", .{ x: 24.0, y: 22.0 }, 40.0, BONE)
+                c.text("made in code, drawn in batches", .{ x: 776.0, y: 50.0 }, 20.0, DIM, align: .Right, vertical: .Baseline)
+                s.card(mut c, 0, "sheet, flipped", 1.0) { mut c => s.draw_sheet(mut c) }
+                s.card(mut c, 1, "tinted, faded", 1.0) { mut c => s.draw_tints(mut c) }
+                s.card(mut c, 2, "nearest, linear", 1.0) { mut c => s.draw_filters(mut c) }
+                s.card(mut c, 3, "repeat, mirror", 1.0) { mut c => s.draw_wraps(mut c) }
+                s.card(mut c, 4, "additive", 1.0) { mut c => s.draw_lights(mut c) }
+                s.card(mut c, 5, "multiply", 1.0) { mut c => s.draw_shade(mut c) }
+                s.card(mut c, 6, "clip in clip", 3.0) { mut c => s.draw_clips(mut c) }
+                s.card(mut c, 7, "update", 1.0) { mut c => s.draw_fire(mut c) }
+            }
+        }
+    }
+}
+
+/// How far the time is through a cycle of `period` seconds, from 0 to 1.
+priv fn Sprites.phase(s: Sprites, period: f64) -> f32 { std.f64.fract(s.time / period).to_f32() }
+/// From -1 to 1 and back, smoothly.
+priv fn Sprites.sway(s: Sprites, period: f64) -> f32 { std.f32.sin(s.phase(period) * std.f32.TAU) }
+
+/// A frame that cuts off a picture that turns and breathes in it, `swing` times as much as most.
+priv fn Sprites.card(s: Sprites, mut c: pulse.Canvas, i: u32, label: str, swing: f32, body: |mut pulse.Canvas| -> ()) {
+    let at = pulse.Vec2 { x: 107.0 + 195.33 * (i % 4).to_f32(), y: 172.0 + 258.0 * (i / 4).to_f32() }
+    c.with_transform(pulse.Transform.from_translation(at)) { mut c =>
+        c.rect(STAGE.inset(-4.0), CARD)
+        c.with_clip(STAGE) { mut c =>
+            c.with_transform(pulse.Transform.IDENTITY.rotated(0.09 * swing * s.sway(7.0)).scaled(1.0 + 0.06 * s.sway(5.0))) { mut c => body(mut c) }
+        }
+        c.text(label, .{ x: 0.0, y: 100.0 }, 20.0, BONE, align: .Center)
+    }
+}
+
+/// Bats fly to and fro, and cats walk, looking where they go.
+priv fn Sprites.draw_sheet(s: Sprites, mut c: pulse.Canvas) {
+    let flap = (s.phase(0.5) * 2.0).to_u32()
+    for i in 0..3u32 {
+        let u = std.f64.fract(s.time / 6.0 + i.to_f64() * 0.29).to_f32()
+        let goes_left = u >= 0.5
+        let x = if goes_left { 180.0 - 240.0 * u } else { 240.0 * u - 60.0 }
+        let y = -58.0 + 42.0 * i.to_f32()
+        let sprite = if i == 2 { cell(2 + flap) } else { cell(flap) }
+        c.image(s.sheet, pulse.Rect.from_center(.{ x, y }, 40.0, 40.0), source: .Some(sprite), flip_x: goes_left)
+    }
+    for i in 0..5u32 {
+        // Every other one upside down.
+        c.image(s.sheet, .{ x: -80.0 + 32.0 * i.to_f32(), y: 58.0, w: 24.0, h: 24.0 }, source: .Some(cell(4)), flip_y: i % 2 == 1)
+    }
+}
+
+priv fn Sprites.draw_tints(s: Sprites, mut c: pulse.Canvas) {
+    let tints = [BONE, AMBER, TEAL, VIOLET]
+    for i in 0..4u64 {
+        for k in 0..4u64 {
+            let area = pulse.Rect { x: -76.0 + 39.0 * k.to_f32(), y: -76.0 + 39.0 * i.to_f32(), w: 34.0, h: 34.0 }
+            c.image(s.sheet, area, source: .Some(cell((i % 2 * 2).to_u32())), tint: tints[i].with_alpha(1.0 - 0.27 * k.to_f32()))
+        }
+    }
+}
+
+priv fn Sprites.draw_filters(s: Sprites, mut c: pulse.Canvas) {
+    for (sheet, x) in [(s.sheet, -78.0f32), (s.sheet.with_filter(.Linear), 4.0)] {
+        c.image(sheet, .{ x, y: -78.0, w: 74.0, h: 74.0 }, source: .Some(cell(4)))
+        c.image(sheet, .{ x, y: 4.0, w: 74.0, h: 74.0 }, source: .Some(cell(2)))
+    }
+}
+
+priv fn Sprites.draw_wraps(s: Sprites, mut c: pulse.Canvas) {
+    let drift = 16.0 * s.phase(4.0)
+    for (tile, x) in [(s.tile, -100.0f32), (s.tile.with_wrap(.Mirror), 2.0)] {
+        c.image(tile, .{ x, y: -100.0, w: 98.0, h: 200.0 }, source: .Some(.{ x: drift, y: 0.0, w: 32.6, h: 66.6 }))
+    }
+}
+
+/// Three lights, white where they meet.
+priv fn Sprites.draw_lights(s: Sprites, mut c: pulse.Canvas) {
+    c.with_blend(.Additive) { mut c =>
+        let lights = [pulse.Color.hex(0xff3030), pulse.Color.hex(0x30ff30), pulse.Color.hex(0x3060ff)]
+        for i in 0..3u64 {
+            let at = pulse.Vec2.from_angle((s.phase(8.0) + i.to_f32() / 3.0) * std.f32.TAU).scale(20.0)
+            c.image(s.glow, pulse.Rect.from_center(at, 170.0, 170.0), tint: lights[i])
+        }
+    }
+}
+
+/// A lit floor, darkened by shadows and one red pane.
+priv fn Sprites.draw_shade(s: Sprites, mut c: pulse.Canvas) {
+    c.image(s.tile, .{ x: -110.0, y: -110.0, w: 220.0, h: 220.0 }, source: .Some(.{ x: 0.0, y: 0.0, w: 55.0, h: 55.0 }), tint: pulse.Color.WHITE)
+    c.with_blend(.Additive) { mut c => c.rect(.{ x: -110.0, y: -110.0, w: 220.0, h: 220.0 }, pulse.Color.WHITE.with_alpha(0.35)) }
+    c.with_blend(.Multiply) { mut c =>
+        c.rect(.{ x: -66.0, y: -66.0, w: 80.0, h: 80.0 }, pulse.Color.hex(0xff5060))
+        c.image(s.glow, pulse.Rect.from_center(.{ x: 34.0 * s.sway(4.0), y: 26.0 }, 120.0, 120.0), tint: pulse.Color.hex(0x181028))
+    }
+}
+
+/// A turning picture, whole but dim, and bright in two upright windows that move apart.
+priv fn Sprites.draw_clips(s: Sprites, mut c: pulse.Canvas) {
+    wheel(mut c, 0.22)
+    let gap = 38.0 + 6.0 * s.sway(3.0)
+    for x in [-gap - 30.0, gap - 30.0] {
+        c.with_clip(.{ x, y: -58.0, w: 60.0, h: 100.0 }) { mut c =>
+            c.with_clip(.{ x: -90.0, y: -30.0, w: 180.0, h: 110.0 }) { mut c => wheel(mut c, 1.0) }
+        }
+    }
+}
+
+priv fn wheel(mut c: pulse.Canvas, alpha: f32) {
+    for i in 0..12u32 {
+        let a = pulse.Vec2.from_angle(i.to_f32() / 12.0 * std.f32.TAU).scale(78.0)
+        let b = pulse.Vec2.from_angle((i + 1).to_f32() / 12.0 * std.f32.TAU).scale(78.0)
+        c.triangle(pulse.Vec2.ZERO, a, b, (if i % 2 == 0 { BLOOD } else { AMBER }).with_alpha(alpha))
+    }
+}
+
+priv fn Sprites.draw_fire(s: Sprites, mut c: pulse.Canvas) {
+    c.image(s.fire, .{ x: -72.0, y: -72.0, w: 144.0, h: 144.0 })
+    c.image(s.sheet, pulse.Rect.from_center(.{ x: 0.0, y: 6.0 * s.sway(2.0) }, 88.0, 88.0), source: .Some(cell(0)), tint: NIGHT)
+}

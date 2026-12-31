@@ -10,7 +10,12 @@ pub struct Headless<G> {
     priv config: Headless.Config
     priv window: Window
     priv events: Vec<Event>
+    /// What a graphics device would hold, by slot.
+    priv kept: Vec<Kept>
 }
+
+/// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot.
+priv struct Kept { width: u32 = 0, height: u32 = 0, bytes: Vec<u8> = [] }
 
 @derive(Copy, Eq, Show)
 pub struct Headless.Config {
@@ -26,7 +31,9 @@ pub struct Headless.Config {
 }
 
 pub fn Headless.new<G: Game>(move game: G, config: Headless.Config) -> Headless<G> {
-    Headless { game: move game, config, window: new_window(config.start, true), events: [] }
+    let h = Headless { game: move game, config, window: new_window(config.start, true), events: [], kept: [] }
+    h.run_commands()
+    h
 }
 
 /// Queues input for the next update.
@@ -45,6 +52,7 @@ pub fn Headless.step<G: Game>(mut h: Headless<G>, update: |mut G, mut Window, f3
     if h.window.quitting { return false }
     let events = std.mem.take(mut h.events)
     step(mut h.game, mut h.window, h.screen(), if h.window.frame == 0 { 0.0 } else { h.config.dt }, events, update)?
+    h.run_commands()
     if h.window.wanted_size is .Some(size) {
         h.config.width = size.0
         h.config.height = size.1
@@ -61,36 +69,71 @@ pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64, update: |mut G, mut Win
 /// Updates run so far.
 pub fn Headless.frame<G>(h: Headless<G>) -> u64 { h.window.frame }
 
+/// What `Renderer.run_commands` does, without a GPU.
+priv fn Headless.run_commands<G>(mut h: Headless<G>) {
+    for c in h.window.textures.commands {
+        let slot = c.slot.to_u64()
+        if c.op == TextureCommand.CREATE {
+            if slot == h.kept.len() { h.kept.push(Kept {}) }
+            h.kept[slot] = Kept { width: c.width, height: c.height, bytes: Vec.zeroed_u8(byte_count(c.width, c.height)) }
+        } else if c.op == TextureCommand.WRITE {
+            let rows = h.window.textures.bytes_of(c)
+            let row = c.width.to_u64() * 4
+            let full_row = h.kept[slot].width.to_u64() * 4
+            for y in 0..c.height.to_u64() {
+                h.kept[slot].bytes.copy_from_slice((c.y.to_u64() + y) * full_row + c.x.to_u64() * 4, rows, y * row, row)
+            }
+        } else {
+            h.kept[slot] = Kept {}
+        }
+    }
+    h.window.textures.forget_commands()
+}
+
+/// Commands that make the same textures from nothing.
+priv fn Headless.textures<G>(h: Headless<G>) -> Textures {
+    let t = Textures { generations: h.window.textures.generations.clone(), commands: [], bytes: [] }
+    for i in 0..h.kept.len() {
+        let Kept { width, height, .. } = h.kept[i]
+        if width == 0 { continue }
+        t.commands.push(TextureCommand { op: TextureCommand.CREATE, slot: i.to_u32(), width, height })
+        t.commands.push(TextureCommand { op: TextureCommand.WRITE, slot: i.to_u32(), width, height, first_byte: t.bytes.len().to_u32() })
+        t.bytes.push_bytes(h.kept[i].bytes)
+    }
+    t
+}
+
 priv fn Headless.screen<G>(h: Headless<G>) -> Screen {
-    Screen { width: h.config.width.to_f32(), height: h.config.height.to_f32(), scale: h.config.scale.to_f32() }
+    Screen.new(h.config.width.to_f32(), h.config.height.to_f32(), h.config.scale.to_f32())
 }
 
 /// Draws the game as it is now, for `picture` or to check that it can be drawn. Needs no GPU.
 pub fn Headless.draw<G: Game>(h: Headless<G>) -> Canvas {
     let c = new_canvas()
+    c.learn_textures(h.window.textures)
     paint(h.game, mut c, h.screen())
     c
 }
 
 /// The game as a window would show it now. Unlike the rest, this needs a GPU.
 pub fn Headless.picture<G: Game>(h: Headless<G>) -> Picture needs { std.Unsafe, Offscreen } fails { Error } {
-    let width = h.config.width * h.config.scale
-    let height = h.config.height * h.config.scale
-    let rgba = try { render_once(h.draw(), width, height)? } catch {
+    let c = h.draw()
+    let rgba = try { render_once(c, h.textures())? } catch {
         wgpu.GpuError { stage, message } => fail gpu_error(wgpu.GpuError { stage, message })
     }
-    Picture { width, height, rgba: move rgba }
+    Picture { width: c.screen.pixel_width, height: c.screen.pixel_height, rgba: move rgba }
 }
 
-priv fn render_once(c: Canvas, width: u32, height: u32) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+priv fn render_once(c: Canvas, textures: Textures) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
     let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     defer wgpu.Gpu.release(move g)
     let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
     defer Renderer.release(move r)
-    r.render_offscreen(g, c, width, height)?
+    r.run_commands(g, textures)?
+    r.render_offscreen(g, c)?
 }
 
-/// Tightly packed RGBA8 rows, top first.
+/// Tightly packed RGBA8 rows, top first. Where it is not opaque, colours have been multiplied by their alpha.
 pub struct Picture { width: u32, height: u32, rgba: Vec<u8> }
 
 /// A binary PPM (P6) file. It has no alpha.

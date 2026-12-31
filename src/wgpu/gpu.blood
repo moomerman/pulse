@@ -151,44 +151,54 @@ pub fn texture_view(t: Texture) -> TextureView needs { Api } fails { GpuError } 
     need(Api.texture_create_view(t, .None), "create_view")?
 }
 
-/// One uniform buffer at `@group(0) @binding(0)`.
-pub fn Gpu.uniform_layout(g: Gpu, visibility: u64, size: u64) -> BindGroupLayout needs { std.Unsafe, Api, CMem } fails { GpuError } {
+/// Overwrites `width` by `height` pixels of an RGBA8 `COPY_DST` texture, from `x`, `y`, before the next submit
+/// runs. `rows` are tightly packed, top first.
+pub fn Gpu.write_pixels(g: Gpu, t: Texture, x: u32, y: u32, width: u32, height: u32, rows: [u8]) needs { Api } {
+    Api.queue_write_texture(g.queue, TexelCopyTextureInfo { texture: t, origin: Origin3D { x, y }, aspect: TextureAspect.ALL }, rows,
+        TexelCopyBufferLayout { bytes_per_row: width * 4, rows_per_image: height }, Extent3D { width, height })
+}
+
+/// `filter` is a `FilterMode`, and `wrap` an `AddressMode` for both directions.
+pub fn Gpu.sampler(g: Gpu, filter: u32, wrap: u32) -> Sampler needs { Api } fails { GpuError } {
+    need(Api.device_create_sampler(g.device, .Some(SamplerDescriptor {
+        address_mode_u: wrap, address_mode_v: wrap, address_mode_w: wrap, mag_filter: filter, min_filter: filter
+    })), "create_sampler")?
+}
+
+pub fn uniform_entry(binding: u32, visibility: u64, size: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry { binding, visibility, buffer: BufferBindingLayout { kind: BufferBindingType.UNIFORM, min_binding_size: size } }
+}
+/// For a sampler that filters.
+pub fn sampler_entry(binding: u32, visibility: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry { binding, visibility, sampler: SamplerBindingLayout { kind: SamplerBindingType.FILTERING } }
+}
+/// For a `texture_2d<f32>`.
+pub fn texture_entry(binding: u32, visibility: u64) -> BindGroupLayoutEntry {
+    BindGroupLayoutEntry { binding, visibility, texture: TextureBindingLayout { sample_type: TextureSampleType.FLOAT, view_dimension: TextureViewDimension.D2 } }
+}
+
+pub fn Gpu.bind_group_layout(g: Gpu, entries: [BindGroupLayoutEntry]) -> BindGroupLayout needs { std.Unsafe, Api, CMem } fails { GpuError } {
     let m = Mem.new()
     defer Mem.free(move m)
-    let entry = BindGroupLayoutEntry {
-        binding: 0, visibility, buffer: BufferBindingLayout { kind: BufferBindingType.UNIFORM, min_binding_size: size }
-    }
     need(Api.device_create_bind_group_layout(g.device, BindGroupLayoutDescriptor {
-        entry_count: 1, entries: m.one(entry)
+        entry_count: entries.len(), entries: m.array(entries)
     }), "create_bind_group_layout")?
 }
 
-pub fn Gpu.uniform_group(g: Gpu, layout: BindGroupLayout, b: Buffer, size: u64) -> BindGroup needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.bind_group(g: Gpu, layout: BindGroupLayout, entries: [BindGroupEntry]) -> BindGroup needs { std.Unsafe, Api, CMem } fails { GpuError } {
     let m = Mem.new()
     defer Mem.free(move m)
     need(Api.device_create_bind_group(g.device, BindGroupDescriptor {
-        layout, entry_count: 1, entries: m.one(BindGroupEntry { binding: 0, buffer: b, size })
+        layout, entry_count: entries.len(), entries: m.array(entries)
     }), "create_bind_group")?
-}
-
-/// Straight-alpha "source over".
-pub fn alpha_blend() -> BlendState {
-    BlendState {
-        color: BlendComponent {
-            operation: BlendOperation.ADD, src_factor: BlendFactor.SRC_ALPHA, dst_factor: BlendFactor.ONE_MINUS_SRC_ALPHA
-        }
-        alpha: BlendComponent {
-            operation: BlendOperation.ADD, src_factor: BlendFactor.ONE, dst_factor: BlendFactor.ONE_MINUS_SRC_ALPHA
-        }
-    }
 }
 
 @derive(Copy)
 pub struct Attribute { format: u32, offset: u64, location: u32 }
 
-/// `vs_main`/`fs_main`, triangle list, one interleaved vertex buffer, one alpha-blended target, no depth.
+/// `vs_main`/`fs_main`, triangle list, one interleaved vertex buffer, one target blended by `blend`, no depth.
 /// `groups` may be empty. `samples` must match the pass's attachment.
-pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], blend: BlendState, samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { GpuError } {
     let m = Mem.new()
     defer Mem.free(move m)
     let layout = need(Api.device_create_pipeline_layout(g.device, PipelineLayoutDescriptor {
@@ -201,7 +211,7 @@ pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, strid
     let buffers = m.one(VertexBufferLayout {
         step_mode: VertexStepMode.VERTEX, array_stride: stride, attribute_count: attrs.len(), attributes: m.array(attrs)
     })
-    let target = m.one(ColorTargetState { format, blend: m.one(alpha_blend()), write_mask: ColorWriteMask.ALL })
+    let target = m.one(ColorTargetState { format, blend: m.one(blend), write_mask: ColorWriteMask.ALL })
     let fragment = m.one(FragmentState { shader, entry_point: m.text("fs_main"), target_count: 1, targets: target })
     need(Api.device_create_render_pipeline(g.device, RenderPipelineDescriptor {
         label: m.text(label)

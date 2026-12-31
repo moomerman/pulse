@@ -1,0 +1,60 @@
+namespace sprites
+
+priv fn at_time(t: f64) -> pulse.Headless<Sprites> {
+    let h = pulse.Headless.new(Sprites.new(), .{ width: 400, height: 300, start: t, dt: 0.5 })
+    let _ = h.step(Sprites.update)
+    h
+}
+
+test "a time always gives the same picture, and another time a different one" {
+    provide { std.Unsafe, pulse.Offscreen } {
+        let first = at_time(1.5).picture()?.rgba
+        assert at_time(1.5).picture()?.rgba == first
+        // The same after another way there: the fire has been painted over.
+        let h = at_time(0.5)
+        let _ = h.run(2, Sprites.update)
+        assert h.picture()?.rgba == first
+        assert at_time(0.5).picture()?.rgba != first
+    }
+}
+
+test "Space stops the time" {
+    let h = at_time(1.0)
+    h.tap(.Space)
+    let _ = h.run(3, Sprites.update)
+    assert h.game.time == 1.5
+    h.tap(.Space)
+    let _ = h.run(2, Sprites.update)
+    assert h.game.time == 2.0
+}
+
+test "every card is drawn, in a few draws each" {
+    let calls = pulse.debug.draw_calls(at_time(1.5).draw())
+    assert calls > 8 * 2 && calls < 8 * 6
+}
+
+test "the browser's export shows the same picture" {
+    let call = pulse.web.Call { time: 1.5, width: 400.0, height: 300.0 }
+    for op in [pulse.web.Op.Open, .Update, .Draw] {
+        call.op = op
+        assert sprites.web.game(mut call)
+    }
+    let c = at_time(1.5).draw()
+    assert call.picture.vertex_floats.to_u64() == pulse.debug.vertices(c).len() && call.picture.draw_count.to_u64() == pulse.debug.draw_calls(c)
+    // Room for the white pixel and four textures, each made and filled.
+    assert call.picture.texture_commands == 10
+    call.op = .Close
+    assert sprites.web.game(mut call)
+}
+
+test "options" {
+    let o = parse_options(["--snapshot", "a.ppm", "--time", "1.5", "--scale", "2"])?
+    assert o.snapshot == .Some("a.ppm") && o.time == 1.5 && o.scale == 2 && o.frames.is_none()
+    for args in [["--nope", ""], ["--time", "-1"], ["--scale", "9"], ["--frames", "x"]] {
+        let refused = try {
+            let _ = parse_options(args)?
+            false
+        } catch { UsageError { .. } => true }
+        assert refused
+    }
+}

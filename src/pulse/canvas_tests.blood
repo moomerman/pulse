@@ -8,13 +8,17 @@ const GREEN: Color = Color { r: 0.0, g: 1.0, b: 0.0 }
 const BLUE: Color = Color { r: 0.0, g: 0.0, b: 1.0 }
 const BLACK: Color = Color.BLACK
 
-/// Draws `c` into a `scale` times W by H texture.
-priv fn pixels(c: Canvas, scale: u32) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+/// Draws `c` into a texture with as many pixels as it says.
+priv fn pixels(c: Canvas) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } { pixels_with(c, new_textures())? }
+
+/// The same with textures to draw it with.
+priv fn pixels_with(c: Canvas, textures: Textures) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
     let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     defer wgpu.Gpu.release(move g)
     let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
     defer Renderer.release(move r)
-    r.render_offscreen(g, c, W * scale, H * scale)?
+    r.run_commands(g, textures)?
+    r.render_offscreen(g, c)?
 }
 
 priv fn px(rgba: [u8], width: u32, x: u64, y: u64) -> (u8, u8, u8, u8) {
@@ -22,22 +26,25 @@ priv fn px(rgba: [u8], width: u32, x: u64, y: u64) -> (u8, u8, u8, u8) {
     (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])
 }
 
-priv fn blank() -> Canvas {
+/// W by H points.
+priv fn blank() -> Canvas { blank_at(1) }
+priv fn blank_at(scale: u32) -> Canvas {
     let c = new_canvas()
-    c.screen = Screen { width: W.to_f32(), height: H.to_f32() }
+    c.screen = Screen.new(W.to_f32(), H.to_f32(), scale.to_f32())
+    c.learn_textures(new_textures())
     c
 }
 
 /// Where the vertices are.
 priv fn points(c: Canvas) -> Vec<Vec2> {
-    [Vec2 { x: c.vertices[i * FLOATS_PER_VERTEX], y: c.vertices[i * FLOATS_PER_VERTEX + 1] } for i in 0..c.vertices.len() / FLOATS_PER_VERTEX]
+    [v.at for v in c.vertices]
 }
 
 test "an empty canvas is just the clear colour" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         c.clear(Color.hex(0x336699))
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         assert p.len() == 64 * 48 * 4
         assert px(p, W, 0, 0) == (0x33, 0x66, 0x99, 255)
         assert px(p, W, 63, 47) == (0x33, 0x66, 0x99, 255)
@@ -45,10 +52,10 @@ test "an empty canvas is just the clear colour" {
 }
 
 test "a rect covers exactly its pixels, from the top left, y down" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         c.rect(.{ x: 4.0, y: 2.0, w: 10.0, h: 6.0 }, Color.hex(0xff8040))
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         let inside: (u8, u8, u8, u8) = (0xff, 0x80, 0x40, 255)
         let outside: (u8, u8, u8, u8) = (0, 0, 0, 255)
         assert px(p, W, 4, 2) == inside
@@ -63,11 +70,11 @@ test "a rect covers exactly its pixels, from the top left, y down" {
 }
 
 test "alpha blends over what was drawn before" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         c.rect(.{ x: 0.0, y: 0.0, w: 40.0, h: 40.0 }, RED)
         c.rect(.{ x: 20.0, y: 0.0, w: 40.0, h: 40.0 }, BLUE.with_alpha(0.5))
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         assert px(p, W, 10, 10) == (255, 0, 0, 255)
         let (r, g, b, a) = px(p, W, 30, 10)
         assert (r == 127 || r == 128) && g == 0 && (b == 127 || b == 128) && a == 255
@@ -77,10 +84,10 @@ test "alpha blends over what was drawn before" {
 }
 
 test "points stretch to a target with more pixels" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
-        let c = blank()
+    provide { std.Unsafe, Offscreen } {
+        let c = blank_at(2)
         c.rect(.{ x: 4.0, y: 2.0, w: 10.0, h: 6.0 }, GREEN)
-        let p = pixels(c, 2)?
+        let p = pixels(c)?
         assert px(p, W * 2, 8, 4) == (0, 255, 0, 255)
         assert px(p, W * 2, 27, 15) == (0, 255, 0, 255)
         assert px(p, W * 2, 7, 4) == (0, 0, 0, 255)
@@ -89,7 +96,7 @@ test "points stretch to a target with more pixels" {
 }
 
 test "triangle, circle, line and rotated rect land where they should" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         // Right angle at the top left.
         c.triangle(.{ x: 0.0, y: 0.0 }, .{ x: 16.0, y: 0.0 }, .{ x: 0.0, y: 16.0 }, RED)
@@ -97,7 +104,7 @@ test "triangle, circle, line and rotated rect land where they should" {
         c.line(.{ x: 4.0, y: 30.0 }, .{ x: 24.0, y: 30.0 }, 4.0, BLUE)
         // 20 by 4, a quarter turn: 4 wide and 20 high.
         c.rotated_rect(Rect.from_center(.{ x: 50.0, y: 30.0 }, 20.0, 4.0), std.f32.HALF_PI, RED)
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         let black: (u8, u8, u8, u8) = (0, 0, 0, 255)
         assert px(p, W, 2, 2) == (255, 0, 0, 255)
         assert px(p, W, 14, 14) == black
@@ -115,20 +122,20 @@ test "triangle, circle, line and rotated rect land where they should" {
 }
 
 test "rotation is clockwise on screen" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         c.rotated_rect(Rect.from_center(.{ x: 32.0, y: 24.0 }, 40.0, 4.0), std.f32.PI / 4.0, RED)
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         assert px(p, W, 42, 34) == (255, 0, 0, 255)
         assert px(p, W, 42, 14) == (0, 0, 0, 255)
     }
 }
 
 test "a gradient runs from top to bottom" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         c.gradient_rect(c.bounds(), BLACK, RED)
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         let (top, _, _, _) = px(p, W, 30, 1)
         let (middle, _, _, _) = px(p, W, 30, 24)
         let (bottom, _, _, _) = px(p, W, 30, 46)
@@ -137,25 +144,28 @@ test "a gradient runs from top to bottom" {
 }
 
 test "one renderer copes with growing batches and changing target sizes" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
         defer wgpu.Gpu.release(move g)
         let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
         defer Renderer.release(move r)
+        r.run_commands(g, new_textures())?
         let c = blank()
         c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, RED)
-        assert px(r.render_offscreen(g, c, W, H)?, W, 4, 4) == (255, 0, 0, 255)
+        assert px(r.render_offscreen(g, c)?, W, 4, 4) == (255, 0, 0, 255)
 
         // More than 65536 vertices: past the first buffers, and past what u16 indices could reach.
         c.clear(BLACK)
+        c.screen = Screen.new(W.to_f32(), H.to_f32(), 2.0)
         for _ in 0..20_000u32 { c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, RED) }
         c.rect(.{ x: 20.0, y: 0.0, w: 8.0, h: 8.0 }, GREEN)
-        assert c.vertices.len() == 80_004 * FLOATS_PER_VERTEX
-        assert px(r.render_offscreen(g, c, 128, 96)?, 128, 50, 4) == (0, 255, 0, 255)
+        assert c.vertices.len() == 80_004 && c.draws.len() == 1
+        assert px(r.render_offscreen(g, c)?, 128, 50, 4) == (0, 255, 0, 255)
 
         c.clear(BLACK)
+        c.screen = Screen.new(W.to_f32(), H.to_f32(), 1.0)
         c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, BLUE)
-        let p = r.render_offscreen(g, c, W, H)?
+        let p = r.render_offscreen(g, c)?
         assert px(p, W, 4, 4) == (0, 0, 255, 255)
         assert px(p, W, 24, 4) == (0, 0, 0, 255)
         assert g.error_count() == 0
@@ -178,5 +188,5 @@ test "clear forgets what was drawn before it" {
     let c = blank()
     c.rect(c.bounds(), RED)
     c.clear(BLUE)
-    assert c.background == BLUE && c.vertices.is_empty() && c.indices.is_empty()
+    assert c.background == BLUE && c.vertices.is_empty() && c.triangles.is_empty() && c.draws.is_empty()
 }

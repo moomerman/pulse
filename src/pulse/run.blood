@@ -27,9 +27,9 @@ pub struct Config {
 }
 
 /// Everything that drawing offscreen needs besides `std.Unsafe`.
-pub layer Offscreen = { wgpu.Api, wgpu.CMem }
+pub layer Offscreen = { wgpu.Api, wgpu.CMem, Uploads }
 /// Everything that `run` needs besides `std.Unsafe`.
-pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu.Api, wgpu.CMem, Callbacks }
+pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu.Api, wgpu.CMem, Uploads, Callbacks }
 
 /// Opens a window and runs `game` in it until it quits or the user closes the window. Returns the game as
 /// its last update left it. If `update` fails, the window closes and `run` fails with the same error.
@@ -142,6 +142,7 @@ priv fn turn<G: Game + std.Storable>(mut s: Session, update: |mut G, mut Window,
     // Hidden, the game waits: only try whether it can be seen again.
     if !s.hidden {
         update_boxed<G>(mut s, update)?
+        send_textures(mut s)
         if s.window.quitting { return false }
         // Not in the update, because this makes GLFW call back.
         if s.window.wanted_size is .Some(size) { link.window.resize(size.0, size.1) }
@@ -165,12 +166,26 @@ priv fn update_boxed<G: Game + std.Storable>(mut s: Session, update: |mut G, mut
     std.hot.box_put(s.link.game, move game)
 }
 
+/// Has the new, changed and destroyed textures of the last update brought to the graphics device, before anything
+/// draws again: also a callback, which can get at the `Host` but not at the `Window`. A failure waits in the
+/// `Host` for `present`.
+priv fn send_textures(mut s: Session) needs { std.Unsafe, Desktop } {
+    if s.window.textures.commands.is_empty() { return }
+    let h = std.hot.box_take<Host>(s.link.host)
+    h.canvas.learn_textures(s.window.textures)
+    try { h.renderer.run_commands(h.gpu, s.window.textures)? } catch {
+        wgpu.GpuError { stage, message } => { h.failure = .Some(wgpu.GpuError { stage, message }) }
+    }
+    std.hot.box_put(s.link.host, move h)
+    s.window.textures.forget_commands()
+}
+
 priv fn screen_of(w: glfw.WindowPtr) -> Screen needs { glfw.Glfw } {
     let points = w.size()
     let pixels = w.framebuffer_size()
     Screen {
         width: points.width.to_f32(), height: points.height.to_f32()
-        scale: pixels.width.to_f32() / std.num.max(points.width, 1).to_f32()
+        pixel_width: pixels.width, pixel_height: pixels.height
     }
 }
 
@@ -271,10 +286,11 @@ priv fn present(link: Link) -> Shown needs { std.Unsafe, Desktop } {
 }
 
 priv fn draw_host(mut h: Host, link: Link) -> Shown needs { std.Unsafe, Desktop } fails { wgpu.GpuError } {
-    let pixels = link.window.framebuffer_size()
+    let screen = screen_of(link.window)
+    let pixels = glfw.Size { width: screen.pixel_width, height: screen.pixel_height }
     if pixels.width == 0 || pixels.height == 0 { return .Hidden }
     let paint_game = link.paint
-    if !paint_game(link.game, mut h.canvas, screen_of(link.window)) { return .Refused }
+    if !paint_game(link.game, mut h.canvas, screen) { return .Refused }
 
     if pixels != h.configured {
         h.gpu.configure(h.surface, h.format, pixels.width, pixels.height)

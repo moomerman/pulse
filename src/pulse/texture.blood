@@ -1,0 +1,171 @@
+/// Pictures to draw with. `update` makes them, through `Window.textures`, and keeps the handles in the game;
+/// `draw` draws them with `Canvas.image`.
+///
+/// Nothing here has a GPU. `Textures` hands out slots, and writes down what is to happen to them as
+/// `TextureCommand`s, which whoever draws the frames carries out before the next picture.
+namespace pulse
+
+/// How a texture looks when its pixels are not exactly those of the screen.
+@derive(Copy, Eq, Show)
+pub enum Filter {
+    /// Every pixel is a sharp square: for pixel art.
+    Nearest
+    /// Pixels run into each other: for photos and soft shapes, and whatever is turned or made smaller.
+    Linear
+}
+
+/// What is outside the edges of a texture, for a `source` that goes beyond them.
+@derive(Copy, Eq, Show)
+pub enum Wrap {
+    /// The pixels at the edge, on and on.
+    Clamp
+    /// The texture again, like tiles.
+    Repeat
+    /// The same, with every other tile mirrored, so that there are no seams.
+    Mirror
+}
+
+@derive(Copy, Eq, Show)
+pub struct TextureOptions { filter: Filter = .Nearest, wrap: Wrap = .Clamp }
+
+/// A texture, or rather its name: a few numbers, to copy and keep anywhere. It goes on being a value after
+/// `Textures.destroy`, but then draws nothing, even if another texture has taken its place.
+@derive(Copy, Eq, Show)
+pub struct Texture {
+    priv slot: u32
+    /// Of the slot, when this was made. 0 is never in use.
+    priv generation: u32
+    priv width: u32
+    priv height: u32
+    priv options: TextureOptions
+}
+
+/// No texture. For the field of a game that has yet to make one; draws nothing.
+pub const Texture.NONE: Texture = Texture { slot: 0, generation: 0, width: 0, height: 0, options: TextureOptions {} }
+
+/// The slot of a white pixel, which shapes without a texture are drawn with. `new_textures` makes it.
+const WHITE_SLOT: u32 = 0
+
+/// In its own pixels.
+pub fn Texture.width(t: Texture) -> u32 { t.width }
+pub fn Texture.height(t: Texture) -> u32 { t.height }
+/// All of it: from 0, 0, in its own pixels.
+pub fn Texture.bounds(t: Texture) -> Rect { Rect { x: 0.0, y: 0.0, w: t.width.to_f32(), h: t.height.to_f32() } }
+
+/// The same pixels, looked at in another way. Both may be used in one picture.
+pub fn Texture.with_filter(t: Texture, filter: Filter) -> Texture { Texture { options: .{ filter, ..t.options }, ..t } }
+pub fn Texture.with_wrap(t: Texture, wrap: Wrap) -> Texture { Texture { options: .{ wrap, ..t.options }, ..t } }
+
+fn Texture.sampler(t: Texture) -> u32 { sampler_index(t.options.filter, t.options.wrap) }
+
+/// The longest side of a texture. Every WebGPU device has room for it.
+pub const MAX_TEXTURE_SIDE: u32 = 8192
+
+/// Something to do to the texture in a slot, in order. Every field is a `u32`: host.js reads them by position.
+@repr(C) @derive(Copy, Eq, Show)
+struct TextureCommand {
+    /// One of the three below.
+    op: u32
+    slot: u32
+    x: u32 = 0
+    y: u32 = 0
+    width: u32 = 0
+    height: u32 = 0
+    /// Of a `WRITE`: where its pixels start in `Textures.bytes`. They are RGBA8 rows, top first, without gaps,
+    /// and multiplied by their alpha.
+    first_byte: u32 = 0
+}
+
+/// Makes an empty texture of `width` by `height` in `slot`, which holds none.
+const TextureCommand.CREATE: u32 = 0
+/// Overwrites the pixels from `x`, `y`, `width` by `height` of them.
+const TextureCommand.WRITE: u32 = 1
+/// Leaves `slot` empty.
+const TextureCommand.DESTROY: u32 = 2
+
+/// The textures of a game: `Window.textures`.
+pub struct Textures {
+    /// By slot. Odd while it holds a texture, and one more after each `create` and `destroy`.
+    priv generations: Vec<u32>
+    priv commands: Vec<TextureCommand>
+    priv bytes: Vec<u8>
+}
+
+fn new_textures() -> Textures {
+    let t = Textures { generations: [], commands: [], bytes: [] }
+    let _ = t.create([255, 255, 255, 255], 1, 1)
+    t
+}
+
+/// Makes a texture from RGBA pixels: four bytes for each, with straight alpha, as in a PNG file; row after row
+/// from the top left. It can be drawn right after this update.
+///
+///     if w.frame() == 0 { g.tiles = w.textures.create(TILES, 16, 16, wrap: .Repeat) }
+///
+/// `pixels` must have exactly `width * height * 4` bytes, and no side may be longer than `MAX_TEXTURE_SIDE`.
+pub fn Textures.create(mut t: Textures, pixels: [u8], width: u32, height: u32, options: TextureOptions = .{}) -> Texture
+    requires width >= 1 && height >= 1 && width <= MAX_TEXTURE_SIDE && height <= MAX_TEXTURE_SIDE && pixels.len() == byte_count(width, height)
+{
+    let slot = 0u64
+    while slot < t.generations.len() && t.generations[slot] % 2 == 1 { slot += 1 }
+    if slot == t.generations.len() { t.generations.push(0) }
+    t.generations[slot] += 1
+    let made = Texture { slot: slot.to_u32(), generation: t.generations[slot], width, height, options }
+    t.commands.push(TextureCommand { op: TextureCommand.CREATE, slot: made.slot, width, height })
+    t.write(made.slot, pixels, .{ x: 0, y: 0, width, height })
+    made
+}
+
+/// The top left corner of what `Textures.update` changes, in the pixels of the texture.
+@derive(Copy, Eq, Show)
+pub struct UpdateOptions { x: u32 = 0, y: u32 = 0 }
+
+/// Replaces `width` by `height` pixels of a texture, which are given as to `create`. They must fit in it. Does
+/// nothing if it has been destroyed.
+///
+///     w.textures.update(g.map, [0, 0, 0, 255], 1, 1, x: 12, y: 7)
+pub fn Textures.update(mut t: Textures, texture: Texture, pixels: [u8], width: u32, height: u32, at: UpdateOptions = .{})
+    requires pixels.len() == byte_count(width, height)
+{
+    if !t.contains(texture) || width == 0 || height == 0 { return }
+    assert at.x <= texture.width && width <= texture.width - at.x && at.y <= texture.height && height <= texture.height - at.y
+    t.write(texture.slot, pixels, .{ x: at.x, y: at.y, width, height })
+}
+
+/// Gives back its memory. From now on the handle, and every copy of it, draws nothing.
+pub fn Textures.destroy(mut t: Textures, texture: Texture) {
+    if !t.contains(texture) { return }
+    t.generations[texture.slot.to_u64()] += 1
+    t.commands.push(TextureCommand { op: TextureCommand.DESTROY, slot: texture.slot })
+}
+
+/// Whether it can be drawn: it was made here, and not destroyed.
+pub fn Textures.contains(t: Textures, texture: Texture) -> bool { is_current(t.generations, texture) }
+
+fn is_current(generations: [u32], t: Texture) -> bool {
+    t.generation != 0 && t.slot.to_u64() < generations.len() && generations[t.slot.to_u64()] == t.generation
+}
+
+fn byte_count(width: u32, height: u32) -> u64 { width.to_u64() * height.to_u64() * 4 }
+
+priv fn Textures.write(mut t: Textures, slot: u32, pixels: [u8], area: PixelRect) {
+    let first_byte = t.bytes.len().to_u32()
+    t.bytes.reserve_u8(pixels.len())
+    for i in 0..pixels.len() / 4 {
+        let a = pixels[4 * i + 3].to_u32()
+        for k in 0..3u64 { t.bytes.push(((pixels[4 * i + k].to_u32() * a + 127) / 255).to_u8()) }
+        t.bytes.push(a.to_u8())
+    }
+    t.commands.push(TextureCommand { op: TextureCommand.WRITE, slot, x: area.x, y: area.y, width: area.width, height: area.height, first_byte })
+}
+
+/// The pixels of a `WRITE`.
+fn Textures.bytes_of(t: Textures, c: TextureCommand) -> [u8] {
+    t.bytes[c.first_byte.to_u64()..c.first_byte.to_u64() + byte_count(c.width, c.height)]
+}
+
+/// Forgets the commands, once they have been carried out. Keeps the memory for the next ones, unless it is a lot.
+fn Textures.forget_commands(mut t: Textures) {
+    t.commands.clear()
+    if t.bytes.cap() > 1048576 { t.bytes = [] } else { t.bytes.clear() }
+}

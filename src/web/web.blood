@@ -14,24 +14,32 @@
 /// and whatever that needs: that is what `Browser` is for.
 namespace pulse.web
 
-/// What the host needs to build the pipeline. host.js reads this by offset: every field is a `u32`.
-@repr(C) @derive(Copy, Eq, Show)
+/// What the host needs to build the pipelines. host.js reads this by position: every field is a `u32`.
+@repr(C) @derive(Eq, Show)
 pub struct Setup {
     /// Bytes of WGSL that `shader` copies.
     shader_bytes: u32 = 0
     vertex_stride: u32 = 0
     position_offset: u32 = 0
+    uv_offset: u32 = 0
     color_offset: u32 = 0
     uniform_bytes: u32 = 0
     samples: u32 = 0
+    /// `pulse.BLENDS`: twelve numbers of `Blend`.
+    blends: [pulse.Blend; 3] = pulse.BLENDS
 }
 
-/// The picture that `Op.Draw` just made. host.js reads this by offset: every field is four bytes.
+/// The picture that `Op.Draw` just made, and what to do before drawing it. host.js reads this by position: every
+/// field is four bytes.
 @repr(C) @derive(Copy, Eq, Show)
 pub struct FrameInfo {
-    /// Lengths of the arrays that `copy_picture` fills: `f32`s and `u32`s.
+    /// Lengths of the arrays that `copy_picture` fills. A vertex is eight `f32`s and a triangle three `u32`s.
     vertex_floats: u32 = 0
-    index_count: u32 = 0
+    triangle_count: u32 = 0
+    draw_count: u32 = 0
+    /// Lengths of the arrays that `copy_textures` fills. If there are any commands, they come first.
+    texture_commands: u32 = 0
+    texture_bytes: u32 = 0
     clear_r: f32 = 0.0
     clear_g: f32 = 0.0
     clear_b: f32 = 0.0
@@ -58,10 +66,12 @@ pub enum Op {
 @repr(C) @derive(Eq, Show)
 pub struct Call {
     op: Op = .Open
-    /// The canvas in points, with `scale` pixels each. For `Update` and `Draw`.
+    /// The canvas in points. For `Update` and `Draw`.
     width: f32 = 0.0
     height: f32 = 0.0
-    scale: f32 = 1.0
+    /// And in pixels, exactly, because clips are cut to those. 0 is one for each point.
+    pixel_width: u32 = 0
+    pixel_height: u32 = 0
     /// The handle of an open game, for all but `Open`.
     page: u64 = 0
     /// Any number. The same one gives the same game.
@@ -116,6 +126,7 @@ priv fn update_game<G: pulse.Game + std.Storable>(call: Call, update: |mut G, mu
         let events = std.mem.take(mut p.events)
         pulse.step(mut game, mut p.window, screen_of(call), p.clock.advance(call.time), events, update)
         std.hot.box_put(p.game, move game)
+        if !p.window.textures.commands.is_empty() { p.canvas.learn_textures(p.window.textures) }
     }
     std.hot.box_put(call.page, move p)
     running
@@ -125,10 +136,13 @@ priv fn draw_game<G: pulse.Game + std.Storable>(mut call: Call) -> bool {
     let .Some(p) = std.hot.try_box_take<Page>(call.page) else { return false }
     let drawn = p.window.frame > 0 && pulse.paint_boxed<G>(p.game, mut p.canvas, screen_of(call))
     if drawn {
-        let color = p.canvas.background
+        let color = p.canvas.clear_color()
         call.picture = FrameInfo {
-            vertex_floats: p.canvas.vertices.len().to_u32()
-            index_count: p.canvas.indices.len().to_u32()
+            vertex_floats: (p.canvas.vertices.len() * FLOATS_PER_VERTEX).to_u32()
+            triangle_count: p.canvas.triangles.len().to_u32()
+            draw_count: p.canvas.draws.len().to_u32()
+            texture_commands: p.window.textures.commands.len().to_u32()
+            texture_bytes: p.window.textures.bytes.len().to_u32()
             clear_r: color.r, clear_g: color.g, clear_b: color.b, clear_a: color.a
             quit: if p.window.quitting { 1 } else { 0 }
         }
@@ -137,7 +151,12 @@ priv fn draw_game<G: pulse.Game + std.Storable>(mut call: Call) -> bool {
     drawn
 }
 
-priv fn screen_of(call: Call) -> pulse.Screen { pulse.Screen { width: call.width, height: call.height, scale: call.scale } }
+priv const FLOATS_PER_VERTEX: u64 = pulse.VERTEX_STRIDE / 4
+
+priv fn screen_of(call: Call) -> pulse.Screen {
+    if call.pixel_width == 0 { return pulse.Screen.new(call.width, call.height, 1.0) }
+    pulse.Screen { width: call.width, height: call.height, pixel_width: call.pixel_width, pixel_height: call.pixel_height }
+}
 
 // The exports that are the same for every game. Those that return a `u32` give 1, or 0 if they could not do
 // it, for instance because `page` is not open.
@@ -145,12 +164,14 @@ priv fn screen_of(call: Call) -> pulse.Screen { pulse.Screen { width: call.width
 /// The exports below, as C functions. Blood lets nobody outside this package call them or export them again,
 /// but a game's module has to contain what its `web_game` calls, and then exports it too.
 ///
-/// No `bool`s: Blood passes one differently to a C function than an export takes it, and the call traps in a
+/// No enums or `bool`s in what these fill: an export looks at the old contents first, and garbage traps.
+/// No `bool`s to pass: Blood passes one differently to a C function than an export takes it, and the call traps in a
 /// browser, although only when the compiler happens to put both in one object file.
 pub extern service Browser {
     priv fn setup(mut out: Setup) = "web_setup"
     priv fn shader(mut out: [u8]) -> u32 = "web_shader"
-    priv fn copy_picture(page: u64, mut vertices: [f32], mut indices: [u32], mut uniform: [f32]) -> u32 = "web_copy"
+    priv fn copy_textures(page: u64, mut commands: [pulse.TextureCommand], mut bytes: [u8]) -> u32 = "web_textures"
+    priv fn copy_picture(page: u64, mut vertices: [pulse.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.Draw], mut uniform: [f32]) -> u32 = "web_copy"
     priv fn key(page: u64, code: [u8], down: u32) -> u32 = "web_key"
     priv fn char(page: u64, char: u32) -> u32 = "web_char"
     priv fn mouse_button(page: u64, button: i32, down: u32) -> u32 = "web_mouse_button"
@@ -165,10 +186,13 @@ priv fn link_exports() needs { Browser } {
     Browser.setup(mut described)
     let bytes: [u8; 0] = []
     let _ = Browser.shader(mut bytes)
-    let vertices: [f32; 0] = []
-    let indices: [u32; 0] = []
+    let commands: [pulse.TextureCommand; 0] = []
+    let _ = Browser.copy_textures(0, mut commands, mut bytes)
+    let vertices: [pulse.Vertex; 0] = []
+    let triangles: [[u32; 3]; 0] = []
+    let draws: [pulse.Draw; 0] = []
     let uniform: [f32; 0] = []
-    let _ = Browser.copy_picture(0, mut vertices, mut indices, mut uniform)
+    let _ = Browser.copy_picture(0, mut vertices, mut triangles, mut draws, mut uniform)
     let _ = Browser.key(0, b"", 0)
     let _ = Browser.char(0, 0)
     let _ = Browser.mouse_button(0, 0, 0)
@@ -183,6 +207,7 @@ pub fn setup(mut out: Setup) {
         shader_bytes: pulse.WGSL.len().to_u32()
         vertex_stride: pulse.VERTEX_STRIDE.to_u32()
         position_offset: pulse.POSITION_OFFSET.to_u32()
+        uv_offset: pulse.UV_OFFSET.to_u32()
         color_offset: pulse.COLOR_OFFSET.to_u32()
         uniform_bytes: pulse.UNIFORM_BYTES.to_u32()
         samples: pulse.SAMPLES
@@ -193,13 +218,26 @@ pub fn setup(mut out: Setup) {
 @export("web_shader")
 pub fn shader(mut out: [u8]) -> u32 { flag(copy(std.bytes.of_str(pulse.WGSL), mut out)) }
 
-/// Copies the last picture: vertices, indices, and the contents of the uniform buffer. Also 0 if a length
-/// differs from the `FrameInfo`'s (or, for `uniform`, from four).
+/// Copies what is to be done to the textures before the last picture is drawn, and then forgets it: `Textures`
+/// says what that is. Also 0, forgetting nothing, if a length differs from the `FrameInfo`'s.
+@export("web_textures")
+pub fn copy_textures(page: u64, mut commands: [pulse.TextureCommand], mut bytes: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return 0 }
+    let t = p.window.textures
+    let ok = copy(t.commands, mut commands) && copy(t.bytes, mut bytes)
+    if ok { p.window.textures.forget_commands() }
+    std.hot.box_put(page, move p)
+    flag(ok)
+}
+
+/// Copies the last picture: vertices, triangles, draws, and the contents of the uniform buffer. Also 0 if a
+/// length differs from the `FrameInfo`'s (or, for `uniform`, from four).
 @export("web_copy")
-pub fn copy_picture(page: u64, mut vertices: [f32], mut indices: [u32], mut uniform: [f32]) -> u32 {
+pub fn copy_picture(page: u64, mut vertices: [pulse.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.Draw], mut uniform: [f32]) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(page) else { return 0 }
     let c = p.canvas
-    let ok = copy(c.vertices, mut vertices) && copy(c.indices, mut indices) && copy(c.uniform(), mut uniform)
+    let ok = c.draws.len() == draws.len() && copy(c.vertices, mut vertices) && copy(c.triangles, mut triangles) && copy(c.uniform(), mut uniform)
+    if ok { for i in 0..draws.len() { draws[i] = c.draw_at(i) } }
     std.hot.box_put(page, move p)
     flag(ok)
 }

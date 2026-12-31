@@ -23,8 +23,16 @@ pub struct Stats {
 
 pub struct Report<G> { game: G, stats: Stats }
 
-/// The triangles' corners in a canvas, six numbers each, to compare two pictures without a GPU.
-pub fn vertices(c: pulse.Canvas) -> [f32] { c.vertices }
+/// The triangles' corners in a canvas, eight numbers each (x, y, two for the texture, and a colour), to compare
+/// two pictures without a GPU.
+pub fn vertices(c: pulse.Canvas) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for v in c.vertices { for x in [v.at.x, v.at.y, v.uv.x, v.uv.y, v.color.r, v.color.g, v.color.b, v.color.a] { out.push(x) } }
+    out
+}
+
+/// How many draw calls a canvas takes. Each change of texture, sampling, blend mode or clip starts another one.
+pub fn draw_calls(c: pulse.Canvas) -> u64 { c.draws.len() }
 
 /// `pulse.run`, with a count of what happened.
 pub fn run<G: pulse.Game + std.Storable>(config: pulse.Config, move game: G, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Report<G> needs { std.Unsafe, pulse.Desktop } fails { pulse.Error, E } {

@@ -12,11 +12,16 @@
 //       play('bat.wasm')
 //     </script>
 //
-// Everything about the picture comes from the module (src/web/web.blood): shader, vertex layout, triangles,
-// uniform contents, clear colour. This file owns the canvas, the GPU objects and the clock.
+// Everything about the picture comes from the module (src/web/web.blood): shader, vertex layout, blend modes,
+// textures, triangles, the list of draws, uniform contents, clear colour. This file owns the canvas, the GPU
+// objects and the clock. src/pulse/frame.blood describes the data, and how a frame is drawn.
 
 /// `Op` in web.blood.
 const OPEN = 0, UPDATE = 1, DRAW = 2, CLOSE = 3
+/// `TextureCommand.op` in texture.blood.
+const CREATE = 0, WRITE = 1, DESTROY = 2
+/// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` in frame.blood and `TextureCommand` in texture.blood.
+const CALL_BYTES = 96, SETUP_BYTES = 76, INFO_FIELDS = 10, DRAW_FIELDS = 9, COMMAND_FIELDS = 7
 
 /// The module and its memory. After an exception the instance must not be used again.
 class GameModule {
@@ -34,18 +39,20 @@ class GameModule {
     this.url = url
     this.exports = exports
     exports.__wasm_call_ctors?.()
-    this.callPtr = this.alloc(72)
+    this.callPtr = this.alloc(CALL_BYTES)
     this.keyCode = this.alloc(32)
     this.uniform = null
+    // Room for the arrays of a picture. Each grows to the largest so far.
     this.vertices = { ptr: 0, bytes: 0 }
-    this.indices = { ptr: 0, bytes: 0 }
+    this.triangles = { ptr: 0, bytes: 0 }
+    this.draws = { ptr: 0, bytes: 0 }
     // `Call` in web.blood. `call` writes the fields before `page`, and `time`; `web_game` writes `page`.
-    this.bytes(this.callPtr, 72).fill(0)
+    this.bytes(this.callPtr, CALL_BYTES).fill(0)
     const view = this.callView()
-    view.setBigUint64(24, seed, true)
-    view.setUint32(40, document.hasFocus() ? 1 : 0, true)
-    this.call(OPEN, start, 0, 0, 1)
-    this.handle = this.callView().getBigUint64(16, true)
+    view.setBigUint64(32, seed, true)
+    view.setUint32(48, document.hasFocus() ? 1 : 0, true)
+    this.call(OPEN, start)
+    this.handle = this.callView().getBigUint64(24, true)
   }
 
   alloc(bytes) {
@@ -60,18 +67,19 @@ class GameModule {
 
   /// Good only until the next call into the module, like `bytes`.
   callView() {
-    return new DataView(this.exports.memory.buffer, this.callPtr, 72)
+    return new DataView(this.exports.memory.buffer, this.callPtr, CALL_BYTES)
   }
 
   /// Calls the one export that the game itself has, for what depends on the game's type. `time` is in seconds.
-  /// The area is in points (CSS pixels) with `scale` pixels each.
-  call(op, time, width, height, scale) {
+  /// `area` is the canvas: `width` by `height` points (CSS pixels), and `pixelWidth` by `pixelHeight` pixels.
+  call(op, time, area = { width: 0, height: 0, pixelWidth: 0, pixelHeight: 0 }) {
     const view = this.callView()
     view.setUint32(0, op, true)
-    view.setFloat32(4, width, true)
-    view.setFloat32(8, height, true)
-    view.setFloat32(12, scale, true)
-    view.setFloat64(32, time, true)
+    view.setFloat32(4, area.width, true)
+    view.setFloat32(8, area.height, true)
+    view.setUint32(12, area.pixelWidth, true)
+    view.setUint32(16, area.pixelHeight, true)
+    view.setFloat64(40, time, true)
     this.check(this.exports.web_game(this.callPtr), 'web_game')
   }
 
@@ -82,11 +90,13 @@ class GameModule {
 
   /// `Setup` in web.blood, with the shader's text in place of its length.
   setup() {
-    const ptr = this.alloc(24)
+    const ptr = this.alloc(SETUP_BYTES)
     this.exports.web_setup(ptr)
-    const [shaderBytes, vertexStride, positionOffset, colorOffset, uniformBytes, samples] =
-      new Uint32Array(this.exports.memory.buffer, ptr, 6)
-    this.exports.blood_free(ptr, 24)
+    const [shaderBytes, vertexStride, positionOffset, uvOffset, colorOffset, uniformBytes, samples, ...factors] =
+      new Uint32Array(this.exports.memory.buffer, ptr, SETUP_BYTES / 4)
+    this.exports.blood_free(ptr, SETUP_BYTES)
+    const blends = []
+    for (let i = 0; i < factors.length; i += 4) blends.push(factors.slice(i, i + 4))
 
     const text = this.alloc(shaderBytes)
     this.check(this.exports.web_shader(text, shaderBytes), 'web_shader')
@@ -94,7 +104,7 @@ class GameModule {
     this.exports.blood_free(text, shaderBytes)
 
     this.uniform = { ptr: this.alloc(uniformBytes), bytes: uniformBytes }
-    return { shader, vertexStride, positionOffset, colorOffset, uniformBytes, samples }
+    return { shader, vertexStride, positionOffset, uvOffset, colorOffset, uniformBytes, samples, blends }
   }
 
   /// Makes `buffer` at least `bytes` long; its contents are lost if it has to grow.
@@ -113,38 +123,58 @@ class GameModule {
   }
 
   /// Moves the game on to `now`, in seconds from any start.
-  update(now, width, height, scale) {
-    this.call(UPDATE, now, width, height, scale)
+  update(now, area) {
+    this.call(UPDATE, now, area)
   }
 
   close() {
-    this.call(CLOSE, 0, 0, 0, 1)
+    this.call(CLOSE, 0)
   }
 
-  /// Draws the game as it is, which does not change it. The arrays are views: see `bytes`.
-  draw(width, height, scale) {
-    this.call(DRAW, 0, width, height, scale)
+  /// Draws the game as it is, which does not change it. The arrays are views: see `bytes`. If there is work to do
+  /// on the textures first, `runCommands(commands, bytes)` is called with it, once.
+  draw(area, runCommands) {
+    this.call(DRAW, 0, area)
     // `Call.picture`, a `FrameInfo` in web.blood.
-    const info = this.callPtr + 44
-    const [vertexFloats, indexCount] = new Uint32Array(this.exports.memory.buffer, info, 2)
-    const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 8, 4)
-    const [quit] = new Uint32Array(this.exports.memory.buffer, info + 24, 1)
+    const info = this.callPtr + 52
+    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, , , , , quit] =
+      new Uint32Array(this.exports.memory.buffer, info, INFO_FIELDS)
+    const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 20, 4)
+    if (commandCount > 0) this.textures(commandCount, textureBytes, runCommands)
+
     this.reserve(this.vertices, vertexFloats * 4)
-    this.reserve(this.indices, indexCount * 4)
-    this.check(this.exports.web_copy(this.handle, this.vertices.ptr, vertexFloats,
-      this.indices.ptr, indexCount, this.uniform.ptr, this.uniform.bytes / 4), 'web_copy')
+    this.reserve(this.triangles, triangleCount * 12)
+    this.reserve(this.draws, drawCount * DRAW_FIELDS * 4)
+    this.check(this.exports.web_copy(this.handle, this.vertices.ptr, vertexFloats / 8, this.triangles.ptr, triangleCount,
+      this.draws.ptr, drawCount, this.uniform.ptr, this.uniform.bytes / 4), 'web_copy')
     return {
       quit: quit !== 0,
       clear: { r, g, b, a },
-      indexCount,
       vertices: this.bytes(this.vertices.ptr, vertexFloats * 4),
-      indices: this.bytes(this.indices.ptr, indexCount * 4),
+      indices: this.bytes(this.triangles.ptr, triangleCount * 12),
+      draws: new Uint32Array(this.exports.memory.buffer, this.draws.ptr, drawCount * DRAW_FIELDS),
       uniform: this.bytes(this.uniform.ptr, this.uniform.bytes),
     }
   }
+
+  textures(commandCount, byteCount, runCommands) {
+    const commandBytes = commandCount * COMMAND_FIELDS * 4
+    const commands = this.alloc(commandBytes)
+    const pixels = this.alloc(Math.max(byteCount, 1))
+    this.check(this.exports.web_textures(this.handle, commands, commandCount, pixels, byteCount), 'web_textures')
+    runCommands(new Uint32Array(this.exports.memory.buffer, commands, commandCount * COMMAND_FIELDS), this.bytes(pixels, byteCount))
+    this.exports.blood_free(pixels, Math.max(byteCount, 1))
+    this.exports.blood_free(commands, commandBytes)
+  }
 }
 
-/// The browser's counterpart of src/pulse/renderer.blood.
+/// By the numbers in `Blend` in frame.blood.
+const BLEND_FACTORS = ['zero', 'one', 'dst', 'one-minus-src-alpha']
+/// In the order of `sampler_index` in frame.blood.
+const FILTER_MODES = ['nearest', 'linear']
+const ADDRESS_MODES = ['clamp-to-edge', 'repeat', 'mirror-repeat']
+
+/// The browser's counterpart of src/pulse/renderer.blood, step for step. Change both together.
 class Renderer {
   constructor(device, context, format, setup) {
     this.device = device
@@ -154,14 +184,30 @@ class Renderer {
     this.msaa = null
     this.vertices = null
     this.indices = null
+    // By slot.
+    this.textures = []
     // Opaque, like the native window. The preferred format is never an `-srgb` one, so the module's
     // sRGB colours are stored unchanged.
     context.configure({ device, format, alphaMode: 'opaque' })
 
     const module = device.createShaderModule({ label: 'pulse', code: setup.shader })
-    this.pipeline = device.createRenderPipeline({
+    const frameLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform', minBindingSize: setup.uniformBytes } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ],
+    })
+    this.textureLayout = device.createBindGroupLayout({
+      entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }],
+    })
+    this.uniform = device.createBuffer({
+      label: 'pulse screen',
+      size: setup.uniformBytes,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    })
+    this.pipelines = setup.blends.map(([srcColor, dstColor, srcAlpha, dstAlpha]) => device.createRenderPipeline({
       label: 'pulse',
-      layout: 'auto',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.textureLayout] }),
       vertex: {
         module,
         entryPoint: 'vs_main',
@@ -169,7 +215,8 @@ class Renderer {
           arrayStride: setup.vertexStride,
           attributes: [
             { shaderLocation: 0, offset: setup.positionOffset, format: 'float32x2' },
-            { shaderLocation: 1, offset: setup.colorOffset, format: 'float32x4' },
+            { shaderLocation: 1, offset: setup.uvOffset, format: 'float32x2' },
+            { shaderLocation: 2, offset: setup.colorOffset, format: 'float32x4' },
           ],
         }],
       },
@@ -178,25 +225,48 @@ class Renderer {
         entryPoint: 'fs_main',
         targets: [{
           format,
-          // As `wgpu.alpha_blend`.
           blend: {
-            color: { operation: 'add', srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
-            alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+            color: { operation: 'add', srcFactor: BLEND_FACTORS[srcColor], dstFactor: BLEND_FACTORS[dstColor] },
+            alpha: { operation: 'add', srcFactor: BLEND_FACTORS[srcAlpha], dstFactor: BLEND_FACTORS[dstAlpha] },
           },
         }],
       },
       primitive: { topology: 'triangle-list' },
       multisample: { count: setup.samples },
-    })
-    this.uniform = device.createBuffer({
-      label: 'pulse screen',
-      size: setup.uniformBytes,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    })
-    this.group = device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: this.uniform } }],
-    })
+    }))
+    this.frameGroups = ADDRESS_MODES.flatMap((wrap) => FILTER_MODES.map((filter) => device.createBindGroup({
+      layout: frameLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.uniform } },
+        {
+          binding: 1,
+          resource: device.createSampler({ addressModeU: wrap, addressModeV: wrap, addressModeW: wrap, magFilter: filter, minFilter: filter }),
+        },
+      ],
+    })))
+  }
+
+  /// Carries out `TextureCommand`s. Call it between two frames.
+  runCommands(commands, bytes) {
+    for (let i = 0; i < commands.length; i += COMMAND_FIELDS) {
+      const [op, slot, x, y, width, height, firstByte] = commands.subarray(i, i + COMMAND_FIELDS)
+      if (op === CREATE) {
+        const texture = this.device.createTexture({
+          label: 'pulse texture',
+          size: [width, height],
+          format: 'rgba8unorm',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        })
+        const group = this.device.createBindGroup({ layout: this.textureLayout, entries: [{ binding: 0, resource: texture.createView() }] })
+        this.textures[slot] = { texture, group }
+      } else if (op === WRITE) {
+        this.device.queue.writeTexture({ texture: this.textures[slot].texture, origin: [x, y] }, bytes,
+          { offset: firstByte, bytesPerRow: width * 4, rowsPerImage: height }, [width, height])
+      } else if (op === DESTROY) {
+        this.textures[slot].texture.destroy()
+        this.textures[slot] = null
+      }
+    }
   }
 
   /// `buffer` if it holds `bytes`, otherwise a new one with room to spare.
@@ -206,7 +276,7 @@ class Renderer {
     return this.device.createBuffer({ label, size: Math.max(bytes * 2, 16384), usage: usage | GPUBufferUsage.COPY_DST })
   }
 
-  /// Stretches the frame over the whole canvas, however many pixels that has.
+  /// Clears the canvas and draws the frame. Its textures must be there: see `runCommands`.
   render(frame) {
     const target = this.context.getCurrentTexture()
     if (this.msaa?.width !== target.width || this.msaa?.height !== target.height) {
@@ -236,12 +306,15 @@ class Renderer {
         storeOp: 'discard',
       }],
     })
-    if (frame.indexCount > 0) {
-      pass.setPipeline(this.pipeline)
-      pass.setBindGroup(0, this.group)
-      pass.setVertexBuffer(0, this.vertices)
-      pass.setIndexBuffer(this.indices, 'uint32')
-      pass.drawIndexed(frame.indexCount)
+    pass.setVertexBuffer(0, this.vertices)
+    pass.setIndexBuffer(this.indices, 'uint32')
+    for (let i = 0; i < frame.draws.length; i += DRAW_FIELDS) {
+      const [firstIndex, indexCount, texture, sampler, blend, x, y, width, height] = frame.draws.subarray(i, i + DRAW_FIELDS)
+      pass.setPipeline(this.pipelines[blend])
+      pass.setBindGroup(0, this.frameGroups[sampler])
+      pass.setBindGroup(1, this.textures[texture].group)
+      pass.setScissorRect(x, y, width, height)
+      pass.drawIndexed(indexCount, 1, firstIndex)
     }
     pass.end()
     queue.submit([encoder.finish()])
@@ -413,11 +486,18 @@ async function start(canvas, wasmUrl, onQuit, onError) {
     const context = canvas.getContext('webgpu')
     const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), game.setup())
 
+    // Live, like `size`.
+    const area = {
+      get width() { return size.width },
+      get height() { return size.height },
+      get pixelWidth() { return canvas.width },
+      get pixelHeight() { return canvas.height },
+    }
     let requested = false
     let updated = false
     /// Draws the game as it is. Returns whether it has quit.
     const draw = () => {
-      const picture = game.draw(size.width, size.height, canvas.width / size.width)
+      const picture = game.draw(area, (commands, bytes) => renderer.runCommands(commands, bytes))
       renderer.render(picture)
       return picture.quit
     }
@@ -426,7 +506,7 @@ async function start(canvas, wasmUrl, onQuit, onError) {
       if (!running) return
       try {
         if (size.width > 0 && size.height > 0) {
-          game.update(frozen === null ? now / 1000 : 0, size.width, size.height, canvas.width / size.width)
+          game.update(frozen === null ? now / 1000 : 0, area)
           updated = true
           if (draw()) {
             running = false

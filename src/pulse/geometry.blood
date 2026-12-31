@@ -6,7 +6,7 @@
 namespace pulse
 
 /// A position, a movement or a direction, in points: x to the right, y down.
-@derive(Copy, Eq, Show)
+@repr(C) @derive(Copy, Eq, Show)
 pub struct Vec2 { x: f32, y: f32 }
 
 pub const Vec2.ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 }
@@ -65,7 +65,7 @@ pub fn Rect.corners(r: Rect) -> [Vec2; 4] {
 }
 
 /// sRGB-encoded with straight (not premultiplied) alpha; channels are 0 to 1, as in CSS.
-@derive(Copy, Eq, Show)
+@repr(C) @derive(Copy, Eq, Show)
 pub struct Color { r: f32, g: f32, b: f32, a: f32 = 1.0 }
 
 pub const Color.BLACK: Color = Color { r: 0.0, g: 0.0, b: 0.0 }
@@ -87,8 +87,13 @@ pub fn Color.mix(a: Color, b: Color, t: f32) -> Color {
     Color { r: std.f32.lerp(a.r, b.r, t), g: std.f32.lerp(a.g, b.g, t), b: std.f32.lerp(a.b, b.b, t), a: std.f32.lerp(a.a, b.a, t) }
 }
 
-/// The area that a game plays in and is drawn on: points, each of them `scale` pixels.
+/// The area that a game plays in and is drawn on: points, and the pixels that they are stretched over.
 @derive(Copy, Eq, Show)
-struct Screen { width: f32, height: f32, scale: f32 = 1.0 }
+struct Screen { width: f32, height: f32, pixel_width: u32, pixel_height: u32 }
 
+/// `scale` pixels per point.
+fn Screen.new(width: f32, height: f32, scale: f32) -> Screen {
+    Screen { width, height, pixel_width: std.f32.round(width * scale).to_u32(), pixel_height: std.f32.round(height * scale).to_u32() }
+}
+fn Screen.scale(s: Screen) -> f32 { if s.width > 0.0 { s.pixel_width.to_f32() / s.width } else { 1.0 } }
 fn Screen.bounds(s: Screen) -> Rect { Rect { x: 0.0, y: 0.0, w: s.width, h: s.height } }

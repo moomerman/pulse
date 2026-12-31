@@ -56,10 +56,10 @@ test "each line is aligned by itself" {
 }
 
 test "text lands on its pixels" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         let c = blank()
         c.text("T", .{ x: 10.0, y: 5.0 }, 20.0, RED)
-        let p = pixels(c, 1)?
+        let p = pixels(c)?
         assert px(p, W, 10, 5) == (255, 0, 0, 255) && px(p, W, 19, 6) == (255, 0, 0, 255)
         assert px(p, W, 14, 18) == (255, 0, 0, 255) && px(p, W, 15, 18) == (255, 0, 0, 255)
         assert px(p, W, 13, 18) == (0, 0, 0, 255) && px(p, W, 14, 19) == (0, 0, 0, 255) && px(p, W, 20, 5) == (0, 0, 0, 255)
@@ -67,14 +67,13 @@ test "text lands on its pixels" {
 }
 
 test "dots of whole pixels are sharp, also centred and scaled" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, Offscreen } {
         for (units, scale) in [(1.0f32, 1u32), (2.0, 1), (0.5, 2)] {
-            let c = blank()
-            c.screen = Screen { width: W.to_f32(), height: H.to_f32(), scale: scale.to_f32() }
+            let c = blank_at(scale)
             c.with_transform(Transform.from_translation(.{ x: 31.3, y: 20.4 }).scaled(units)) { mut c =>
                 c.text("Hi", Vec2.ZERO, 10.0, RED, align: .Center, vertical: .Middle)
             }
-            let p = pixels(c, scale)?
+            let p = pixels(c)?
             let red: u64 = 0
             for i in 0..(W * H * scale * scale).to_u64() {
                 let (r, _, _, _) = px(p, W * scale, i % (W * scale).to_u64(), i / (W * scale).to_u64())
