@@ -1,0 +1,171 @@
+/// Tiles that are round where they end: the four frames with edges that go with a frame, drawn from it. How a map puts them
+/// together is in `pulse`, at `Animation.edges`.
+namespace editor
+
+/// How far in the edge is, along a side. It begins and ends at 0, so that a tile goes on in the next.
+priv fn shore(i: i32, side: i32) -> i32 {
+    if side < 8 { return 0 }
+    let k = i * 16 / side
+    if k >= 3 && k <= 5 || k >= 10 && k <= 13 { 1 } else { 0 }
+}
+
+/// Which sides of a tile end, and whether only its corners do.
+@derive(Copy, Eq)
+struct EdgeKind { across: bool, down: bool, corners: bool }
+
+/// In the order of `pulse.Animation.edges`.
+priv const EDGE_KINDS: [EdgeKind; 4] = [
+    EdgeKind { across: true, down: true, corners: false }
+    EdgeKind { across: true, down: false, corners: false }
+    EdgeKind { across: false, down: true, corners: false }
+    EdgeKind { across: false, down: false, corners: true }
+]
+
+/// Whether a pixel belongs to the tile. It may be one of the tiles beside it.
+priv fn is_ground(kind: EdgeKind, x: i32, y: i32, w: i32, h: i32) -> bool {
+    if kind.corners { return !((x < 0 || x >= w) && (y < 0 || y >= h)) }
+    let (along_x, along_y) = (std.num.clamp(x, 0, w - 1), std.num.clamp(y, 0, h - 1))
+    if kind.across && (x < shore(along_y, h) || x >= w - shore(along_y, h)) { return false }
+    if kind.down && (y < shore(along_x, w) || y >= h - shore(along_x, w)) { return false }
+    if kind.across && kind.down {
+        // A quarter of a circle in each corner.
+        let r = std.num.min(w, h).to_f32() * 0.3
+        let dx = r - (std.num.min(x, w - 1 - x).to_f32() + 0.5)
+        let dy = r - (std.num.min(y, h - 1 - y).to_f32() + 0.5)
+        if dx > 0.0 && dy > 0.0 && dx * dx + dy * dy > r * r { return false }
+    }
+    true
+}
+
+/// The colour of the bank: that of most of the tile, but darker.
+priv fn bank_of(p: pulse.Pixels) -> [u8; 4] {
+    let sum = [0u64; 3]
+    let n = 0u64
+    for y in 0..p.height() { for x in 0..p.width() {
+        let c = p.at(x, y)
+        if c[3] < 128 { continue }
+        for i in 0..3u64 { sum[i] += c[i].to_u64() }
+        n += 1
+    } }
+    if n == 0 { return [0, 0, 0, 0] }
+    [(sum[0] * 62 / (n * 100)).to_u8(), (sum[1] * 62 / (n * 100)).to_u8(), (sum[2] * 62 / (n * 100)).to_u8(), 255]
+}
+
+/// The four frames that go with one. What is outside is clear.
+fn edges_of(p: pulse.Pixels) -> Vec<pulse.Pixels> {
+    let (w, h) = (p.width().to_i32(), p.height().to_i32())
+    let bank = bank_of(p)
+    let out: Vec<pulse.Pixels> = []
+    for kind in EDGE_KINDS {
+        let q = p.clone()
+        for y in 0..h { for x in 0..w {
+            let (px, py) = (x.to_u32(), y.to_u32())
+            if !is_ground(kind, x, y, w, h) {
+                q.set(px, py, [0, 0, 0, 0])
+                continue
+            }
+            let at_edge = false
+            for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] { if !is_ground(kind, x + dx, y + dy, w, h) { at_edge = true } }
+            // The banks of the tiles beside it meet there.
+            if kind.corners { at_edge = (x == 0 || x == w - 1) && (y == 0 || y == h - 1) }
+            if at_edge && p.at(px, py)[3] >= 128 { q.set(px, py, bank) }
+        } }
+        out.push(move q)
+    }
+    out
+}
+
+/// The four edges of a frame of an animation, by their numbers in the picture.
+fn edges_for(a: pulse.Animation, frame: u32) -> Option<[u32; 4]> {
+    if a.edges.len() != 4 * a.frames.len() { return .None }
+    for i in 0..a.frames.len() { if a.frames[i] == frame { return .Some([a.edges[4 * i], a.edges[4 * i + 1], a.edges[4 * i + 2], a.edges[4 * i + 3]]) } }
+    .None
+}
+
+/// Gives every frame of an animation its edges: those that it had in `before`, or new ones at the end of the picture. False,
+/// having changed nothing, if there is no room for them.
+fn Art.complete_edges(mut a: Art, i: u64, before: pulse.Animation) -> bool {
+    let known: Vec<(u32, [u32; 4])> = []
+    let missing: Vec<u32> = []
+    for f in a.file.animations[i].frames {
+        if (std.slice.any(known) { k => k.0 == f }) || missing.contains(f) { continue }
+        if edges_for(before, f) is .Some(e) { known.push((f, e)) } else { missing.push(f) }
+    }
+    if !missing.is_empty() {
+        let count = a.count()
+        // They are not there yet, and `arrange` would let go of what is not complete.
+        a.file.animations[i].edges.clear()
+        let order: Vec<Option<u32>> = [.Some(k) for k in 0..count]
+        for _ in 0..4 * missing.len() { order.push(.None) }
+        if !a.arrange(order) { return false }
+        let next = count
+        for f in missing {
+            let drawn = edges_of(a.pixels(f))
+            for k in 0..4u64 { a.set_pixels(next + k.to_u32(), drawn[k]) }
+            known.push((f, [next, next + 1, next + 2, next + 3]))
+            next += 4
+        }
+    }
+    let edges: Vec<u32> = []
+    for f in a.file.animations[i].frames { for k in known { if k.0 == f { for e in k.1 { edges.push(e) } } } }
+    a.file.animations[i].edges = move edges
+    true
+}
+
+/// After frames of `before` have been drawn on: their edges follow, if nobody has touched those up.
+fn Art.follow_edges(mut a: Art, before: Art) {
+    for x in a.file.animations.clone() {
+        for f in x.frames {
+            let .Some(edges) = edges_for(x, f) else { continue }
+            if f >= before.count() || a.pixels(f) == before.pixels(f) { continue }
+            let old = edges_of(before.pixels(f))
+            let new = edges_of(a.pixels(f))
+            for k in 0..4u64 { if edges[k] < before.count() { if before.pixels(edges[k]) == old[k] { a.set_pixels(edges[k], new[k]) } } }
+        }
+    }
+}
+
+/// Round where it ends, or square again. The frames with the edges are at the end of the picture, and go away again.
+fn Doc.change_edges(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    if d.stroke is .Some(_) || !d.may_rearrange() { return }
+    let before = d.art.clone()
+    let was = d.art.file.animations[i].clone()
+    if was.edges.is_empty() {
+        if !d.art.complete_edges(i, was) {
+            d.trouble = "There is no room for the edges in one picture."
+            return
+        }
+    } else {
+        d.art.file.animations[i].edges.clear()
+        let used: Vec<u32> = []
+        for x in d.art.file.animations {
+            for f in x.frames { used.push(f) }
+            for f in x.edges { used.push(f) }
+        }
+        let order: Vec<Option<u32>> = [.Some(f) for f in 0..d.art.count() if used.contains(f) || !was.edges.contains(f)]
+        let _ = d.art.arrange(order)
+    }
+    d.done(move before)
+}
+
+/// To the first frame with an edge, to draw on it.
+fn Doc.touch_up_edges(mut d: Doc) {
+    let first = if d.art.animation() is .Some(a) && !a.edges.is_empty() { (edges_for(a, d.art.frame()) ?? [a.edges[0]; 4])[0] } else { return }
+    d.show_animation(.None)
+    d.go_to(first.to_u64())
+}
+
+fn Doc.change_solid(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    let before = d.art.clone()
+    d.art.file.animations[i].solid = !d.art.file.animations[i].solid
+    d.done(move before)
+}
+
+fn Doc.change_mix(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    let before = d.art.clone()
+    d.art.file.animations[i].mix = !d.art.file.animations[i].mix
+    d.done(move before)
+}

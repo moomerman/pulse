@@ -113,7 +113,7 @@ fn Art.pixels(a: Art, frame: u32) -> pulse.Pixels {
     a.sheet.crop(frame % a.columns() * a.width(), frame / a.columns() * a.height(), a.width(), a.height())
 }
 
-priv fn Art.set_pixels(mut a: Art, frame: u32, p: pulse.Pixels) {
+fn Art.set_pixels(mut a: Art, frame: u32, p: pulse.Pixels) {
     put(mut a.sheet, p, (frame % a.columns() * a.width()).to_i32(), (frame / a.columns() * a.height()).to_i32(), false)
 }
 
@@ -122,7 +122,7 @@ fn Art.hold(a: Art) -> pulse.Vec2 { a.file.hold ?? pulse.Vec2 { x: a.width().to_
 
 /// Puts the frames of the picture in this order, side by side, and has the animations go along. `.None` is a new, clear one. False,
 /// changing nothing, if there is no room.
-priv fn Art.arrange(mut a: Art, order: [Option<u32>]) -> bool {
+fn Art.arrange(mut a: Art, order: [Option<u32>]) -> bool {
     let (w, h) = (a.width(), a.height())
     if order.is_empty() || order.len() * w.to_u64() > pulse.MAX_TEXTURE_SIDE.to_u64() { return false }
     let sheet = pulse.Pixels.new(w * order.len().to_u32(), h)
@@ -135,7 +135,15 @@ priv fn Art.arrange(mut a: Art, order: [Option<u32>]) -> bool {
     a.sheet = move sheet
     for x in mut a.file.animations {
         let frames: Vec<u32> = []
-        for f in x.frames { if places[f.to_u64()] is .Some(p) { frames.push(p) } }
+        let edges: Vec<u32> = []
+        let has_edges = x.edges.len() == 4 * x.frames.len()
+        for k in 0..x.frames.len() {
+            let .Some(p) = places[x.frames[k].to_u64()] else { continue }
+            frames.push(p)
+            if has_edges { for e in x.edges[4 * k..4 * k + 4] { if places[e.to_u64()] is .Some(q) { edges.push(q) } } }
+        }
+        // Without one of them the tile is square again.
+        x.edges = if edges.len() == 4 * frames.len() { move edges } else { [] }
         x.frames = move frames
     }
     let shown = if a.animation() is .Some(x) { x.name.clone() } else { "" }
@@ -154,7 +162,7 @@ fn Doc.failed_to_save(mut d: Doc, why: str) {
 }
 
 /// Whether the frames of the picture may change places or size. No, if another sprite counts them too.
-priv fn Doc.may_rearrange(mut d: Doc) -> bool {
+fn Doc.may_rearrange(mut d: Doc) -> bool {
     if d.partner != "" { d.trouble = "${d.partner} uses the same picture, so its frames stay where they are." }
     d.partner == ""
 }
@@ -289,6 +297,7 @@ fn Doc.release(mut d: Doc) {
         let _ = try d.undo.pop()
         return
     }
+    d.follow_edges()
     d.changed(true, false)
 }
 
@@ -310,7 +319,22 @@ priv fn Doc.edit_frame(mut d: Doc, change: |mut pulse.Pixels| -> ()) {
     if p == d.art.pixels(number) { return }
     d.remember()
     d.art.set_pixels(number, p)
+    d.follow_edges()
     d.changed(true, false)
+}
+
+/// After a change to the picture that `undo` can take back.
+priv fn Doc.follow_edges(mut d: Doc) {
+    if d.undo.is_empty() { return }
+    let before = d.undo[d.undo.len() - 1].clone()
+    d.art.follow_edges(before)
+}
+
+/// After a change to the list of frames that is shown: new ones get edges, if the others have some.
+priv fn Doc.complete_edges(mut d: Doc, before: Art) {
+    let .Some(i) = d.art.play else { return }
+    let was = before.file.animations[i].clone()
+    if !was.edges.is_empty() { let _ = d.art.complete_edges(i, was) }
 }
 
 /// Moves the selection, or all of the frame.
@@ -390,6 +414,7 @@ fn Doc.add_frame(mut d: Doc, copy: bool) {
     if copy { d.art.set_pixels(place, pixels) }
     d.art.at = std.num.min(before.at, before.strip().len() - 1) + 1
     if d.art.play is .Some(i) { let _ = try d.art.file.animations[i].frames.insert(d.art.at, place) }
+    d.complete_edges(before)
     d.done(move before)
 }
 
@@ -401,6 +426,7 @@ fn Doc.repeat_frame(mut d: Doc) {
     let frame = d.art.frame()
     d.art.at = std.num.min(d.art.at, d.art.strip().len() - 1) + 1
     let _ = try d.art.file.animations[i].frames.insert(d.art.at, frame)
+    d.complete_edges(before)
     d.done(move before)
 }
 
@@ -416,6 +442,7 @@ fn Doc.remove_frame(mut d: Doc) {
         let order: Vec<Option<u32>> = [.Some(f) for f in strip if f != strip[at]]
         let _ = d.art.arrange(order)
     }
+    d.complete_edges(before)
     d.art.at = std.num.min(at, strip.len() - 2)
     d.done(move before)
 }
@@ -435,12 +462,13 @@ fn Doc.move_frame(mut d: Doc, right: bool) {
         let order: Vec<Option<u32>> = [.Some(f) for f in strip]
         let _ = d.art.arrange(order)
     }
+    d.complete_edges(before)
     d.art.at = to
     d.done(move before)
 }
 
 /// `before` is what undo goes back to.
-priv fn Doc.done(mut d: Doc, move before: Art) {
+fn Doc.done(mut d: Doc, move before: Art) {
     let after = std.mem.replace(mut d.art, move before)
     d.remember()
     let image = after.sheet != d.art.sheet
@@ -542,6 +570,7 @@ fn Doc.apply_size(mut d: Doc) {
     d.art.file.width = .Some(w)
     d.art.file.height = .Some(h)
     if d.art.file.hold is .Some(at) { d.art.file.hold = .Some(at.add(.{ x: dx.to_f32(), y: dy.to_f32() })) }
+    d.art.follow_edges(before)
     d.done(move before)
 }
 

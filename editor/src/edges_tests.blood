@@ -1,0 +1,100 @@
+namespace editor
+
+priv const LAKE_BLUE: [u8; 4] = [50, 100, 200, 255]
+priv const ROCK_RED: [u8; 4] = [200, 50, 50, 255]
+
+/// Two frames of 16 by 16 in one picture, both of them of the water, and one for something else.
+priv fn lake() -> Doc {
+    let sheet = pulse.Pixels.filled(48, 16, LAKE_BLUE)
+    for y in 0..16u32 { for x in 32..48u32 { sheet.set(x, y, ROCK_RED) } }
+    let file = pulse.SpriteFile { image: "lake.png", width: .Some(16), height: .Some(16), animations: [
+        pulse.Animation { name: "water", frames: [0, 1, 0], solid: true }, pulse.Animation { name: "rock", frames: [2] }
+    ] }
+    let d = Doc.open("lake.sprite", "lake.png", move sheet, .Some(move file), "{}")
+    d.show_animation(.Some(0))
+    d
+}
+
+priv fn is_clear(p: pulse.Pixels, x: u32, y: u32) -> bool { p.at(x, y)[3] == 0 }
+
+test "the edges of a tile are round, have a bank, and go on in the next tile" {
+    let all = edges_of(pulse.Pixels.filled(16, 16, LAKE_BLUE))
+    let (alone, upright, level, notched) = (all[0].clone(), all[1].clone(), all[2].clone(), all[3].clone())
+    let bank = [31u8, 62, 124, 255]
+    assert is_clear(alone, 0, 0) && is_clear(alone, 15, 15) && !is_clear(alone, 8, 0) && alone.at(8, 8) == LAKE_BLUE
+    // At the left and right only, and the same in every row where two of them meet.
+    assert upright.at(0, 0) == bank && upright.at(0, 15) == bank && upright.at(1, 0) == LAKE_BLUE && upright.at(8, 0) == LAKE_BLUE && is_clear(upright, 0, 4)
+    for k in 0..16u32 { assert is_clear(level, k, 0) == is_clear(upright, 0, k) }
+    // Where the round one passes into the straight ones, nothing jumps.
+    for k in 0..16u32 {
+        assert alone.at(7, k) == level.at(7, k) && alone.at(8, k) == level.at(8, k)
+        assert alone.at(k, 7) == upright.at(k, 7) && alone.at(k, 8) == upright.at(k, 8)
+    }
+    assert notched.at(0, 0) == bank && notched.at(1, 1) == LAKE_BLUE && notched.at(8, 0) == LAKE_BLUE
+    // Clear pixels stay clear, and a small tile has edges too.
+    assert edges_of(pulse.Pixels.new(16, 16))[1] == pulse.Pixels.new(16, 16) && edges_of(pulse.Pixels.filled(1, 1, LAKE_BLUE)).len() == 4
+}
+
+test "a tile becomes round and square again" {
+    let d = lake()
+    d.change_edges()
+    // Four for each frame that is different.
+    assert d.art.count() == 11 && d.art.file.animations[0].edges == [3u32, 4, 5, 6, 7, 8, 9, 10, 3, 4, 5, 6] && d.art.file.animations[1].edges.is_empty()
+    assert d.art.pixels(3) == edges_of(d.art.pixels(0))[0] && d.unsaved_image && d.unsaved_file
+    let there = pulse.SpriteFile.parse(std.bytes.of_str(sprite_text(d.art.file, "{}")))?
+    assert there == d.art.file
+    there.check(d.art.sheet.width(), d.art.sheet.height())?
+    d.change_edges()
+    assert d.art.count() == 3 && d.art.file.animations[0].edges.is_empty()
+    d.step_back()
+    assert d.art.count() == 11
+}
+
+test "the edges follow what is drawn, but not over what somebody has touched up" {
+    let d = lake()
+    d.change_edges()
+    let dot = Brush { tool: .Pencil, ink: Ink { rgba: ROCK_RED }, mirror: false }
+    let _ = d.press(Spot { x: 8, y: 8 }, dot, false, false)
+    d.release()
+    assert d.art.pixels(3).at(8, 8) == ROCK_RED && d.art.pixels(7).at(8, 8) == LAKE_BLUE
+    d.step_back()
+    assert d.art.pixels(3).at(8, 8) == LAKE_BLUE
+    d.touch_up_edges()
+    assert d.art.play is .None && d.art.frame() == 3
+    let _ = d.press(Spot { x: 5, y: 5 }, dot, false, false)
+    d.release()
+    d.show_animation(.Some(0))
+    let _ = d.press(Spot { x: 8, y: 8 }, dot, false, false)
+    d.release()
+    assert d.art.pixels(3).at(8, 8) == LAKE_BLUE && d.art.pixels(3).at(5, 5) == ROCK_RED && d.art.pixels(4).at(8, 8) == ROCK_RED
+}
+
+test "frames that come, go and change places keep their edges" {
+    let d = lake()
+    d.change_edges()
+    d.go_to(1)
+    d.move_frame(false)
+    assert d.art.file.animations[0].frames == [1u32, 0, 0] && d.art.file.animations[0].edges == [7u32, 8, 9, 10, 3, 4, 5, 6, 3, 4, 5, 6]
+    d.remove_frame()
+    assert d.art.file.animations[0].edges == [3u32, 4, 5, 6, 3, 4, 5, 6]
+    // A new frame gets some.
+    d.add_frame(true)
+    let a = d.art.file.animations[0].clone()
+    assert a.frames.len() == 3 && a.edges.len() == 12 && edges_for(a, a.frames[1]) is .Some(e) && d.art.pixels(e[0]) == edges_of(d.art.pixels(a.frames[1]))[0]
+    // All numbers change with the order in the picture.
+    d.show_animation(.None)
+    d.go_to(0)
+    d.move_frame(true)
+    let b = d.art.file.animations[0].clone()
+    assert b.frames[0] == 1 && b.edges[0] == 3
+    // Without one of its edges it is square.
+    d.go_to(3)
+    d.remove_frame()
+    assert d.art.file.animations[0].edges.is_empty() && d.art.file.animations[0].solid
+}
+
+test "of many animations those around the one in hand are shown" {
+    let widths = [40.0f32, 40.0, 40.0, 40.0, 40.0]
+    assert chips_shown(widths, 0, 1000.0) == Chips { start: 0, end: 5 } && chips_shown(widths, 2, 140.0) == Chips { start: 1, end: 4 }
+    assert chips_shown(widths, 4, 100.0) == Chips { start: 3, end: 5 } && chips_shown(widths, 9, 10.0) == Chips { start: 4, end: 5 } && chips_shown([], 0, 10.0) == Chips { start: 0, end: 0 }
+}
