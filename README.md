@@ -17,7 +17,7 @@ The three libraries are linked statically, so the program needs only libraries t
 | macOS arm64 | Xcode command line tools | Built, tested and run |
 | macOS x86_64 | the same | Cross-built from arm64, not run |
 | Linux arm64, X11 and Wayland | see below | Before `pulse`: built, tested and run in a Debian 13 container, on a software GPU. Since: compiled, not linked or run |
-| Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. Two tests of clips fail there: that GPU, llvmpipe, half fills the pixels just outside a clip |
+| Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. That GPU, llvmpipe, half fills the pixels just left of a clip and just above it, and the tests allow for that |
 | Windows x86_64 | Visual Studio build tools, Git Bash for the script | **Never linked with the real Windows SDK, never run** |
 
 The part of `pulse` that is in C, `pulse/native/audio.c`, is compiled by the same script. Run it again when that file has changed.
@@ -44,6 +44,8 @@ The library is the package in `pulse/`, which has no program of its own. The exa
 blood check                     # the library and the examples
 blood test                      # draws offscreen; a few tests briefly open a window, so it needs a display
 ```
+
+Every pull request runs these on Linux and macOS, and also builds everything: see `.github/workflows/checks.yml`. `sh tools/build_all.sh /tmp/pulse-build` does the building on your own machine.
 
 **The demo**, in `examples/demo`, is an animated scene. Space pauses, hold the left mouse button for a cursor, Escape quits.
 
