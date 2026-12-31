@@ -18,7 +18,7 @@ pub struct Options {
     png: bool
 }
 
-fn windowed(o: Options) needs { std.sys.Random, std.Unsafe, pulse.Desktop } fails { pulse.Error, std.os.Errno } {
+fn windowed(o: Options) needs { std.sys.Random, std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails { pulse.Error, std.os.Errno } {
     let seed = o.seed ?? std.rand.below(std.u64.MAX)?
     let _ = pulse.run(.{ title: "Thirst", max_frames: o.frames }, { _ => Thirst.new(seed) }, Thirst.update)?
 }

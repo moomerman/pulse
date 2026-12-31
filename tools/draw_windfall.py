@@ -14,6 +14,7 @@ COLORS = {
     '.': (0, 0, 0, 0), 'k': (34, 24, 32, 255), 'w': (255, 255, 255, 255), 'a': (207, 214, 224, 255), 'o': (245, 155, 54, 255),
     'b': (194, 98, 42, 255), 'B': (122, 59, 34, 255), 'm': (233, 193, 122, 255), 'M': (201, 154, 82, 255),
     'r': (209, 47, 46, 255), 'R': (107, 28, 40, 255), 'P': (255, 170, 200, 255), 'l': (134, 201, 91, 255),
+    'y': (245, 155, 54, 255), 'Y': (255, 226, 110, 255), 's': (206, 170, 120, 255), 't': (184, 144, 94, 255),
 }
 
 # 16 by 16, looking to the left. The feet are drawn apart.
@@ -101,6 +102,41 @@ kbbbbbbbbbbbbbbbbbbk
 IN_CRATE = [(4, 5), (9, 5), (14, 5), (7, 3), (12, 3)]
 
 
+# 11 by 11: what goes along the bar while a day passes.
+SUN = '''
+....kkk....
+..kkyyykk..
+.kyyYYYyyk.
+.kyYYYYYyk.
+kyYYYYYYYyk
+kyYYYYYYYyk
+kyYYYYYYYyk
+.kyYYYYYyk.
+.kyyYYYyyk.
+..kkyyykk..
+....kkk....
+'''.strip().split('\n')
+
+# 15 by 14.
+STAR = '''
+.......k.......
+......kYk......
+......kYk......
+.....kYYyk.....
+.....kYYyk.....
+kkkkkYYYyykkkkk
+kYYYYYYYYYYyyyk
+.kYYYYYYYYyyyk.
+..kYYYYYYyyyk..
+...kYYYYyyyk...
+..kYYYYYYyyyk..
+..kYYYykyyyyk..
+.kYYyk...kyyyk.
+.kkkk.....kkkk.
+'''.strip().split('\n')
+NO_STAR = [row.replace('Y', 's').replace('y', 't') for row in STAR]
+
+
 def with_apples(picture, places):
     """Small apples, behind what is in the row below the rim."""
     t = [list(row) for row in picture]
@@ -138,6 +174,8 @@ def main():
     folder = Path(sys.argv[1])
     write_png(folder / 'goose.png', GEESE, 3)
     write_png(folder / 'basket.png', [with_apples(BASKET, IN_BASKET[:n]) for n in range(6)], 6)
+    write_png(folder / 'sun.png', [SUN], 1)
+    write_png(folder / 'star.png', [NO_STAR, STAR], 2)
     write_png(folder / 'crate.png', [with_apples(CRATE, IN_CRATE[:n]) for n in (0, 1, 3, 5)], 4)
 
 

@@ -1,0 +1,15 @@
+{
+    "scene": "village.scene",
+    "view": { "x": 575, "y": 330 },
+    "area": { "x": 640, "y": 480 },
+    "shade": "#ff9a3020",
+    "look": "windfall.look",
+    "things": [
+        { "kind": "text", "text": "Windfall", "hold": "top", "at": { "x": 0, "y": 78 }, "size": 112, "outline": true },
+        { "kind": "text", "text": "Every apple home before dark", "hold": "top", "at": { "x": 0, "y": 186 }, "size": 25, "outline": true },
+        { "kind": "button", "name": "play", "text": "Play", "at": { "x": 0, "y": 22 }, "w": 230, "h": 48, "first": true, "open": "play", "say": "begin" },
+        { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 88 }, "w": 230, "h": 48, "open": "settings" },
+        { "kind": "button", "name": "quit", "text": "Quit", "at": { "x": 0, "y": 154 }, "w": 230, "h": 48, "only": "desktop", "quit": true },
+        { "kind": "text", "name": "best", "hold": "bottom_right", "at": { "x": -18, "y": -14 }, "size": 22, "outline": true }
+    ]
+}

@@ -52,9 +52,9 @@ pub fn AssetBundle.open_in(folder: str, assets: [Asset]) -> AssetBundle needs { 
     b
 }
 
-/// Adds the files that a `.scene`, `.sprite`, `.sound` or `.song` file names to those that a game needs, so that its list has only the first.
+/// Adds the files that a `.scene`, `.sprite`, `.sound`, `.song`, `.screen` or `.look` file names to those that a game needs, so that its list has only the first.
 priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8]) {
-    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song")) { return }
+    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song") || name.ends_with(".screen") || name.ends_with(".look")) { return }
     let folder = std.path.parent_in(.Posix, name) ?? ""
     for file in named_files(bytes) {
         let path = if folder == "" { file.clone() } else { "$folder/$file" }
@@ -62,11 +62,12 @@ priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8])
     }
 }
 
-/// The values of the keys `sprite`, `tiles`, `image`, `file` and `sound` in JSON text. Without `std.json`, which would make every game's
+/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `scene`, `look` and `font` in JSON text, and the screens that `open` names. Without `std.json`, which would make every game's
 /// module for a browser 120 KB larger. What is no JSON is found out later.
 priv fn named_files(bytes: [u8]) -> Vec<str> {
     let out: Vec<str> = []
     let is_file = false
+    let is_screen = false
     let i = 0u64
     while i < bytes.len() {
         if bytes[i] != '"' {
@@ -81,8 +82,9 @@ priv fn named_files(bytes: [u8]) -> Vec<str> {
         if i >= bytes.len() { break }
         let text = std.text.from_utf8_lossy(bytes[start..i])
         i += 1
-        if is_file && text != "" && !text.contains("\\") { out.push(text.clone()) }
-        is_file = !is_file && (text == "sprite" || text == "tiles" || text == "image" || text == "file" || text == "sound")
+        if is_file && text != "" && !text.contains("\\") { out.push(if is_screen { "$text.screen" } else { text.clone() }) }
+        is_screen = text == "open"
+        is_file = !is_file && (is_screen || std.slice.any(["sprite", "tiles", "image", "file", "sound", "scene", "look", "font"]) { key => key == text })
     }
     out
 }
@@ -157,6 +159,8 @@ pub struct Assets {
     pub textures: Textures
     /// To make sounds from samples: the same as `Window.sounds` in every update.
     pub sounds: Sounds
+    /// What the game has kept from the last time: the same as `Window.kept` in every update.
+    pub kept: Kept
     priv bundle: view AssetBundle
 }
 

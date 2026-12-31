@@ -34,6 +34,8 @@ pub struct Window {
     pub textures: Textures
     /// Plays and stops sounds, which the game makes at the start as well.
     pub sounds: Sounds
+    /// Remembers things until the game is played again.
+    pub kept: Kept
     priv screen: internal.Screen
     priv time: f64
     priv frame: u64
@@ -42,14 +44,18 @@ pub struct Window {
     priv controls: Controls
     priv quitting: bool
     priv wanted_size: Option<(f32, f32)>
+    priv full_screen: bool
+    /// An event has said so since the last update, also if nothing changed.
+    priv told_full_screen: bool
+    priv wanted_full_screen: Option<bool>
     priv timers: Timers
 }
 
 /// Before the first update. `start` is what `Window.time` will be in it.
-priv fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds) -> Window {
+priv fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds, move kept: Kept) -> Window {
     Window {
-        keys: new_keys(), mouse: new_mouse(), pads: new_pads(), touches: new_touches(), textures: move textures, sounds: move sounds, screen: internal.Screen.new(1.0, 1.0, 1.0)
-        time: start, frame: 0, focused, lost_focus: false, controls: .Keyboard, quitting: false, wanted_size: .None, timers: Timers {}
+        keys: new_keys(), mouse: new_mouse(), pads: new_pads(), touches: new_touches(), textures: move textures, sounds: move sounds, kept: move kept, screen: internal.Screen.new(1.0, 1.0, 1.0)
+        time: start, frame: 0, focused, lost_focus: false, controls: .Keyboard, quitting: false, wanted_size: .None, full_screen: false, told_full_screen: false, wanted_full_screen: .None, timers: Timers {}
     }
 }
 
@@ -80,6 +86,12 @@ pub fn Window.controls(w: Window) -> Controls { w.controls }
 pub fn Window.quit(mut w: Window) { w.quitting = true }
 /// Asks for a new size in whole points, for after this update. A browser page ignores it.
 pub fn Window.resize(mut w: Window, width: f32, height: f32) { w.wanted_size = .Some((std.f32.round(width), std.f32.round(height))) }
+
+/// Asks to fill the whole screen, or to be a window again, after this update. A browser allows it only just after the player has pressed
+/// something, and an iPhone never does: `is_full_screen` says what became of it.
+pub fn Window.set_full_screen(mut w: Window, on: bool) { w.wanted_full_screen = .Some(on) }
+/// Whether it fills the whole screen. A browser's player can also end that with Escape.
+pub fn Window.is_full_screen(w: Window) -> bool { w.full_screen }
 
 /// The longest `dt` that a window or page passes to `update`, in seconds. A window that was hidden, or a
 /// frame that took longer, does not make the game jump: it loses that time instead.

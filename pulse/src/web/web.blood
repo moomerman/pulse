@@ -53,6 +53,10 @@ priv struct FrameInfo {
     clear_a: f32 = 0.0
     /// 1 if this is the last picture, because the game has quit.
     quit: u32 = 0
+    /// The length of what `web_kept` copies, or 0 if there is nothing new to keep.
+    kept_bytes: u32 = 0
+    /// Whether to fill the whole screen, 1, to stop that, 2, or neither, 0.
+    full_screen: u32 = 0
 }
 
 /// What `web_game` is to do.
@@ -108,8 +112,8 @@ pub fn handle<G: pulse.Game + std.Storable>(mut call: Call, assets: [pulse.Asset
             let .Some(loading) = std.hot.try_box_into_inner<Loading>(call.page) else { return false }
             call.page = 0
             let seed = call.seed
-            let (game, textures, sounds) = pulse.internal.make(loading.bundle) { mut a => new(mut a, seed)? }?
-            call.page = open_game(call.time, call.focused != 0, move game, move textures, move sounds)
+            let (game, textures, sounds, kept) = pulse.internal.make(loading.bundle, move loading.kept) { mut a => new(mut a, seed)? }?
+            call.page = open_game(call.time, call.focused != 0, move game, move textures, move sounds, move kept)
             call.page != 0
         }
         .Update => update_game<G>(call, update)
@@ -133,10 +137,11 @@ priv struct Loading {
     /// The names of those that the page has to fetch.
     wanted: Vec<str>
     bundle: pulse.AssetBundle
+    kept: pulse.Kept
 }
 
 priv fn open_loading(assets: [pulse.Asset]) -> u64 {
-    let loading = Loading { wanted: [], bundle: pulse.AssetBundle.new() }
+    let loading = Loading { wanted: [], bundle: pulse.AssetBundle.new(), kept: pulse.Kept.new() }
     for a in assets {
         if !pulse.internal.Access.embed<pulse.internal.Granted>(mut loading.bundle, a) { loading.wanted.push(a.name.clone()) }
     }
@@ -144,11 +149,11 @@ priv fn open_loading(assets: [pulse.Asset]) -> u64 {
 }
 
 /// A game's half that does not depend on its type. The game has a box of its own.
-priv struct Page { window: pulse.Window, timer: pulse.internal.FrameTimer, canvas: pulse.Canvas, events: Vec<pulse.Event>, pads: pulse.internal.PadReader, game: u64 }
+priv struct Page { window: pulse.Window, timer: pulse.internal.FrameTimer, canvas: pulse.Canvas, events: Vec<pulse.Event>, pads: pulse.internal.PadReader, game: u64, kept: Option<str>, full_screen: u32 }
 
-priv fn open_game<G: pulse.Game + std.Storable>(start: f64, focused: bool, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds) -> u64 {
+priv fn open_game<G: pulse.Game + std.Storable>(start: f64, focused: bool, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds, move kept: pulse.Kept) -> u64 {
     let boxed = match move std.hot.try_box_new(move game) { .Ok(handle) => handle, .Err(_) => return 0 }
-    let page = Page { window: pulse.internal.Access.new_window<pulse.internal.Granted>(start, focused, move textures, move sounds), timer: pulse.internal.FrameTimer {}, canvas: pulse.internal.Access.new_canvas<pulse.internal.Granted>(), events: [], pads: pulse.internal.PadReader {}, game: boxed }
+    let page = Page { window: pulse.internal.Access.new_window<pulse.internal.Granted>(start, focused, move textures, move sounds, move kept), timer: pulse.internal.FrameTimer {}, canvas: pulse.internal.Access.new_canvas<pulse.internal.Granted>(), events: [], pads: pulse.internal.PadReader {}, game: boxed, kept: .None, full_screen: 0 }
     match move std.hot.try_box_new(move page) {
         .Ok(handle) => handle
         .Err(_) => {
@@ -171,6 +176,8 @@ priv fn update_game<G: pulse.Game + std.Storable>(call: Call, update: |mut G, mu
         let events = std.mem.take(mut p.events)
         pulse.internal.step(mut game, mut p.window, screen_of(call), p.timer.advance(call.time), events, update)
         std.hot.box_put(p.game, move game)
+        if pulse.internal.Access.take_kept<pulse.internal.Granted>(mut p.window) is .Some(text) { p.kept = .Some(text) }
+        if p.window.wanted_full_screen is .Some(on) { p.full_screen = if on { 1 } else { 2 } }
         if !p.window.textures.commands.is_empty() { pulse.internal.Access.learn_textures<pulse.internal.Granted>(mut p.canvas, p.window.textures) }
     }
     std.hot.box_put(call.page, move p)
@@ -192,7 +199,10 @@ priv fn draw_game<G: pulse.Game + std.Storable>(mut call: Call) -> bool {
             sound_bytes: p.window.sounds.bytes.len().to_u32()
             clear_r: color.r, clear_g: color.g, clear_b: color.b, clear_a: color.a
             quit: if p.window.quitting { 1 } else { 0 }
+            kept_bytes: if p.kept is .Some(text) { std.bytes.of_str(text).len().to_u32() } else { 0 }
+            full_screen: p.full_screen
         }
+        p.full_screen = 0
     }
     std.hot.box_put(call.page, move p)
     drawn
@@ -232,6 +242,9 @@ pub extern service Browser {
     priv fn pads(page: u64, readings: [pulse.internal.PadReading], focused: u32) -> u32 = "web_pads"
     priv fn touch(page: u64, id: u32, phase: u32, x: f32, y: f32) -> u32 = "web_touch"
     priv fn touch_screen(page: u64) -> u32 = "web_touch_screen"
+    priv fn remember(loading: u64, text: [u8]) -> u32 = "web_remember"
+    priv fn kept(page: u64, mut out: [u8]) -> u32 = "web_kept"
+    priv fn full_screen(page: u64, on: u32) -> u32 = "web_full_screen"
 }
 
 /// Calls each of them once, on page 0, which is never open, so nothing happens.
@@ -262,6 +275,9 @@ priv fn link_exports() needs { Browser } {
     let _ = Browser.pads(0, readings, 0)
     let _ = Browser.touch(0, 0, 0, 0.0, 0.0)
     let _ = Browser.touch_screen(0)
+    let _ = Browser.remember(0, b"")
+    let _ = Browser.kept(0, mut bytes)
+    let _ = Browser.full_screen(0, 0)
 }
 
 /// The name of the `i`th file that the page has to fetch, in UTF-8. Returns its length, and copies it if `out` has room.
@@ -417,3 +433,22 @@ priv fn touch(page: u64, id: u32, phase: u32, x: f32, y: f32) -> u32 {
 /// The page is on a phone or a tablet.
 @export("web_touch_screen")
 priv fn touch_screen(page: u64) -> u32 { keep_event(page, .TouchScreen) }
+
+/// Before the game is made: what the page has kept of it from the last time, as `web_kept` gave it.
+@export("web_remember")
+priv fn remember(loading: u64, text: [u8]) -> u32 {
+    flag(std.hot.try_with_box_mut<Loading, ()>(loading) { mut l => l.kept = pulse.internal.Access.kept_from<pulse.internal.Granted>(std.text.from_utf8_lossy(text)) } is .Some(_))
+}
+
+/// What the page is to keep until the next time. Its length, and the text if `out` has room; then it is forgotten here.
+@export("web_kept")
+priv fn kept(page: u64, mut out: [u8]) -> u32 {
+    let text = std.hot.try_with_box<Page, str>(page) { p => p.kept.clone() ?? "" } ?? ""
+    let length = copy_text(text, mut out)
+    if length.to_u64() <= out.len() { let _ = std.hot.try_with_box_mut<Page, ()>(page) { mut p => p.kept = .None } }
+    length
+}
+
+/// The page has begun, 1, or stopped, 0, to fill the whole screen.
+@export("web_full_screen")
+priv fn full_screen(page: u64, on: u32) -> u32 { keep_event(page, .FullScreen { on: on != 0 }) }

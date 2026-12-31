@@ -1,0 +1,9 @@
+{
+    "image": "star.png",
+    "width": 15,
+    "height": 14,
+    "animations": [
+        { "name": "missed", "frames": [0] },
+        { "name": "won", "frames": [1] }
+    ]
+}

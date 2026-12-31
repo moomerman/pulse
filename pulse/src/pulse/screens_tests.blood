@@ -1,0 +1,231 @@
+namespace pulse
+
+priv struct Menus { screens: Screens, said: Vec<str>, played: u32 }
+impl Game for Menus { fn draw(m: Menus, mut c: Canvas) { c.screens(m.screens) } }
+
+priv fn menus_update(mut m: Menus, mut w: Window, _dt: f32) {
+    m.screens.update(mut w)
+    if m.screens.said("begin") { m.said.push("begin") }
+    if m.screens.is_playing() { m.played += 1 }
+}
+
+priv const TITLE: str = r#"{ "things": [
+    { "kind": "text", "text": "Bat", "hold": "top", "at": { "x": 0, "y": 40 }, "size": 60 },
+    { "kind": "button", "name": "play", "text": "Play", "w": 200, "h": 40, "first": true, "open": "play", "say": "begin" },
+    { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 60 }, "w": 200, "h": 40, "open": "settings" },
+    { "kind": "button", "name": "locked", "text": "Locked", "at": { "x": 0, "y": 120 }, "w": 200, "h": 40, "off": true, "quit": true },
+    { "kind": "button", "name": "quit", "text": "Quit", "hold": "bottom_right", "at": { "x": -10, "y": -10 }, "w": 100, "h": 40, "quit": true }
+] }"#
+priv const PLAY: str = r#"{ "plays": true, "keys": [{ "keys": ["p"], "pads": ["start"], "left": true, "open": "pause" }], "things": [
+    { "kind": "text", "name": "moths", "text": "0", "hold": "top_left", "at": { "x": 10, "y": 10 } },
+    { "kind": "bar", "name": "night", "hold": "top", "at": { "x": 0, "y": 10 }, "w": 100, "h": 10 },
+    { "kind": "button", "name": "stop", "text": "II", "hold": "top_right", "at": { "x": -10, "y": 10 }, "w": 40, "h": 40, "only": "touch", "open": "pause" }
+] }"#
+priv const PAUSE: str = r##"{ "on_top": true, "shade": "#00000080", "things": [
+    { "kind": "button", "name": "go on", "text": "Go on", "w": 200, "h": 40, "back": true },
+    { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 60 }, "w": 200, "h": 40, "open": "settings" }
+] }"##
+priv const SETTINGS: str = r#"{ "on_top": true, "slides": true, "things": [
+    { "kind": "slider", "name": "music", "setting": "music", "value": 0.5, "at": { "x": 0, "y": -60 }, "w": 200, "h": 40 },
+    { "kind": "switch", "name": "full", "setting": "full screen", "w": 60, "h": 40 },
+    { "kind": "switch", "name": "easy", "setting": "easy", "at": { "x": 0, "y": 60 }, "w": 60, "h": 40 }
+] }"#
+
+priv fn with_screens(files: [(str, str)]) -> AssetBundle {
+    let b = AssetBundle.new()
+    for (name, text) in files { b.insert(name, std.bytes.of_str(text)[..].to_vec()) }
+    b
+}
+priv fn all_screens() -> AssetBundle { with_screens([("menus/title.screen", TITLE), ("menus/play.screen", PLAY), ("menus/pause.screen", PAUSE), ("menus/settings.screen", SETTINGS)]) }
+
+priv fn menus(config: Headless.Config) -> Headless<Menus> fails { Error } {
+    let h = Headless.new({ mut a => Menus { screens: a.screens("menus/title.screen")?, said: [], played: 0 } }, .{ width: 640.0, height: 480.0, assets: all_screens(), kept: config.kept.clone(), dt: 0.0625 })?
+    let _ = h.step(menus_update)
+    h
+}
+priv fn tapped(mut h: Headless<Menus>, key: Key) -> view str {
+    h.tap(key)
+    let _ = h.run(2, menus_update)
+    h.game.screens.top()
+}
+priv fn click(mut h: Headless<Menus>, x: f32, y: f32) {
+    h.send(.MouseMove { to: Vec2 { x, y } })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(menus_update)
+    h.send(.Button { button: .Left, down: false })
+    let _ = h.run(2, menus_update)
+}
+priv fn chosen_in(s: Screens) -> str {
+    let all = s.state().open
+    all[all.len() - 1].chosen.clone()
+}
+
+test "keys choose and press, and going back returns to the screen below" {
+    let h = menus(.{})?
+    assert h.game.screens.top() == "title" && chosen_in(h.game.screens) == "play" && !h.game.screens.is_playing()
+    let _ = tapped(mut h, .Down)
+    assert chosen_in(h.game.screens) == "settings"
+    assert tapped(mut h, .Enter) == "settings"
+    assert tapped(mut h, .Escape) == "title" && chosen_in(h.game.screens) == "settings"
+    // Nothing is below the title.
+    assert tapped(mut h, .Escape) == "title"
+    let _ = tapped(mut h, .W)
+    assert tapped(mut h, .Space) == "play" && h.game.said == ["begin"] && h.game.screens.is_playing()
+    assert tapped(mut h, .P) == "pause" && h.game.screens.is_open("play") && !h.game.screens.is_playing()
+    h.game.screens.press("settings")
+    let _ = h.step(menus_update)
+    assert h.game.screens.top() == "settings"
+    assert tapped(mut h, .Escape) == "pause"
+    assert tapped(mut h, .Escape) == "play" && h.game.screens.is_playing()
+}
+
+test "what is off cannot be chosen, and the last is followed by the first" {
+    let h = menus(.{})?
+    let _ = tapped(mut h, .Down)
+    let _ = tapped(mut h, .Down)
+    assert chosen_in(h.game.screens) == "quit"
+    let _ = tapped(mut h, .Down)
+    assert chosen_in(h.game.screens) == "play"
+    h.game.screens.press("locked")
+    assert h.run(2, menus_update) == 2
+    h.game.screens.press("quit")
+    assert h.run(3, menus_update) == 1
+}
+
+test "a held arrow goes on after a while, but not on the next screen" {
+    let h = menus(.{})?
+    h.send(.Key { key: .Down, down: true })
+    let _ = h.run(4, menus_update)
+    assert chosen_in(h.game.screens) == "settings"
+    let _ = h.run(4, menus_update)
+    assert chosen_in(h.game.screens) == "quit"
+    h.game.screens.go("settings")
+    let _ = h.run(20, menus_update)
+    assert chosen_in(h.game.screens) == "music"
+}
+
+test "the mouse presses what it is let go on" {
+    let h = menus(.{})?
+    click(mut h, 320.0, 300.0)
+    assert h.game.screens.top() == "settings"
+    let _ = tapped(mut h, .Escape)
+    h.send(.MouseMove { to: Vec2 { x: 320.0, y: 300.0 } })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(menus_update)
+    h.send(.MouseMove { to: Vec2 { x: 320.0, y: 200.0 } })
+    h.send(.Button { button: .Left, down: false })
+    let _ = h.run(2, menus_update)
+    assert h.game.screens.top() == "title"
+}
+
+test "a gamepad and a finger work as well, also one more finger while the first plays" {
+    let h = menus(.{})?
+    h.tap_pad(.South)
+    let _ = h.run(2, menus_update)
+    assert h.game.screens.top() == "play"
+    h.tap_pad(.Start)
+    let _ = h.run(2, menus_update)
+    assert h.game.screens.top() == "pause"
+    h.tap_pad(.East)
+    let _ = h.run(2, menus_update)
+    assert h.game.screens.top() == "play"
+    // The button is only there for fingers.
+    click(mut h, 610.0, 30.0)
+    assert h.game.screens.top() == "play"
+    h.send(.TouchDown { id: 1, at: Vec2 { x: 100.0, y: 300.0 } })
+    let _ = h.run(2, menus_update)
+    h.send(.TouchDown { id: 2, at: Vec2 { x: 610.0, y: 30.0 } })
+    h.send(.TouchUp { id: 2 })
+    let _ = h.run(2, menus_update)
+    assert h.game.screens.top() == "pause"
+}
+
+test "leaving the window pauses" {
+    let h = menus(.{})?
+    h.game.screens.go("play")
+    let _ = h.step(menus_update)
+    h.send(.FocusLost)
+    let _ = h.step(menus_update)
+    assert h.game.screens.top() == "pause"
+}
+
+test "sliders and switches change settings, which are kept" {
+    let h = menus(.{})?
+    h.game.screens.go("settings")
+    let _ = tapped(mut h, .Right)
+    assert std.f32.abs(h.game.screens.setting("music") - 0.6) < 0.001 && std.f32.abs(h.window.sounds.volume(.Music) - 0.6) < 0.001
+    // At a quarter of its 200 points.
+    click(mut h, 270.0, 180.0)
+    assert h.game.screens.setting("music") == 0.25
+    click(mut h, 320.0, 300.0)
+    assert h.game.screens.is_on("easy") && h.kept().number("setting easy") == .Some(1.0)
+    let again = menus(.{ kept: h.kept() })?
+    assert again.game.screens.setting("music") == 0.25 && again.window.sounds.volume(.Music) == 0.25 && again.game.screens.is_on("easy")
+}
+
+test "the switch for the full screen follows the window" {
+    let h = menus(.{})?
+    h.game.screens.go("settings")
+    h.game.screens.press("full")
+    let _ = h.run(2, menus_update)
+    assert h.window.is_full_screen() && h.game.screens.is_on("full screen")
+    h.send(.FullScreen { on: false })
+    let _ = h.step(menus_update)
+    assert !h.game.screens.is_on("full screen")
+}
+
+test "things hold on to their edges, and grow with the window" {
+    let h = menus(.{})?
+    let s = h.game.screens
+    assert thing_area(s, 0, 4) == Rect { x: 530.0, y: 430.0, w: 100.0, h: 40.0 }
+    s.bounds = Rect { x: 0.0, y: 0.0, w: 1280.0, h: 1200.0 }
+    assert thing_area(s, 0, 4) == Rect { x: 1060.0, y: 1100.0, w: 200.0, h: 80.0 }
+    assert thing_area(s, 0, 1) == Rect { x: 440.0, y: 560.0, w: 400.0, h: 80.0 }
+    // On a phone.
+    s.bounds = Rect { x: 0.0, y: 0.0, w: 320.0, h: 640.0 }
+    assert thing_area(s, 0, 1) == Rect { x: 110.0, y: 310.0, w: 100.0, h: 20.0 }
+}
+
+test "what is open is saved and comes back" {
+    let h = menus(.{})?
+    h.game.screens.go("play")
+    h.game.screens.go("pause")
+    let _ = tapped(mut h, .Down)
+    let state = h.game.screens.state()
+    let again = menus(.{})?
+    again.game.screens.restore(std.json.decode<ScreensState>(std.json.encode(state))?)
+    assert again.game.screens.state() == state && again.game.screens.is_open("play") && chosen_in(again.game.screens) == "settings"
+    again.game.screens.restore(ScreensState { open: [ScreensState.Open { screen: "gone" }] })
+    assert again.game.screens.top() == "pause"
+}
+
+test "a game changes what is on its screens" {
+    let h = menus(.{})?
+    h.game.screens.need(["moths", "night"])?
+    h.game.screens.set_text("moths", "12")
+    h.game.screens.set_value("night", 0.5)
+    h.game.screens.edit("moths") { mut t => t.color = "#ff0000" }
+    let .Some(moths) = h.game.screens.get("moths") else { return }
+    assert moths.text == "12" && moths.color == "#ff0000"
+    let failed = match move (try h.game.screens.need(["moth"])) { .Ok(_) => "", .Err(e) => e.message }
+    assert failed.contains("moth")
+}
+
+priv fn why(files: [(str, str)]) -> str {
+    match move (try Headless.new({ mut a => Menus { screens: a.screens("title.screen")?, said: [], played: 0 } }, .{ assets: with_screens(files) })) { .Ok(_) => "", .Err(e) => e.message }
+}
+
+test "a mistake in a file says where it is" {
+    assert why([("title.screen", r#"{ "things": [{ "kind": "button", "name": "go", "w": 9, "h": 9, "open": "nowhere" }] }"#)]) == "title.screen: \"go\" opens \"nowhere\", which is not there"
+    assert why([("title.screen", r#"{ "things": [{ "kind": "button", "text": "Go" }] }"#)]) == "title.screen: \"Go\": its w and h should be more than 0"
+    assert why([("title.screen", r#"{ "things": [{ "kind": "slider", "w": 9, "h": 9 }] }"#)]).contains("a slider: it does not say which setting")
+    assert key_named("escpe") is .None && key_named("escape") == .Some(.Escape) && pad_button_named("start") == .Some(.Start)
+    assert why([("title.screen", r#"{ "keys": [{ "keys": ["escpe"] }] }"#)]) == "title.screen: there is no key called \"escpe\""
+    assert why([("title.screen", r#"{ "shade": "black" }"#)]).contains("title.screen: a colour should look like")
+}
+
+test "a screen brings along what it names" {
+    let wanted: Vec<str> = []
+    want_named(mut wanted, AssetBundle.new(), "menus/title.screen", std.bytes.of_str(r#"{ "scene": "hill.scene", "look": "bat.look", "things": [{ "text": "x", "open": "play" }, { "sprite": "bat.sprite", "open": "" }] }"#))
+    assert wanted == ["menus/hill.scene", "menus/bat.look", "menus/play.screen", "menus/bat.sprite"]
+}

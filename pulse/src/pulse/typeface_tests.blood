@@ -9,7 +9,7 @@ priv fn font_test_assets() -> AssetBundle {
 
 priv fn font_test(name: str, mut t: Textures) -> Font fails { Error } {
     let b = font_test_assets()
-    let assets = Assets { textures: std.mem.replace(mut t, new_textures()), sounds: new_sounds(), bundle: b }
+    let assets = Assets { textures: std.mem.replace(mut t, new_textures()), sounds: new_sounds(), kept: Kept.new(), bundle: b }
     let font = assets.font(name)?
     t = move assets.textures
     font
@@ -18,7 +18,7 @@ priv fn font_test(name: str, mut t: Textures) -> Font fails { Error } {
 priv fn font_error(bytes: [u8]) -> str {
     let b = AssetBundle.new()
     b.insert("a.ttf", bytes.to_vec())
-    let assets = Assets { textures: new_textures(), sounds: new_sounds(), bundle: b }
+    let assets = Assets { textures: new_textures(), sounds: new_sounds(), kept: Kept.new(), bundle: b }
     match try assets.font("a.ttf") { .Ok(_) => "", .Err(e) => e.message.clone() }
 }
 
@@ -107,7 +107,7 @@ test "a letter with an accent is both, and one that is not there is a box" {
     assert c.vertices.len() == 4 && about(width_of(f, "ĥ"), 500.0)
 
     let b = font_test_assets()
-    let assets = Assets { textures: new_textures(), sounds: new_sounds(), bundle: b }
+    let assets = Assets { textures: new_textures(), sounds: new_sounds(), kept: Kept.new(), bundle: b }
     let more = assets.font("new.ttf", characters: "😀H")?
     assert more.has(0x1f600) && more.has(0x48) && about(width_of(more, "😀"), 800.0)
 }

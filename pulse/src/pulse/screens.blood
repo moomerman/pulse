@@ -1,0 +1,572 @@
+/// Screens: the title, the menus, the settings and the numbers of a game, which are files (screen_file.blood) and lead on to each other. A
+/// game keeps them, brings them up to date first in every update, asks what became of them, and draws them last:
+///
+///     fn Bat.update(mut b: Bat, mut w: pulse.Window, dt: f32) {
+///         b.screens.update(mut w)
+///         if b.screens.said("restart") { b.night = Night.new() }
+///         if b.screens.is_playing() { b.night.update(mut w, dt) }
+///         b.screens.set_text("moths", "${b.night.moths}")
+///         if b.night.is_over() { b.screens.go("dawn") }
+///     }
+///     impl pulse.Game for Bat { fn draw(b: Bat, mut c: pulse.Canvas) { b.night.draw(mut c); c.screens(b.screens) } }
+///
+/// Keys, gamepads, the mouse and fingers work on all of them. Settings that have been changed are kept until next time.
+namespace pulse
+
+/// Made by `Assets.screens`.
+pub struct Screens {
+    priv screens: Vec<Screen>
+    priv paints: Paints
+    priv font: Option<Font>
+    /// From the lowest to the highest. Never empty.
+    priv open: Vec<OpenScreen>
+    priv settings: Vec<(str, f32)>
+    /// In the last update.
+    priv said: Vec<str>
+    /// By `press`, for the next update.
+    priv pressed: Vec<str>
+    priv held: Option<HeldThing>
+    /// Which way the arrow keys or a stick point, and when that chooses again.
+    priv way: Vec2
+    priv again: f64
+    priv controls: Controls
+    priv bounds: Rect
+    priv time: f64
+    /// Whether the settings have been put into effect.
+    priv started: bool
+}
+
+priv struct Screen {
+    name: str
+    file: ScreenFile
+    shade: Option<Color>
+    scene: Option<Scene>
+    keys: Vec<(Vec<Key>, Vec<PadButton>)>
+    things: Vec<Placement>
+}
+
+/// A thing with what its file names.
+priv struct Placement { thing: ScreenThing, sprite: Option<Sprite>, color: Option<Color>, color_to: Option<Color> }
+
+@derive(Copy)
+priv struct OpenScreen { screen: u64, chosen: Option<u64>, since: f64 }
+
+/// What a finger, or the mouse if there is none, has been pressed on.
+@derive(Copy, Eq)
+priv struct HeldThing { thing: u64, finger: Option<u32> }
+
+/// Which screens are open, to be saved with a game's state: `Screens.state` and `Screens.restore`.
+@derive(Eq, Show, std.Json)
+pub struct ScreensState {
+    pub open: Vec<ScreensState.Open> = []
+    /// For what moves in them.
+    pub time: f64 = 0.0
+}
+@derive(Eq, Show, std.Json)
+pub struct ScreensState.Open { pub screen: str, pub chosen: str = "" }
+
+/// Makes the screens of a game, with `first` open. It belongs in the game's list of assets, and so does each other that only the game
+/// itself opens. The rest come with those whose buttons open them, and so do their sprites, scenes and fonts.
+///
+///     pub const ASSETS: Vec<pulse.Asset> = [.{ name: "title.screen" }, .{ name: "dawn.screen" }]
+///     Bat { screens: assets.screens("title.screen")? }
+pub fn Assets.screens(mut a: Assets, first: str) -> Screens fails { Error } {
+    let folder = std.path.parent_in(.Posix, first) ?? ""
+    let names: Vec<str> = [first.clone()]
+    for f in a.bundle.files { if f.name.ends_with(".screen") && f.name != first && (std.path.parent_in(.Posix, f.name) ?? "") == folder { names.push(f.name.clone()) } }
+    let screens: Vec<Screen> = []
+    let sprite_names: Vec<str> = []
+    let sprites: Vec<Sprite> = []
+    for name in names {
+        let bytes = a.read(name)?
+        let made = try { read_screen(mut a, folder, name, bytes, mut sprite_names, mut sprites)? } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+        screens.push(move made)
+    }
+    let known: Vec<str> = [s.name.clone() for s in screens]
+    for i in 0..screens.len() {
+        for k in screens[i].file.keys { if k.open != "" && !known.contains(k.open) { fail asset_error("${names[i]}: a key opens \"${k.open}\", which is not there") } }
+        for p in screens[i].things { if p.thing.open != "" && !known.contains(p.thing.open) { fail asset_error("${names[i]}: ${name_of(p.thing)} opens \"${p.thing.open}\", which is not there") } }
+    }
+    let look = Look {}
+    let look_name = screens[0].file.look.clone()
+    if look_name != "" {
+        let path = in_folder(folder, look_name)
+        let bytes = a.read(path)?
+        look = Look.parse(bytes) catch { Error { kind, message } => fail Error { kind, message: "$path: $message" } }
+    }
+    let paints = paints_of(look) catch { Error { kind, message } => fail Error { kind, message: "$look_name: $message" } }
+    let font: Option<Font> = if look.font == "" { .None } else { .Some(a.font(in_folder(folder, look.font))?) }
+    let s = Screens {
+        screens: move screens, paints, font: move font, open: [], settings: [], said: [], pressed: [], held: .None, way: Vec2.ZERO, again: 0.0
+        controls: .Keyboard, bounds: Rect { x: 0.0, y: 0.0, w: 640.0, h: 480.0 }, time: 0.0, started: false
+    }
+    // Where two change the same, the first says where it begins.
+    for i in 0..s.screens.len() { for k in 0..s.screens[i].things.len() {
+        let t = s.screens[i].things[k].thing.clone()
+        if (t.kind != .Slider && t.kind != .Switch) || (std.slice.any(s.settings) { x => x.0 == t.setting }) { continue }
+        let kept = a.kept.number(setting_key(t.setting))
+        s.settings.push((t.setting.clone(), if kept is .Some(x) { std.f32.clamp(x.to_f32(), low_of(t), high_of(t)) } else { t.value }))
+    } }
+    s.show(0)
+    s
+}
+
+priv fn setting_key(name: str) -> str { "setting $name" }
+priv fn in_folder(folder: str, name: str) -> str { if folder == "" { name.clone() } else { "$folder/$name" } }
+priv fn name_of(t: ScreenThing) -> str { if t.name != "" { "\"${t.name}\"" } else if t.text != "" { "\"${t.text}\"" } else { "a ${std.text.ascii_lower_str("${t.kind}").replace("screenthing.", "").replace("kind.", "")}" } }
+/// A switch goes from 0 to 1, whatever its file says.
+priv fn low_of(t: ScreenThing) -> f32 { if t.kind == .Switch { 0.0 } else { t.low } }
+priv fn high_of(t: ScreenThing) -> f32 { if t.kind == .Switch { 1.0 } else { t.high } }
+
+priv fn read_screen(mut a: Assets, folder: str, name: str, bytes: [u8], mut sprite_names: Vec<str>, mut sprites: Vec<Sprite>) -> Screen fails { Error } {
+    let file = ScreenFile.parse(bytes)?
+    if !(file.area.x > 0.0 && file.area.y > 0.0 && file.grow > 0.0 && file.zoom > 0.0) { fail asset_error("its area, grow and zoom should be more than 0") }
+    let keys: Vec<(Vec<Key>, Vec<PadButton>)> = []
+    for k in file.keys {
+        let these: Vec<Key> = []
+        for n in k.keys {
+            let .Some(key) = key_named(n) else { fail asset_error("there is no key called \"$n\"") }
+            these.push(key)
+        }
+        let pads: Vec<PadButton> = []
+        for n in k.pads {
+            let .Some(b) = pad_button_named(n) else { fail asset_error("a gamepad has no \"$n\"") }
+            pads.push(b)
+        }
+        keys.push((move these, move pads))
+    }
+    let things: Vec<Placement> = []
+    for t in file.things {
+        if t.name != "" && (std.slice.any(things) { p => p.thing.name == t.name }) { fail asset_error("two things are called \"${t.name}\"") }
+        check_thing(t) catch { Error { kind, message } => fail Error { kind, message: "${name_of(t)}: $message" } }
+        let sprite: Option<Sprite> = .None
+        if t.sprite != "" {
+            let path = in_folder(folder, t.sprite)
+            let k = 0u64
+            while k < sprite_names.len() && sprite_names[k] != path { k += 1 }
+            if k == sprite_names.len() {
+                sprites.push(a.sprite(path)?)
+                sprite_names.push(move path)
+            }
+            if t.play != "" && !sprites[k].has(t.play) { fail asset_error("${t.sprite} has no animation called \"${t.play}\"") }
+            sprite = .Some(sprites[k].clone())
+        }
+        things.push(Placement { thing: t.clone(), sprite: move sprite, color: some_color(t.color)?, color_to: some_color(t.color_to)? })
+    }
+    let scene: Option<Scene> = if file.scene == "" { .None } else { .Some(a.scene(in_folder(folder, file.scene))?) }
+    let shade = some_color(file.shade)?
+    file.things = []
+    let base = if folder == "" { name.clone() } else { name.replace("$folder/", "") }
+    Screen { name: base.replace(".screen", ""), file: move file, shade, scene: move scene, keys: move keys, things: move things }
+}
+
+priv fn some_color(text: str) -> Option<Color> fails { Error } { if text == "" { .None } else { .Some(color_in(text)?) } }
+
+priv const PLACES: [str; 6] = ["", "touch", "keyboard", "pad", "desktop", "web"]
+
+priv fn check_thing(t: ScreenThing) fails { Error } {
+    if !(std.slice.any(PLACES) { p => p == t.only }) { fail asset_error("\"only\" is \"${t.only}\", which is none of touch, keyboard, pad, desktop and web") }
+    if !std.f32.is_finite(t.at.x) || !std.f32.is_finite(t.at.y) { fail asset_error("it is too far away") }
+    match t.kind {
+        .Text => { if !(t.size > 0.0) { fail asset_error("its size should be more than 0") } }
+        .Picture => { if t.sprite == "" || !(t.scale > 0.0) { fail asset_error("it needs a sprite, and a scale of more than 0") } }
+        _ => { if !(t.w > 0.0 && t.h > 0.0) { fail asset_error("its w and h should be more than 0") } }
+    }
+    if (t.kind == .Slider || t.kind == .Switch) && t.setting == "" { fail asset_error("it does not say which setting it changes") }
+    if (t.kind == .Slider || t.kind == .Bar) && !(t.low < t.high && t.step > 0.0) { fail asset_error("its low should be less than its high, and its step more than 0") }
+}
+
+/// Fails if something with one of these names is on none of the screens, and says which: see `Scene.need`.
+pub fn Screens.need(s: Screens, names: [str]) fails { Error } {
+    for name in names { if !(std.slice.any(s.screens) { x => std.slice.any(x.things) { p => p.thing.name == name } }) { fail asset_error("no screen has anything called \"$name\"") } }
+}
+
+/// The name of the highest screen, `pause` for `pause.screen`.
+pub fn Screens.top(s: Screens) -> view str { s.screens[s.open[s.open.len() - 1].screen].name }
+/// Whether it is open, also below others.
+pub fn Screens.is_open(s: Screens, name: str) -> bool { std.slice.any(s.open) { o => s.screens[o.screen].name == name } }
+
+/// Whether the game itself goes on: its screen, one with `plays`, is open, and no other over it that makes it wait.
+pub fn Screens.is_playing(s: Screens) -> bool {
+    let i = s.open.len()
+    while i > 0 {
+        i -= 1
+        let file = s.screens[s.open[i].screen].file
+        if file.plays { return true }
+        if !file.goes_on { return false }
+    }
+    false
+}
+
+/// Whether a scene is behind the screens, so that nothing can be seen of what the game draws.
+pub fn Screens.has_scene(s: Screens) -> bool { s.screens[s.open[0].screen].scene is .Some(_) }
+
+/// Whether a button or a key has said this word in the last update.
+pub fn Screens.said(s: Screens, word: str) -> bool { s.said.contains(word) }
+
+/// Opens a screen: over the others if it is `on_top`, and otherwise in their place. Nothing happens if it is the highest already, or
+/// if there is none of this name.
+pub fn Screens.go(mut s: Screens, name: str) {
+    if s.top() == name { return }
+    for i in 0..s.screens.len() { if s.screens[i].name == name {
+        s.show(i)
+        return
+    } }
+}
+
+/// Closes the highest screen, if there is one below.
+pub fn Screens.back(mut s: Screens) {
+    if s.open.len() < 2 { return }
+    let _ = try s.open.pop()
+    s.settle()
+}
+
+priv fn Screens.show(mut s: Screens, i: u64) {
+    if !s.screens[i].file.on_top { s.open.clear() }
+    // One that is open already comes up from where it is.
+    s.open.retain { o => o.screen != i }
+    let chosen: Option<u64> = .None
+    let things = s.screens[i].things
+    for k in 0..things.len() { if can_choose(things[k].thing, s.controls) {
+        if chosen is .None || (things[k].thing.first && !things[chosen ?? 0].thing.first) { chosen = .Some(k) }
+    } }
+    s.open.push(OpenScreen { screen: i, chosen, since: s.time })
+    s.settle()
+}
+
+/// After another screen has become the highest: what is held belongs to the one before. A key that is still down first has to come up.
+priv fn Screens.settle(mut s: Screens) {
+    s.held = .None
+    s.again = std.f64.INFINITY
+}
+
+/// Changes what all things of this name say, on whatever screen they are.
+///
+///     g.screens.set_text("apples", "${g.day.home} of ${g.day.apples}")
+pub fn Screens.set_text(mut s: Screens, name: str, text: str) {
+    for x in mut s.screens { for p in mut x.things { if p.thing.name == name && name != "" && p.thing.text != text { p.thing.text = text.clone() } } }
+}
+
+/// How full a bar is.
+pub fn Screens.set_value(mut s: Screens, name: str, value: f32) {
+    for x in mut s.screens { for p in mut x.things { if p.thing.name == name && name != "" { p.thing.value = value } } }
+}
+
+/// Changes all things of this name in any other way. The sprite stays the one that the file has.
+///
+///     g.screens.edit("next") { mut b => b.off = g.stars < 6 }
+pub fn Screens.edit(mut s: Screens, name: str, body: |mut ScreenThing| -> ()) {
+    for x in mut s.screens { for p in mut x.things { if p.thing.name == name && name != "" {
+        let (color, to) = (p.thing.color.clone(), p.thing.color_to.clone())
+        body(mut p.thing)
+        if p.thing.color != color { p.color = tint_of(p.thing.color) }
+        if p.thing.color_to != to { p.color_to = tint_of(p.thing.color_to) }
+    } } }
+}
+
+/// The first thing of this name.
+pub fn Screens.get(s: Screens, name: str) -> Option<view ScreenThing> {
+    for x in s.screens { for p in x.things { if p.thing.name == name && name != "" { return .Some(p.thing) } } }
+    .None
+}
+
+/// What a slider or a switch has been set to. 0 if there is none for it.
+pub fn Screens.setting(s: Screens, name: str) -> f32 {
+    for (n, value) in s.settings { if n == name { return value } }
+    0.0
+}
+/// The same for a switch.
+pub fn Screens.is_on(s: Screens, name: str) -> bool { s.setting(name) > 0.5 }
+
+/// Presses a button in the next update, by its name, for a test. It has to be on the highest screen, and be there to press.
+///
+///     h.game.screens.press("settings")
+///     let _ = h.step(Bat.update)
+///     assert h.game.screens.top() == "settings"
+pub fn Screens.press(mut s: Screens, name: str) { s.pressed.push(name.clone()) }
+
+pub fn Screens.state(s: Screens) -> ScreensState {
+    ScreensState { open: [ScreensState.Open {
+        screen: s.screens[o.screen].name.clone(), chosen: if o.chosen is .Some(k) { s.screens[o.screen].things[k].thing.name.clone() } else { "" }
+    } for o in s.open], time: s.time }
+}
+
+/// Opens those screens again. What is no longer there is left out.
+pub fn Screens.restore(mut s: Screens, state: ScreensState) {
+    s.time = state.time
+    for o in state.open {
+        for i in 0..s.screens.len() { if s.screens[i].name == o.screen {
+            s.show(i)
+            // It was there before, so it does not slide in.
+            s.open[s.open.len() - 1].since = s.time - 1.0e3
+            for k in 0..s.screens[i].things.len() { if s.screens[i].things[k].thing.name == o.chosen && o.chosen != "" { s.open[s.open.len() - 1].chosen = .Some(k) } }
+        } }
+    }
+}
+
+/// How long the arrow keys have to be held to choose again, and then again.
+priv const FIRST_AGAIN: f64 = 0.4
+priv const NEXT_AGAIN: f64 = 0.12
+
+/// Takes in what the player has done. First in every update.
+pub fn Screens.update(mut s: Screens, mut w: Window) {
+    s.time = w.time()
+    s.bounds = w.bounds()
+    s.controls = w.controls()
+    s.said.clear()
+    if !s.started {
+        s.started = true
+        // A browser would refuse that before anybody has pressed something.
+        if std.os.target() is .Wasm { s.note_setting(FULL_SCREEN, 0.0) }
+        for (name, value) in s.settings.clone() { s.take_effect(mut w, name, value) }
+    }
+    // The player may have left that without the switch, or the browser may not have allowed it.
+    if w.told_full_screen { s.note_setting(FULL_SCREEN, if w.is_full_screen() { 1.0 } else { 0.0 }) }
+    let way = way_of(w)
+    let turned = way != s.way
+    s.way = way
+    // Only one of these does something, or one press could go through two screens.
+    let _ = s.take_presses(mut w) || s.take_keys(mut w) || s.take_pointers(mut w) || s.take_choice(mut w, turned)
+    if s.screens[s.open[0].screen].scene is .Some(scene) { w.sounds.scene(scene, s.screens[s.open[0].screen].file.view) }
+}
+
+priv const FULL_SCREEN: str = "full screen"
+
+/// Does what a button or a key says.
+priv fn Screens.act(mut s: Screens, mut w: Window, open: str, back: bool, quit: bool, say: str) {
+    if say != "" { s.said.push(say.clone()) }
+    if quit { w.quit() }
+    if back { s.back() }
+    if open != "" { s.go(open) }
+}
+
+priv fn Screens.top_index(s: Screens) -> u64 { s.open[s.open.len() - 1].screen }
+
+/// Presses the thing at `k` of the highest screen.
+priv fn Screens.press_thing(mut s: Screens, mut w: Window, k: u64) {
+    let t = s.screens[s.top_index()].things[k].thing.clone()
+    s.open[s.open.len() - 1].chosen = .Some(k)
+    match t.kind {
+        .Button => s.act(mut w, t.open, t.back, t.quit, t.say)
+        .Switch => s.change(mut w, t.setting, if s.is_on(t.setting) { 0.0 } else { 1.0 })
+        _ => {}
+    }
+}
+
+priv fn Screens.take_presses(mut s: Screens, mut w: Window) -> bool {
+    if s.pressed.is_empty() { return false }
+    for name in std.mem.take(mut s.pressed) {
+        let things = s.screens[s.top_index()].things
+        let found: Option<u64> = .None
+        for k in 0..things.len() { if things[k].thing.name == name && can_choose(things[k].thing, s.controls) { found = .Some(k) } }
+        if found is .Some(k) { s.press_thing(mut w, k) }
+    }
+    true
+}
+
+priv fn Screens.take_keys(mut s: Screens, mut w: Window) -> bool {
+    let i = s.top_index()
+    let left = w.lost_focus() || w.pads.lost()
+    for n in 0..s.screens[i].keys.len() {
+        let k = s.screens[i].file.keys[n].clone()
+        if !(w.keys.any_pressed(s.screens[i].keys[n].0) || w.pads.any_pressed(s.screens[i].keys[n].1) || (k.left && left)) { continue }
+        s.act(mut w, k.open, k.back, k.quit, k.say)
+        return true
+    }
+    if !s.screens[i].file.on_top || !(w.keys.pressed(.Escape) || w.pads.pressed(.East)) { return false }
+    s.back()
+    true
+}
+
+/// The mouse and all fingers.
+priv fn Screens.take_pointers(mut s: Screens, mut w: Window) -> bool {
+    let top = s.open.len() - 1
+    if !w.mouse.is_touch() {
+        let at = w.mouse.position()
+        if w.mouse.delta() != Vec2.ZERO { if s.thing_at(at, 0.0) is .Some(k) { s.open[top].chosen = .Some(k) } }
+        if s.take_pointer(mut w, .None, at, w.mouse.pressed(.Left), w.mouse.released(.Left)) { return true }
+    }
+    // Fingers are thicker than a pointer.
+    for f in w.touches.all().to_vec() { if s.take_pointer(mut w, .Some(f.id), f.at, f.began, f.ended) { return true } }
+    false
+}
+
+/// True if it has pressed something.
+priv fn Screens.take_pointer(mut s: Screens, mut w: Window, finger: Option<u32>, at: Vec2, began: bool, ended: bool) -> bool {
+    let room = if finger is .Some(_) { 8.0f32 } else { 0.0f32 }
+    if began { if s.thing_at(at, room) is .Some(k) {
+        s.held = .Some(HeldThing { thing: k, finger })
+        s.open[s.open.len() - 1].chosen = .Some(k)
+    } }
+    let .Some(held) = s.held else { return false }
+    if held.finger != finger { return false }
+    let i = s.top_index()
+    let t = s.screens[i].things[held.thing].thing.clone()
+    if t.kind == .Slider {
+        let area = thing_area(s, i, held.thing)
+        let along = std.f32.clamp((at.x - area.x) / std.f32.max(area.w, 1.0), 0.0, 1.0)
+        // To a hundredth: what is kept should not have more digits than anybody can see.
+        s.change(mut w, t.setting, t.low + std.f32.round(along * 100.0) / 100.0 * (t.high - t.low))
+    }
+    if !ended { return false }
+    s.held = .None
+    // Whoever slips off before letting go has thought better of it.
+    if t.kind == .Slider || s.thing_at(at, room) != .Some(held.thing) { return false }
+    s.press_thing(mut w, held.thing)
+    true
+}
+
+/// Where arrow keys, WASD, the directional pad or the left stick point.
+priv fn way_of(w: Window) -> Vec2 {
+    let way = Vec2.ZERO
+    if w.keys.any_held([.Left, .A]) || w.pads.is_held(.Left) { way.x -= 1.0 }
+    if w.keys.any_held([.Right, .D]) || w.pads.is_held(.Right) { way.x += 1.0 }
+    if w.keys.any_held([.Up, .W]) || w.pads.is_held(.Up) { way.y -= 1.0 }
+    if w.keys.any_held([.Down, .S]) || w.pads.is_held(.Down) { way.y += 1.0 }
+    let stick = w.pads.stick(.Left)
+    if way != Vec2.ZERO || stick.length() <= 0.5 { return way }
+    if std.f32.abs(stick.x) > std.f32.abs(stick.y) { Vec2 { x: sign_of(stick.x), y: 0.0 } } else { Vec2 { x: 0.0, y: sign_of(stick.y) } }
+}
+
+/// That chooses, and Space, Enter and the lowest button press.
+priv fn Screens.take_choice(mut s: Screens, mut w: Window, turned: bool) -> bool {
+    let way = s.way
+    let i = s.top_index()
+    if s.screens[i].file.plays { return false }
+    if way == Vec2.ZERO { s.again = 0.0 } else if turned || s.time >= s.again {
+        s.again = s.time + (if turned { FIRST_AGAIN } else { NEXT_AGAIN })
+        s.choose(mut w, way)
+    }
+    if !(w.keys.any_pressed([.Space, .Enter]) || w.pads.pressed(.South)) { return false }
+    let .Some(k) = s.open[s.open.len() - 1].chosen else { return false }
+    if !can_choose(s.screens[i].things[k].thing, s.controls) { return false }
+    s.press_thing(mut w, k)
+    true
+}
+
+priv fn sign_of(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+
+/// Goes to the nearest thing that way, or moves the slider that is chosen.
+priv fn Screens.choose(mut s: Screens, mut w: Window, way: Vec2) {
+    let i = s.top_index()
+    let top = s.open.len() - 1
+    let from: Option<Rect> = .None
+    if s.open[top].chosen is .Some(k) {
+        let t = s.screens[i].things[k].thing.clone()
+        if way.x != 0.0 && t.kind == .Slider {
+            let steps = std.f32.round((s.setting(t.setting) - t.low) / t.step) + sign_of(way.x)
+            s.change(mut w, t.setting, std.f32.clamp(t.low + steps * t.step, t.low, t.high))
+            return
+        }
+        if way.x != 0.0 && t.kind == .Switch {
+            s.change(mut w, t.setting, if way.x > 0.0 { 1.0 } else { 0.0 })
+            return
+        }
+        from = .Some(thing_area(s, i, k))
+    }
+    // From nowhere, it is the first.
+    let (from_width, from_height) = if from is .Some(r) { (r.w, r.h) } else { (0.0f32, 0.0f32) }
+    let here = (from ?? Rect { x: 0.0, y: -1.0e6, w: 0.0, h: 0.0 }).center()
+    let best: Option<u64> = .None
+    let least = std.f32.INFINITY
+    for k in 0..s.screens[i].things.len() {
+        if !can_choose(s.screens[i].things[k].thing, s.controls) || s.open[top].chosen == .Some(k) { continue }
+        let there = thing_area(s, i, k)
+        let away = there.center().sub(here)
+        let along = away.dot(way)
+        // Beside each other, as far as neither is over or under the other.
+        let wide = if way.x == 0.0 { from_width + there.w } else { from_height + there.h }
+        let aside = std.f32.abs(away.dot(way.perp()))
+        // What is behind comes up again at the other end: the farthest first, after all that is ahead.
+        let far = (if along > 1.0 { along } else if along < -1.0 { along + 1.0e5 } else { continue }) + 3.0 * std.f32.max(aside - wide / 2.0, 0.0) + 0.1 * aside
+        if far < least {
+            least = far
+            best = .Some(k)
+        }
+    }
+    if best is .Some(k) { s.open[top].chosen = .Some(k) }
+}
+
+/// Changes a setting, puts it into effect and keeps it.
+priv fn Screens.change(mut s: Screens, mut w: Window, name: str, value: f32) {
+    if s.setting(name) == value { return }
+    s.note_setting(name, value)
+    s.take_effect(mut w, name, value)
+    w.kept.set_number(setting_key(name), std.f64.round(value.to_f64() * 1000.0) / 1000.0)
+}
+
+priv fn Screens.note_setting(mut s: Screens, name: str, value: f32) { for x in mut s.settings { if x.0 == name { x.1 = value } } }
+
+priv fn Screens.take_effect(s: Screens, mut w: Window, name: str, value: f32) {
+    match name {
+        "music" => w.sounds.set_volume(.Music, value)
+        "effects" => w.sounds.set_volume(.Effects, value)
+        "ambience" => w.sounds.set_volume(.Ambience, value)
+        "full screen" => { if w.is_full_screen() != (value > 0.5) { w.set_full_screen(value > 0.5) } }
+        _ => {}
+    }
+}
+
+/// Whether it is there, for somebody who plays with `controls`.
+priv fn is_shown(t: ScreenThing, controls: Controls) -> bool {
+    if t.hidden { return false }
+    match t.only {
+        "touch" => controls == .Touch
+        "keyboard" => controls == .Keyboard
+        "pad" => controls == .Pad
+        "web" => std.os.target() is .Wasm
+        "desktop" => !(std.os.target() is .Wasm)
+        _ => true
+    }
+}
+priv fn can_choose(t: ScreenThing, controls: Controls) -> bool { (t.kind is .Button | .Slider | .Switch) && !t.off && is_shown(t, controls) }
+
+/// How much larger than in its file a screen is in a window.
+priv fn scale_of(f: ScreenFile, bounds: Rect) -> f32 { std.f32.max(std.f32.min(std.f32.min(bounds.w / f.area.x, bounds.h / f.area.y), f.grow), 0.01) }
+
+/// In the window.
+priv fn thing_area(s: Screens, screen: u64, thing: u64) -> Rect {
+    let x = s.screens[screen]
+    let k = scale_of(x.file, s.bounds)
+    let r = place_thing(x.things[thing], s.font, s.bounds.w / k, s.bounds.h / k)
+    Rect { x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k }
+}
+
+/// What can be chosen on the highest screen at a point of the window, or so close beside it.
+priv fn Screens.thing_at(s: Screens, at: Vec2, room: f32) -> Option<u64> {
+    let i = s.top_index()
+    let k = s.screens[i].things.len()
+    while k > 0 {
+        k -= 1
+        if can_choose(s.screens[i].things[k].thing, s.controls) && thing_area(s, i, k).inset(-room).contains(at) { return .Some(k) }
+    }
+    .None
+}
+
+/// Where a thing is in a window of this size, in the points of its file.
+priv fn place_thing(p: Placement, font: Option<Font>, width: f32, height: f32) -> Rect {
+    let t = p.thing
+    let (x, y) = corner_of(t.hold)
+    let at = Vec2 { x: width * x + t.at.x, y: height * y + t.at.y }
+    if t.kind == .Text { return text_bounds(t.text, at, t.size, text_options(t, font)) }
+    let (w, h) = if t.kind == .Picture { if p.sprite is .Some(s) { (s.width.to_f32() * t.scale, s.height.to_f32() * t.scale) } else { (0.0f32, 0.0f32) } } else { (t.w, t.h) }
+    Rect { x: at.x - w * x, y: at.y - h * y, w, h }
+}
+
+/// From 0, left or top, to 1, right or bottom.
+priv fn corner_of(h: ScreenThing.Hold) -> (f32, f32) {
+    match h {
+        .TopLeft => (0.0, 0.0), .Top => (0.5, 0.0), .TopRight => (1.0, 0.0)
+        .Left => (0.0, 0.5), .Middle => (0.5, 0.5), .Right => (1.0, 0.5)
+        .BottomLeft => (0.0, 1.0), .Bottom => (0.5, 1.0), .BottomRight => (1.0, 1.0)
+    }
+}
+
+priv fn text_options(t: ScreenThing, font: Option<Font>) -> TextOptions {
+    let (x, y) = corner_of(t.hold)
+    TextOptions {
+        font: if font is .Some(f) { .Some(f) } else { .None }
+        align: t.align ?? (if x == 0.0 { Align.Left } else if x == 0.5 { .Center } else { .Right })
+        vertical: if y == 0.0 { .Top } else if y == 0.5 { .Middle } else { .Bottom }
+    }
+}

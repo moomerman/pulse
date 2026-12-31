@@ -39,7 +39,7 @@ pub struct Cost {
     pub draw_allocs: u64 = 0
 }
 
-/// Which pixels a texture has, without the pixels: see `Kept.digest`. 0 by 0 in an empty slot.
+/// Which pixels a texture has, without the pixels: see `Stored.digest`. 0 by 0 in an empty slot.
 @derive(Copy, Eq, Show)
 priv struct Held { width: u32 = 0, height: u32 = 0, digest: u64 = 0 }
 
@@ -82,7 +82,7 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     }
     let pool = glfw.frame_pool_push()
     defer glfw.frame_pool_pop(pool)
-    let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.kept)? } catch { e => fail internal.gpu_error(e) }
+    let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.stored)? } catch { e => fail internal.gpu_error(e) }
     p.cost = Cost {
         draw_ns: recorded - start, graphics_ns: p.renderer.done_ns - recorded
         draw_calls: c.draws.len().to_u32(), triangles: c.triangles.len().to_u32()
@@ -91,7 +91,7 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     p.parts = h.window.timers.parts.clone()
     let first = p.parts.len().to_u32()
     for part in c.timers.parts { p.parts.push(Part { inside: if part.inside is .Some(i) { .Some(first + i) } else { .None }, ..part.clone() }) }
-    remember(mut p.past, c, p.held, h.kept, h.window.textures.files)
+    remember(mut p.past, c, p.held, h.stored, h.window.textures.files)
     from_multiplied(width, height, move rgba)
 }
 
@@ -108,16 +108,16 @@ pub fn Painter.cost(p: Painter) -> Cost { p.cost }
 /// The parts that the game has named in that `draw`, and before them those of the last `update`. Empty without `Headless.Config.parts`.
 pub fn Painter.parts(p: Painter) -> [Part] { p.parts }
 
-priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Kept]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
+priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Stored]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
     p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?
     p.held = [held_of(k) for k in kept]
     p.renderer.render_offscreen(p.gpu, c)?
 }
 
-priv fn held_of(k: Kept) -> Held { Held { width: k.width, height: k.height, digest: k.digest } }
+priv fn held_of(k: Stored) -> Held { Held { width: k.width, height: k.height, digest: k.digest } }
 
 /// Commands that turn the textures of `held` into those of `kept`.
-priv fn changes(held: [Held], generations: [u32], kept: [Kept]) -> Textures {
+priv fn changes(held: [Held], generations: [u32], kept: [Stored]) -> Textures {
     let t = Textures { generations: generations.to_vec(), commands: [], bytes: [], files: [] }
     for i in 0..std.num.max(held.len(), kept.len()) {
         let old = if i < held.len() { held[i] } else { Held {} }

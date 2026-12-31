@@ -1,0 +1,73 @@
+/// What a game remembers until it is played again: settings, the best result, how far somebody got. A window keeps it in a file,
+/// `pulse.Config.keeps`, a browser in the page's own storage, and `Headless` not at all.
+namespace pulse
+
+/// Texts and numbers by name. `Window.kept` in an update, and `Assets.kept` while the game is made.
+///
+///     let best = assets.kept.number("best") ?? 0.0
+///     ...
+///     w.kept.set_number("best", g.apples)
+pub struct Kept { priv entries: Vec<(str, str)>, priv changed: bool }
+
+/// Nothing yet. With `set`, for a test of a game that has been played before.
+pub fn Kept.new() -> Kept { Kept { entries: [], changed: false } }
+
+pub fn Kept.get(k: Kept, name: str) -> Option<str> {
+    for (n, text) in k.entries { if n == name { return .Some(text.clone()) } }
+    .None
+}
+
+/// Keeps it at once, more or less: this may be called often.
+pub fn Kept.set(mut k: Kept, name: str, text: str) {
+    for i in 0..k.entries.len() {
+        if k.entries[i].0 != name { continue }
+        if k.entries[i].1 == text { return }
+        k.entries[i].1 = text.clone()
+        k.changed = true
+        return
+    }
+    k.entries.push((name.clone(), text.clone()))
+    k.changed = true
+}
+
+/// The same for a number. `.None` also if it is another text.
+pub fn Kept.number(k: Kept, name: str) -> Option<f64> {
+    let text = k.get(name)?
+    .Some(std.num.parse_f64(text) catch { _ => return .None })
+}
+pub fn Kept.set_number(mut k: Kept, name: str, x: f64) { k.set(name, "$x") }
+
+/// Forgets it.
+pub fn Kept.remove(mut k: Kept, name: str) {
+    let before = k.entries.len()
+    k.entries.retain { e => e.0 != name }
+    k.changed = k.changed || k.entries.len() != before
+}
+
+/// A line for each, `best = 12`.
+priv fn kept_text(k: Kept) -> str {
+    let out = ""
+    for (name, text) in k.entries { out.push("${escaped(name)} = ${escaped(text)}\n") }
+    out
+}
+
+priv fn escaped(text: str) -> str { text.replace("%", "%25").replace("=", "%3D").replace("\n", "%0A").replace("\r", "%0D") }
+priv fn unescaped(text: str) -> str { text.replace("%0D", "\r").replace("%0A", "\n").replace("%3D", "=").replace("%25", "%") }
+
+/// A line that is none is skipped: a damaged file must not keep anybody from playing.
+priv fn kept_from(text: str) -> Kept {
+    let k = Kept.new()
+    for line in std.text.split(text, "\n") {
+        let parts = std.text.split(line, " = ")
+        if parts.len() == 2 { k.set(unescaped(parts[0]), unescaped(parts[1])) }
+    }
+    k.changed = false
+    k
+}
+
+/// Its text if it has changed since the last time that somebody asked.
+priv fn take_kept(mut k: Kept) -> Option<str> {
+    if !k.changed { return .None }
+    k.changed = false
+    .Some(kept_text(k))
+}
