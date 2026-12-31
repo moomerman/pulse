@@ -332,3 +332,55 @@ test "options" {
         assert refused
     }
 }
+
+test "a gamepad steers, pauses and starts again" {
+    let h = pulse.Headless.new({ _ => Thirst.new(1) }, TICK)
+    h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.3, y: -0.9 } })
+    let _ = h.run(2, Thirst.update)
+    assert h.game.phase == .Hunting && h.game.controls == .Pad
+    cross(mut h, 1)
+    assert h.game.heading == .Up
+    // Askew it says nothing, and the directional pad goes first.
+    h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.7, y: -0.7 } })
+    let _ = h.step(Thirst.update)
+    assert h.game.turns.is_empty()
+    h.tap_pad(.Left)
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Left]
+    h.tap_pad(.Start)
+    let _ = h.run(3, Thirst.update)
+    assert h.game.phase == .Paused
+    h.tap_pad(.South)
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == .Hunting
+    h.send(.PadConnected { pad: 0, connected: false })
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == .Paused
+}
+
+test "a finger steers by swiping, two pause, and a tap goes on" {
+    let h = hunting(1)
+    h.send(.TouchDown { id: 1, at: .{ x: 100.0, y: 100.0 } })
+    h.send(.TouchMove { id: 1, to: .{ x: 105.0, y: 110.0 } })
+    let _ = h.step(Thirst.update)
+    assert h.game.turns.is_empty() && h.game.controls == .Touch
+    h.send(.TouchMove { id: 1, to: .{ x: 105.0, y: 130.0 } })
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Down]
+    // On to the next turn, without lifting it.
+    h.send(.TouchMove { id: 1, to: .{ x: 75.0, y: 132.0 } })
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Down, Heading.Left]
+    h.send(.TouchDown { id: 2, at: .{ x: 300.0, y: 100.0 } })
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == .Paused
+    // Lifting the two, one after the other, is no tap.
+    h.send(.TouchUp { id: 1 })
+    let _ = h.run(2, Thirst.update)
+    h.send(.TouchUp { id: 2 })
+    let _ = h.run(2, Thirst.update)
+    assert h.game.phase == .Paused
+    h.touch(.{ x: 200.0, y: 200.0 })
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == .Hunting
+}

@@ -1,4 +1,4 @@
-/// A village to walk around in. Arrows or WASD move the gardener, who looks for five apples.
+/// A village to walk around in. Arrows or WASD, a gamepad, or a thumb on a touch screen move the gardener, who looks for five apples.
 ///
 /// Where all things are, and what the ground is, says assets/village.scene. The game finds in it what it needs by name, and
 /// the apples by their tag.
@@ -17,6 +17,8 @@ pub struct World {
     village: pulse.Scene
     /// Where the gardener is in the file.
     start: pulse.Vec2
+    /// For a touch screen.
+    stick: pulse.TouchStick
     pub state: State
 }
 
@@ -39,7 +41,7 @@ pub fn World.new(mut assets: pulse.Assets) -> World fails { pulse.Error } {
     let village = assets.scene("village.scene")?
     village.need(["ground", "gardener"])?
     let start = if village.get("gardener") is .Some(s) { s.at } else { pulse.Vec2.ZERO }
-    World { village: move village, start, state: State {} }
+    World { village: move village, start, stick: pulse.TouchStick.new(), state: State {} }
 }
 
 pub fn World.save(g: World) -> str { std.json.encode(g.state) }
@@ -72,14 +74,17 @@ pub fn World.update(mut g: World, mut w: pulse.Window, dt: f32) {
     if w.keys.any_held([.Right, .D]) { way.x += 1.0 }
     if w.keys.any_held([.Up, .W]) { way.y -= 1.0 }
     if w.keys.any_held([.Down, .S]) { way.y += 1.0 }
+    way = way.normalize_or_zero()
+    // Sticks can be pushed a little, to walk slowly.
+    g.stick.update(w.touches, w.bounds())
+    for push in [w.pads.direction(), g.stick.direction()] { if push != pulse.Vec2.ZERO { way = push } }
     g.state.walks = way != pulse.Vec2.ZERO
-    if way.y != 0.0 { g.state.faces = if way.y < 0.0 { "up" } else { "down" } }
-    if way.x != 0.0 { g.state.faces = "side" }
-    g.state.goes_left = way.x < 0.0 || (way.x == 0.0 && g.state.goes_left && g.state.faces == "side")
+    if g.state.walks { g.state.faces = if std.f32.abs(way.x) >= std.f32.abs(way.y) { "side" } else if way.y < 0.0 { "up" } else { "down" } }
+    g.state.goes_left = g.state.faces == "side" && (way.x < 0.0 || (way.x == 0.0 && g.state.goes_left))
 
     let at = g.start.add(g.state.went)
     let speed = if g.village.map("ground") is .Some(ground) && ground.tile(feet(at).center()) == "path" { SPEED_ON_A_PATH } else { SPEED }
-    let step = g.village.slide(feet(at), way.normalize_or_zero().scale(speed * dt))
+    let step = g.village.slide(feet(at), way.scale(speed * dt))
     g.state.went = g.state.went.add(step)
     let at = at.add(step)
     for s in g.village.sprites() { if s.has_tag("apple") && !s.hidden && s.at.distance(at) < REACH { g.state.found.push(s.name.clone()) } }
@@ -111,5 +116,6 @@ impl pulse.Game for World {
         for s in g.village.sprites() { if s.has_tag("apple") { apples += 1 } }
         let found = g.state.found.len()
         c.text(if found == apples { "All the apples!" } else { "apples $found of $apples" }, .{ x: 16.0, y: 12.0 }, 24.0, pulse.Color.WHITE)
+        g.stick.draw(mut c)
     }
 }

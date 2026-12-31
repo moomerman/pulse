@@ -1,0 +1,94 @@
+namespace pulse
+
+priv fn touched() -> Window { new_window(0.0, true, new_textures(), new_sounds()) }
+priv const LEFT: Rect = Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
+
+test "a finger comes down, moves, and is there once more when it is lifted" {
+    let w = touched()
+    take_events(mut w, [.TouchDown { id: 7, at: .{ x: 10.0, y: 20.0 } }])
+    let all = w.touches.all()
+    assert all.len() == 1 && all[0].id == 7 && all[0].began && !all[0].ended && all[0].delta == Vec2.ZERO
+    take_events(mut w, [.TouchMove { id: 7, to: .{ x: 30.0, y: 20.0 } }, .TouchMove { id: 7, to: .{ x: 30.0, y: 25.0 } }])
+    let .Some(f) = w.touches.get(7) else { return assert false }
+    assert !f.began && f.delta == (Vec2 { x: 20.0, y: 5.0 }) && f.at == (Vec2 { x: 30.0, y: 25.0 }) && f.start == (Vec2 { x: 10.0, y: 20.0 })
+    take_events(mut w, [.TouchUp { id: 7 }])
+    let .Some(f) = w.touches.get(7) else { return assert false }
+    assert f.ended && f.at == (Vec2 { x: 30.0, y: 25.0 })
+    take_events(mut w, [])
+    assert w.touches.all().is_empty()
+}
+
+test "buttons on the screen: pressed, held, and a tap that is over before the update" {
+    let w = touched()
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 50.0, y: 50.0 } }])
+    assert w.touches.pressed_in(LEFT) && w.touches.held_in(LEFT)
+    take_events(mut w, [.TouchMove { id: 1, to: .{ x: 150.0, y: 50.0 } }])
+    assert !w.touches.pressed_in(LEFT) && !w.touches.held_in(LEFT)
+    take_events(mut w, [.TouchDown { id: 2, at: .{ x: 5.0, y: 5.0 } }, .TouchUp { id: 2 }])
+    assert w.touches.pressed_in(LEFT) && w.touches.held_in(LEFT)
+    take_events(mut w, [])
+    assert !w.touches.held_in(LEFT)
+}
+
+test "the first finger is the mouse, and others are not" {
+    let w = touched()
+    take_events(mut w, [.MouseMove { to: .{ x: 500.0, y: 500.0 } }])
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 10.0, y: 10.0 } }, .TouchDown { id: 2, at: .{ x: 90.0, y: 90.0 } }])
+    assert w.mouse.pressed(.Left) && w.mouse.is_touch() && w.mouse.position() == (Vec2 { x: 10.0, y: 10.0 }) && w.mouse.delta() == Vec2.ZERO
+    take_events(mut w, [.TouchMove { id: 2, to: .{ x: 95.0, y: 90.0 } }, .TouchMove { id: 1, to: .{ x: 12.0, y: 10.0 } }])
+    assert w.mouse.delta() == (Vec2 { x: 2.0, y: 0.0 }) && w.mouse.is_held(.Left)
+    take_events(mut w, [.TouchUp { id: 1 }])
+    assert w.mouse.released(.Left) && w.mouse.is_touch() && w.touches.all().len() == 2
+    // The second does not take over, or the mouse would jump.
+    take_events(mut w, [.TouchMove { id: 2, to: .{ x: 0.0, y: 0.0 } }])
+    assert !w.mouse.is_held(.Left) && !w.mouse.is_touch() && w.mouse.position() == (Vec2 { x: 12.0, y: 10.0 })
+}
+
+test "a quick tap is a click" {
+    let w = touched()
+    let tap: Vec<Event> = [.TouchDown { id: 3, at: .{ x: 10.0, y: 10.0 } }, .TouchUp { id: 3 }]
+    take_events(mut w, tap)
+    assert w.mouse.pressed(.Left) && w.mouse.is_held(.Left) && w.touches.all()[0].began && w.touches.all()[0].ended
+    // Browsers use the number again. Both taps are there.
+    take_events(mut w, tap)
+    assert w.mouse.pressed(.Left) && w.mouse.released(.Left) && w.touches.all().len() == 1
+    take_events(mut w, [tap[0], tap[1], tap[0]])
+    assert w.touches.all().len() == 2 && w.mouse.is_held(.Left)
+    let .Some(f) = w.touches.get(3) else { return assert false }
+    assert !f.ended
+}
+
+test "losing the focus lifts every finger" {
+    let w = touched()
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 10.0, y: 10.0 } }])
+    take_events(mut w, [.FocusLost])
+    assert w.touches.all()[0].ended && w.mouse.released(.Left)
+    take_events(mut w, [.TouchMove { id: 1, to: .{ x: 20.0, y: 10.0 } }])
+    assert w.touches.all().is_empty() && w.mouse.position().x == 10.0
+}
+
+test "a stick on the screen comes up under a thumb, and follows it" {
+    let w = touched()
+    let s = TouchStick.new()
+    // Outside its area.
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 300.0, y: 50.0 } }])
+    s.update(w.touches, LEFT)
+    assert !s.is_held() && s.direction() == Vec2.ZERO
+    take_events(mut w, [.TouchDown { id: 2, at: .{ x: 50.0, y: 50.0 } }])
+    s.update(w.touches, LEFT)
+    assert s.is_held() && s.direction() == Vec2.ZERO
+    // Out of the area it still has its thumb.
+    take_events(mut w, [.TouchMove { id: 2, to: .{ x: 250.0, y: 50.0 } }])
+    s.update(w.touches, LEFT)
+    assert s.direction().distance(.{ x: 1.0, y: 0.0 }) < 0.001
+    // The stick has come along, so a little way back is a long way for it.
+    take_events(mut w, [.TouchMove { id: 2, to: .{ x: 170.0, y: 50.0 } }])
+    s.update(w.touches, LEFT)
+    assert s.direction().x < -0.1
+    let c = new_canvas()
+    s.draw(mut c)
+    assert !c.triangles.is_empty()
+    take_events(mut w, [.TouchUp { id: 2 }])
+    s.update(w.touches, LEFT)
+    assert !s.is_held() && s.direction() == Vec2.ZERO
+}

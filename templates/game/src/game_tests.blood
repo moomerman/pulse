@@ -38,3 +38,16 @@ test "what is saved is all there is to it" {
         assert pulse.debug.vertices(again.draw()) == pulse.debug.vertices(h.draw())
     }
 }
+
+test "a gamepad and a finger move the basket too" {
+    provide { std.sys.Host } {
+        let h = pulse.Headless.new(World.new, .{ assets: files()? })?
+        h.send(.PadStick { pad: 0, side: .Left, to: .{ x: -1.0, y: 0.0 } })
+        let _ = h.run(20, World.update)
+        assert h.game.state.basket < 300.0
+        h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.0, y: 0.0 } })
+        h.send(.TouchDown { id: 0, at: .{ x: 600.0, y: 300.0 } })
+        let _ = h.run(90, World.update)
+        assert h.game.state.basket == 600.0
+    }
+}

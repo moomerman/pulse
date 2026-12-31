@@ -105,6 +105,40 @@ fn aim(w: pulse.Window) -> Option<pulse.Vec2> {
     .Some(back.transform_point(w.mouse.position()))
 }
 
+pub struct Diver { at: pulse.Vec2, air: f32 = 1.0, stick: pulse.TouchStick }
+
+const BREATHE: pulse.Rect = pulse.Rect { x: 20.0, y: 20.0, w: 120.0, h: 60.0 }
+
+fn Diver.update(mut d: Diver, mut w: pulse.Window, dt: f32) {
+    // A thumb on the lower part of the screen, or a gamepad.
+    d.stick.update(w.touches, .{ y: 100.0, h: w.height() - 100.0, ..w.bounds() })
+    let way = if d.stick.is_held() { d.stick.direction() } else { w.pads.direction() }
+    d.at = d.at.add(way.scale(200.0 * dt))
+    if w.pads.pressed(.South) || w.touches.pressed_in(BREATHE) { d.air = 1.0 }
+}
+
+fn Diver.hint(w: pulse.Window) -> str {
+    match w.controls() { .Keyboard => "arrows swim", .Pad => "the stick swims", .Touch => "a thumb swims" }
+}
+
+test "a diver swims by thumb and by gamepad" {
+    let h = pulse.Headless.new({ _ => Swim { diver: Diver { at: pulse.Vec2.ZERO, air: 0.1, stick: pulse.TouchStick.new() } } }, .{})
+    h.send(.TouchDown { id: 0, at: .{ x: 200.0, y: 400.0 } })
+    h.send(.TouchMove { id: 0, to: .{ x: 300.0, y: 400.0 } })
+    let _ = h.run(10, Swim.update)
+    assert h.game.diver.at.x > 10.0 && h.game.diver.air == 0.1 && h.game.hint == "a thumb swims"
+    h.touch(.{ x: 30.0, y: 30.0 })
+    let _ = h.step(Swim.update)
+    assert h.game.diver.air == 1.0
+}
+
+pub struct Swim { diver: Diver, hint: str = "" }
+fn Swim.update(mut s: Swim, mut w: pulse.Window, dt: f32) {
+    s.diver.update(mut w, dt)
+    s.hint = Diver.hint(w)
+}
+impl pulse.Game for Swim { fn draw(s: Swim, mut c: pulse.Canvas) { s.diver.stick.draw(mut c) } }
+
 const CHECKER: [u8; 16] = [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255]
 
 @derive(Copy)

@@ -1,4 +1,4 @@
-/// Stars fall, and a basket catches them. Arrows or A and D move it.
+/// Stars fall, and a basket catches them. Arrows, A and D, a gamepad or a finger move it.
 ///
 /// What is saved, `State`, is apart from what is loaded, `art` and `caught`. So the editor can put the state of one build into the next.
 namespace starter
@@ -50,6 +50,9 @@ pub fn World.update(mut g: World, mut w: pulse.Window, dt: f32) {
     let s = g.state
     if w.keys.any_held([.Left, .A]) { s.basket -= BASKET_SPEED * dt }
     if w.keys.any_held([.Right, .D]) { s.basket += BASKET_SPEED * dt }
+    s.basket += w.pads.direction().x * BASKET_SPEED * dt
+    // To where the finger is.
+    for finger in w.touches.all() { s.basket += std.f32.clamp(finger.at.x - s.basket, -BASKET_SPEED * dt, BASKET_SPEED * dt) }
     s.basket = std.f32.clamp(s.basket, SIDE / 2.0, w.width() - SIDE / 2.0)
 
     s.wait -= dt
