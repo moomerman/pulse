@@ -60,6 +60,7 @@ enum Action {
     Set(SceneField, str)
     /// A setting of the chosen thing's shader, by its name.
     Shade(str, str)
+    Screen(ScreenDo)
     Quit
 }
 
@@ -125,6 +126,15 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   shade SETTING VALUE            of that shader, such as "shade amount 0.5" or "shade color #ff8000"
   new-shader, copy-shader        a new file, or one like the shader of Pulse's that the sprite has
   shaders on|off                 below the game, or what can be placed
+  screen see window|phone|side   of the screen in front, such as after "open title.screen"; choose works there too, and
+                                 move, press, the arrow keys, delete, [ and ]
+  screen add text|button|slider|switch|bar|panel|SPRITE
+  screen set FIELD TEXT          name, text, x, y, w, h, size, color, color-to, scale, setting, value, low, high, step, say,
+                                 open, only, sprite, play or align of the chosen thing; scene, view-x, view-y, zoom, shade,
+                                 area-w, area-h or grow of the screen
+  screen hold top-left|top|...   to what the chosen thing holds on, middle for example
+  screen flip hidden|outline|back|quit|first|off|on-top|plays|goes-on|slides
+  screen new NAME                another one, with a button that leads back
   hear                           plays the chosen sound as it is heard where the pointer is, or stops that
   new-map NAME                   an empty map of the tiles of a sprite
   tile NAME                      of the chosen map, for the brush; NAME as the sprite calls it
@@ -285,6 +295,27 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             }
             "new-shader" if n == 1 => out.push(.Scene(.ShaderFile(false)))
             "copy-shader" if n == 1 => out.push(.Scene(.ShaderFile(true)))
+            "screen" if n >= 3 => {
+                let text = rest(rest(raw, words[0]), words[1])
+                match words[1] {
+                    "see" if n == 3 => out.push(.Screen(.Size(SCREEN_SIZES[one_of(["window", "phone", "side"], words[2])?])))
+                    "add" if n == 3 => {
+                        let k = one_of(["text", "button", "slider", "switch", "bar", "panel"], words[2]) catch { BadScript { .. } => 6 }
+                        out.push(.Screen(.Change(if k < 6 { .Add(SCREEN_KINDS[k]) } else { .AddPicture(text) })))
+                    }
+                    "hold" if n == 3 => out.push(.Screen(.Change(.Hold(HOLDS[one_of(["top-left", "top", "top-right", "left", "middle", "right", "bottom-left", "bottom", "bottom-right"], words[2])?]))))
+                    "flip" if n == 3 => out.push(.Screen(.Change(.Flip(SCREEN_FLAGS[one_of(["hidden", "outline", "back", "quit", "first", "off", "on-top", "plays", "goes-on", "slides"], words[2])?]))))
+                    "new" => {
+                        out.push(.Screen(.NewName(text)))
+                        out.push(.Screen(.Create))
+                    }
+                    "set" => {
+                        let field = SCREEN_FIELDS[one_of(SCREEN_WORDS[..].to_vec(), words[2])?]
+                        out.push(.Screen(.Change(.Set(field, rest(text, words[2])))))
+                    }
+                    _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
+                }
+            }
             "scroll" if n == 2 => out.push(.Scroll(number(words[1])?))
             "leave" if n == 1 => out.push(.Window { focused: false })
             "return" if n == 1 => out.push(.Window { focused: true })

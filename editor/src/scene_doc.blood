@@ -49,7 +49,7 @@ const SOUND_MARK: f32 = 26.0
 @derive(Eq)
 struct Shape { name: str, width: f32, height: f32, hold: pulse.Vec2 }
 
-priv const MOST_STEPS: u64 = 200
+const MOST_STEPS: u64 = 200
 
 fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
     let file = pulse.SceneFile.parse(std.bytes.of_str(text))?

@@ -60,6 +60,7 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
     e.new_sprite = .None
     e.leave_sound()
     e.leave_song()
+    e.leave_screen()
     e.apply_typed(true)
     e.let_scene_go()
 }
@@ -71,6 +72,10 @@ fn Editor.open_named(mut e: Editor, name: str) {
         e.open_scene(name)
         return
     }
+    for i in 0..e.screening.docs.len() { if e.screening.docs[i].name == name {
+        e.go_to_screen(i)
+        return
+    } }
     for i in 0..e.sounds.len() { if e.sounds[i].name == name {
         e.go_to_sound(i)
         return
@@ -101,7 +106,7 @@ fn Editor.close_import(mut e: Editor) {
     if e.import_front { e.go_to_tab(.None) }
 }
 
-fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None }
+fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None && e.screening.front is .None }
 
 /// A click on the picture takes that colour away.
 fn Editor.pick_paper(mut e: Editor, ev: ui.InputEvent) {
