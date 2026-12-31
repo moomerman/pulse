@@ -104,7 +104,12 @@ pub struct PlacedSprite {
     pub hidden: bool = false
     /// Words of the game's own, to find those that have something in common.
     pub tags: Vec<str> = []
+    /// Which thing it is in the file, and where that has it. `.None` for one that the game has added.
+    priv placed: Option<Placed> = .None
 }
+
+@derive(Copy, Eq)
+priv struct Placed { thing: u32, at: Vec2 }
 
 /// Whether it has this tag.
 pub fn PlacedSprite.has_tag(p: PlacedSprite, tag: str) -> bool { std.slice.any(p.tags) { t => t == tag } }
@@ -112,8 +117,8 @@ pub fn PlacedSprite.has_tag(p: PlacedSprite, tag: str) -> bool { std.slice.any(p
 /// The area that it fills, before it is turned.
 pub fn PlacedSprite.bounds(p: PlacedSprite) -> Rect { p.sprite.bounds(p.at, scale: p.scale, flip_x: p.flip_x, flip_y: p.flip_y) }
 
-/// Makes a scene from a `.scene` file. That, the `.sprite` files that it names and their pictures all have to be in the game's
-/// list of assets.
+/// Makes a scene from a `.scene` file. In the game's list of assets that is enough: the `.sprite` files
+/// that it names come with it, and their pictures.
 ///
 ///     Village { village: assets.scene("village.scene")? }
 pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> Scene fails { Error } {
@@ -133,7 +138,7 @@ pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> 
             loaded.push(a.sprite(path, options)?)
             names.push(move path)
         }
-        place(mut s, file.things[i], loaded[k]) catch {
+        place(mut s, i.to_u32(), file.things[i], loaded[k]) catch {
             Error { kind, message } => fail Error { kind, message: "$name: ${called(file.things[i], i)}: $message" }
         }
     }
@@ -145,7 +150,7 @@ priv fn called(e: SceneEntry, i: u64) -> str {
     if name == "" { "thing ${i + 1}" } else { "\"$name\"" }
 }
 
-priv fn place(mut s: Scene, e: SceneEntry, sprite: Sprite) fails { Error } {
+priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite) fails { Error } {
     match e {
         .Sprite { sprite: f } => {
             check_place(s, f.name, f.at, f.scale)?
@@ -153,7 +158,7 @@ priv fn place(mut s: Scene, e: SceneEntry, sprite: Sprite) fails { Error } {
             let .Some(tint) = tint_of(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
             s.add(PlacedSprite {
                 name: f.name.clone(), sprite: sprite.clone(), at: f.at, scale: f.scale, turn: f.turn * std.f32.PI / 180.0
-                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, tags: f.tags.clone()
+                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, tags: f.tags.clone(), placed: .Some(Placed { thing, at: f.at })
             })
         }
         .Map { map: f } => {
@@ -299,9 +304,33 @@ pub fn Canvas.scene(mut c: Canvas, s: Scene, options: SceneOptions = .{}) {
     // If there is no such thing, all is below it, so that nothing is lost or there twice.
     let first = if options.above == "" { 0u64 } else if find_place(s, options.above) is .Some(k) { k + 1 } else { s.order.len() }
     let end = if find_place(s, options.below) is .Some(k) { k } else { s.order.len() }
+    c.note_scene(s)
     for k in first..end {
         match s.order[k] { .Sprite { i } => c.placed(s.sprites[i], options.time), .Map { i } => c.map(s.maps[i], options.time) }
     }
+}
+
+/// Where a scene is in a picture: its file, and what turns its points into those of the canvas. An editor needs to know that to have
+/// somebody move what is in it.
+@derive(Eq, Show, bind.Pack)
+pub struct SceneView {
+    pub file: str
+    pub transform: Transform
+    /// The sprites of the file that the game has moved since.
+    pub moved: Vec<MovedSprite> = []
+}
+
+/// `thing` is its place in `SceneFile.things`.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct MovedSprite { pub thing: u32, pub by: Vec2 }
+
+/// The parts below and above something are one scene. One that is there twice in different places, as on a small map, is two.
+priv fn Canvas.note_scene(mut c: Canvas, s: Scene) {
+    let transform = c.scope.transform ?? Transform.IDENTITY
+    for v in c.scenes { if v.file == s.file && v.transform == transform { return } }
+    let moved: Vec<MovedSprite> = []
+    for p in s.sprites { if p.placed is .Some(from) { if p.at != from.at { moved.push(MovedSprite { thing: from.thing, by: p.at.sub(from.at) }) } } }
+    c.scenes.push(SceneView { file: s.file.clone(), transform, moved })
 }
 
 /// Draws a sprite as it is placed.

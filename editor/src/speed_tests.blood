@@ -155,3 +155,12 @@ test "a picked frame is compared with what is usual for its build" {
     s.picked = .None
     assert s.compare() is .Some(d) && d.now.build == 2 && d.old_name == "build 1"
 }
+
+test "a scene is arranged on the picture of now, not on a picked one" {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 800.0, height: 600.0 } }
+    e.speed = numbered(50, { _ => 1 })
+    e.facts.picture = .Some(wire.Picture { number: 50, ..shown(1, MS) })
+    let _ = e.speed.pick(20)
+    e.start_arranging()
+    assert e.speed.picked is .None && e.to_show == .Some(50)
+}

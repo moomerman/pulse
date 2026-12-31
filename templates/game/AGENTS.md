@@ -25,7 +25,7 @@ Random numbers come from something in `State`, as `dropped` does here: then a te
 `update` changes the game, once for each picture; `dt` is the time since the last one, in seconds. Multiply speeds with it.
 `draw` only draws. It may run at any time, twice, or right after `load`, so it never changes anything or decides anything.
 Units are points, with y down, and `Vec2`, `Rect` and `dt` are `f32`. `Window.time` is an `f64`.
-A new file in `assets/` goes in `ASSETS` too, by its name. Only PNG pictures can be drawn. The editor shows a picture as soon as it is saved, and other assets too.
+A new file in `assets/` goes in `ASSETS` too, by its name, unless a `.scene`, `.sprite` or `.sound` file names it: it comes with that. Only PNG pictures can be drawn. The editor shows a picture as soon as it is saved, and other assets too.
 A picture with frames gets a `.sprite` file beside it: `assets.sprite("cat.sprite")?` in `World.new`, and `c.sprite(g.cat, at, play: "walk", time: g.state.time)` in `draw`. `engine/pulse/src/pulse/sprite.blood` begins with what is in such a file. The user can draw it in the editor, or make it from a photo, which saves every stroke: read these files again before you change them.
 A place with walls, or with many things in it, can be a scene: `assets.scene("cave.scene")?` in `World.new`, `c.scene(g.cave, time: g.state.time)` in `draw`, and `g.cave.slide(box, step)` for whatever must not go through walls. `engine/pulse/src/pulse/scene.blood` begins with what is in such a file, and its tiles are the animations of a `.sprite` file. What moves in it is still in `State`: put it into the scene with `edit` after each update and in `load`.
 A sound is a WAV, MP3 or FLAC file, or a `.sound` file, which says how a recording is played or is an effect made of a few numbers, as `caught.sound` here: `assets.sound("caught.sound")?` in `World.new`, and `w.sounds.play(g.caught)` in `update`. `w.sounds.music(g.tune)` may be called in every update. `engine/pulse/src/pulse/sound.blood` and `effect.blood` begin with what is in such a file. You cannot hear it, so ask the user whether it sounds right.
@@ -41,3 +41,7 @@ Do not commit `engine/pulse/vendor`; `sh engine/pulse/tools/fetch_native.sh engi
 ## In a browser
 
 `blood build starter.web --target wasm32-unknown-unknown --emit cdylib -o web/starter.wasm`, then `python3 -m http.server 8000 --bind 127.0.0.1` and http://127.0.0.1:8000/web/. It needs `wasm-ld`.
+
+## To give it away
+
+`python3 engine/pulse/tools/share_game.py .` makes `share/`: a folder and a zip for any web host, and on a Mac an app and a zip of it. It takes the name from the `<title>` of `web/index.html`, and the icon from a square `icon.png` here, if there is one. Only the user puts it online.

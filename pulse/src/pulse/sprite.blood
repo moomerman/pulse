@@ -85,7 +85,7 @@ pub fn SpriteFile.check(f: SpriteFile, width: u32, height: u32) fails { Error } 
     }
 }
 
-/// Makes a sprite from a `.sprite` file and the PNG file that it names, which have to be in the game's list of assets both.
+/// Makes a sprite from a `.sprite` file and the PNG file that it names. The latter comes with the former, and need not be in the game's list of assets.
 ///
 ///     Garden { bee: assets.sprite("bee.sprite")? }
 pub fn Assets.sprite(mut a: Assets, name: str, options: TextureOptions = .{}) -> Sprite fails { Error } {

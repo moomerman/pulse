@@ -228,6 +228,28 @@ test "every kind of recording is heard as it was made" {
     }
 }
 
+test "what is muted goes on, and is as loud as the game wants it afterwards" {
+    provide { internal.Audio } {
+        let s = new_sounds()
+        let d = internal.AudioDevice.without_device()
+        defer internal.AudioDevice.release(move d)
+        let a = s.create(block(0, 1000, 0.4), ONE, loops: true)
+        s.play(a)
+        let (left, _) = hear(mut d, mut s, 0.3)
+        assert close_to(peak(left, 0.1, 0.3), 0.4)
+        d.mute(true)
+        let (left, _) = hear(mut d, mut s, 0.3)
+        assert peak(left, 0.1, 0.3) == 0.0
+        s.set_volume(.Effects, 0.5)
+        s.play(a)
+        let (left, _) = hear(mut d, mut s, 0.3)
+        assert peak(left, 0.1, 0.3) == 0.0
+        d.mute(false)
+        let (left, _) = hear(mut d, mut s, 0.3)
+        assert close_to(peak(left, 0.1, 0.3), 0.4)
+    }
+}
+
 test "volume, pan and pitch are heard" {
     provide { internal.Audio } {
         let s = new_sounds()

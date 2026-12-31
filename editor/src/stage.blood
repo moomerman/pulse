@@ -79,7 +79,10 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
         // All of these go on from the newest frame.
         if !(ask is .Copy) { st.e.speed.picked = .None }
         match ask {
-            .PlayPause => if s.is_playing() { s.pause() } else { s.play() }
+            .PlayPause => if s.is_playing() { s.pause() } else {
+                st.e.stop_arranging()
+                s.play()
+            }
             .Step => s.step()
             .Reload => s.reload()
             .Restart => s.restart()
@@ -88,6 +91,9 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
     }
     st.e.asked.clear()
     if st.e.to_show.take() is .Some(number) { s.show(number) }
+    s.look(if st.e.is_arranging() { st.e.arranging.look } else { pulse.Transform.IDENTITY })
+    // Its music may be the song that somebody is writing.
+    s.mute(st.e.song_front is .Some(_))
     for event in st.e.pad.events { s.send(event) }
     st.e.pad.events.clear()
 
@@ -98,7 +104,9 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
         if st.e.facts.past is .Some(_) { st.e.speed.picked = .None }
         st.desk.upload(p.width, p.height, s.pixels())
         turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
-        st.e.speed.take(p, s.parts(), std.perf.now_ns() - t0 + st.own_ns, t0)
+        // While a scene is arranged, these are the same moment from elsewhere.
+        if !st.e.is_arranging() { st.e.speed.take(p, s.parts(), std.perf.now_ns() - t0 + st.own_ns, t0) }
+        if st.e.arranging.views.view_of() != s.scenes() { st.e.arranging.views = s.scenes().to_vec() }
     } }
     // Neither a pause nor loading is the game's slowness.
     let (loaded, loaded_ns) = if s.loaded() is .Some(l) { (l.number, l.took_ns) } else { (0u32, 0u64) }

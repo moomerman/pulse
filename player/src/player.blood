@@ -30,6 +30,7 @@ struct Player {
     other_game: bool = false
     /// What the speaker was told last.
     hushed: bool = false
+    muted: bool = false
     /// Pictures that the graphics device has failed to make since the last that it did make.
     gpu_failures: u32 = 0
     /// It has said why there is no picture.
@@ -61,6 +62,9 @@ struct Player {
     /// The frame of the last snapshot.
     snapped_frame: Option<u64> = .None
     spoke: u64 = 0
+    view: pulse.Transform = pulse.Transform.IDENTITY
+    /// As the editor knows them. Before the first picture it may have those of a player that has died.
+    scenes: Option<Vec<pulse.SceneView>> = .None
 }
 
 /// Why the player ends. With an empty message, because the editor is gone or has said so.
@@ -139,6 +143,11 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
         }
         .Pause => { p.playing = false }
         .Step => { p.singles += 1 }
+        .Mute { on } => { p.muted = on }
+        .Look { view } => {
+            p.view = view
+            p.dirty = p.dirty || (if p.game is .Some(i) { i.frame() > 0 } else { false })
+        }
         .Release => { p.free = true }
         .Show { number } => { p.wanted = .Some(number) }
         .Quit => fail Over {}
@@ -276,6 +285,7 @@ priv fn Player.sound(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, puls
         let hushed = !p.playing || p.ended
         if hushed != p.hushed { speaker.pause(hushed) }
         p.hushed = hushed
+        speaker.mute(p.muted)
     }
     p.game = .Some(move i)
 }
@@ -291,6 +301,7 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
     }
     let .Some(painter) = p.painter else { return }
     let .Some(i) = p.game.take() else { return }
+    painter.look(p.view)
     let start = std.perf.now_ns()
     let drawn = try i.picture(painter) { mut call => Loader.game(export, mut call) }
     let made = std.perf.now_ns()
@@ -318,6 +329,11 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
     if bytes.len() > shared.len() { fail Over { message: "a picture of $width by $height pixels is too large for an editor" } }
     shared.write(bytes)
     let copied = std.perf.now_ns()
+    let scenes = painter.scenes()
+    if p.scenes != .Some(scenes.clone()) {
+        p.scenes = .Some(scenes.clone())
+        p.say(.Scenes { all: move scenes })?
+    }
     let picture = wire.Picture {
         number: p.pictures, width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made
         draw_ns: cost.draw_ns, graphics_ns: cost.graphics_ns, draw_calls: cost.draw_calls, triangles: cost.triangles

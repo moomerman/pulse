@@ -163,6 +163,14 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         assert before.bee.x > 130.0 && before.bee.y == 100.0 && before.flowers.len() == 1 && before.flowers[0].at == pulse.Vec2 { x: 200.0, y: 200.0 }
         assert color(s, before.bee) == BEE && color(s, .{ x: 200.0, y: 200.0 }) != MEADOW
 
+        // Seen from elsewhere, it is the same game.
+        s.look(pulse.Transform.IDENTITY.scaled(2.0).translated(.{ x: -50.0, y: 0.0 }))
+        pass(mut s, 200)
+        assert color(s, .{ x: 2.0 * (before.bee.x - 50.0), y: 200.0 }) == BEE
+        s.look(pulse.Transform.IDENTITY)
+        pass(mut s, 200)
+        assert color(s, before.bee) == BEE && s.scenes().is_empty()
+
         // Paused, nothing moves, and a step is one update of a sixtieth of a second.
         let (n, t) = (frame(s), time(s))
         pass(mut s, 300)

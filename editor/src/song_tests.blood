@@ -1,0 +1,337 @@
+namespace editor
+
+priv const SONG: str = """
+{
+    "tempo": 100, "mine": [1, 2],
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "fall": 0.5 }, "of": "brass" },
+        { "name": "kick", "effect": { "tone": "sine", "note": 40, "fall": 0.1 }, "drum": true }
+    ],
+    "tracks": [{ "instrument": "bell" }, { "instrument": "kick", "volume": 0.5 }],
+    "patterns": [
+        { "name": "A", "steps": 8, "tracks": ["C5 . E5/50 . | - . G5:kick .", "kick . . . | kick"], "why": "start" },
+        { "name": "B", "steps": 4, "tracks": ["D5"] }
+    ],
+    "order": ["A", "B", "A"]
+}
+"""
+priv const SEC: u64 = 1_000_000_000
+
+priv fn sheet() -> SongDoc fails { pulse.Error } { SongDoc.open("tune.song", pulse.SongFile.parse(std.bytes.of_str(SONG))?, SONG) }
+priv fn row(d: SongDoc, track: u64) -> str { std.text.join([c.text() for c in d.cells(track)], " ") }
+
+test "a song that is written says the same, and keeps what the editor does not know" {
+    let d = sheet()?
+    let text = song_text(d.file, SONG)
+    assert pulse.SongFile.parse(std.bytes.of_str(text))? == d.file
+    assert text.contains("\"mine\": [1,2]") && text.contains("\"of\": \"brass\"") && text.contains("\"why\": \"start\"")
+    // Notes that nobody has touched stay as they were typed.
+    assert text.contains("\"C5 . E5/50 . | - . G5:kick .\"")
+    assert song_text(d.file, text) == text
+    new_song().check()?
+}
+
+test "keys write notes, with the instrument that is chosen" {
+    let d = sheet()?
+    d.put_cursor(Place { step: 1, track: 0 }, false)
+    d.write(.Play(d.note_of(.Some(4))), SEC)
+    assert row(d, 0) == "C5 E4 E5/50 . - . G5:kick ." && d.cursor == (Place { step: 2, track: 0 })
+    // The loudness of what was there stays.
+    d.write(.Play(d.note_of(.Some(12))), 2 * SEC)
+    assert row(d, 0) == "C5 E4 C5/50 . - . G5:kick ."
+    d.choose(1)
+    // A drum has one pitch, and its name says all.
+    d.write(.Play(d.note_of(.Some(2))), 3 * SEC)
+    assert row(d, 0) == "C5 E4 C5/50 kick - . G5:kick ."
+    for _ in 0..3 { d.step_back(4 * SEC) }
+    assert d.file == sheet()?.file && d.undo.is_empty()
+    d.step_forward(5 * SEC)
+    assert row(d, 0) == "C5 E4 E5/50 . - . G5:kick ."
+    // Going to a track takes its instrument, and up from the first step is the last.
+    d.move_cursor(0, 1, false)
+    assert d.instrument == 1
+    d.put_cursor(Place { step: 0, track: 1 }, false)
+    d.move_cursor(-1, 0, false)
+    assert d.cursor.step == 7
+}
+
+test "what is selected is made silent, louder and higher together, and copied to another place" {
+    let d = sheet()?
+    d.put_cursor(Place { step: 0, track: 0 }, false)
+    d.put_cursor(Place { step: 2, track: 1 }, true)
+    d.transpose(12.0, SEC)
+    assert row(d, 0) == "C6 . E6/50 . - . G5:kick ." && row(d, 1) == "kick . . . kick . . ."
+    d.louder(-10, SEC)
+    assert row(d, 0) == "C6/90 . E6/40 . - . G5:kick ." && row(d, 1) == "kick/90 . . . kick . . ."
+    let p = d.copied()
+    d.put_cursor(Place { step: 6, track: 0 }, false)
+    d.paste(p, 2 * SEC)
+    // What has no room is left out.
+    assert row(d, 0) == "C6/90 . E6/40 . - . C6/90 ." && row(d, 1) == "kick/90 . . . kick . kick/90 ."
+    // On another track it is still the bell that plays.
+    d.put_cursor(Place { step: 1, track: 1 }, false)
+    d.paste(p, 3 * SEC)
+    assert row(d, 1) == "kick/90 C6:bell/90 . E6:bell/40 kick . kick/90 ."
+    d.select_all()
+    d.clear(false, 4 * SEC)
+    assert row(d, 0) == ". . . . . . . ." && row(d, 1) == ". . . . . . . ."
+    d.file.check()?
+}
+
+test "patterns are repeated, copied, moved and taken out, and one that nobody plays is gone" {
+    let d = sheet()?
+    d.repeat_pattern(SEC)
+    assert d.file.order == ["A", "A", "B", "A"] && d.at == 1
+    d.add_pattern(true, SEC)
+    assert d.file.order == ["A", "A", "C", "B", "A"] && d.at == 2 && row(d, 0) == "C5 . E5/50 . - . G5:kick ."
+    d.clear(false, SEC)
+    assert row(d, 0) == ". . E5/50 . - . G5:kick ." && d.file.patterns[0].tracks[0].starts_with("C5")
+    d.move_pattern(true, SEC)
+    assert d.file.order == ["A", "A", "B", "C", "A"] && d.at == 3
+    d.remove_pattern(SEC)
+    assert d.file.order == ["A", "A", "B", "A"] && d.file.patterns.len() == 2
+    for _ in 0..9 { d.remove_pattern(SEC) }
+    assert d.file.order.len() == 1 && d.file.patterns.len() == 1
+    d.file.check()?
+}
+
+test "tempo and steps are what is typed, and nothing that cannot be played" {
+    let d = sheet()?
+    d.tempo = "90"
+    d.apply_tempo(SEC)
+    d.steps = "4"
+    d.apply_steps(SEC)
+    assert d.file.tempo == 90.0 && row(d, 0) == "C5 . E5/50 ." && d.length() == 4
+    let before = d.file.clone()
+    for bad in ["0", "257", "x", ""] {
+        d.steps = bad.clone()
+        d.apply_steps(SEC)
+    }
+    d.tempo = "4000"
+    d.apply_tempo(SEC)
+    assert d.file == before && d.trouble != "" && d.tempo == "90" && d.steps == "4"
+}
+
+test "instruments get other names and go, and their notes with them" {
+    let d = sheet()?
+    d.choose(1)
+    d.called = "drum"
+    d.apply_name(SEC)
+    assert row(d, 0) == "C5 . E5/50 . - . G5:drum ." && row(d, 1) == "drum . . . drum . . ." && d.file.tracks[1].instrument == "drum"
+    // A note is no name.
+    d.called = "a4"
+    d.apply_name(SEC)
+    assert d.file.instruments[1].name == "drum" && d.trouble != ""
+    for k in 0..TIMBRES.len() { d.add_instrument(timbre(k), SEC) }
+    d.add_instrument(timbre(0), SEC)
+    d.add_sound("deep/c-4.sound", SEC)
+    assert d.file.instruments[d.instrument].name == "c_4" && d.file.instruments[d.instrument - 1].name == "lead_2"
+    d.choose(1)
+    d.remove_instrument(SEC)
+    assert row(d, 0) == "C5 . E5/50 . - . G5 ." && d.file.tracks[1].instrument == "bell"
+    d.file.check()?
+    d.choose(0)
+    d.turn_knob(.Fall, 0.75, SEC)
+    d.turn_knob(.Volume, 0.5, SEC)
+    d.set_tone("square", SEC)
+    assert d.file.instruments[0].effect is .Some(e) && e.fall == 0.75 && e.tone == "square"
+    assert d.file.instruments[0].volume == 0.5
+}
+
+test "tracks come and go with their notes" {
+    let d = sheet()?
+    d.choose(1)
+    d.add_track(SEC)
+    assert d.file.tracks.len() == 3 && d.cursor.track == 2 && d.instrument == 1
+    d.remove_track(0, SEC)
+    assert d.file.tracks.len() == 2 && row(d, 0) == "kick . . . kick . . ."
+    d.mute(0, SEC)
+    assert d.file.tracks[0].muted
+    for _ in 0..40 { d.add_track(SEC) }
+    assert d.file.tracks.len() == pulse.SongFile.MOST_TRACKS && d.trouble != ""
+}
+
+test "whatever one does, the song can be played and undone" {
+    let d = sheet()?
+    let rng = std.rand.seeded(11)
+    for i in 0..1500u64 {
+        let now = 2 * SEC * i
+        let k = rng.range_f64(0.0, 23.0).to_u64()
+        let a = rng.range_f64(0.0, 8.0).to_u64()
+        match k {
+            0 => d.repeat_pattern(now)
+            1 => d.add_pattern(a % 2 == 0, now)
+            2 | 3 => d.remove_pattern(now)
+            4 => d.move_pattern(a % 2 == 0, now)
+            5 => { if d.file.tracks.len() < 6 { d.add_track(now) } }
+            6 => d.remove_track(a, now)
+            7 => d.add_instrument(timbre(a), now)
+            8 | 9 => d.remove_instrument(now)
+            10 => { d.steps = "${1 + 3 * a}"; d.apply_steps(now) }
+            11 => d.go(a)
+            12 => d.choose(a)
+            13 => d.put_cursor(Place { step: a, track: a / 2 }, a % 3 == 0)
+            14 => { let p = d.copied(); d.move_cursor(a.to_i64(), 1, false); d.paste(p, now) }
+            15 => d.transpose(5.0, now)
+            16 => d.step_back(now)
+            17 => d.step_forward(now)
+            18 => d.clear(true, now)
+            19 => d.fit(1 + a, 1 + a / 3)
+            20 => d.scroll(a.to_i64() - 4)
+            _ => d.write(.Play(d.note_of(if a == 7 { .None } else { .Some(a) })), now)
+        }
+        d.file.check()?
+        assert d.at < d.file.order.len() && d.cursor.step < d.length() && d.cursor.track < d.file.tracks.len() && d.instrument < d.file.instruments.len()
+        assert d.top < d.length() && d.left < d.file.tracks.len()
+        if i % 50 == 0 { assert pulse.SongFile.parse(std.bytes.of_str(song_text(d.file, SONG)))? == d.file }
+    }
+    while !d.undo.is_empty() { d.step_back(SEC) }
+    if d.redo.len() < MAX_STEPS { assert d.file == sheet()?.file }
+}
+
+test "a moment of the song has a pattern and a step" {
+    let d = sheet()?
+    // A step is 0.15 s.
+    assert d.place_of(0.0) == (0, 0) && d.place_of(0.16) == (0, 1) && d.place_of(1.2) == (1, 0) && d.place_of(1.8) == (2, 0) && d.place_of(99.0) == (2, 7)
+    for (at, step) in [(0u64, 3u64), (1, 2), (2, 7)] { assert d.place_of(d.time_of(at, step)) == (at, step) }
+}
+
+priv fn band_shelf(root: str) -> Library needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/assets/deep")?
+    std.sys.Fs.make_dir_all("$root/out")?
+    std.sys.Fs.write("$root/assets/tune.song", std.bytes.of_str(SONG))?
+    std.sys.Fs.write("$root/assets/hop.sound", std.bytes.of_str("{ \"effect\": { \"tone\": \"sine\" } }"))?
+    let l = Library { folder: "$root/assets", staging: "$root/out" }
+    let _ = l.look(true)
+    l
+}
+
+test "a song is in the list, opens, is saved after a change, and follows its file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-song")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = band_shelf(dir.path())?
+        assert [i.name.clone() for i in l.sounds] == ["hop.sound", "tune.song"] && l.sounds[1].note == "3.0 s"
+        assert sounds_for("tune.song", l.sounds) == ["hop.sound"]
+        assert sounds_for("deep/tune.song", l.sounds).is_empty()
+        let d = open_song(l, "tune.song")?
+        d.write(.Stop, SEC)
+        save_song(l, mut d, SEC)
+        assert d.unsaved
+        save_song(l, mut d, 2 * SEC)
+        assert !d.unsaved && d.saves == 1 && open_song(l, "tune.song")?.file == d.file
+        std.sys.Fs.write(l.path("tune.song"), std.bytes.of_str(SONG.replace("100", "150")))?
+        d.stamp = ""
+        follow_song(l, mut d)
+        assert d.file.tempo == 150.0
+        // Another one of that name there cannot be.
+        assert (try create_song(l, "tune")) is .Err(_)
+        assert create_song(l, "deep/new")?.name == "deep/new.song"
+        assert open_song(l, "deep/new.song")?.file == new_song()
+    }
+}
+
+priv fn conductor() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 }, songs: [sheet()?] }
+    e.go_to_song(0)
+    e
+}
+
+priv fn drawn_song(mut e: Editor, w: f32, h: f32) -> ui.Scene<Msg> {
+    let shares = share(ui.Size { w, h }, ui.Size { w: 960.0, h: 540.0 }, false)
+    let (rows, columns) = notes_in_sight(shares.middle, e.songs[0].file.tracks.len())
+    e.songs[0].fit(rows, columns)
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene
+}
+
+test "the screen of a song fits in every window, and a click finds the step under it" {
+    let e = conductor()?
+    assert !e.shows_game() && e.front is .None
+    for _ in 0..4 { e.songs[0].add_track(SEC) }
+    for (w, h) in [(1344.0f32, 754.0f32), (700.0, 500.0), (2400.0, 1300.0), (300.0, 330.0)] {
+        let scene = drawn_song(mut e, w, h)
+        let .Some(r) = scene.rect_of(notes_id()) else { assert false }
+        assert r.x >= 0.0 && r.y + r.h <= h && scene.rect_of(game_id()) is .None
+        let first = notes_id().index(0)
+        let .Some(cell) = scene.rect_of(first.index(e.songs[0].left)) else { assert false }
+        assert cell.x == r.x + STEP_NUMBERS && cell.h == STEP_HEIGHT && cell.w == track_width(r.w, 6)
+        e.take_song(.Grid(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: STEP_NUMBERS + 5.0, y: 5.0, rect: r, mods: ui.Mods {}, time_ns: 0 }), SEC)
+        assert e.songs[0].cursor == (Place { step: e.songs[0].top, track: e.songs[0].left })
+    }
+}
+
+priv fn at_notes(mut e: Editor, move kind: ui.InputKind, x: f32, y: f32) {
+    e.take_song(.Grid(ui.InputEvent { kind, x, y, rect: ui.Rect { x: 0.0, y: 0.0, w: 460.0, h: 300.0 }, mods: ui.Mods {}, time_ns: 0 }), SEC)
+}
+
+test "the bar of a note is pulled, and a drag elsewhere selects" {
+    let e = conductor()?
+    let wide = track_width(460.0, 2)
+    let left = STEP_NUMBERS + BAR_FROM
+    at_notes(mut e, .Down { button: .Left, clicks: 1 }, left + bar_length(wide) * 0.5, 5.0)
+    at_notes(mut e, .Move, left + bar_length(wide) * 0.25, 90.0)
+    at_notes(mut e, .Up { button: .Left }, left + bar_length(wide) * 0.25, 90.0)
+    assert row(e.songs[0], 0).starts_with("C5/25 .") && e.songs[0].undo.len() == 1 && e.hall.note is .Some(n) && n.volume == 25
+    at_notes(mut e, .Move, left, 5.0)
+    assert row(e.songs[0], 0).starts_with("C5/25 .")
+    at_notes(mut e, .Down { button: .Left, clicks: 1 }, STEP_NUMBERS + 5.0, STEP_HEIGHT * 1.5)
+    at_notes(mut e, .Move, STEP_NUMBERS + wide + 5.0, STEP_HEIGHT * 3.5)
+    at_notes(mut e, .Up { button: .Left }, STEP_NUMBERS + wide + 5.0, STEP_HEIGHT * 3.5)
+    assert e.songs[0].selected() == (Place { step: 1, track: 0 }, Place { step: 4, track: 2 })
+    at_notes(mut e, .Move, STEP_NUMBERS + 5.0, 5.0)
+    assert e.songs[0].selected() == (Place { step: 1, track: 0 }, Place { step: 4, track: 2 })
+}
+
+test "letters write notes, unless one types in a field" {
+    provide { ui.WindowHost } {
+        let e = conductor()?
+        let scene = drawn_song(mut e, 1344.0, 754.0)
+        e.songs[0].put_cursor(Place { step: 1, track: 0 }, false)
+        let window = ui.Window.headless(.Dark)
+        let _ = window.route_event_with(key_event(.Char { ch: 122 }, true), mut scene, mut e, draw, on)
+        assert row(e.songs[0], 0).starts_with("C5 C4 E5/50") && e.hall.note is .Some(_)
+        let field = ui.key("root").child("body").child("song").child("top").child("tempo")
+        scene.input_with(mut e, .Focus { id: field }, draw, on)
+        let _ = window.route_event_with(key_event(.Char { ch: 50 }, true), mut scene, mut e, draw, on)
+        window.close()
+        assert e.songs[0].tempo.contains("2") && row(e.songs[0], 0).starts_with("C5 C4 E5/50 .")
+    }
+}
+
+test "it is played from the pattern in front, goes on after a change, and the picture goes with it" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-song")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = band_shelf(dir.path())?
+        let first = open_song(l, "tune.song")?
+        let e = Editor { name: "bat", pad: Pad { width: 960.0, height: 540.0 }, songs: [move first] }
+        let w = Workshop { library: move l }
+        e.go_to_song(0)
+        e.do_song(.Go(1), 0)
+        e.do_song(.PlayOrStop, 0)
+        let _ = w.turn_songs(mut e, false)
+        let .Some(at) = e.hall.at else { assert false }
+        assert at >= 1.2 && at < 1.8 && e.songs[0].at == 1
+        // Later it is in the next pattern, and the picture too.
+        w.stage.began -= SEC
+        let _ = w.turn_songs(mut e, false)
+        assert e.songs[0].at == 2 && e.hall.at is .Some(b) && b >= 2.2
+        e.do_song(.Key(0), std.perf.now_ns() - SEC)
+        let _ = w.turn_songs(mut e, false)
+        assert e.hall.at is .Some(c) && c >= 2.2 && w.stage.played == 2 && w.keys.played == 1 && e.songs[0].saves == 1
+        // Alone it goes round in itself.
+        e.do_song(.Only(true), 0)
+        let _ = w.turn_songs(mut e, false)
+        assert e.hall.alone == "A" && e.hall.at is .Some(d) && d < 1.2
+        // What an instrument needs may be gone.
+        e.songs[0].add_sound("gone.sound", std.perf.now_ns() - SEC)
+        let _ = w.turn_songs(mut e, false)
+        assert e.songs[0].trouble.contains("gone.sound") && e.hall.at is .None
+        e.leave_song()
+        let _ = w.turn_songs(mut e, false)
+        w.close()
+    }
+}

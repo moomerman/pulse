@@ -43,6 +43,56 @@ priv fn read_flac(b: [u8]) -> Option<Recording> {
     .Some(Recording { frames: word % 68_719_476_736, rate: (word >> 44).to_u32() })
 }
 
+/// All of a WAV file, its channels as one.
+struct WavSamples { rate: u32, samples: Vec<f32> }
+
+/// Only for what a song is made of: other recordings are decoded by whoever plays them. `.None` also for a WAV file with something else in it
+/// than plain numbers.
+fn decode_wav(b: [u8]) -> Option<WavSamples> {
+    if !has(b, 0, b"RIFF") || !has(b, 8, b"WAVE") { return .None }
+    let at = 12u64
+    let (kind, channels, rate, bits) = (0u16, 0u64, 0u32, 0u64)
+    while at + 8 <= b.len() {
+        let length = std.bytes.load_u32_le(b, at + 4).to_u64()
+        let body = at + 8
+        if has(b, at, b"fmt ") && body + 16 <= b.len() {
+            kind = std.bytes.load_u16_le(b, body)
+            channels = std.bytes.load_u16_le(b, body + 2).to_u64()
+            rate = std.bytes.load_u32_le(b, body + 4)
+            bits = std.bytes.load_u16_le(b, body + 14).to_u64()
+            // The long form of the header has the kind further on.
+            if kind == 0xfffe && body + 26 <= b.len() { kind = std.bytes.load_u16_le(b, body + 24) }
+        }
+        if has(b, at, b"data") {
+            if channels == 0 || rate == 0 || !(kind == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32) || kind == 3 && bits == 32) { return .None }
+            let wide = bits / 8
+            let frames = std.num.min(length, b.len() - body) / (wide * channels)
+            let samples = Vec.with_capacity<f32>(frames)
+            for i in 0..frames {
+                let sum = 0.0f32
+                for c in 0..channels { sum += wav_number(b, body + (i * channels + c) * wide, wide, kind == 3) }
+                samples.push(sum / channels.to_f32())
+            }
+            return .Some(WavSamples { rate, samples })
+        }
+        at = body + length + length % 2
+    }
+    .None
+}
+
+priv fn wav_number(b: [u8], at: u64, wide: u64, float: bool) -> f32 {
+    if float {
+        let x = std.f32.from_bits(std.bytes.load_u32_le(b, at))
+        return if std.f32.is_finite(x) { std.f32.clamp(x, -1.0, 1.0) } else { 0.0 }
+    }
+    // These alone have no sign.
+    if wide == 1 { return (b[at].to_f32() - 128.0) / 128.0 }
+    let n = 0u32
+    for k in 0..wide { n |= b[at + k].to_u32() << (8 * (4 - wide + k)).to_u32() }
+    let whole = n.to_i64()
+    ((if whole >= 2147483648 { whole - 4294967296 } else { whole }).to_f64() / 2147483648.0).to_f32()
+}
+
 priv const MP3_RATES: [u32; 3] = [44100, 48000, 32000]
 /// Thousands of bits a second, of layer III.
 priv const MP3_BITS: [[u32; 16]; 2] = [
