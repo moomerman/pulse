@@ -12,6 +12,8 @@ struct Editor {
     name: str
     facts: Facts = Facts {}
     pad: Pad
+    /// The game's picture, as the window knows it.
+    image: ui.ImageId = ui.ImageId.external(GAME)
     asked: Vec<Ask> = []
     /// The last lines that the game has printed, and a number that is another one whenever they are.
     log: Vec<str> = []
@@ -110,7 +112,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
             v.col("view", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
                 let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
-                v.image_styled("game", shares.game, ui.ImageId.external(GAME), faint)
+                v.image_styled("game", shares.game, e.image, faint)
                 v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
             }
             if shares.side > 0.0 { side(e, mut v) }

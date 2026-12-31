@@ -17,15 +17,18 @@ Both libraries are linked statically, so the program needs only libraries that c
 | macOS arm64 | Xcode command line tools | Built, tested and run |
 | macOS x86_64 | the same | Cross-built from arm64, not run |
 | Linux arm64, X11 and Wayland | see below | Before `pulse`: built, tested and run in a Debian 13 container, on a software GPU. Since: compiled, not linked or run |
-| Linux x86_64 | see below | Before `pulse`: snapshot and X11 window run in an emulated Debian 13 container. Since: compiled, not linked or run |
+| Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. Two tests of clips fail there: that GPU, llvmpipe, half fills the pixels just outside a clip |
 | Windows x86_64 | Visual Studio build tools, Git Bash for the script | **Never linked with the real Windows SDK, never run** |
 
 **Linux.** The script builds GLFW from source, with both X11 and Wayland support. On Debian or Ubuntu:
 
 ```sh
 apt install clang lld curl unzip cmake make pkg-config xorg-dev libwayland-dev libxkbcommon-dev   # to build
+apt install libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev     # for the editor too
 apt install mesa-vulkan-drivers                                                                  # to run, unless you have a vendor's driver
 ```
+
+The editor also needs Clang 19 or newer, and the headers of wgpu-native where Blood's `ui` looks for them, after the script has fetched them: `cp -r pulse/vendor/include/webgpu /usr/local/include/`. Ubuntu 24.04 has `clang-20` and `lld-20` beside its own Clang 18.
 
 GLFW chooses Wayland or X11 when the program starts. Without a display, the demo's `--snapshot` still works; run the tests with `xvfb-run blood test`.
 
@@ -589,7 +592,7 @@ If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`,
 
 ## The editor
 
-`editor/` shows a game in a window, builds it again whenever its source is saved, and goes on where the game was. It has been tried only on macOS.
+`editor/` shows a game in a window, builds it again whenever its source is saved, and goes on where the game was. It has been tried on macOS, and on Linux without a display.
 
 ```sh
 sh pulse/tools/fetch_native.sh pulse                       # once
@@ -610,7 +613,7 @@ All other keys go to the game while its picture has the keyboard, which it has a
 
 At the side are the last build, what became of the state, the speed, and what the game prints. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
 
-**Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end, and `--do` carries out actions (`--do help` lists them):
+**Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end (on Linux only with `--offscreen`), and `--do` carries out actions (`--do help` lists them):
 
 ```sh
 editor/editor examples/garden --offscreen --do "until running; down d; wait 30; up d; screenshot /tmp/a.png; print"
@@ -636,7 +639,7 @@ It copies `templates/game`, a small game with state, a picture, tests, a `main`,
 
 ## Changing a game while it runs
 
-This is the half of [the editor](#the-editor) that has no window: `supervisor/` builds a game whenever its source is saved, and plays it in a process of its own, the player. The game goes on with the new code where it was. After a change to `pulse` itself, build the player again too. If it traps or hangs, another player goes on from the last snapshot of its state, at most about a second old. It works on macOS; Linux is compiled only, and Windows is not supported.
+This is the half of [the editor](#the-editor) that has no window: `supervisor/` builds a game whenever its source is saved, and plays it in a process of its own, the player. The game goes on with the new code where it was. After a change to `pulse` itself, build the player again too. If it traps or hangs, another player goes on from the last snapshot of its state, at most about a second old. It works on macOS and Linux, and Windows is not supported.
 
 ```sh
 blood build player.main --release --export-rt -o player/player

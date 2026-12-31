@@ -7,6 +7,8 @@ namespace editor
 struct Desk {
     window: ui.Window
     scene: ui.Scene<Msg>
+    /// Where the game's picture goes: `GAME`, or an ordinary image where `ui` has no external textures, as on Linux.
+    image: ui.ImageId
     offscreen: bool
     /// Stop after so many turns.
     limit: Option<u64>
@@ -44,12 +46,13 @@ priv const UNTIL_NS: u64 = 60_000_000_000
 fn Desk.open(title: str, size: ui.Size, offscreen: bool, limit: Option<u64>, move script: Vec<Action>) -> Option<Desk> needs { ui.WindowHost } {
     let mode = if offscreen { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard { min_w_pt: 320.0, min_h_pt: 200.0 } }
     let window = ui.Window.open(size.w, size.h, title, .Dark, mode)
-    if !window.is_open() || !window.has_cap(ui.CAP_EXTERNAL_TEX) {
+    let image = if window.has_cap(ui.CAP_EXTERNAL_TEX) { ui.ImageId.external(GAME) } else { window.upload_image([0, 0, 0, 0], 1, 1) }
+    if !window.is_open() || image.is_none() {
         window.close()
         return .None
     }
     .Some(Desk {
-        window: move window, scene: ui.Scene.open<Msg>(256, size.w, size.h), offscreen, limit, script
+        window: move window, scene: ui.Scene.open<Msg>(256, size.w, size.h), image, offscreen, limit, script
     })
 }
 
@@ -150,7 +153,8 @@ priv fn Desk.route(mut d: Desk, mut e: Editor, ev: ui.engine.HostEvent) needs { 
 
 /// Shows the game's picture from now on.
 fn Desk.upload(mut d: Desk, p: wire.Picture, pixels: [u8]) needs { ui.WindowHost } {
-    let _ = d.window.upload_external(GAME, pixels, p.width.to_u64(), p.height.to_u64(), .Rgba8)
+    let (w, h) = (p.width.to_u64(), p.height.to_u64())
+    if d.image.is_external() { let _ = d.window.upload_external(GAME, pixels, w, h, .Rgba8) } else { let _ = d.window.replace_image(d.image, pixels, w, h) }
 }
 
 /// Draws, if anything is `new`. `busy` keeps the display asking for more.
