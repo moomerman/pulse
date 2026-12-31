@@ -29,8 +29,8 @@ priv const FOLDER: str = "assets"
 /// None: for a game without any, and to `insert` some in a test.
 pub fn AssetBundle.new() -> AssetBundle { AssetBundle {} }
 
-/// Reads the assets that are not embedded from a folder called `assets`: the one beside the program or, if there is
-/// none, the one in the current folder. Fails if one of them is not there.
+/// Reads the assets that are not embedded from a folder called `assets`: the one beside the program or in its Mac app or,
+/// if there is none, the one in the current folder. Fails if one of them is not there.
 pub fn AssetBundle.open(assets: [Asset]) -> AssetBundle needs { std.sys.Fs, std.os.Libc } fails { Error } {
     let embedded = !std.slice.any(assets, { a => a.base64.is_none() })
     // Then it is not looked for, and need not be there.
@@ -86,9 +86,12 @@ priv fn contents_of(b: AssetBundle, name: str) -> Vec<u8> fails { Error } {
 }
 
 priv fn find_folder() -> str needs { std.sys.Fs, std.os.Libc } fails { Error } {
-    let program = std.os.self_path() ?? ""
-    let beside = std.path.join_in(std.path.host_flavor(), std.path.parent_in(std.path.host_flavor(), program) ?? "", FOLDER)
-    for folder in [beside.clone(), FOLDER.clone()] {
+    let flavor = std.path.host_flavor()
+    let around = std.path.parent_in(flavor, std.os.self_path() ?? "") ?? ""
+    let beside = std.path.join_in(flavor, around, FOLDER)
+    // In a Mac app the program is in Contents/MacOS. Signing one wants all that is not a program in Contents/Resources.
+    let bundled = std.path.join_in(flavor, around, "../Resources/$FOLDER")
+    for folder in [beside.clone(), move bundled, FOLDER.clone()] {
         if std.sys.Fs.exists(folder) ?? false { return folder.clone() }
     }
     fail asset_error("no folder with the game's assets: neither $beside nor $FOLDER in the current folder")

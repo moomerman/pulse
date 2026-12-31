@@ -372,7 +372,7 @@ test "the cat walks to the mouse" {
 
 A file that is missing, damaged or not in the list is a `pulse.Error`, with the file's name in the message: `cat.png: the PNG file is damaged or cut short`. Every kind of PNG can be read, also interlaced or with 16 bits, of which the upper 8 are kept.
 
-**Where the files are.** `AssetBundle.open` looks for a folder called `assets` beside the program, and if there is none, in the current folder. `open_in(folder, ASSETS)` takes another. To give the game away, put `assets` beside the program.
+**Where the files are.** `AssetBundle.open` looks for a folder called `assets` beside the program, and if there is none, in the current folder. `open_in(folder, ASSETS)` takes another. In a Mac app that is `Contents/Resources`. To give the game away, see [sharing a game](#sharing-a-game).
 
 **In the program itself.** A tool writes the files as Blood source, and then the program is all there is:
 
@@ -808,9 +808,34 @@ blood build bat.web --target wasm32-unknown-unknown --emit cdylib -o bat/web/bat
 python3 -m http.server 8000 --bind 127.0.0.1   # then open http://127.0.0.1:8000/bat/web/
 ```
 
-The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, put `index.html`, `bat.wasm`, the folder `assets` if there is one, and a copy of `host.js` in one folder of any static site, and change the `import`.
+The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, see [below](#sharing-a-game).
 
 `play` fills the page with the game, and shows a message when it quits or cannot run. It takes options for a page that has more on it: `play('bat.wasm', { assets, canvas, title, onQuit, onError })`, described in `pulse/web/host.js`.
+
+### Sharing a game
+
+```sh
+python3 pulse/tools/share_game.py bat            # all that this machine can make; or `bat web`, or `bat mac`
+```
+
+In a project of `tools/new_game.sh` that is `python3 engine/pulse/tools/share_game.py .`. It builds the game with `--release` and puts into `bat/share/`:
+
+| | |
+|---|---|
+| `web/` | The page, the module, `host.js` and the assets, for any host of static files. All addresses are relative, so it can be in a folder of a site |
+| `bat-web.zip` | The same, with `index.html` at the top, as itch.io wants it |
+| `Bat.app` | On a Mac only: the game as an app, with its assets inside |
+| `bat-mac.zip` | The same, to send to somebody |
+
+The page is the game's own `web/index.html`, with its `import` and folder of assets changed, and whatever else is in `web/` goes along. Its `<title>` is the game's name, also of the app, unless there is a `--title`. A square `icon.png` beside `package.blood`, best of 1024 by 1024 pixels, is the icon of both. The app needs a `main`, `bat.main`, and `--id com.example.bat` gives it an identifier of your own.
+
+A browser needs WebGPU, and the site HTTPS. The app is for the kind of Mac that it was made on, Apple silicon or Intel, with macOS 11 or later.
+
+**Apple's check.** macOS opens an app that was downloaded only if Apple has checked it. Otherwise the player has to open it once, and then allow it in System Settings, Privacy & Security, Open Anyway. The check needs a paid Apple developer account, with a "Developer ID Application" certificate in the keychain and a login that `xcrun notarytool store-credentials` has saved:
+
+```sh
+python3 pulse/tools/share_game.py bat mac --sign "Developer ID Application: Your Name (TEAMID)" --notarize PROFILE
+```
 
 ### Random numbers
 

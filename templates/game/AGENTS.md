@@ -41,3 +41,7 @@ Do not commit `engine/pulse/vendor`; `sh engine/pulse/tools/fetch_native.sh engi
 ## In a browser
 
 `blood build starter.web --target wasm32-unknown-unknown --emit cdylib -o web/starter.wasm`, then `python3 -m http.server 8000 --bind 127.0.0.1` and http://127.0.0.1:8000/web/. It needs `wasm-ld`.
+
+## To give it away
+
+`python3 engine/pulse/tools/share_game.py .` makes `share/`: a folder and a zip for any web host, and on a Mac an app and a zip of it. It takes the name from the `<title>` of `web/index.html`, and the icon from a square `icon.png` here, if there is one. Only the user puts it online.
