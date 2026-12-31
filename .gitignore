@@ -26,6 +26,7 @@
 /templates/*/web/*.wasm
 /examples/garden/garden
 /examples/village/village
+/examples/letters/letters
 # what pulse/tools/share_game.py makes
 /examples/*/share/
 /templates/*/share/

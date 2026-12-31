@@ -42,7 +42,7 @@ struct Draw {
     texture: u32
     /// Its filter is `sampler % 2` and its wrap is `sampler / 2`: see `sampler_index`.
     sampler: u32
-    /// A place in `BLENDS`.
+    /// `blend % 3` is a place in `BLENDS`. From 3 on, the texture is that of a font, and `fs_text` draws it.
     blend: u32
     /// Never empty.
     clip: PixelRect
@@ -73,13 +73,17 @@ const BLENDS: [Blend; 3] = [
     // dst * (src + 1 - a), which is dst times something between white and the colour before it was multiplied.
     Blend { src_color: Blend.DST, dst_color: Blend.ONE_MINUS_SRC_ALPHA, src_alpha: Blend.ZERO, dst_alpha: Blend.ONE },
 ]
-/// The place of `b` in `BLENDS`.
-fn blend_index(b: pulse.BlendMode) -> u32 { match b { .Alpha => 0, .Additive => 1, .Multiply => 2 } }
+/// What a `Draw` has as its `blend`: the place of `b` in `BLENDS`, and for the letters of a font so many more.
+fn blend_index(b: pulse.BlendMode, letters: bool) -> u32 {
+    (match b { .Alpha => 0, .Additive => 1, .Multiply => 2 }) + (if letters { BLENDS.len().to_u32() } else { 0 })
+}
+/// What the shader calls them. There is a pipeline for each of `BLENDS` with the first, and then for each with the second.
+const FRAGMENT_MAINS: [str; 2] = ["fs_main", "fs_text"]
 
 /// 4x multisampling gives every shape smooth edges; WebGPU guarantees it for the 8-bit colour formats.
 const SAMPLES: u32 = 4
 
-/// `vs_main` and `fs_main`. Group 0 is the same for all draws with the same sampler, and group 1 for all with the
+/// `vs_main`, `fs_main` and, for the letters of a font, `fs_text`. Group 0 is the same for all draws with the same sampler, and group 1 for all with the
 /// same texture. Shapes without one use a texture of a single white pixel.
 ///
 /// Colours go in with straight alpha and are multiplied by it here, after a gradient has been worked out from
@@ -95,16 +99,37 @@ struct VsOut {
     @builtin(position) pos: vec4f,
     @location(0) @interpolate(perspective, centroid) uv: vec2f,
     @location(1) color: vec4f,
+    // The same, but in the middle even there: letters have room around them.
+    @location(2) letter: vec2f,
 }
 
 // Points, origin top left, y down -> clip space, y up. The `fma` is for native and web to agree to the last bit:
 // shader compilers round `a * b + c` as they like, and a texture shows that at the edges of its pixels.
 @vertex fn vs_main(@location(0) pos: vec2f, @location(1) uv: vec2f, @location(2) color: vec4f) -> VsOut {
-    return VsOut(vec4f(fma(pos, screen.scale, screen.offset), 0.0, 1.0), uv, color);
+    return VsOut(vec4f(fma(pos, screen.scale, screen.offset), 0.0, 1.0), uv, color, uv);
 }
 @fragment fn fs_main(in: VsOut) -> @location(0) vec4f {
     let color = saturate(in.color);
     return textureSampleLevel(image, image_sampler, in.uv, 0.0) * vec4f(color.rgb * color.a, color.a);
+}
+
+// Red says how far the nearest edge of the letter is, and green how far that can be, in pixels of the texture:
+// distance.blood. 0 is so far outside and 1 as far inside. Looks at four places in each pixel of the screen, so that thin
+// strokes of small letters are not lost, and lets each fade over half a pixel.
+@fragment fn fs_text(in: VsOut) -> @location(0) vec4f {
+    let color = saturate(in.color);
+    let across = dpdx(in.letter);
+    let down = dpdy(in.letter);
+    let size = vec2f(textureDimensions(image));
+    let pixel = max(0.5 * (length(across * size) + length(down * size)), 0.0001);
+    var covered = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let at = in.letter + across * (f32(i & 1) * 0.5 - 0.25) + down * (f32(i >> 1) * 0.5 - 0.25);
+        let field = textureSampleLevel(image, image_sampler, at, 0.0);
+        let inside = (field.r - 0.5) * 2.0 * field.g * 255.0;
+        covered += 0.25 * saturate(inside * 2.0 / pixel + 0.5);
+    }
+    return vec4f(color.rgb * color.a, color.a) * covered;
 }
 "#
 

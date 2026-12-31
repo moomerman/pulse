@@ -145,21 +145,22 @@ priv fn Canvas.current_clip(c: Canvas) -> internal.PixelRect {
 }
 
 /// Before the first vertex of every shape: makes sure that its triangles go in a draw of this texture. False if
-/// none of it can be seen, and then the shape stops there.
-priv fn begin(mut c: Canvas, texture: u32, sampler: u32) -> bool {
+/// none of it can be seen, and then the shape stops there. `letters` is for the texture of a `Font`, which nothing else
+/// is drawn with.
+priv fn begin(mut c: Canvas, texture: u32, sampler: u32, letters: bool = false) -> bool {
     if c.open {
         let last = c.draws.len() - 1
         if c.draws[last].texture == texture && c.draws[last].sampler == sampler { return true }
     }
-    begin_draw(mut c, texture, sampler)
+    begin_draw(mut c, texture, sampler, letters)
 }
 
 /// Starts another draw, unless the last one will do after all, as after a block in which nothing was drawn.
 @inline(never)
-priv fn begin_draw(mut c: Canvas, texture: u32, sampler: u32) -> bool {
+priv fn begin_draw(mut c: Canvas, texture: u32, sampler: u32, letters: bool) -> bool {
     let clip = c.current_clip()
     if clip.width == 0 || clip.height == 0 { return false }
-    let next = internal.Draw { first_index: internal.index_count(c), index_count: 0, texture, sampler, blend: internal.blend_index(c.scope.blend), clip }
+    let next = internal.Draw { first_index: internal.index_count(c), index_count: 0, texture, sampler, blend: internal.blend_index(c.scope.blend, letters), clip }
     let same = c.draws.len() > 0 && internal.Draw { first_index: next.first_index, ..c.draws[c.draws.len() - 1] } == next
     if !same { c.draws.push(next) }
     c.open = true

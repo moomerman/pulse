@@ -15,7 +15,7 @@ linear struct Renderer {
     priv frame_layout: wgpu.BindGroupLayout
     priv texture_layout: wgpu.BindGroupLayout
     priv uniforms: wgpu.Buffer
-    /// One for each of `BLENDS`.
+    /// By `Draw.blend`.
     priv pipelines: Vec<wgpu.RenderPipeline>
     /// One for each `sampler_index`, and group 0 with each.
     priv samplers: Vec<wgpu.Sampler>
@@ -61,12 +61,14 @@ fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, pulse.
 
     let pipelines: Vec<wgpu.RenderPipeline> = []
     errdefer release_pipelines(pipelines)
-    for b in BLENDS {
-        pipelines.push(g.pipeline("pulse", shader, format, VERTEX_STRIDE, [
-            wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: POSITION_OFFSET, location: 0 },
-            wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: UV_OFFSET, location: 1 },
-            wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: COLOR_OFFSET, location: 2 },
-        ], [frame_layout, texture_layout], blend_state(b), SAMPLES)?)
+    for fragment_main in FRAGMENT_MAINS {
+        for b in BLENDS {
+            pipelines.push(g.pipeline("pulse", shader, fragment_main, format, VERTEX_STRIDE, [
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: POSITION_OFFSET, location: 0 },
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: UV_OFFSET, location: 1 },
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: COLOR_OFFSET, location: 2 },
+            ], [frame_layout, texture_layout], blend_state(b), SAMPLES)?)
+        }
     }
     let samplers: Vec<wgpu.Sampler> = []
     errdefer release_samplers(samplers)

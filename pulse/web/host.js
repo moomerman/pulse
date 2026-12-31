@@ -305,7 +305,8 @@ class Renderer {
       size: setup.uniformBytes,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
-    this.pipelines = setup.blends.map(([srcColor, dstColor, srcAlpha, dstAlpha]) => device.createRenderPipeline({
+    // By the `blend` of a draw: see FRAGMENT_MAINS in frame.blood.
+    this.pipelines = ['fs_main', 'fs_text'].flatMap((entryPoint) => setup.blends.map(([srcColor, dstColor, srcAlpha, dstAlpha]) => device.createRenderPipeline({
       label: 'pulse',
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.textureLayout] }),
       vertex: {
@@ -322,7 +323,7 @@ class Renderer {
       },
       fragment: {
         module,
-        entryPoint: 'fs_main',
+        entryPoint,
         targets: [{
           format,
           blend: {
@@ -333,7 +334,7 @@ class Renderer {
       },
       primitive: { topology: 'triangle-list' },
       multisample: { count: setup.samples },
-    }))
+    })))
     this.frameGroups = ADDRESS_MODES.flatMap((wrap) => FILTER_MODES.map((filter) => device.createBindGroup({
       layout: frameLayout,
       entries: [

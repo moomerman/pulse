@@ -1,0 +1,232 @@
+/// Turns the outline of a glyph into a distance field: a small picture that says of each of its pixels how far that is from
+/// the nearest edge, instead of whether it is inside. Between two pixels that changes evenly, so the shader finds the edge
+/// again at any size, and draws it one pixel of the screen wide: `fs_text` in frame.blood.
+namespace pulse.internal
+
+struct Field {
+    width: u32
+    height: u32
+    /// Of its top left corner, from the point where the glyph starts on the baseline, in its pixels, y down.
+    left: f32
+    top: f32
+    /// Row after row from the top. 0 is `reach` outside, 255 as far inside.
+    distances: Vec<u8>
+}
+
+/// A straight piece of an outline, in pixels of the field, y down.
+@derive(Copy, Eq, Show)
+priv struct Edge { a: pulse.Vec2, b: pulse.Vec2 }
+
+/// `.None` for a glyph without an outline, like the space. `scale` is how many pixels a unit of the font is. `reach`, a
+/// whole number of pixels, is how far from an edge a distance is still told apart, and how wide the margin is.
+fn distance_field(o: Outline, scale: f32, reach: f32) -> Option<Field> {
+    let contours: Vec<u64> = []
+    let edges = flatten(o, scale, mut contours)
+    if edges.is_empty() { return .None }
+    let low = edges[0].a
+    let high = low
+    for e in edges {
+        low = pulse.Vec2 { x: std.f32.min(low.x, e.a.x), y: std.f32.min(low.y, e.a.y) }
+        high = pulse.Vec2 { x: std.f32.max(high.x, e.a.x), y: std.f32.max(high.y, e.a.y) }
+    }
+    let left = std.f32.floor(low.x) - reach
+    let top = std.f32.floor(low.y) - reach
+    let width = (std.f32.ceil(high.x) + reach - left).to_u32()
+    let height = (std.f32.ceil(high.y) + reach - top).to_u32()
+    // A damaged font.
+    if width > pulse.MAX_TEXTURE_SIDE || height > pulse.MAX_TEXTURE_SIDE { return .None }
+    let by = pulse.Vec2 { x: -left, y: -top }
+    for e in mut edges { e = Edge { a: e.a.add(by), b: e.b.add(by) } }
+
+    let nearest = distances_to(outer_edges(edges, contours), width.to_u64(), height.to_u64(), reach)
+    let distances: Vec<u8> = Vec.with_capacity<u8>(nearest.len())
+    let crossings: Vec<Crossing> = []
+    for y in 0..height.to_u64() {
+        find_crossings(edges, y.to_f32() + 0.5, mut crossings)
+        let next = 0u64
+        let winding = 0i64
+        for x in 0..width.to_u64() {
+            while next < crossings.len() && crossings[next].x <= x.to_f32() + 0.5 {
+                winding += crossings[next].turn
+                next += 1
+            }
+            let away = std.f32.sqrt(nearest[y * width.to_u64() + x])
+            let inside = if winding != 0 { away } else { -away }
+            distances.push(std.f32.round((inside / reach + 1.0) * 127.5).to_u8())
+        }
+    }
+    .Some(Field { width, height, left, top, distances: move distances })
+}
+
+/// The curves of an outline as straight pieces, so short that nobody sees it. `contours` gets where each contour ends.
+priv fn flatten(o: Outline, scale: f32, mut contours: Vec<u64>) -> Vec<Edge> {
+    let edges: Vec<Edge> = []
+    let start = 0u64
+    for end in o.ends {
+        let count = end - start
+        // Between two points that curves bend towards there is one on the outline, halfway.
+        let from = o.points[start].at
+        if !o.points[start].on_curve { from = if o.points[end - 1].on_curve { o.points[end - 1].at } else { from.lerp(o.points[end - 1].at, 0.5) } }
+        let pen = on_field(from, scale)
+        let bend: Option<pulse.Vec2> = .None
+        for i in 0..count + 1 {
+            let p = o.points[start + i % count]
+            let at = on_field(if i == count { from } else { p.at }, scale)
+            let on_curve = p.on_curve || i == count
+            if bend is .Some(b) {
+                let to = if on_curve { at } else { b.lerp(at, 0.5) }
+                curve(mut edges, pen, b, to)
+                pen = to
+            } else if on_curve {
+                straight(mut edges, pen, at)
+                pen = at
+            }
+            bend = if on_curve { .None } else { .Some(at) }
+        }
+        contours.push(edges.len())
+        start = end
+    }
+    edges
+}
+
+priv fn on_field(p: pulse.Vec2, scale: f32) -> pulse.Vec2 { pulse.Vec2 { x: p.x * scale, y: -p.y * scale } }
+
+priv fn straight(mut edges: Vec<Edge>, a: pulse.Vec2, b: pulse.Vec2) { if a != b { edges.push(Edge { a, b }) } }
+
+/// The furthest that a straight piece may be from its curve.
+priv const TOLERANCE: f32 = 0.02
+
+priv fn curve(mut edges: Vec<Edge>, a: pulse.Vec2, bend: pulse.Vec2, b: pulse.Vec2) {
+    let bulge = a.lerp(b, 0.5).distance(bend) / 2.0
+    let pieces = std.f32.clamp(std.f32.ceil(std.f32.sqrt(bulge / TOLERANCE)), 1.0, 64.0).to_u64()
+    let from = a
+    for i in 1..=pieces {
+        let t = i.to_f32() / pieces.to_f32()
+        let to = if i == pieces { b } else { a.lerp(bend, t).lerp(bend.lerp(b, t), t) }
+        straight(mut edges, from, to)
+        from = to
+    }
+}
+
+/// Where a row meets an edge, and whether what is to the right is inside once more or once less.
+@derive(Copy)
+priv struct Crossing { x: f32, turn: i64 }
+
+priv fn find_crossings(edges: [Edge], y: f32, mut out: Vec<Crossing>) {
+    out.clear()
+    for e in edges {
+        if (e.a.y <= y) == (e.b.y <= y) { continue }
+        let x = e.a.x + (y - e.a.y) / (e.b.y - e.a.y) * (e.b.x - e.a.x)
+        out.push(Crossing { x, turn: if e.b.y > e.a.y { 1 } else { -1 } })
+    }
+    out.sort_by { (p: Crossing, q: Crossing) -> std.Ordering => if p.x < q.x { .Less } else if p.x > q.x { .Greater } else { .Equal } }
+}
+
+/// How often `p` is inside.
+priv fn winding_at(edges: [Edge], p: pulse.Vec2) -> i64 {
+    let n = 0i64
+    for e in edges {
+        if (e.a.y <= p.y) == (e.b.y <= p.y) { continue }
+        if e.a.x + (p.y - e.a.y) / (e.b.y - e.a.y) * (e.b.x - e.a.x) <= p.x { n += if e.b.y > e.a.y { 1 } else { -1 } }
+    }
+    n
+}
+
+/// Only the edges with nothing inside on one of their sides. Letters may be drawn of strokes that overlap, and where one
+/// runs through another there is no edge to see.
+priv fn outer_edges(edges: [Edge], contours: [u64]) -> Vec<Edge> {
+    let cuts = find_cuts(edges)
+    let kept: Vec<Edge> = []
+    let start = 0u64
+    let next = 0u64
+    for end in contours {
+        // Without any cut, all of a contour is alike.
+        let whole: Option<bool> = if cuts.is_empty() && end > start { .Some(is_outer(edges, longest(edges[start..end]))) } else { .None }
+        for i in start..end {
+            let from = edges[i].a
+            while next < cuts.len() && cuts[next].edge == i {
+                keep_outer(mut kept, edges, Edge { a: from, b: cuts[next].at }, whole)
+                from = cuts[next].at
+                next += 1
+            }
+            keep_outer(mut kept, edges, Edge { a: from, b: edges[i].b }, whole)
+        }
+        start = end
+    }
+    kept
+}
+
+priv fn longest(edges: [Edge]) -> Edge {
+    let best = edges[0]
+    for e in edges { if e.a.distance(e.b) > best.a.distance(best.b) { best = e } }
+    best
+}
+
+priv fn keep_outer(mut kept: Vec<Edge>, all: [Edge], e: Edge, known: Option<bool>) {
+    if e.a != e.b && (known ?? is_outer(all, e)) { kept.push(e) }
+}
+
+/// Looks a little to both sides of its middle.
+priv fn is_outer(all: [Edge], e: Edge) -> bool {
+    let side = e.b.sub(e.a).normalize_or_zero().perp().scale(0.01)
+    let middle = e.a.lerp(e.b, 0.5)
+    (winding_at(all, middle.add(side)) != 0) != (winding_at(all, middle.sub(side)) != 0)
+}
+
+@derive(Copy)
+priv struct Cut { edge: u64, along: f32, at: pulse.Vec2 }
+
+/// Where edges cross, in the order of the edges and along each.
+priv fn find_cuts(edges: [Edge]) -> Vec<Cut> {
+    let cuts: Vec<Cut> = []
+    for i in 0..edges.len() {
+        let e = edges[i]
+        let left = std.f32.min(e.a.x, e.b.x)
+        let right = std.f32.max(e.a.x, e.b.x)
+        let top = std.f32.min(e.a.y, e.b.y)
+        let bottom = std.f32.max(e.a.y, e.b.y)
+        for j in i + 1..edges.len() {
+            let f = edges[j]
+            if (f.a.x < left && f.b.x < left) || (f.a.x > right && f.b.x > right) || (f.a.y < top && f.b.y < top) || (f.a.y > bottom && f.b.y > bottom) { continue }
+            // Neighbours meet at their ends.
+            if e.b == f.a || f.b == e.a { continue }
+            let d = e.b.sub(e.a)
+            let g = f.b.sub(f.a)
+            let across = d.x * g.y - d.y * g.x
+            if across == 0.0 { continue }
+            let to = f.a.sub(e.a)
+            let t = (to.x * g.y - to.y * g.x) / across
+            let u = (to.x * d.y - to.y * d.x) / across
+            if t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0 { continue }
+            let at = e.a.lerp(e.b, t)
+            cuts.push(Cut { edge: i, along: t, at })
+            cuts.push(Cut { edge: j, along: u, at })
+        }
+    }
+    cuts.sort_by { (p: Cut, q: Cut) -> std.Ordering =>
+        if p.edge < q.edge || (p.edge == q.edge && p.along < q.along) { .Less } else if p.edge == q.edge && p.along == q.along { .Equal } else { .Greater }
+    }
+    cuts
+}
+
+/// For the middle of each pixel, the square of the distance to the nearest edge, up to `reach`.
+priv fn distances_to(edges: [Edge], width: u64, height: u64, reach: f32) -> Vec<f32> {
+    let nearest = Vec.filled<f32>(width * height, reach * reach)
+    for e in edges {
+        let d = e.b.sub(e.a)
+        let length = d.dot(d)
+        for y in first_pixel(e.a.y, e.b.y, reach)..end_pixel(e.a.y, e.b.y, reach, height) {
+            for x in first_pixel(e.a.x, e.b.x, reach)..end_pixel(e.a.x, e.b.x, reach, width) {
+                let p = pulse.Vec2 { x: x.to_f32() + 0.5 - e.a.x, y: y.to_f32() + 0.5 - e.a.y }
+                let t = std.f32.clamp(p.dot(d) / length, 0.0, 1.0)
+                let away = p.sub(d.scale(t))
+                let square = away.dot(away)
+                if square < nearest[y * width + x] { nearest[y * width + x] = square }
+            }
+        }
+    }
+    nearest
+}
+
+priv fn first_pixel(a: f32, b: f32, reach: f32) -> u64 { std.f32.max(std.f32.min(a, b) - reach, 0.0).to_u64() }
+priv fn end_pixel(a: f32, b: f32, reach: f32, size: u64) -> u64 { std.num.min((std.f32.max(a, b) + reach).to_u64() + 1, size) }
