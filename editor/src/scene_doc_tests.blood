@@ -68,7 +68,7 @@ test "a drag is one step, on whole points, and can be given up" {
     d.press(pt(17.0, 20.0), shapes())
     d.drag(pt(18.3, 20.0), false)
     d.drag(pt(27.3, 16.0), false)
-    assert where_at(d) == pt(30.0, 27.0) && !d.unsaved
+    assert where_at(d) == pt(30.0, 27.0) && d.unsaved
     d.release()
     assert d.undo.len() == 1 && d.unsaved
     d.press(pt(28.0, 20.0), shapes())

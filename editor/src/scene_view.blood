@@ -1,0 +1,290 @@
+/// The screen on which things are arranged: marks over the paused game, the sprites to place below it, and the settings beside it.
+namespace editor
+
+/// A side of a sprite to place.
+priv const PLACE_SIDE: f32 = 56.0
+
+fn scene_list_id() -> ui.Id { ui.key("root").child("body").child("list").child("scene") }
+fn settings_id() -> ui.Id { ui.key("root").child("body").child("settings") }
+fn palette_id() -> ui.Id { ui.key("root").child("body").child("view").child("placing").child("palette") }
+
+/// Shortcuts. A field that is typed in comes first.
+fn scene_keys(mut v: ui.View<Msg>) {
+    for (key, dx, dy) in [(ui.KeyIn.Left, -1.0f32, 0.0f32), (.Right, 1.0, 0.0), (.Up, 0.0, -1.0), (.Down, 0.0, 1.0)] {
+        v.key(key, ui.Mods {}, .Scene(.Change(.Nudge(dx, dy))))
+        v.key(key, ui.Mods { shift: true }, .Scene(.Change(.Nudge(8.0 * dx, 8.0 * dy))))
+    }
+    v.key(.Delete, ui.Mods {}, .Scene(.Change(.Remove)))
+    v.key(.Backspace, ui.Mods {}, .Scene(.Change(.Remove)))
+    v.key(.Escape, ui.Mods {}, .Scene(.LetGo))
+    v.key(.Char { ch: 91 }, ui.Mods {}, .Scene(.Change(.Lower)))
+    v.key(.Char { ch: 93 }, ui.Mods {}, .Scene(.Change(.Raise)))
+    let mods = ui.Mods { cmd: true }
+    v.key(.Char { ch: 122 }, mods, .Scene(.Undo))
+    v.key(.Char { ch: 121 }, mods, .Scene(.Redo))
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Scene(.Redo))
+    v.key(.Char { ch: 100 }, mods, .Scene(.Change(.Duplicate)))
+    v.key(.Char { ch: 48 }, mods, .Scene(.WholeView))
+}
+
+/// The game's picture with a frame around what is chosen. It has the place and the name of the picture that is played on.
+fn arranged_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
+    v.stack("game", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.image("picture", size, e.image)
+        if e.chosen_corners() is .Some(corners) {
+            let accent = ui.Theme.dark().accent
+            v.canvas("frame", size) { mut c, _t =>
+                let k = size.w / e.pad.width
+                let at = [ui.canvas.Pt.new(p.x * k, p.y * k) for p in corners]
+                for i in 0..4u64 {
+                    // Dark below light, so that it is seen on every ground.
+                    c.line(at[i], at[(i + 1) % 4], ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0x000000, 0.45) })
+                }
+                for i in 0..4u64 { c.line(at[i], at[(i + 1) % 4], ui.canvas.StrokeStyle { width: 2.0, ink: accent }) }
+                // On a small thing they would hide it.
+                let is_small = at[0].dist(at[1]) < 26.0 || at[0].dist(at[3]) < 26.0
+                for p in at {
+                    if is_small { break }
+                    c.line(ui.canvas.Pt.new(p.x - 3.5, p.y), ui.canvas.Pt.new(p.x + 3.5, p.y), ui.canvas.StrokeStyle { width: 7.0, ink: accent })
+                    c.line(ui.canvas.Pt.new(p.x - 2.0, p.y), ui.canvas.Pt.new(p.x + 2.0, p.y), ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0xffffff, 1.0) })
+                }
+            }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { .. } | .Move | .Up { .. } | .Cancel | .Wheel { .. } => .Send(.ScenePoint(ev))
+            _ => .Pass
+        }
+    }
+}
+
+/// Below the game: where the chosen thing is, how close one looks, and the sprites that can be placed.
+fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("placing", ui.Box { h: fixed_pt(GRAPH_PART), gap: 5.0, pad: ui.Insets.xy(PAD, 6.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), gap: 6.0, align: .Center }) { mut v =>
+            let (what, tone) = e.placing_line()
+            v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { t.muted } else { tone_color(tone) }) }))
+            small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Scene(.Undo))
+            small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Scene(.Redo))
+            small_button(e, mut v, "farther", .Minus, "Farther away", .Scene(.Zoom(0.8)))
+            ui.kit.button(mut v, "whole", "${std.f32.round(e.arranging.look.x_axis.x * 100.0).to_i32()}%", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.WholeView))
+            small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
+        }
+        if e.scene() is .Some(d) {
+            words(mut v, "title", "Click a sprite to place it in the middle", 11.5, ui.FACE_REGULAR, t.subtle)
+            v.row("palette", ui.Box { gap: 6.0 }) { mut v =>
+                let room = std.f32.max((width - 2.0 * PAD) / (PLACE_SIDE + 10.0), 1.0).to_u64()
+                let shown = 0u64
+                for i in 0..e.items.len() {
+                    let item = e.items[i]
+                    if item.shape is .None || !item.name.starts_with(d.asset_of("")) || d.has_tiles(item.name) || shown == room { continue }
+                    shown += 1
+                    let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34343a, 1.0)), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+                    v.col_ix(i, ui.Box { w: fixed_pt(PLACE_SIDE + 4.0), h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: back }) { mut v =>
+                        v.image("picture", ui.Size { w: PLACE_SIDE - 6.0, h: PLACE_SIDE - 6.0 }, if i < e.pictures.items.len() { e.pictures.items[i] } else { ui.ImageId.none() })
+                        words(mut v, "name", without_ending(base_name(item.name)), 10.0, ui.FACE_REGULAR, t.muted)
+                    }
+                    v.on_click(.Scene(.Place(item.name.clone())))
+                    v.describe_click_label("Place ${item.name}")
+                }
+            }
+        }
+    }
+}
+
+/// What there is to say below the game.
+fn Editor.placing_line(e: Editor) -> (str, Tone) {
+    if e.arranging.trouble != "" { return (e.arranging.trouble.clone(), .Bad) }
+    let .Some(d) = e.scene() else { return ("There is no scene to arrange yet. The panel on the right makes one.", .Plain) }
+    if d.trouble != "" { return (d.trouble.clone(), .Bad) }
+    if e.view_of(d.name) is .None { return ("The game does not show ${d.name} now. The panel on the right has the lines for that.", .Notice) }
+    let .Some(t) = d.chosen() else { return ("Click a thing to choose it, and drag to move it. Drag the ground to look elsewhere, the wheel goes closer.", .Plain) }
+    let name = t.called()
+    let how = if t.entry is .Map { .. } { "Drag to look elsewhere" } else { "Drag, or arrows for one point and with ⇧ for 8. ⌘D makes another" }
+    ("$name   x ${short(t.at().x)}   y ${short(t.at().y)}.   $how", .Plain)
+}
+
+/// The things of the scene, the highest first, above the list of sprites.
+fn scene_list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let .Some(d) = e.scene() else { return }
+    v.col("scene", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Scene", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.text_box("file", d.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) }))
+        }
+        v.scroll("things", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            if d.now.things.is_empty() { v.text_box("none", "There is nothing in it yet. Place a sprite from below the game.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+            for k in 0..d.now.things.len() {
+                let i = d.now.things.len() - 1 - k
+                let thing = d.now.things[i]
+                let lit = d.now.chosen == .Some(i)
+                let is_hidden = thing.entry is .Sprite { sprite } && sprite.hidden
+                let back = v.style(ui.Style { bg: .Some(if lit { t.accent.with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(if lit { t.accent.with_alpha(0.55) } else { t.border }), radius: 5.0, clip_children: true })
+                v.row_ix(i, ui.Box { h: fixed_pt(26.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                    v.image("picture", ui.Size { w: 20.0, h: 20.0 }, item_image(e, e.item_of(d, thing)))
+                    let name = thing.called()
+                    v.text_box("name", name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if is_hidden || thing.name() == "" { t.muted } else { t.text }) }))
+                    if thing.entry is .Map { .. } { words(mut v, "note", "map", 11.0, ui.FACE_REGULAR, t.subtle) } else if is_hidden { words(mut v, "note", "hidden", 11.0, ui.FACE_REGULAR, t.subtle) }
+                }
+                v.on_click(.Scene(.Choose(.Some(i))))
+                v.describe_click_label("Choose $i")
+            }
+        }
+    }
+    ui.kit.divider_h(mut v, "below scene", .Dark)
+}
+
+priv fn item_image(e: Editor, i: Option<u64>) -> ui.ImageId { if i is .Some(k) && k < e.pictures.items.len() { e.pictures.items[k] } else { ui.ImageId.none() } }
+
+/// The scenes of a project, in the list of what it is made of.
+fn scenes_part(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    if e.arranging.files.is_empty() { return }
+    v.col("scenes", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => words(mut v, "title", "Scenes", 13.0, ui.FACE_SEMIBOLD, t.text) }
+        for i in 0..e.arranging.files.len() {
+            let name = e.arranging.files[i]
+            let lit = e.is_arranging() && e.scene() is .Some(d) && d.name == name
+            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Select, 0.7) }
+                v.text_box("name", base_name(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+            }
+            v.on_click(.Open(name.clone()))
+            v.describe_click_label("Open $name")
+        }
+    }
+}
+
+priv fn setting(mut v: ui.View<Msg>, e: Editor, key: str, name: str, field: SceneField) {
+    v.field(key, name, e.typed_setting(field), field_spec(mut v, .Fill)) { move s => .Setting(field, move s) }
+    v.on_key(.Enter, ui.Mods {}, .Scene(.Apply))
+}
+
+priv fn scene_button(mut v: ui.View<Msg>, key: str, text: str, move what: SceneDo) { ui.kit.button(mut v, key, text, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Scene(move what)) }
+
+priv fn scene_check(mut v: ui.View<Msg>, key: str, text: str, on: bool, move what: Arrange) { ui.kit.checkbox(mut v, key, text, if on { .Checked } else { .Unchecked }, .Scene(.Change(move what)), .Dark) }
+
+/// What is chosen, and all that can be set of it.
+fn scene_side(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+        let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+        let .Some(d) = e.scene() else {
+            head(mut v, "title", "Arrange")
+            v.text_box("what", "A scene is a file that says which sprites are where. The game loads it, and here you move what is in it. This project has none yet.", .Fill, .Hug, quiet)
+            ui.kit.button(mut v, "make", "Make $NEW_SCENE", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Scene(.Make))
+            return
+        }
+        if d.chosen() is .Some(thing) { chosen_part(e, d, thing, mut v) } else {
+            head(mut v, "title", base_name(d.name))
+            v.text_box("what", if d.now.things.is_empty() { "There is nothing in this scene yet." } else { "${d.now.things.len()} things. Choose one in the game or in the list to see its settings." }, .Fill, .Hug, quiet)
+        }
+        ui.kit.divider_h(mut v, "h9", .Dark)
+        v.row("codehead", ui.Box { align: .Center }) { mut v =>
+            head(mut v, "title", "In your game")
+            v.space()
+            ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .CopyCode)
+        }
+        code_box(mut v, e.scene_code())
+        v.text_box("why", "The game loads this file, and your code can move what is in it.", .Fill, .Hug, quiet)
+    }
+}
+
+priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let at = e.item_of(d, thing)
+    let is_map = thing.entry is .Map { .. }
+    v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.row("frame", ui.Box { w: fixed_pt(52.0), h: fixed_pt(52.0), pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0 }) }) { mut v => v.image("picture", ui.Size { w: 48.0, h: 48.0 }, item_image(e, at)) }
+        v.col("words", ui.Box { gap: 5.0 }) { mut v =>
+            setting(mut v, e, "name", "Name", .Name)
+            let size = if at is .Some(i) && e.items[i].shape is .Some(s) { ", ${short(s.width)} × ${short(s.height)}" } else { "" }
+            words(mut v, "file", "${thing.file()}$size", 11.0, ui.FACE_MONO, t.muted)
+        }
+    }
+    v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+        ui.kit.button(mut v, "draw", if is_map { "Edit tiles" } else { "Edit pixels" }, ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Scene(.Draw))
+        scene_button(mut v, "another", "Another", .Change(.Duplicate))
+        scene_button(mut v, "remove", "Remove", .Change(.Remove))
+    }
+    ui.kit.divider_h(mut v, "h1", .Dark)
+    v.row("at", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Place")
+        setting(mut v, e, "x", "X", .X)
+        setting(mut v, e, "y", "Y", .Y)
+    }
+    if e.view_of(d.name) is .Some(view) {
+        let by = moved_by(view.moved, d.now.chosen ?? 0)
+        if by != pulse.Vec2.ZERO && d.held is .None { v.text_box("moved", "The game has moved it by ${short(by.x)}, ${short(by.y)} since.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })) }
+    }
+    v.row("scale", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, if is_map { "Scale" } else { "Scale, turn" })
+        setting(mut v, e, "n", "Scale", .Scale)
+        if !is_map { setting(mut v, e, "turn", "Degrees", .Turn) }
+    }
+    if thing.entry is .Sprite { sprite: s } {
+        let plays: Vec<str> = if at is .Some(i) { e.items[i].plays.clone() } else { [] }
+        if plays.len() > 1 { plays_part(plays, s.play, mut v) }
+        v.row("tint", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Tint")
+            let shown = Ink.from_hex(e.typed_setting(.Tint)) ?? Ink { rgba: [255, 255, 255, 255] }
+            v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(color_of(shown)), radius: 4.0, border_w: 1.0, border: .Some(t.subtle) }) })
+            setting(mut v, e, "hex", "#rrggbb", .Tint)
+        }
+        v.row("flip", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "Flip")
+            scene_check(mut v, "across", "Across", s.flip_x, .FlipX)
+            scene_check(mut v, "down", "Down", s.flip_y, .FlipY)
+        }
+        v.row("show", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "Hide")
+            scene_check(mut v, "hidden", "Until the game shows it", s.hidden, .Hide)
+        }
+        v.row("tags", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Tags")
+            setting(mut v, e, "tags", "fruit, slow", .Tags)
+        }
+    }
+    v.row("order", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Order")
+        scene_button(mut v, "raise", "Higher  ]", .Change(.Raise))
+        scene_button(mut v, "lower", "Lower  [", .Change(.Lower))
+        if e.has_typed() { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Scene(.Apply)) }
+    }
+}
+
+/// As many in a row as have room.
+priv fn plays_part(plays: [str], now: str, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let lines: Vec<Vec<u64>> = [[]]
+    let used = 0.0f32
+    for i in 0..plays.len() {
+        let w = v.measure_text(plays[i], ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 20.0
+        if used + w > SIDE - 24.0 - 70.0 && used > 0.0 {
+            lines.push([])
+            used = 0.0
+        }
+        used += w
+        let last = lines.len() - 1
+        lines[last].push(i)
+    }
+    v.row("plays", ui.Box { gap: 6.0 }) { mut v =>
+        label(mut v, "Plays")
+        v.col("lines", ui.Box { gap: 4.0 }) { mut v =>
+            for k in 0..lines.len() { v.row_ix(k, ui.Box { gap: 4.0 }) { mut v =>
+                for i in lines[k] {
+                    let lit = plays[i] == now || now == "" && i == 0
+                    let back = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.border }), hover_bg: .Some(if lit { t.accent } else { t.subtle.with_alpha(0.5) }), radius: 5.0 })
+                    v.row_ix(i, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v => words(mut v, "name", plays[i], 12.0, ui.FACE_MEDIUM, t.text) }
+                    // The first needs no name.
+                    v.on_click(.Scene(.Change(.Play(if i == 0 { "" } else { plays[i].clone() }))))
+                    v.describe_click_label("Play ${plays[i]}")
+                }
+            } }
+        }
+    }
+}

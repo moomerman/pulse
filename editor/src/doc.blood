@@ -606,7 +606,7 @@ fn Doc.code(d: Doc) -> Vec<str> {
     ]
 }
 
-priv fn field_name(name: str) -> str {
+fn field_name(name: str) -> str {
     let out = ""
     for c in without_ending(base_name(name)).chars() {
         let n: u32 = c

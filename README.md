@@ -855,6 +855,7 @@ The editor builds the player and the game itself, into `.editor/` in the project
 |---|---|---|
 | Pause, Play | F6 | |
 | Step | F7 | One update, and then a pause |
+| Arrange | F8 | Stops the game, and what is in its [scene](#arranging-a-scene) can be moved |
 | Reload | F5 | Builds again if the source has changed, and reads the assets again. The state stays |
 | Restart | Shift+F5 | A new game |
 
@@ -949,6 +950,24 @@ The plus beside "Sounds" makes an effect, or takes in a recording: WAV, MP3 or F
 ```sh
 editor/editor examples/garden --offscreen --do "effect hit; start hit; turn fall 0.3; wait 20; print; screenshot /tmp/a.png"
 editor/editor examples/garden --offscreen --do "open wind.sound; mark from 0.5; find-loop; wait 20; print"
+```
+
+### Arranging a scene
+
+If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.
+
+- Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
+- The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
+- Below the game are the project's sprites. A click places one in the middle of what you see. If the game has not used it before, it has to be in the game's list of assets, and the editor says so.
+- The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
+- The list on the left has all things, the highest at the top.
+
+A map can be chosen and has a place and a scale, but its rows are still edited as text. A project without a scene gets an empty one from the panel, with the lines that show it.
+
+What the game's code moves is elsewhere than in the file. The panel says how far, and a drag changes the file by as much as you move it. Whether the game takes that over is up to its code: `examples/village` keeps how far its gardener has gone, and not where that is, so the gardener can be moved while the game goes on.
+
+```sh
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
 ```
 
 ### A project

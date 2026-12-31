@@ -107,12 +107,20 @@ priv fn first_fields(kind: str, name: str, of_what: str, file: str, at: pulse.Ve
 }
 
 /// A number with two decimals at most: nobody places a thing more finely.
-priv fn short(x: f32) -> str { number_text(std.f64.round(x.to_f64() * 100.0) / 100.0) }
+fn short(x: f32) -> str { number_text(std.f64.round(x.to_f64() * 100.0) / 100.0) }
 
 fn Thing.name(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.name, .Map { map } => map.name } }
 fn Thing.at(t: Thing) -> pulse.Vec2 { match t.entry { .Sprite { sprite } => sprite.at, .Map { map } => map.at } }
 /// The `.sprite` file, as the scene names it.
 fn Thing.file(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.sprite, .Map { map } => map.tiles } }
+
+/// Its name, or that of its sprite.
+fn Thing.called(t: Thing) -> str {
+    let name = t.name().to_owned()
+    if name != "" { return name }
+    let file = t.file().to_owned()
+    without_ending(base_name(file))
+}
 
 fn SceneDoc.chosen(d: SceneDoc) -> Option<view Thing> {
     let .Some(i) = d.now.chosen else { return .None }
@@ -154,12 +162,30 @@ fn SceneDoc.find_at(d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.
         i -= 1
         let is_map = d.now.things[i].entry is .Map { .. }
         if is_map && map is .Some(_) { continue }
-        if corners_of(d.now.things[i], shapes) is .Some(c) { if is_within(c, at.sub(moved_by(moved, i))) {
+        if corners_of(d.now.things[i], shapes) is .Some(c) { if is_within(c, at.sub(moved_by(moved, i))) && (!is_map || d.has_tile_at(i, at, shapes)) {
             if !is_map { return .Some(i) }
             map = .Some(i)
         } }
     }
     map
+}
+
+/// Whether a map has a tile there. One that is above others may be empty for the most part.
+priv fn SceneDoc.has_tile_at(d: SceneDoc, thing: u64, at: pulse.Vec2, shapes: [Shape]) -> bool {
+    if d.now.things[thing].entry is .Map { map: m } {
+        if m.base != "" { return true }
+        for s in shapes { if s.name == m.tiles {
+            let x = ((at.x - m.at.x) / (s.width * m.scale)).to_u64()
+            let y = ((at.y - m.at.y) / (s.height * m.scale)).to_u64()
+            if y >= m.rows.len() { return false }
+            let k = 0u64
+            for c in std.text.chars(m.rows[y]) {
+                if k == x { return c != ' ' && c != '.' || m.key.contains(std.text.from_scalar(c)) }
+                k += 1
+            }
+        } }
+    }
+    false
 }
 
 /// How far the game has moved a thing from where the file has it.
@@ -242,6 +268,12 @@ fn SceneDoc.reload(mut d: SceneDoc, move newer: SceneDoc) {
     d.written = move written
     d.unsaved = false
     d.trouble = ""
+}
+
+/// The first thing that is called so.
+fn SceneDoc.thing_called(d: SceneDoc, name: str) -> Option<u64> {
+    for i in 0..d.now.things.len() { if d.now.things[i].called() == name { return .Some(i) } }
+    .None
 }
 
 /// The thing of this name, or of this number if it has none.

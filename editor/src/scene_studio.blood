@@ -1,0 +1,426 @@
+/// What a click or a key does while things are arranged in the game's scene. Nothing here draws, or touches a file.
+namespace editor
+
+/// The game stands still, and what is in its scene can be moved.
+struct Arranging {
+    on: bool = false
+    /// The scenes that are open, and the one whose things are listed.
+    scenes: Vec<SceneDoc> = []
+    front: Option<u64> = .None
+    /// All that the project has.
+    files: Vec<str> = []
+    /// Where scenes are in the game's picture, from the lowest to the highest.
+    views: Vec<pulse.SceneView> = []
+    /// The editor's own view of the game: farther up, or closer.
+    look: pulse.Transform = pulse.Transform.IDENTITY
+    /// Where the pointer was when it took hold of that, in the game's points, and the view then.
+    pan: Option<(pulse.Vec2, pulse.Transform)> = .None
+    /// How far the game had moved the thing that is held. A game may move it elsewhere when it sees the file change.
+    held_by: pulse.Vec2 = pulse.Vec2.ZERO
+    /// Each `SceneField` as it is typed, and as it is.
+    typed: Vec<str> = []
+    shown: Vec<str> = []
+    trouble: str = ""
+    /// For the loop: to make the project's first scene.
+    making: bool = false
+}
+
+/// A setting that is typed in.
+@derive(Copy, Eq, Show)
+enum SceneField { Name, X, Y, Scale, Turn, Tint, Tags }
+
+const SCENE_FIELDS: [SceneField; 7] = [.Name, .X, .Y, .Scale, .Turn, .Tint, .Tags]
+
+fn SceneField.place(f: SceneField) -> u64 {
+    for i in 0..SCENE_FIELDS.len() { if SCENE_FIELDS[i] == f { return i } }
+    0
+}
+
+enum SceneDo {
+    /// Between playing and arranging.
+    Toggle
+    /// A scene of the list, by its name.
+    Open(str)
+    Choose(Option<u64>), Change(Arrange)
+    /// Takes the settings as they are typed.
+    Apply
+    Undo, Redo, LetGo
+    /// A sprite among the assets, to the middle of what is shown.
+    Place(str)
+    /// The view: closer by so much, or as the game has it.
+    Zoom(f32), WholeView
+    /// The sprite of the chosen thing, in a tab.
+    Draw
+    Make
+}
+
+fn Editor.is_arranging(e: Editor) -> bool { e.arranging.on && e.shows_game() }
+
+/// The scene whose things are listed.
+fn Editor.scene(e: Editor) -> Option<view SceneDoc> {
+    let i = e.arranging.front?
+    if i < e.arranging.scenes.len() { .Some(e.arranging.scenes[i]) } else { .None }
+}
+
+fn Editor.start_arranging(mut e: Editor) {
+    e.go_to_tab(.None)
+    // The game would hear a key that is held for ever.
+    e.pad.set_focus(false, e.pad.window)
+    e.arranging.on = true
+    e.arranging.trouble = ""
+    if e.facts.status is .Running { e.asked.push(.PlayPause) }
+}
+
+fn Editor.stop_arranging(mut e: Editor) {
+    if !e.arranging.on { return }
+    e.apply_typed(true)
+    e.let_scene_go()
+    e.arranging.on = false
+    e.arranging.look = pulse.Transform.IDENTITY
+}
+
+/// The end of whatever the pointer holds.
+fn Editor.let_scene_go(mut e: Editor) {
+    for i in 0..e.arranging.scenes.len() { e.arranging.scenes[i].release() }
+    e.arranging.pan = .None
+}
+
+fn Editor.open_scene(mut e: Editor, name: str) {
+    e.apply_typed(true)
+    for i in 0..e.arranging.scenes.len() { if e.arranging.scenes[i].name == name { e.arranging.front = .Some(i) } }
+    if !(e.scene() is .Some(d) && d.name == name) { e.wanted.push(name.clone()) }
+    if !e.is_arranging() { e.start_arranging() }
+    e.show_settings()
+}
+
+/// The folder of a file among the assets, with a slash, or nothing.
+priv fn folder_of(name: str) -> str { name[0..name.len() - base_name(name).len()].clone() }
+
+/// A sprite that a scene names, as the assets have it.
+fn SceneDoc.asset_of(d: SceneDoc, file: str) -> str { "${folder_of(d.name)}$file" }
+
+/// Whether a map of the scene is made of this sprite, by its name among the assets.
+fn SceneDoc.has_tiles(d: SceneDoc, name: str) -> bool { std.slice.any(d.now.things) { t => t.entry is .Map { .. } && d.asset_of(t.file()) == name } }
+
+priv fn SceneDoc.count_of(d: SceneDoc, file: str) -> u64 {
+    let n = 0u64
+    for t in d.now.things { if t.file() == file { n += 1 } }
+    n
+}
+
+/// The sizes of the sprites that this scene can name.
+fn Editor.shapes_for(e: Editor, d: SceneDoc) -> Vec<Shape> {
+    let folder = folder_of(d.name)
+    let out: Vec<Shape> = []
+    for item in e.items { if item.shape is .Some(s) { if s.name.starts_with(folder) {
+        out.push(Shape { name: s.name[folder.len()..s.name.len()].clone(), width: s.width, height: s.height, hold: s.hold })
+    } } }
+    out
+}
+
+/// The item of the sprite of a thing, by its place in the list.
+fn Editor.item_of(e: Editor, d: SceneDoc, t: Thing) -> Option<u64> {
+    let name = d.asset_of(t.file())
+    for i in 0..e.items.len() { if e.items[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Where the game shows this scene, the highest if it does so twice.
+fn Editor.view_of(e: Editor, name: str) -> Option<view pulse.SceneView> {
+    let k = e.arranging.views.len()
+    while k > 0 {
+        k -= 1
+        if e.arranging.views[k].file == name { return .Some(e.arranging.views[k]) }
+    }
+    .None
+}
+
+priv fn point_in(v: pulse.SceneView, at: pulse.Vec2) -> Option<pulse.Vec2> { .Some(v.transform.try_inverse()?.transform_point(at)) }
+
+/// The corners of the chosen thing in the game's points, where the game shows it.
+fn Editor.chosen_corners(e: Editor) -> Option<[pulse.Vec2; 4]> {
+    let d = e.scene()?
+    let v = e.view_of(d.name)?
+    let t = d.chosen()?
+    let corners = corners_of(t, e.shapes_for(d))?
+    let by = if d.held is .Some(_) { e.arranging.held_by } else { moved_by(v.moved, d.now.chosen ?? 0) }
+    for c in mut corners { c = v.transform.transform_point(c.add(by)) }
+    .Some(corners)
+}
+
+/// The pointer on the paused game.
+fn Editor.point_at_scene(mut e: Editor, ev: ui.InputEvent) {
+    if ev.rect.w < 1.0 || ev.rect.h < 1.0 { return }
+    let at = pulse.Vec2 { x: ev.x * e.pad.width / ev.rect.w, y: ev.y * e.pad.height / ev.rect.h }
+    match ev.kind {
+        .Down { button, .. } => {
+            e.apply_typed(true)
+            e.let_scene_go()
+            e.arranging.trouble = ""
+            if button != .Left || !e.take_hold(at) { e.arranging.pan = .Some((at, e.arranging.look)) }
+        }
+        .Move => e.drag_scene(at, ev.mods.opt)
+        .Up { .. } => {
+            e.drag_scene(at, ev.mods.opt)
+            e.let_scene_go()
+        }
+        .Cancel => e.let_scene_go()
+        .Wheel { dx, dy, precise } => {
+            // Two fingers move the view, and a wheel with steps enlarges it, as in most programs that draw.
+            let look = e.arranging.look
+            let to_points = e.pad.width / ev.rect.w
+            if precise && !ev.mods.cmd && !ev.mods.ctrl { e.move_view(look, pulse.Vec2 { x: -dx * to_points, y: -dy * to_points }) } else {
+                // A step of a wheel is about ten points.
+                let steps = std.f32.clamp(if precise { dy / 10.0 } else { dy }, -4.0, 4.0)
+                e.zoom_at(at, std.f32.pow(1.1, -steps))
+            }
+        }
+        _ => {}
+    }
+    e.show_settings()
+}
+
+/// Chooses what is under the pointer: a sprite of any scene, or else a map. False if there is nothing to drag.
+priv fn Editor.take_hold(mut e: Editor, at: pulse.Vec2) -> bool {
+    let best: Option<(u64, u64, u64)> = .None
+    let k = e.arranging.views.len()
+    while k > 0 {
+        k -= 1
+        let v = e.arranging.views[k]
+        let .Some(p) = point_in(v, at) else { continue }
+        for i in 0..e.arranging.scenes.len() {
+            let d = e.arranging.scenes[i]
+            if d.name != v.file { continue }
+            if d.find_at(p, e.shapes_for(d), v.moved) is .Some(t) {
+                let is_map = d.now.things[t].entry is .Map { .. }
+                if !is_map || best is .None { best = .Some((k, i, t)) }
+                if !is_map { k = 0 }
+            }
+        }
+    }
+    let .Some((k, i, t)) = best else {
+        if e.arranging.front is .Some(i) { e.arranging.scenes[i].choose(.None) }
+        return false
+    }
+    e.arranging.front = .Some(i)
+    let v = e.arranging.views[k].clone()
+    let shapes = e.shapes_for(e.arranging.scenes[i])
+    if point_in(v, at) is .Some(p) { e.arranging.scenes[i].press(p, shapes, v.moved) }
+    e.arranging.held_by = moved_by(v.moved, t)
+    e.arranging.scenes[i].held is .Some(_)
+}
+
+priv fn Editor.drag_scene(mut e: Editor, at: pulse.Vec2, free: bool) {
+    if e.arranging.pan is .Some((from, before)) {
+        e.move_view(before, at.sub(from))
+        return
+    }
+    let .Some(i) = e.arranging.front else { return }
+    if e.arranging.scenes[i].held is .None { return }
+    let to: Option<pulse.Vec2> = if e.view_of(e.arranging.scenes[i].name) is .Some(v) { point_in(v, at) } else { .None }
+    if to is .Some(p) { e.arranging.scenes[i].drag(p, free) }
+}
+
+/// Shows the game from `before`, `by` farther.
+priv fn Editor.move_view(mut e: Editor, before: pulse.Transform, by: pulse.Vec2) {
+    let far = 20000.0f32
+    let to = before.translation.add(by)
+    e.arranging.look = pulse.Transform { translation: pulse.Vec2 { x: std.f32.clamp(to.x, -far, far), y: std.f32.clamp(to.y, -far, far) }, ..before }
+}
+
+/// Closer, so that what is at `at` stays there.
+priv fn Editor.zoom_at(mut e: Editor, at: pulse.Vec2, by: f32) {
+    let now = e.arranging.look.x_axis.x
+    let next = std.f32.clamp(now * by, 0.1, 16.0)
+    // So that one can get back to it.
+    if std.f32.abs(next - 1.0) < 0.03 { next = 1.0 }
+    let to = at.sub(at.sub(e.arranging.look.translation).scale(next / now))
+    e.arranging.look = pulse.Transform.from_translation(to).scaled(next)
+}
+
+fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
+    e.arranging.trouble = ""
+    match move what {
+        .Toggle => { if e.is_arranging() { e.asked.push(.PlayPause) } else { e.start_arranging() } }
+        .Open(name) => e.open_scene(name)
+        .Apply => e.apply_typed(false)
+        .Zoom(by) => e.zoom_at(pulse.Vec2 { x: e.pad.width / 2.0, y: e.pad.height / 2.0 }, by)
+        .WholeView => { e.arranging.look = pulse.Transform.IDENTITY }
+        .Place(name) => e.place_sprite(name)
+        .Make => { e.arranging.making = true }
+        .Draw => {
+            let name = if e.scene() is .Some(d) { if d.chosen() is .Some(t) { d.asset_of(t.file()) } else { "" } } else { "" }
+            if name != "" {
+                e.apply_typed(true)
+                e.open_named(name)
+            }
+        }
+        .LetGo => {
+            let .Some(i) = e.arranging.front else { return }
+            e.arranging.typed = e.arranging.shown.clone()
+            if e.arranging.scenes[i].held is .Some(_) { e.arranging.scenes[i].give_up() } else { e.arranging.scenes[i].choose(.None) }
+        }
+        .Undo => { if e.arranging.front is .Some(i) { e.arranging.scenes[i].step_back() } }
+        .Redo => { if e.arranging.front is .Some(i) { e.arranging.scenes[i].step_forward() } }
+        .Choose(which) => {
+            e.apply_typed(true)
+            if e.arranging.front is .Some(i) {
+                e.arranging.scenes[i].release()
+                e.arranging.scenes[i].choose(which)
+            }
+        }
+        .Change(change) => {
+            e.apply_typed(true)
+            if e.arranging.front is .Some(i) { if e.arranging.scenes[i].chosen() is .Some(_) {
+                e.arranging.trouble = e.arranging.scenes[i].arrange(change)
+            } }
+        }
+    }
+    e.show_settings()
+}
+
+/// The middle of what is shown is where somebody looks.
+priv fn Editor.place_sprite(mut e: Editor, name: str) {
+    let .Some(i) = e.arranging.front else { return }
+    e.apply_typed(true)
+    let folder = folder_of(e.arranging.scenes[i].name)
+    if !name.starts_with(folder) {
+        e.arranging.trouble = "${e.arranging.scenes[i].name} can have sprites of the folder $folder only."
+        return
+    }
+    let file = name[folder.len()..name.len()].clone()
+    let middle = pulse.Vec2 { x: e.pad.width / 2.0, y: e.pad.height / 2.0 }
+    let at = middle
+    if e.view_of(e.arranging.scenes[i].name) is .Some(v) { if point_in(v, middle) is .Some(p) { at = p } }
+    let scale = e.arranging.scenes[i].usual_scale(file)
+    e.arranging.scenes[i].add(file, at, scale)
+}
+
+/// The scale of the last thing with the same sprite, or else of the last thing of all.
+priv fn SceneDoc.usual_scale(d: SceneDoc, file: str) -> f32 {
+    let any = 1.0f32
+    let same: Option<f32> = .None
+    for t in d.now.things {
+        let scale = match t.entry { .Sprite { sprite } => sprite.scale, .Map { map } => map.scale }
+        any = scale
+        if t.file() == file { same = .Some(scale) }
+    }
+    same ?? any
+}
+
+fn Editor.type_setting(mut e: Editor, field: SceneField, move text: str) {
+    let k = field.place()
+    if k < e.arranging.typed.len() { e.arranging.typed[k] = move text }
+    e.arranging.trouble = ""
+}
+
+fn Editor.typed_setting(e: Editor, field: SceneField) -> str {
+    let k = field.place()
+    if k < e.arranging.typed.len() { e.arranging.typed[k].clone() } else { "" }
+}
+
+/// Whether something is typed that has not been taken.
+fn Editor.has_typed(e: Editor) -> bool { e.arranging.typed != e.arranging.shown }
+
+/// Fills the fields, if the chosen thing is another one now or is different.
+fn Editor.show_settings(mut e: Editor) {
+    let now: Vec<str> = []
+    if e.scene() is .Some(d) { if d.chosen() is .Some(t) {
+        let at = t.at()
+        let (scale, turn, tint, tags) = match t.entry {
+            .Sprite { sprite: s } => (s.scale, s.turn, s.tint.clone(), std.text.join(s.tags.clone(), ", "))
+            .Map { map } => (map.scale, 0.0f32, "", "")
+        }
+        now = [t.name().to_owned(), short(at.x), short(at.y), short(scale), short(turn), tint, tags]
+        // For another thing the same words are other ones.
+        now.push("${d.name} ${d.now.chosen ?? 0}")
+    } }
+    if now != e.arranging.shown {
+        e.arranging.typed = now.clone()
+        e.arranging.shown = move now
+    }
+}
+
+/// Takes what is typed in the fields. `quietly` if somebody has gone on to something else: what makes no sense is dropped then.
+fn Editor.apply_typed(mut e: Editor, quietly: bool) {
+    if !e.has_typed() { return }
+    let .Some(i) = e.arranging.front else { return }
+    let typed = e.arranging.typed.clone()
+    let why = ""
+    let (dx, dy) = (typed[1] != e.arranging.shown[1], typed[2] != e.arranging.shown[2])
+    if dx || dy {
+        let x = number_in(typed[1])
+        let y = number_in(typed[2])
+        why = if x is .Some(a) && y is .Some(b) { e.arranging.scenes[i].arrange(.PlaceAt(pulse.Vec2 { x: a, y: b })) } else { "A place is two numbers." }
+    }
+    for field in [SceneField.Name, .Scale, .Turn, .Tint, .Tags] {
+        let k = field.place()
+        if why != "" || typed[k] == e.arranging.shown[k] { continue }
+        let text = typed[k].trim().clone()
+        let change: Option<Arrange> = match field {
+            .Scale => if number_in(text) is .Some(x) { .Some(.Scale(x)) } else { .None }
+            .Turn => if number_in(text) is .Some(x) { .Some(.Turn(x)) } else { .None }
+            .Tint => if Ink.from_hex(text) is .Some(ink) { .Some(.Tint(ink.hex())) } else { .None }
+            .Tags => .Some(.Tags([t.trim().clone() for t in text.split(",") if t.trim() != ""]))
+            _ => .Some(.Rename(text.clone()))
+        }
+        why = match move change {
+            .Some(c) => e.arranging.scenes[i].arrange(c)
+            .None => if field == .Tint { "A colour looks like #ff8000." } else { "\"$text\" is no number." }
+        }
+    }
+    e.arranging.trouble = if quietly { "" } else { why.clone() }
+    if why != "" && !quietly { return }
+    // Also if it comes to the same, such as 3.0 for 3.
+    e.arranging.shown.clear()
+    e.show_settings()
+}
+
+priv fn number_in(text: str) -> Option<f32> {
+    let x = std.num.parse_f64(text.trim()) catch { _ => return .None }
+    if std.f64.abs(x) < 1.0e6 { .Some(x.to_f32()) } else { .None }
+}
+
+/// The lines of Blood that go with the chosen thing, or with the scene.
+fn Editor.scene_code(e: Editor) -> Vec<str> {
+    let .Some(d) = e.scene() else { return [] }
+    let field = field_name(d.name)
+    if e.view_of(d.name) is .None {
+        return [
+            "// in ASSETS", ".{ name: \"${d.name}\" }", "// in your game's struct", "$field: pulse.Scene", "// in new", "$field: assets.scene(\"${d.name}\")?"
+            "// in draw", "c.scene(g.$field, time: g.time)"
+        ]
+    }
+    let .Some(t) = d.chosen() else { return ["// in draw", "c.scene(g.$field, time: g.time)"] }
+    let name = t.name()
+    let out: Vec<str> = []
+    // The game has the file already if there is another thing with it.
+    if d.count_of(t.file()) == 1 && e.item_of(d, t) is .Some(i) { out = ["// in ASSETS", ".{ name: \"${e.items[i].name}\" }", ".{ name: \"${e.items[i].image}\" }"] }
+    if name == "" { return out }
+    out.push("// in update")
+    if t.entry is .Map { .. } {
+        out.push("if g.$field.map(\"$name\") is .Some(m) {")
+        out.push("    let below = m.tile(g.at)")
+        out.push("}")
+    } else {
+        out.push("g.$field.edit(\"$name\") { mut it =>")
+        out.push("    it.at.x += 20.0 * dt")
+        out.push("}")
+    }
+    out
+}
+
+/// The scene in a line, for somebody who does not see the window.
+fn Editor.scene_line(e: Editor) -> str {
+    let .Some(d) = e.scene() else { return "arranging: no scene is open" }
+    let out = "arranging ${d.name}: ${d.now.things.len()} things"
+    if d.chosen() is .Some(t) {
+        out.push(", \"${t.name()}\" (${t.file()}) chosen at ${short(t.at().x)}, ${short(t.at().y)}")
+        if e.chosen_corners() is .Some(c) { out.push(", shown from ${short(c[0].x)}, ${short(c[0].y)} to ${short(c[2].x)}, ${short(c[2].y)}") }
+    }
+    out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })
+    if d.unsaved { out.push(", not saved") }
+    if d.trouble != "" { out.push("; ${d.trouble}") }
+    if e.arranging.trouble != "" { out.push("; ${e.arranging.trouble}") }
+    out
+}

@@ -172,6 +172,16 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             d.route(mut e, host_event(ui.engine.EV_RESIZE, w.to_i32() * 16, h.to_i32() * 16))
         }
         .Screenshot(path) => { d.shot = .Some(path) }
+        .Scene(what) => e.do_in_scene(what.clone())
+        .Choose(name) => {
+            let k: Option<u64> = if e.scene() is .Some(s) { s.thing_called(name) } else { .None }
+            if k is .None {
+                d.trouble = "the scene has nothing called \"$name\""
+                return false
+            }
+            e.do_in_scene(.Choose(k))
+        }
+        .Set(field, text) => e.type_setting(field, text.clone())
         .Panel(panel) => { e.panel = panel }
         .Print => std.sys.Stdio.eprintln(e.words())
         .Speed => std.sys.Stdio.eprintln("${e.speed()} (drawing ${ms(d.step_ns)}, presenting ${ms(d.present_ns)})")

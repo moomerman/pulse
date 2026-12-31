@@ -7,6 +7,8 @@ enum Ask { PlayPause, Step, Reload, Restart, Copy }
 
 enum Msg {
     Panel(Panel)
+    /// The scene: what a button asks for, the pointer on the paused game, and a setting as it is typed.
+    Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str)
     Ask(Ask), Input(ui.InputEvent), Dismiss
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
@@ -60,6 +62,7 @@ struct Editor {
     choosing_sound: bool = false
     creating_sound: bool = false
     import_front: bool = false
+    arranging: Arranging = Arranging {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.
     choosing: bool = false
     wanted_picture: Option<str> = .None
@@ -157,6 +160,14 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             e.panel = panel
             if e.shows_game() { cmds.focus(game_id()) }
         }
+        .Scene(what) => {
+            let typed = what is .Apply
+            e.do_in_scene(move what)
+            // Or the next arrow would move in the text.
+            if typed && e.is_arranging() { cmds.focus(game_id()) }
+        }
+        .ScenePoint(event) => e.point_at_scene(event)
+        .Setting(field, text) => e.type_setting(field, move text)
         .Input(event) => e.pad.take(event)
         .Dismiss => {
             e.seen = e.facts.failures
@@ -243,7 +254,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ChooseSound => { e.choosing_sound = true }
         .SoundPath(path) => { if e.new_sound.take() is .Some(n) { e.new_sound = .Some(NewSound { path, trouble: "", ..n }) } }
         .TakeSoundPath => { if e.new_sound is .Some(n) { if n.path.trim() != "" { e.wanted_picture = .Some(n.path.clone()) } } }
-        .CopyCode => { if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
+        .CopyCode => { if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
     }
     move cmds
 }
@@ -258,7 +269,9 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
         v.key(.F { n: 6 }, ui.Mods {}, .Ask(.PlayPause))
         v.key(.F { n: 7 }, ui.Mods {}, .Ask(.Step))
+        v.key(.F { n: 8 }, ui.Mods {}, .Scene(.Toggle))
         if e.front is .Some(_) { sprite_keys(mut v) }
+        if e.is_arranging() { scene_keys(mut v) }
         if e.sound_front is .Some(_) { sound_keys(mut v) }
         if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }
         toolbar(e, mut v)
@@ -269,13 +282,22 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
+                        if e.is_arranging() {
+                            arranged_game(e, shares.game, mut v)
+                            return
+                        }
                         let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
                         v.image_styled("game", shares.game, e.image, faint)
                         v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
                     }
-                    if shares.strip > 0.0 { speed_strip(e, shares.middle.w, mut v) }
+                    if shares.strip > 0.0 { if e.is_arranging() { placing_strip(e, shares.middle.w, mut v) } else { speed_strip(e, shares.middle.w, mut v) } }
                 }
-                if shares.side > 0.0 { side(e, mut v) }
+                if shares.side > 0.0 {
+                    if e.is_arranging() {
+                        ui.kit.divider_v(mut v, "edge5", .Dark)
+                        scene_side(e, mut v)
+                    } else { side(e, mut v) }
+                }
             }
         }
         if shares.problems > 0.0 { trouble(problems, shares.problems, mut v) }
@@ -337,6 +359,7 @@ priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit
 priv fn list(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        if e.is_arranging() { scene_list(e, mut v) }
         v.row("head", ui.Box { h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             words(mut v, "title", "Sprites", 13.0, ui.FACE_SEMIBOLD, t.text)
             v.space()
@@ -358,6 +381,7 @@ priv fn list(e: Editor, mut v: ui.View<Msg>) {
                 v.on_click(.Open(item.name.clone()))
                 v.describe_click_label("Open ${item.name}")
             }
+            scenes_part(e, mut v)
             sound_list(e, mut v)
         }
     }
@@ -434,8 +458,10 @@ priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
     v.row("toolbar", ui.Box { h: .Fixed { pt: TOOLBAR }, gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0), style: bar }) { mut v =>
         let paused = e.facts.status is .Paused
         let quiet = ui.kit.ButtonStyle { size: .Sm }
-        ui.kit.button(mut v, "play", if paused { "Play  F6" } else { "Pause  F6" }, ui.kit.ButtonStyle { size: .Sm, kind: if paused { .Primary } else { .Secondary } }, .Dark, .Ask(.PlayPause))
+        ui.kit.button(mut v, "play", if paused { "Play  F6" } else { "Pause  F6" }, ui.kit.ButtonStyle { size: .Sm, kind: if paused && !e.is_arranging() { .Primary } else { .Secondary } }, .Dark, .Ask(.PlayPause))
         ui.kit.button(mut v, "step", "Step  F7", quiet, .Dark, .Ask(.Step))
+        let arranging = e.is_arranging()
+        ui.kit.button(mut v, "arrange", "Arrange  F8", ui.kit.ButtonStyle { size: .Sm, kind: if arranging { .Primary } else { .Secondary } }, .Dark, .Scene(.Toggle))
         ui.kit.button(mut v, "reload", "Reload  F5", quiet, .Dark, .Ask(.Reload))
         ui.kit.button(mut v, "restart", "Restart  ⇧F5", quiet, .Dark, .Ask(.Restart))
         v.space()
