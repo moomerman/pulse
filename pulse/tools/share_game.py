@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Makes what you give away of a game: a folder for any web host and, on a Mac, an app.
 
-usage: python3 pulse/tools/share_game.py GAME [web] [mac] [--title TITLE] [--id ID] [--sign IDENTITY [--notarize PROFILE]]
+usage: python3 pulse/tools/share_game.py GAME [web] [mac] [try] [--title TITLE] [--id ID] [--sign IDENTITY [--notarize PROFILE]]
 
-GAME is the folder of the game's package. Without `web` or `mac` it makes all that this machine can. In GAME/share/:
+GAME is the folder of the game's package. Without `web` or `mac` it makes all that this machine can. `try` plays what is in
+share/web in the browser, until Ctrl+C, and alone it makes nothing. In GAME/share/:
 
     web/              index.html and all that it needs, for any host of static files, in a folder of any name
     NAME-web.zip      the same, for a site that takes a zip, such as itch.io
@@ -21,7 +22,9 @@ of 1024 by 1024 pixels, becomes the icon of both. All of assets/ goes along, but
              `xcrun notarytool store-credentials PROFILE` has saved a login under
 """
 import argparse
+import functools
 import html
+import http.server
 import os
 import platform
 import plistlib
@@ -31,6 +34,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import webbrowser
 import zipfile
 from pathlib import Path
 
@@ -213,6 +219,34 @@ def make_mac(game, title, share, temp, identifier, identity, profile):
     return [target, archive]
 
 
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def end_headers(self):
+        # The next try shows what was made since.
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+
+def play_web(game):
+    """Serves share/web to this machine alone, for as long as whoever started this is there."""
+    web = game.folder / 'share/web'
+    if not (web / 'index.html').is_file():
+        fail(f'there is nothing in {web} yet')
+    parent = os.getppid()
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(web)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f'http://127.0.0.1:{server.server_port}/'
+    print(f'{game.name} is at {address} until Ctrl+C', flush=True)
+    webbrowser.open(address)
+    try:
+        while os.getppid() == parent:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+
+
 def size_of(path):
     files = [path] if path.is_file() else [file for file in path.rglob('*') if file.is_file()]
     return f'{sum(file.stat().st_size for file in files) / 1e6:.1f} MB'
@@ -230,11 +264,14 @@ def main():
         print(__doc__)
         return
     for kind in args.kinds:
-        if kind not in ('web', 'mac'):
-            fail(f'it makes web and mac, not {kind}')
+        if kind not in ('web', 'mac', 'try'):
+            fail(f'it knows web, mac and try, not {kind}')
     game = Game(Path(args.game).resolve())
+    if args.kinds == ['try']:
+        play_web(game)
+        return
     on_mac = platform.system() == 'Darwin'
-    kinds = args.kinds or (['web', 'mac'] if on_mac else ['web'])
+    kinds = [kind for kind in args.kinds if kind != 'try'] or (['web', 'mac'] if on_mac else ['web'])
 
     # Everything that can be said before the first build is.
     page = game.folder / 'web/index.html'
@@ -269,12 +306,14 @@ def main():
     for path in made:
         print(f'{size_of(path):>9}  {path}')
     if 'web' in kinds:
-        print(f'\nTo try it: python3 -m http.server 8000 --bind 127.0.0.1 --directory "{share / "web"}", and http://127.0.0.1:8000')
+        print(f'\nTo try it in a browser: python3 "{sys.argv[0]}" "{args.game}" try')
     if 'mac' in kinds and not args.notarize:
         print('\nApple has not checked the app. Whoever downloads it has to open it once, and then allow it in System Settings, '
               'Privacy & Security, Open Anyway.')
     if not args.kinds and not on_mac:
         print('\nThe Mac app is left out: it can only be made on a Mac.')
+    if 'try' in args.kinds:
+        play_web(game)
 
 
 if __name__ == '__main__':

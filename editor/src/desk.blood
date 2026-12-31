@@ -109,7 +109,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
     match action {
         .Wait(n) => if d.turns - d.since < n { return true }
         .Until(goal) => {
-            if !goal.is_reached(e.facts, d.failures) {
+            if !(goal.is_reached(e.facts, d.failures) || goal == .Shared && e.sharing.is_over()) {
                 if std.perf.now_ns() - d.since_ns < UNTIL_NS { return true }
                 d.trouble = "it did not come to \"$goal\" within a minute: ${e.words()}"
                 return false
@@ -199,6 +199,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Set(field, text) => e.type_setting(field, text.clone())
         .Panel(panel) => { e.panel = panel }
+        .Share => e.do_share(.Begin)
         .Print => std.sys.Stdio.eprintln(e.words())
         .Speed => std.sys.Stdio.eprintln("${e.speed()} (drawing ${ms(d.step_ns)}, presenting ${ms(d.present_ns)})")
         .Trace => { d.trace = true }
