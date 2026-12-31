@@ -1,0 +1,39 @@
+namespace starter
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "templates/game/assets"
+
+priv fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in(FOLDER, ASSETS)? }
+
+test "the basket goes where the keys say, and stays in the window" {
+    provide { std.sys.Host } {
+        let h = pulse.Headless.new(World.new, .{ assets: files()? })?
+        h.send(.Key { key: .Left, down: true })
+        let _ = h.run(30, World.update)
+        assert h.game.state.basket < 200.0
+        let _ = h.run(60, World.update)
+        assert h.game.state.basket == SIDE / 2.0
+    }
+}
+
+test "a star is caught under the basket, and missed elsewhere" {
+    provide { std.sys.Host } {
+        let h = pulse.Headless.new(World.new, .{ assets: files()? })?
+        // A game may begin with any state.
+        h.game.state = State { wait: 100.0, stars: [Star { at: .{ x: 400.0, y: 500.0 } }, Star { at: .{ x: 40.0, y: 500.0 } }] }
+        let _ = h.run(120, World.update)
+        assert h.game.state.caught == 1 && h.game.state.missed == 1 && h.game.state.stars.is_empty()
+    }
+}
+
+test "what is saved is all there is to it" {
+    provide { std.sys.Host } {
+        let h = pulse.Headless.new(World.new, .{ assets: files()? })?
+        let _ = h.run(200, World.update)
+        let again = pulse.Headless.new(World.new, .{ assets: files()? })?
+        assert again.game.state != h.game.state
+        again.game.load(h.game.save())?
+        assert again.game.state == h.game.state
+        assert pulse.debug.vertices(again.draw()) == pulse.debug.vertices(h.draw())
+    }
+}

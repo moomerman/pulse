@@ -1,19 +1,19 @@
-/// A session without an editor, to try a game or a change to this package, and to measure: it prints what an editor would draw.
+/// A session without an editor, to try a game or a change to `supervisor`, and to measure: it prints what an editor would draw.
 ///
-///     blood build supervisor.main -o supervisor/supervisor
-///     supervisor/supervisor --name garden --state garden.Garden --folder examples/garden --output build --player player/player
-namespace supervisor
+///     blood build watch.main -o watch/watch
+///     watch/watch --name garden --folder examples/garden --output build --player player/player
+namespace watch
 
 /// Builds a game and plays it without a window, and says what becomes of it
 @derive(cli.Command)
-@cli.Command(name: "supervisor")
+@cli.Command(name: "watch")
 pub struct Options {
     /// The game's package
     @cli.Command(value_name: "NAME")
     name: str
-    /// The type of its state
+    /// The type of its state, to have the compiler describe it beside the library
     @cli.Command(value_name: "NAME.TYPE")
-    state: str
+    state: Option<str>
     /// The folder of the package
     @cli.Command(value_name: "DIR")
     folder: str
@@ -45,11 +45,11 @@ pub fn main() -> u8 {
         cli.run<Options> { o =>
             try { watch(o)? } catch {
                 std.sys.IoError { path, .. } => {
-                    std.sys.Stdio.eprintln("supervisor: cannot use $path")
+                    std.sys.Stdio.eprintln("watch: cannot use $path")
                     1
                 }
                 pulse.Error { message, .. } => {
-                    std.sys.Stdio.eprintln("supervisor: $message")
+                    std.sys.Stdio.eprintln("watch: $message")
                     1
                 }
             }
@@ -59,18 +59,21 @@ pub fn main() -> u8 {
 
 /// What is printed when it changes.
 @derive(Eq)
-priv struct Seen { status: Status, build: Build, pid: Option<u32>, failures: u64, loaded: Option<Loaded> }
+priv struct Seen { status: supervisor.Status, build: supervisor.Build, pid: Option<u32>, failures: u64, loaded: Option<supervisor.Loaded> }
 
-priv fn see(s: Session) -> Seen {
-    Seen { status: s.status(), build: s.build.clone(), pid: s.pid(), failures: s.failures, loaded: s.loaded.clone() }
+priv fn see(s: supervisor.Session) -> Seen {
+    Seen {
+        status: s.status(), build: s.build().to_owned(), pid: s.pid(), failures: s.failures()
+        loaded: if s.loaded() is .Some(l) { .Some(l.to_owned()) } else { .None }
+    }
 }
 
 priv fn watch(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix } fails { std.sys.IoError, pulse.Error } {
-    let config = Config {
-        name: o.name.clone(), state: o.state.clone(), folder: o.folder.clone(), workspace: o.workspace.clone(), output: o.output.clone(), player: o.player.clone()
+    let config = supervisor.Config {
+        name: o.name.clone(), state: o.state.clone() ?? "", folder: o.folder.clone(), workspace: o.workspace.clone(), output: o.output.clone(), player: o.player.clone()
         width: o.width.to_f32(), height: o.height.to_f32()
     }
-    let s = Session.open(config)?
+    let s = supervisor.Session.open(config)?
     defer s.close()
     let start = std.perf.now_ns()
     let last = see(s)
@@ -82,7 +85,7 @@ priv fn watch(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proce
         let fresh = s.turn()
         let now = std.perf.now_ns()
         longest_turn = std.num.max(longest_turn, now - before)
-        if fresh { if s.picture is .Some(p) {
+        if fresh { if s.picture() is .Some(p) {
             times[0].push(now - drawn)
             times[1].push(p.update_ns)
             times[2].push(p.picture_ns)
@@ -93,7 +96,7 @@ priv fn watch(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proce
         if seen != last {
             let ms = (now - start) / 1_000_000
             std.sys.Stdio.write_out("$ms ms: ${seen.status}, build ${show_build(seen.build)}, player ${show_pid(seen.pid)}, ${show_loaded(seen.loaded)}\n")?
-            if seen.failures != last.failures { if s.failure is .Some(f) { std.sys.Stdio.write_out("  ${f.kind}: ${f.message}\n")? } }
+            if seen.failures != last.failures { if s.failure() is .Some(f) { std.sys.Stdio.write_out("  ${f.kind}: ${f.message}\n")? } }
             last = move seen
         }
         std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
@@ -102,12 +105,12 @@ priv fn watch(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proce
     for i in 0..4u64 { std.sys.Stdio.write_out("${names[i]}: ${median_us(times[i])} us\n")? }
     std.sys.Stdio.write_out("${times[0].len()} pictures; the longest turn took ${longest_turn / 1000} us\n")?
     if o.snapshot is .Some(path) {
-        if s.picture is .Some(p) { std.sys.Fs.write(path, pulse.Pixels.from_rgba(p.width, p.height, s.pixels.clone())?.to_png()?)? }
+        if s.picture() is .Some(p) { std.sys.Fs.write(path, pulse.Pixels.from_rgba(p.width, p.height, s.pixels().to_vec())?.to_png()?)? }
     }
     0
 }
 
-priv fn show_build(b: Build) -> str {
+priv fn show_build(b: supervisor.Build) -> str {
     match b {
         .Building => "going on"
         .Ready { number, took_ns } => "$number in ${took_ns / 1_000_000} ms"
@@ -115,7 +118,7 @@ priv fn show_build(b: Build) -> str {
     }
 }
 priv fn show_pid(p: Option<u32>) -> str { if p is .Some(n) { "$n" } else { "none" } }
-priv fn show_loaded(l: Option<Loaded>) -> str { if l is .Some(x) { "${x.state} with build ${x.number} in ${x.took_ns / 1_000_000} ms" } else { "nothing loaded" } }
+priv fn show_loaded(l: Option<supervisor.Loaded>) -> str { if l is .Some(x) { "${x.state} with build ${x.number} in ${x.took_ns / 1_000_000} ms" } else { "nothing loaded" } }
 
 priv fn median_us(ns: [u64]) -> u64 {
     if ns.is_empty() { return 0 }

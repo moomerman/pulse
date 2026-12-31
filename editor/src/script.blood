@@ -1,0 +1,165 @@
+/// What `--do` can say: what a person would do, for a test, a demo or an agent. Keys and clicks take the way of real ones, from the
+/// window's events on.
+namespace editor
+
+enum Action {
+    /// So many turns.
+    Wait(u64)
+    Until(Goal)
+    Ask(Ask)
+    Down(ui.KeyIn)
+    Up(ui.KeyIn)
+    /// In the game's points.
+    Move { x: f32, y: f32 }
+    Button { down: bool }
+    /// Steps of a wheel, positive away from the user.
+    Scroll(f32)
+    /// Another program's window takes over, or gives back.
+    Window { focused: bool }
+    Resize { w: u32, h: u32 }
+    Screenshot(str)
+    /// Writes what the window says.
+    Print
+    Quit
+}
+
+@derive(Copy, Eq, Show)
+enum Goal {
+    Running, Paused, HasQuit, GaveUp
+    /// The compiler, or the player, does not take the last build.
+    Failed
+    /// The game has died or hung since the last time that this was waited for.
+    Died
+    /// The picture is of this build or a later one.
+    Build(u32)
+}
+
+struct BadScript { why: str }
+
+const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
+  wait N                         N turns, 60 a second
+  until running|paused|quit|gave-up|failed|died|build N
+                                 at most a minute; "failed" is the build, "died" the game
+  play-pause, step [N], reload, restart
+  down KEY, up KEY, tap KEY      a, 1, space, enter, tab, escape, left, right, up, down, f1 to f12
+  move X Y, click X Y            in the game's points
+  press, release                 the left button
+  scroll N                       steps of the wheel, positive away from the user
+  leave, return                  another program's window takes over, and gives back
+  resize W H                     the window
+  screenshot PATH                the window as a PNG file
+  print                          writes what the window says
+  quit"#
+
+fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
+    let out: Vec<Action> = []
+    for raw in text.split(";") {
+        let words = [w.clone() for w in raw.trim().split(" ") if w != ""]
+        if words.is_empty() { continue }
+        let n = words.len()
+        match words[0] {
+            "wait" if n == 2 => out.push(.Wait(count(words[1])?))
+            "until" if n >= 2 => out.push(.Until(goal(words[1..n])?))
+            "play-pause" if n == 1 => out.push(.Ask(.PlayPause))
+            "step" if n <= 2 => { for _i in 0..if n == 2 { count(words[1])? } else { 1 } { out.push(.Ask(.Step)) } }
+            "reload" if n == 1 => out.push(.Ask(.Reload))
+            "restart" if n == 1 => out.push(.Ask(.Restart))
+            "down" if n == 2 => out.push(.Down(key_named(words[1])?))
+            "up" if n == 2 => out.push(.Up(key_named(words[1])?))
+            "tap" if n == 2 => {
+                out.push(.Down(key_named(words[1])?))
+                out.push(.Up(key_named(words[1])?))
+            }
+            "move" if n == 3 => out.push(.Move { x: number(words[1])?, y: number(words[2])? })
+            "click" if n == 3 => {
+                out.push(.Move { x: number(words[1])?, y: number(words[2])? })
+                out.push(.Button { down: true })
+                out.push(.Button { down: false })
+            }
+            "press" if n == 1 => out.push(.Button { down: true })
+            "release" if n == 1 => out.push(.Button { down: false })
+            "scroll" if n == 2 => out.push(.Scroll(number(words[1])?))
+            "leave" if n == 1 => out.push(.Window { focused: false })
+            "return" if n == 1 => out.push(.Window { focused: true })
+            "resize" if n == 3 => out.push(.Resize { w: count(words[1])?.to_u32(), h: count(words[2])?.to_u32() })
+            "screenshot" if n >= 2 => out.push(.Screenshot(raw.trim()["screenshot".len()..raw.trim().len()].trim()))
+            "print" if n == 1 => out.push(.Print)
+            "quit" if n == 1 => out.push(.Quit)
+            _ => fail BadScript { why: "--do does not know \"${raw.trim()}\"\n$SCRIPT_HELP" }
+        }
+    }
+    out
+}
+
+priv fn count(s: str) -> u64 fails { BadScript } { std.num.parse_u64(s) catch { _ => fail BadScript { why: "--do: \"$s\" is no whole number" } } }
+priv fn number(s: str) -> f32 fails { BadScript } { (std.num.parse_f64(s) catch { _ => fail BadScript { why: "--do: \"$s\" is no number" } }).to_f32() }
+
+priv fn goal(words: [str]) -> Goal fails { BadScript } {
+    if words.len() == 2 && words[0] == "build" { return .Build(count(words[1])?.to_u32()) }
+    if words.len() == 1 {
+        match words[0] {
+            "running" => return .Running
+            "paused" => return .Paused
+            "quit" => return .HasQuit
+            "gave-up" => return .GaveUp
+            "failed" => return .Failed
+            "died" => return .Died
+            _ => {}
+        }
+    }
+    fail BadScript { why: "--do cannot wait until \"${std.text.join(words.to_vec(), " ")}\"" }
+}
+
+priv fn key_named(s: str) -> ui.KeyIn fails { BadScript } {
+    if s.len() == 1 { return .Char { ch: s.byte(0).to_u32() } }
+    if s.starts_with("f") {
+        let n = std.num.parse_u64(s[1..s.len()]) ?? 0
+        if n >= 1 && n <= 12 { return .F { n: n.to_u8() } }
+    }
+    match s {
+        "space" => .Space
+        "enter" => .Enter
+        "tab" => .Tab
+        "escape" => .Escape
+        "left" => .Left
+        "right" => .Right
+        "up" => .Up
+        "down" => .Down
+        _ => fail BadScript { why: "--do has no key \"$s\"" }
+    }
+}
+
+/// Whether it has come to that. `failures` is how many have been waited for.
+fn Goal.is_reached(g: Goal, f: Facts, failures: u64) -> bool {
+    match g {
+        .Running => f.status == .Running
+        .Paused => f.status == .Paused
+        .HasQuit => f.status == .Quit
+        .GaveUp => f.status == .GaveUp
+        .Failed => f.build is .Failed { .. } || f.player is .Failed { .. }
+        .Died => f.failures > failures
+        .Build(n) => f.picture is .Some(p) && p.build >= n
+    }
+}
+
+/// The events that the window's host would send for a key. A letter comes as text.
+fn key_event(key: ui.KeyIn, down: bool) -> ui.engine.HostEvent {
+    if key is .Char { ch } {
+        let code = ch.to_i32()
+        return if down { host_event(ui.engine.EV_TEXT, 0, code) } else { host_event(ui.engine.EV_KEY_UP, code, 0) }
+    }
+    host_event(if down { ui.engine.EV_KEY } else { ui.engine.EV_KEY_UP }, host_code(key), 0)
+}
+
+priv fn host_code(key: ui.KeyIn) -> i32 {
+    match key {
+        .Tab => 9, .Enter => 13, .Escape => 27, .Space => 32, .Up => 63232, .Down => 63233, .Left => 63234, .Right => 63235
+        .F { n } => ui.engine.HOST_KEY_F1 + n.to_i32() - 1
+        _ => 0
+    }
+}
+
+/// Positions of the host are sixteenths of a point.
+fn point_event(kind: u32, x: f32, y: f32) -> ui.engine.HostEvent { host_event(kind, (x * 16.0).to_i32(), (y * 16.0).to_i32()) }
+
+fn host_event(kind: u32, a: i32, b: i32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: std.perf.now_ns() } }

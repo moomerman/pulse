@@ -1,0 +1,51 @@
+/// A new project from tools/new_game.sh, outside this repository, in the editor without a window.
+///
+/// This builds the editor, a player and a game, so `blood test --skip-tag build` leaves it out. Without the compiler, the
+/// native libraries or macOS it is skipped.
+namespace editor
+
+/// What is missing, or "".
+priv fn missing() -> str needs { std.sys.Fs, std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return "the editor has been tried only on macOS" }
+    for path in ["pulse/vendor", "tools/new_game.sh", "templates/game/package.blood", "editor/package.blood"] {
+        if !(std.sys.Fs.exists(path) ?? false) { return "there is no $path here" }
+    }
+    let c = std.sys.command("blood")
+    std.sys.arg(mut c, "--version")
+    let version: Option<std.sys.Output> = try std.sys.Process.run(c)
+    if version is .Some(_) { "" } else { "there is no compiler" }
+}
+
+/// What it says, on both streams.
+priv fn run(folder: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command(args[0])
+    for a in args[1..args.len()] { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, folder)
+    let out = std.sys.Process.run(c)?
+    "${std.text.from_utf8_lossy(out.stdout)}${std.text.from_utf8_lossy(out.stderr)}"
+}
+
+@tag("build")
+test "a new project builds, passes its tests and runs in the editor" {
+    provide { std.sys.Host } {
+        let why = missing()
+        if why != "" { std.r#test.skip(why) }
+        let dir = std.r#test.TempDir.with_prefix("pulse-new-game")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = std.sys.Fs.resolve(dir.path())?
+        let bat = "$root/bat"
+        let _ = run(".", ["sh", "tools/new_game.sh", bat.clone()])?
+        for path in ["package.blood", "AGENTS.md", ".gitignore", "web/index.html", "src/game.blood", "src/hot.blood", "src/main.blood", "src/web.blood", "src/game_tests.blood"] {
+            let text = std.sys.Fs.read_text("$bat/$path")?
+            assert !text.contains("starter") && !text.contains("../../pulse") && !text.contains("@EDITOR@") && !text.contains("templates/")
+        }
+        assert run(bat, ["blood", "test", "bat"])?.contains("failed=0")
+        let _ = run(".", ["blood", "build", "editor.main", "--release", "-o", "$root/editor"])?
+        let said = run(bat, ["$root/editor", ".", "--offscreen", "--do", "until running; down right; wait 20; screenshot $root/shot.png; play-pause; until paused; print"])?
+        assert said.contains("Paused; build: number 1") && said.contains("a new game")
+        assert std.sys.Fs.read("$root/shot.png")?.len() > 1000
+        // A second one does not write over the first.
+        let again: Option<str> = try run(".", ["sh", "tools/new_game.sh", bat.clone()])
+        assert again is .None
+    }
+}

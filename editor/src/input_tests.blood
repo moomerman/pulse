@@ -1,0 +1,142 @@
+/// From the events of the window's host to those of the game. How AppKit makes the former is not tested.
+namespace editor
+
+/// A window without a host, in which the game is shown at half its size.
+struct Rig { e: Editor, scene: ui.Scene<Msg>, window: ui.Window }
+
+priv const GAME_SIZE: ui.Size = ui.Size { w: 960.0, h: 540.0 }
+
+priv fn rig() -> Rig {
+    let r = Rig { e: Editor { name: "bat", pad: Pad { width: GAME_SIZE.w, height: GAME_SIZE.h } }, scene: ui.Scene.open<Msg>(256, 824.0, 600.0), window: ui.Window.headless(.Dark) }
+    let _ = r.scene.step_with(r.e, mut r.window, ui.OutlineText {}, draw)
+    r
+}
+
+/// Routes them, and returns what the game gets.
+priv fn Rig.hear(mut r: Rig, events: [ui.engine.HostEvent]) -> Vec<pulse.Event> needs { ui.WindowHost } {
+    for ev in events {
+        let _ = r.window.route_event_with(ev, mut r.scene, mut r.e, draw, on)
+        r.e.window_event(ev)
+        let _ = r.scene.step_with(r.e, mut r.window, ui.OutlineText {}, draw)
+    }
+    std.mem.replace(mut r.e.pad.events, [])
+}
+
+priv fn with(ev: ui.engine.HostEvent, mods: u32) -> ui.engine.HostEvent { ui.engine.HostEvent { mods, ..ev } }
+priv fn letter(c: u32, down: bool) -> ui.engine.HostEvent { key_event(.Char { ch: c }, down) }
+/// A press in the middle of the game's picture.
+priv fn Rig.press(r: Rig) -> Vec<ui.engine.HostEvent> {
+    let .Some(at) = r.scene.rect_of(game_id()) else { return [] }
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    [point_event(ui.engine.EV_MOVE, x, y), point_event(ui.engine.EV_DOWN, x, y)]
+}
+/// As a click leaves it: the picture has the keyboard.
+priv fn clicked() -> Rig needs { ui.WindowHost } {
+    let r = rig()
+    let press = r.press()
+    let _ = r.hear(press)
+    let _ = r.hear([point_event(ui.engine.EV_UP, 200.0, 200.0)])
+    r
+}
+
+const W: u32 = 119
+const BIG_W: u32 = 87
+
+test "a held letter goes down once and up once, also with Shift" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        assert r.hear([letter(W, true)]).is_empty()
+        let r = clicked()
+        let repeat = with(letter(W, true), ui.engine.MOD_REPEAT)
+        assert r.hear([letter(W, true), repeat, repeat, letter(W, false)]) == [
+            .Key { key: .W, down: true }, .Char { char: W }, .Char { char: W }, .Char { char: W }, .Key { key: .W, down: false },
+        ]
+        // Its text is large, and it goes up as a small one.
+        assert r.hear([letter(BIG_W, true), letter(BIG_W, true), letter(W, false)]) == [
+            .Key { key: .W, down: true }, .Char { char: BIG_W }, .Char { char: BIG_W }, .Key { key: .W, down: false },
+        ]
+        // A digit's text with Shift is another sign: ! and 1.
+        assert r.hear([letter(33, true), letter(49, false)]) == [.Key { key: .Digit1, down: true }, .Char { char: 33 }, .Key { key: .Digit1, down: false }]
+    }
+}
+
+test "space, arrows and the like drop their repeats" {
+    provide { ui.WindowHost } {
+        let r = clicked()
+        for (key, name) in [(ui.KeyIn.Up, pulse.Key.Up), (.Left, .Left), (.Enter, .Enter), (.Escape, .Escape), (.Tab, .Tab), (.F { n: 1 }, .F1)] {
+            let again = with(key_event(key, true), ui.engine.MOD_REPEAT)
+            assert r.hear([key_event(key, true), again, key_event(key, false)]) == [.Key { key: name, down: true }, .Key { key: name, down: false }]
+        }
+        assert r.hear([key_event(.Space, true), key_event(.Space, false)]) == [.Key { key: .Space, down: true }, .Char { char: 32 }, .Key { key: .Space, down: false }]
+    }
+}
+
+test "everything held is let go when another program's window takes over, or another part of this one" {
+    provide { ui.WindowHost } {
+        for elsewhere in [true, false] {
+            let r = clicked()
+            let press = r.press()
+            let _ = r.hear([letter(W, true), key_event(.Right, true)])
+            let _ = r.hear(press)
+            let got = if elsewhere { r.hear([host_event(ui.engine.EV_BLUR, 0, 0)]) } else {
+                r.scene.input_with(mut r.e, .Focus { id: ui.key("root").child("toolbar").child("step") }, draw, on)
+                r.hear([])
+            }
+            assert got.contains(.Key { key: .W, down: false }) && got.contains(.Key { key: .Right, down: false }) && got.contains(.FocusLost)
+            assert !elsewhere || got.contains(.Button { button: .Left, down: false })
+            assert r.e.pad.held.is_empty()
+            if elsewhere {
+                // The picture has had the focus all along, so its keys work again at once.
+                assert r.hear([host_event(ui.engine.EV_FOCUS, 0, 0)]) == [.FocusGained]
+                assert r.hear([letter(W, true)]) == [.Key { key: .W, down: true }, .Char { char: W }]
+            }
+        }
+    }
+}
+
+test "the mouse is where the game has it, and its wheel turns the same way" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        let .Some(at) = r.scene.rect_of(game_id()) else { assert false }
+        // 824 less the side and the edges leaves 480 points for 960.
+        assert at.w == 480.0 && at.h == 270.0
+        let to = pulse.Vec2 { x: 100.0, y: 60.0 }
+        let (x, y) = (at.x + 50.0, at.y + 30.0)
+        assert r.hear([point_event(ui.engine.EV_MOVE, x, y)]) == [.MouseMove { to }]
+        assert r.hear([point_event(ui.engine.EV_DOWN, x, y)]) == [.FocusGained, .MouseMove { to }, .Button { button: .Left, down: true }]
+        assert r.hear([point_event(ui.engine.EV_UP, x, y)]) == [.MouseMove { to }, .Button { button: .Left, down: false }]
+        assert r.hear([host_event(ui.engine.EV_SCROLL, 0, 32)]) == [.Scroll { by: .{ x: 0.0, y: 2.0 } }]
+    }
+}
+
+test "the editor keeps its own keys, and Cmd lets go of letters" {
+    provide { ui.WindowHost } {
+        let r = clicked()
+        let shift: u32 = 2
+        for (ev, ask) in [
+            (key_event(.F { n: 5 }, true), Ask.Reload), (with(key_event(.F { n: 5 }, true), shift), .Restart)
+            (key_event(.F { n: 6 }, true), .PlayPause), (key_event(.F { n: 7 }, true), .Step)
+        ] {
+            assert r.hear([ev]).is_empty()
+            assert r.e.asked == [ask]
+            r.e.asked.clear()
+        }
+        // While Cmd is down macOS does not say that a letter goes up.
+        let _ = r.hear([letter(W, true)])
+        let got = r.hear([with(host_event(ui.engine.EV_MODS, 0, 0), 1)])
+        assert got == [.Key { key: .W, down: false }, .Key { key: .LeftSuper, down: true }]
+        assert r.hear([with(host_event(ui.engine.EV_KEY, W.to_i32(), 13), 1)]).is_empty()
+        assert r.hear([host_event(ui.engine.EV_MODS, 0, 0)]) == [.Key { key: .LeftSuper, down: false }]
+        assert r.hear([with(host_event(ui.engine.EV_MODS, 0, 0), shift)]) == [.Key { key: .LeftShift, down: true }]
+    }
+}
+
+test "every key that prints something has its place" {
+    for (signs, key) in [("aA", pulse.Key.A), ("zZ", .Z), ("0)", .Digit0), ("4$$", .Digit4), ("9(", .Digit9), ("'\"", .Apostrophe), ("-_", .Minus), ("/?", .Slash), ("=+", .Equal), ("\\|", .Backslash), ("`~", .Backquote)] {
+        for c in signs.chars() {
+            let ch: u32 = c
+            assert char_key(ch) == .Some(key)
+        }
+    }
+    assert char_key(0xe9) is .None
+}

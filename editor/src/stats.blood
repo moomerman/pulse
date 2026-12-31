@@ -1,0 +1,48 @@
+/// How fast it all goes.
+namespace editor
+
+/// Nanoseconds of the parts of one turn, and what the player says of its picture. A turn without a new picture has 0 there.
+@derive(Copy)
+struct Turn { whole: u64 = 0, upload: u64 = 0, ui: u64 = 0, update: u64 = 0, picture: u64 = 0, copy: u64 = 0, fresh: bool = false }
+
+/// Collects turns, and every half second says how they were.
+struct Meter {
+    turns: Vec<Turn> = []
+    shown: Rates = Rates {}
+    /// All turns, and pictures among them, since the meter was made or reset.
+    all_turns: u64 = 0
+    all_pictures: u64 = 0
+    all_ns: u64 = 0
+}
+
+/// Per second, and medians in nanoseconds.
+@derive(Copy, Eq, Show)
+struct Rates { turns: f64 = 0.0, pictures: f64 = 0.0, upload: u64 = 0, ui: u64 = 0, update: u64 = 0, picture: u64 = 0, copy: u64 = 0 }
+
+priv const SPAN_NS: u64 = 500_000_000
+
+/// True if there are new `shown` rates.
+fn Meter.add(mut m: Meter, t: Turn) -> bool {
+    m.turns.push(t)
+    m.all_turns += 1
+    m.all_ns += t.whole
+    if t.fresh { m.all_pictures += 1 }
+    let span = 0u64
+    for x in m.turns { span += x.whole }
+    if span < SPAN_NS { return false }
+    let fresh = [x for x in m.turns if x.fresh]
+    let seconds = span.to_f64() / 1.0e9
+    m.shown = Rates {
+        turns: m.turns.len().to_f64() / seconds, pictures: fresh.len().to_f64() / seconds
+        ui: median([x.ui for x in m.turns]), upload: median([x.upload for x in fresh])
+        update: median([x.update for x in fresh]), picture: median([x.picture for x in fresh]), copy: median([x.copy for x in fresh])
+    }
+    m.turns.clear()
+    true
+}
+
+fn median(move all: Vec<u64>) -> u64 {
+    if all.is_empty() { return 0 }
+    all.sort()
+    all[all.len() / 2]
+}

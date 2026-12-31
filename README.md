@@ -475,7 +475,7 @@ fn film(mut h: pulse.Headless<Bat>, n: u64, dt: f64) -> Vec<pulse.Pixels> needs 
 
 ### In a package of its own
 
-A game is a package, in one workspace with `pulse`:
+`tools/new_game.sh` makes all of this and more, for [the editor](#a-project). By hand, a game is a package, in one workspace with `pulse`:
 
 ```
 workspace.blood
@@ -587,17 +587,64 @@ An export cannot declare `needs { std.sys.Random }`, but it can `provide` a laye
 
 If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`, or `Draw`, `TextureCommand` or the numbers in `Blend` in `pulse/src/pulse/internal/frame.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
 
+## The editor
+
+`editor/` shows a game in a window, builds it again whenever its source is saved, and goes on where the game was. It has been tried only on macOS.
+
+```sh
+sh pulse/tools/fetch_native.sh pulse                       # once
+blood build editor.main --release -o editor/editor
+editor/editor examples/garden
+```
+
+The editor builds the player and the game itself, into `.editor/` in the project. `--size 960x540` is the game's size in points; without it that is 800x600.
+
+| Button | Key | |
+|---|---|---|
+| Pause, Play | F6 | |
+| Step | F7 | One update, and then a pause |
+| Reload | F5 | Builds again if the source has changed, and reads the assets again. The state stays |
+| Restart | Shift+F5 | A new game |
+
+All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
+
+At the side are the last build, what became of the state, the speed, and what the game prints. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
+
+**Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end, and `--do` carries out actions (`--do help` lists them):
+
+```sh
+editor/editor examples/garden --offscreen --do "until running; down d; wait 30; up d; screenshot /tmp/a.png; print"
+```
+
+### A project
+
+A project is the folder of a game's package. The editor needs to be told nothing else, because:
+
+- its `package.blood` has the game's `name`, NAME;
+- `src/hot.blood` has the namespace `NAME.hot`, with the export `hot_game` ([below](#changing-a-game-while-it-runs));
+- `assets/`, if there is one, holds its files;
+- it is in a workspace, the nearest folder upwards with a `workspace.blood`, which may be the project's own. `pulse`, `wire` and `player` are members of it too.
+
+`examples/garden` is one. This makes a new one, anywhere:
+
+```sh
+sh tools/new_game.sh ~/games/bat
+editor/editor ~/games/bat
+```
+
+It copies `templates/game`, a small game with state, a picture, tests, a `main`, a page for browsers, and an `AGENTS.md` for an agent that writes the game. The project is a workspace of its own, with copies of `pulse`, `wire` and `player` in `engine/`, since Blood takes no package from outside the workspace. After a change to one of them here, copy it there again, and run `blood pkg lock`.
+
 ## Changing a game while it runs
 
-This is the half of an editor that has no window: `supervisor/` builds a game whenever its source is saved, and plays it in a process of its own, the player. The game goes on with the new code where it was. After a change to `pulse` itself, build the player again too. If it traps or hangs, another player goes on from the last snapshot of its state, at most about a second old. It works on macOS; Linux is compiled only, and Windows is not supported.
+This is the half of [the editor](#the-editor) that has no window: `supervisor/` builds a game whenever its source is saved, and plays it in a process of its own, the player. The game goes on with the new code where it was. After a change to `pulse` itself, build the player again too. If it traps or hangs, another player goes on from the last snapshot of its state, at most about a second old. It works on macOS; Linux is compiled only, and Windows is not supported.
 
 ```sh
 blood build player.main --release --export-rt -o player/player
-blood build supervisor.main --release -o supervisor/supervisor
-supervisor/supervisor --name garden --state garden.Garden --folder examples/garden --output /tmp/garden --player player/player --seconds 60
+blood build watch.main --release -o watch/watch
+watch/watch --name garden --folder examples/garden --output /tmp/garden --player player/player --seconds 60
 ```
 
-That prints what an editor would draw. Change a colour in `examples/garden/src/game.blood` meanwhile.
+`watch` prints what an editor would draw. Change a colour in `examples/garden/src/game.blood` meanwhile.
 
 **A game** needs a file for it, `hot.blood`, and two functions that turn its state into text and back:
 
@@ -631,7 +678,7 @@ Keep what is saved in a struct of its own, `State`, apart from textures and what
 | `open(config)`, `turn`, `close` | |
 | `send(event)`, `play`, `pause`, `step`, `reload`, `restart` | `reload` also reads the assets again. `restart` begins a new game |
 | `status` | `.Waiting` for a build that works, `.Starting`, `.Running`, `.Paused`, `.Quit`, or `.GaveUp` after three failures in a row that each came within three seconds of a start |
-| `build` | `.Building`, `.Ready`, or `.Failed` with what the compiler said |
+| `build` | `.Building`, `.Ready`, or `.Failed` with what the compiler said, or the game if it refused the build |
 | `picture`, `pixels` | The last picture, which stays when the game dies |
 | `failure`, `failures`, `loaded`, `log`, `snapshot`, `pid` | The last trap or hang, what became of the state, what the game printed |
 
@@ -688,6 +735,9 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 | `wire/` | The messages between an editor and a player, and the shared memory for pictures |
 | `player/` | The program that runs a game for an editor |
 | `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
+| `watch/` | `supervisor` as a program that prints, without a window |
+| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do` |
+| `templates/game/`, `tools/new_game.sh` | [A new project](#a-project), and what makes one |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
 | `pulse/src/wgpu/gpu.blood`, `surface.blood` | Typed helpers over the raw API |

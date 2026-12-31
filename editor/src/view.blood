@@ -1,0 +1,211 @@
+/// The window: what is in it, and what a click or a key asks for.
+namespace editor
+
+/// What the loop is to do with the session. `on` cannot do it: it may not touch the world.
+@derive(Copy, Eq, Show)
+enum Ask { PlayPause, Step, Reload, Restart, Copy }
+
+enum Msg { Ask(Ask), Input(ui.InputEvent), Dismiss }
+
+/// All that `draw` needs.
+struct Editor {
+    name: str
+    facts: Facts = Facts {}
+    pad: Pad
+    asked: Vec<Ask> = []
+    /// The last lines that the game has printed, and a number that is another one whenever they are.
+    log: Vec<str> = []
+    log_rev: u64 = 0
+    rates: Rates = Rates {}
+    /// Failures that have been put away, or that a newer build has made old.
+    seen: u64 = 0
+    /// The build that was loaded when the last failure came.
+    failed_with: u32 = 0
+}
+
+priv const TOOLBAR: f32 = 44.0
+priv const SIDE: f32 = 320.0
+priv const PAD: f32 = 12.0
+priv const GAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
+/// Lines of the log in the window.
+priv const LOG_LINES: u64 = 200
+
+/// How the window is shared out, in points.
+@derive(Copy, Eq, Show)
+struct Shares {
+    game: ui.Size
+    /// 0 if there is no room for it.
+    side: f32
+    /// Of the panel with the problems, 0 without one.
+    problems: f32
+}
+
+/// The game keeps its shape, and is never smaller than a point: its node has to stay, or the keyboard would be lost.
+fn share(window: ui.Size, game: ui.Size, has_problems: bool) -> Shares {
+    let side = if window.w >= 2.0 * SIDE { SIDE } else { 0.0 }
+    let below = std.f32.max(window.h - TOOLBAR, 0.0)
+    let problems = if has_problems { std.f32.min(std.f32.max(below * 0.45, 180.0), below) } else { 0.0 }
+    let (w, h) = (window.w - side - 2.0 * PAD, below - problems - 2.0 * PAD)
+    let scale = std.f32.max(std.f32.min(w / game.w, h / game.h), 0.0)
+    Shares { side, problems, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
+}
+
+/// So large that the game is shown as large as it is, if that is not too large for a laptop.
+fn window_size(game: ui.Size) -> ui.Size {
+    ui.Size { w: std.f32.clamp(game.w + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + TOOLBAR + 2.0 * PAD, 560.0, 860.0) }
+}
+
+fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("game") }
+fn log_id() -> ui.Id { ui.key("root").child("body").child("side").child("log") }
+
+/// Takes in what the session says now. True if the window has to be drawn again.
+fn Editor.look(mut e: Editor, facts: Facts, log: [str]) -> bool {
+    let changed = facts.player != e.facts.player || facts.status != e.facts.status || facts.build != e.facts.build
+        || facts.failures != e.facts.failures || facts.loaded != e.facts.loaded || facts.picture != e.facts.picture
+    let number = if facts.loaded is .Some(l) { l.number } else { 0 }
+    if facts.failures > e.facts.failures { e.failed_with = number }
+    // A newer build that runs has put an end to it.
+    if number > e.failed_with && facts.is_live() { e.seen = facts.failures }
+    let last = log[if log.len() > LOG_LINES { log.len() - LOG_LINES } else { 0 }..log.len()]
+    let printed = last != e.log.view_of()
+    if printed {
+        e.log = last.to_vec()
+        e.log_rev += 1
+    }
+    e.facts = facts.clone()
+    changed || printed
+}
+
+/// The problems as text, for the clipboard.
+fn Editor.report(e: Editor) -> str { std.text.join(["${p.title}\n\n${p.text}" for p in e.facts.problems(e.seen)], "\n\n") }
+
+fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Input(event) => e.pad.take(event)
+        .Dismiss => {
+            e.seen = e.facts.failures
+            cmds.focus(game_id())
+        }
+        .Ask(ask) => {
+            e.asked.push(ask)
+            // A button takes the keyboard from the game, which can have it back.
+            cmds.focus(game_id())
+        }
+    }
+    move cmds
+}
+
+fn draw(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let problems = e.facts.problems(e.seen)
+    let window = v.vp()
+    let shares = share(window, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty())
+    v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
+        v.key(.F { n: 5 }, ui.Mods {}, .Ask(.Reload))
+        v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
+        v.key(.F { n: 6 }, ui.Mods {}, .Ask(.PlayPause))
+        v.key(.F { n: 7 }, ui.Mods {}, .Ask(.Step))
+        toolbar(e, mut v)
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            v.col("view", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
+                let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
+                v.image_styled("game", shares.game, ui.ImageId.external(GAME), faint)
+                v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+            }
+            if shares.side > 0.0 { side(e, mut v) }
+        }
+        if shares.problems > 0.0 { trouble(problems, shares.problems, mut v) }
+    }
+}
+
+priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let bar = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
+    v.row("toolbar", ui.Box { h: .Fixed { pt: TOOLBAR }, gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0), style: bar }) { mut v =>
+        let paused = e.facts.status is .Paused
+        let quiet = ui.kit.ButtonStyle { size: .Sm }
+        ui.kit.button(mut v, "play", if paused { "Play  F6" } else { "Pause  F6" }, ui.kit.ButtonStyle { size: .Sm, kind: if paused { .Primary } else { .Secondary } }, .Dark, .Ask(.PlayPause))
+        ui.kit.button(mut v, "step", "Step  F7", quiet, .Dark, .Ask(.Step))
+        ui.kit.button(mut v, "reload", "Reload  F5", quiet, .Dark, .Ask(.Reload))
+        ui.kit.button(mut v, "restart", "Restart  ⇧F5", quiet, .Dark, .Ask(.Restart))
+        v.space()
+        let (text, tone) = e.facts.headline()
+        ui.kit.badge(mut v, "state", text, badge_tone(tone), .Dark)
+    }
+}
+
+priv fn badge_tone(t: Tone) -> ui.kit.BadgeTone { match t { .Plain => .Neutral, .Good => .Ok, .Notice => .Warn, .Bad => .Danger } }
+
+priv fn ink(tone: Tone) -> ui.Color {
+    match tone {
+        .Plain => ui.Theme.dark().text
+        .Good => ui.Color.from_rgb(0x86efac, 1.0)
+        .Notice => ui.Color.from_rgb(0xfcd34d, 1.0)
+        .Bad => ui.Color.from_rgb(0xfca5a5, 1.0)
+    }
+}
+
+/// How it is, how fast, and what the game prints.
+priv fn side(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let panel = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
+    v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 5.0, pad: ui.Insets.all(PAD), style: panel }) { mut v =>
+        heading(mut v, "game", e.name)
+        line(mut v, "build", "Build", e.facts.build_line())
+        line(mut v, "kept", "State", e.facts.state_line())
+        if e.facts.picture is .Some(p) {
+            line(mut v, "frame", "Update", ("${p.frame}, at ${fixed(p.time, 2)} s", .Plain))
+            line(mut v, "size", "Picture", ("${p.width} × ${p.height} pixels", .Plain))
+        }
+        heading(mut v, "speed", "Speed")
+        let r = e.rates
+        line(mut v, "pictures", "Game", ("${fixed(r.pictures, 1)} pictures a second", .Plain))
+        line(mut v, "turns", "Editor", ("${fixed(r.turns, 1)} turns a second", .Plain))
+        line(mut v, "update", "One update", (ms(r.update), .Plain))
+        line(mut v, "draw", "One picture", (ms(r.picture), .Plain))
+        line(mut v, "copy", "Copy, upload", ("${ms(r.copy)}, ${ms(r.upload)}", .Plain))
+        line(mut v, "ui", "Window", (ms(r.ui), .Plain))
+        heading(mut v, "output", "Output")
+        v.scroll("log", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), radius: 4.0, pad: ui.Insets.all(6.0) }) }) { mut v =>
+            v.col_rev("lines", e.log_rev, ui.Box { gap: 1.0 }) { mut v =>
+                let mono = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) })
+                for i in 0..e.log.len() { v.item_styled(i, if e.log[i] == "" { " " } else { e.log[i] }, mono) }
+            }
+        }
+    }
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text(key, text, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), pad: ui.Insets { top: 6.0, bottom: 2.0 } }))
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, name: str, what: (str, Tone)) {
+    v.row(key, ui.Box { gap: 8.0 }) { mut v =>
+        v.text_box("name", name, .Fixed { pt: 84.0 }, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
+        v.text_box("what", what.0, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(what.1)) }))
+    }
+}
+
+/// Whole and wrapped, and as long as it likes: it scrolls.
+priv fn trouble(problems: [Problem], height: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1f1516, 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x7f1d1d, 1.0)), clip_children: true })
+    v.row("trouble", ui.Box { h: .Fixed { pt: height }, gap: PAD, pad: ui.Insets.all(PAD), style: panel }) { mut v =>
+        v.scroll("messages", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..problems.len() {
+                let p = problems[i]
+                v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                    v.text("title", p.title, v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(ink(.Bad)) }))
+                    v.text_box("text", p.text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.text) }))
+                    if p.advice != "" { v.text_box("advice", p.advice, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })) }
+                }
+            }
+        }
+        v.col("buttons", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            let quiet = ui.kit.ButtonStyle { size: .Sm }
+            ui.kit.button(mut v, "copy", "Copy", quiet, .Dark, .Ask(.Copy))
+            if (std.slice.any(problems) { p => p.can_dismiss }) { ui.kit.button(mut v, "dismiss", "Dismiss", quiet, .Dark, .Dismiss) }
+        }
+    }
+}

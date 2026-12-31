@@ -1,0 +1,8 @@
+# Blood's store, and the editor's builds
+.blood/
+/.editor/
+# the game, built
+/starter
+/web/*.wasm
+# wgpu-native and GLFW: sh engine/pulse/tools/fetch_native.sh engine/pulse
+/engine/pulse/vendor/

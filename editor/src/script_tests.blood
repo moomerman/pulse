@@ -1,0 +1,30 @@
+namespace editor
+
+priv fn complaint(text: str) -> str { match try parse_script(text) { .Ok(_) => "", .Err(e) => e.why } }
+
+test "a script is a list of actions" {
+    let s = parse_script("until running; wait 60;; tap w ; click 10 20.5; step 2; until build 3; screenshot /tmp/a b.png")?
+    assert s.len() == 11
+    assert s[0] is .Until(g) && g == .Running
+    assert s[1] is .Wait(n) && n == 60
+    assert s[2] is .Down(k) && k == .Char { ch: 119 } && s[3] is .Up(_)
+    assert s[4] is .Move { x, y } && x == 10.0 && y == 20.5
+    assert s[7] is .Ask(a) && a == .Step && s[8] is .Ask(_)
+    assert s[9] is .Until(g) && g == .Build(3)
+    assert s[10] is .Screenshot(path) && path == "/tmp/a b.png"
+    assert parse_script("")?.is_empty() && parse_script("tap f6")?.len() == 2
+}
+
+test "what it does not know is told" {
+    assert complaint("dance").contains("dance") && complaint("dance").contains("until running")
+    assert complaint("wait long").contains("long") && complaint("until dawn").contains("dawn") && complaint("tap f13").contains("f13")
+    assert complaint("wait") != "" && complaint("click 1") != ""
+}
+
+test "when a goal is reached" {
+    let f = running()
+    assert Goal.Running.is_reached(f, 0) && !Goal.Paused.is_reached(f, 0) && !Goal.Failed.is_reached(f, 0)
+    assert Goal.Build(1).is_reached(f, 0) && !Goal.Build(2).is_reached(f, 0)
+    let again = Facts { failures: 2, ..f }
+    assert Goal.Died.is_reached(again, 1) && !Goal.Died.is_reached(again, 2)
+}

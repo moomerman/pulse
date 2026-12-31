@@ -1,0 +1,57 @@
+namespace editor
+
+priv fn editor(facts: Facts) -> Editor { Editor { name: "bat", facts: facts.clone(), pad: Pad { width: 960.0, height: 540.0 } } }
+
+priv fn drawn(e: Editor, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(256, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene
+}
+
+test "the game keeps its shape in every window, also in one with no room" {
+    for has_problems in [false, true] {
+        for (w, h) in [(1304.0f32, 608.0f32), (2000.0, 500.0), (400.0, 1200.0), (100.0, 60.0), (10.0, 10.0), (0.0, 0.0)] {
+            let s = share(.{ w, h }, .{ w: 960.0, h: 540.0 }, has_problems)
+            assert s.game.w >= 1.0 && s.game.h >= 1.0 && s.problems >= 0.0 && s.problems <= h
+            assert s.game.w <= std.f32.max(w - s.side, 1.0) && s.game.h <= std.f32.max(h - s.problems, 1.0)
+            if s.game.h > 1.0 { assert std.f32.abs(s.game.w / s.game.h - 960.0 / 540.0) < 0.001 }
+            let e = editor(Facts { build: if has_problems { failed() } else { .Building }, ..running() })
+            assert drawn(e, w, h).rect_of(game_id()) is .Some(_)
+        }
+    }
+    assert share(.{ w: 1304.0, h: 608.0 }, .{ w: 960.0, h: 540.0 }, false) == Shares { game: .{ w: 960.0, h: 540.0 }, side: 320.0, problems: 0.0 }
+}
+
+test "the buttons ask, and give the keyboard back to the game" {
+    let e = editor(running())
+    let scene = drawn(e, 1304.0, 608.0)
+    for (key, ask) in [("play", Ask.PlayPause), ("step", .Step), ("reload", .Reload), ("restart", .Restart)] {
+        scene.input_with(mut e, .Activate { id: ui.key("root").child("toolbar").child(key) }, draw, on)
+        assert e.asked == [ask] && scene.focused() == game_id()
+        e.asked.clear()
+    }
+}
+
+test "a long message scrolls inside its panel, and can be put away" {
+    let long = std.text.join(["error: line $i of a very long message from the compiler" for i in 0..200u64], "\n")
+    let e = editor(Facts { build: .Failed { text: long }, failure: .Some(died()), failures: 1, ..running() })
+    let scene = drawn(e, 1000.0, 700.0)
+    let trouble = ui.key("root").child("trouble")
+    let .Some(panel) = scene.rect_of(trouble) else { assert false }
+    assert panel.y + panel.h <= 700.0
+    let .Some(range) = scene.scroll_range_of(trouble.child("messages")) else { assert false }
+    assert range.most > 1000.0
+    scene.input_with(mut e, .Activate { id: trouble.child("buttons").child("dismiss") }, draw, on)
+    assert e.facts.problems(e.seen).len() == 1 && e.report().contains("line 199")
+}
+
+test "only the last lines of the log are in the window, and new ones draw it anew" {
+    let e = editor(running())
+    let log: Vec<str> = ["line $i" for i in 0..500u64]
+    assert e.look(running(), log) && e.log.len() == 200 && e.log[199] == "line 499"
+    let rev = e.log_rev
+    assert !e.look(running(), log) && e.log_rev == rev
+    log.push("another")
+    assert e.look(running(), log) && e.log_rev != rev
+}

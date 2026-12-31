@@ -1,0 +1,83 @@
+/// Stars fall, and a basket catches them. Arrows or A and D move it.
+///
+/// What is saved, `State`, is apart from what is loaded, `art`. So the editor can put the state of one build into the next.
+namespace starter
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "sprites.png" }]
+
+const NIGHT: u32 = 0x1a2140
+const BASKET_SPEED: f32 = 420.0
+const STAR_SPEED: f32 = 160.0
+/// Seconds from one star to the next.
+const PAUSE: f32 = 0.9
+/// Of a sprite on screen; it has 16 pixels.
+const SIDE: f32 = 48.0
+
+pub struct World {
+    /// Sprites side by side: the basket and a star.
+    art: pulse.Texture
+    pub state: State
+}
+
+/// A new field needs a default, or a state that was saved before it was there cannot be loaded.
+@derive(Eq, Show, std.Json)
+pub struct State {
+    /// The middle of the basket, from the left.
+    pub basket: f32 = 400.0
+    pub stars: Vec<Star> = []
+    /// Until the next star.
+    pub wait: f32 = 0.0
+    /// Stars so far, which also says where the next one falls: the same every time.
+    pub dropped: u64 = 0
+    pub caught: u32 = 0
+    pub missed: u32 = 0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Star { pub at: pulse.Vec2 }
+
+pub fn World.new(mut assets: pulse.Assets) -> World fails { pulse.Error } { World { art: assets.texture("sprites.png")?, state: State {} } }
+
+pub fn World.save(g: World) -> str { std.json.encode(g.state) }
+pub fn World.load(mut g: World, text: str) fails { std.json.Bad } { g.state = std.json.decode<State>(text)? }
+
+pub fn World.update(mut g: World, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    let s = g.state
+    if w.keys.any_held([.Left, .A]) { s.basket -= BASKET_SPEED * dt }
+    if w.keys.any_held([.Right, .D]) { s.basket += BASKET_SPEED * dt }
+    s.basket = std.f32.clamp(s.basket, SIDE / 2.0, w.width() - SIDE / 2.0)
+
+    s.wait -= dt
+    if s.wait <= 0.0 {
+        s.wait = PAUSE
+        s.dropped += 1
+        let rng = std.rand.seeded(s.dropped)
+        s.stars.push(Star { at: pulse.Vec2 { x: rng.range_f32(SIDE, w.width() - SIDE), y: 0.0 - SIDE } })
+    }
+
+    let basket = basket_at(s, w.height())
+    let falling: Vec<Star> = []
+    for star in s.stars {
+        let at = star.at.add(.{ x: 0.0, y: STAR_SPEED * dt })
+        if at.distance(basket) < SIDE * 0.7 { s.caught += 1 } else if at.y > w.height() + SIDE { s.missed += 1 } else { falling.push(Star { at }) }
+    }
+    s.stars = move falling
+    g.state = move s
+}
+
+fn basket_at(s: State, height: f32) -> pulse.Vec2 { pulse.Vec2 { x: s.basket, y: height - SIDE } }
+
+impl pulse.Game for World {
+    /// Only draws: it may be called at any time after an update, and changes nothing.
+    fn draw(g: World, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(NIGHT))
+        for star in g.state.stars { c.image(g.art, pulse.Rect.from_center(star.at, SIDE, SIDE), source: .Some(sprite(1))) }
+        c.image(g.art, pulse.Rect.from_center(basket_at(g.state, c.height()), SIDE, SIDE), source: .Some(sprite(0)))
+        c.text("caught ${g.state.caught}  missed ${g.state.missed}", .{ x: 16.0, y: 12.0 }, 24.0, pulse.Color.WHITE)
+    }
+}
+
+/// Where in `art` the `i`th sprite is.
+fn sprite(i: u32) -> pulse.Rect { pulse.Rect { x: 16.0 * i.to_f32(), y: 0.0, w: 16.0, h: 16.0 } }

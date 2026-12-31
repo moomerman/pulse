@@ -18,8 +18,9 @@ namespace supervisor
 pub struct Config {
     /// The game's package, whose `NAME.hot.game` is built.
     pub name: str
-    /// The type of its state: `NAME.TYPE`.
-    pub state: str
+    /// The type of its state, `NAME.TYPE`, for `--state-type`. The compiler then writes a description of it beside the library, which
+    /// nothing here reads: `std.hot` compares the types itself.
+    pub state: str = ""
     /// The folder of the package: `package.blood`, `src/`, and `assets/`, which the game reads.
     pub folder: str
     /// Folders whose `.blood` files are the game's too, for instance of a library that it is developed with.
@@ -101,6 +102,8 @@ pub linear struct Session {
     priv assets: str
     priv builder: Builder
     priv build: Build = Build.Building
+    /// What `build` was before the player refused it, until it takes it after all: its assets may be there again.
+    priv refused: Option<Build> = .None
     /// The number of the last build that worked, and 0 before the first.
     priv number: u32 = 0
     priv link: Option<Link> = .None
@@ -229,7 +232,10 @@ priv fn Session.say(mut s: Session, move m: wire.ToPlayer) { if s.link is .Some(
 priv fn Session.take_build(mut s: Session) needs { std.sys.Fs, std.sys.Process } {
     match s.builder.turn() {
         .Nothing => {}
-        .Began => { s.build = .Building }
+        .Began => {
+            s.build = .Building
+            s.refused = .None
+        }
         .Failed { text } => { s.build = .Failed { text: text.clone() } }
         .Done { took_ns } => {
             s.number += 1
@@ -326,10 +332,14 @@ priv fn Session.hear(mut s: Session, mut l: Link, m: wire.ToEditor) -> bool {
         .Loaded { number, state, took_ns } => {
             l.busy = false
             s.loaded = .Some(Loaded { number, state: state.clone(), took_ns })
+            if number == s.number { if move std.mem.replace(mut s.refused, .None) is .Some(b) { s.build = b } }
         }
         .Refused { number, why } => {
             l.busy = false
-            if number == s.number { s.build = .Failed { text: why.clone() } }
+            if number == s.number {
+                if s.build is .Ready { .. } { s.refused = .Some(s.build.clone()) }
+                s.build = .Failed { text: why.clone() }
+            }
         }
         .Picture(p) => {
             l.up = true

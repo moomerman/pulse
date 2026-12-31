@@ -16,7 +16,12 @@
 /pulse/vendor/
 # rendered snapshots
 *.ppm
-# the editor's half without a window, and the player that it starts
+# the editor, its half without a window, and the player
+/editor/editor
+/watch/watch
 /player/player
-/supervisor/supervisor
+# what the editor builds in a project
+.editor/
+/templates/game/starter
+/templates/*/web/*.wasm
 /examples/garden/garden

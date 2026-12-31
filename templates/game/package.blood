@@ -1,0 +1,10 @@
+/// The game. src/game.blood is all of it; the other files run it in a window, a browser and the editor.
+///
+/// No `entry`, because of src/hot.blood: an `entry` would be the only one that may provide `std.Unsafe`, which drawing needs.
+Package {
+    name: "starter"
+    version: "0.1.0"
+    // The exports in src/web.blood and src/hot.blood.
+    ffi: Ffi { symbols: ["web_*", "hot_game"] }
+    deps: [Dep { name: "pulse", source: .Path { path: "../../pulse" }, allow_ffi: true }]
+}

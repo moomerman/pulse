@@ -1,0 +1,45 @@
+/// The game in a window of its own, or a picture of it.
+namespace starter
+
+@derive(cli.Command)
+@cli.Command(name: "starter", about: "Catch the stars", after_help: "Arrow keys or A and D move the basket, Escape quits.")
+pub struct Options {
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+    /// Write a picture as a PNG file, without opening a window
+    @cli.Command(value_name: "PATH")
+    snapshot: Option<str>
+    /// Play so long before the picture, with nobody at the keys
+    @cli.Command(value_name: "SECONDS", default: "2")
+    time: f64
+}
+
+fn save_snapshot(o: Options, path: str, move assets: pulse.AssetBundle) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    let h = pulse.Headless.new(World.new, .{ assets })?
+    let _ = h.run((o.time * 60.0).to_u64() + 1, World.update)
+    std.sys.Fs.write(path, h.picture()?.to_png()?)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        cli.run<Options> { o =>
+            try {
+                let assets = pulse.AssetBundle.open(ASSETS)?
+                if o.snapshot is .Some(path) { save_snapshot(o, path, move assets)? } else {
+                    let _ = pulse.run(.{ title: "starter", max_frames: o.frames, assets }, World.new, World.update)?
+                }
+                0
+            } catch {
+                pulse.Error { message, .. } => {
+                    std.sys.Stdio.eprintln("starter: $message")
+                    1
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("starter: cannot write $path")
+                    1
+                }
+            }
+        }
+    }
+}

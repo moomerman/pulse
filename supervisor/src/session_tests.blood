@@ -49,10 +49,14 @@ priv fn Bench.new() -> Bench needs { std.sys.Fs, std.sys.Env, std.sys.Process } 
     run(["cp", how.clone(), "pulse", "$root/pulse"])?
     std.sys.Fs.make_dir_all("$root/examples")?
     run(["cp", how, "examples/garden", "$root/garden"])?
-    run(["cp", "package.lock", "$root/package.lock"])?
     std.sys.write_text("$root/workspace.blood", "Workspace { members: [\"pulse\", \"garden\"] }\n")?
     let manifest = std.sys.Fs.read_text("$root/garden/package.blood")?
     std.sys.write_text("$root/garden/package.blood", manifest.replace("../../pulse", "../pulse"))?
+    // `package.lock` of this repository also has what the editor needs, which Blood refuses there.
+    let c = std.sys.command("blood")
+    for a in ["pkg", "lock", "--offline"] { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, root)
+    let _ = std.sys.Process.run(c)?
     run(["blood", "build", "player.main", "--release", "--export-rt", "-o", "$root/player"])?
     let original = std.sys.Fs.read_text("$root/$SOURCE")?
     Bench { dir: move dir, root, original }
@@ -60,7 +64,7 @@ priv fn Bench.new() -> Bench needs { std.sys.Fs, std.sys.Env, std.sys.Process } 
 
 priv fn Bench.config(b: Bench) -> Config {
     Config {
-        name: "garden", state: "garden.Garden", folder: "${b.root}/garden", workspace: b.root.clone(), output: "${b.root}/build", player: "${b.root}/player"
+        name: "garden", folder: "${b.root}/garden", workspace: b.root.clone(), output: "${b.root}/build", player: "${b.root}/player"
         width: 400.0, height: 300.0
     }
 }
@@ -213,6 +217,7 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         std.sys.Fs.rename("$art.away", art)?
         s.reload()
         pass(mut s, 300)
+        assert s.build is .Ready { .. }
         assert s.status() == .Paused && frame(s) == m + 1 && color(s, carried.bee) == BEE
         assert s.failures() == 0
     }
@@ -315,9 +320,9 @@ test "a player does not outlive its editor, however that ends" {
         assert is_gone(pid)
 
         // Killed. It is a process of its own for that.
-        run(["blood", "build", "supervisor.main", "-o", "${b.root}/supervisor"])?
-        let c = std.sys.command("${b.root}/supervisor")
-        for a in ["--name", "garden", "--state", "garden.Garden", "--folder", "${b.root}/garden", "--workspace", b.root.clone(), "--output", "${b.root}/build", "--player", "${b.root}/player", "--seconds", "60"] {
+        run(["blood", "build", "watch.main", "-o", "${b.root}/watch"])?
+        let c = std.sys.command("${b.root}/watch")
+        for a in ["--name", "garden", "--folder", "${b.root}/garden", "--workspace", b.root.clone(), "--output", "${b.root}/build", "--player", "${b.root}/player", "--seconds", "60"] {
             std.sys.arg(mut c, a)
         }
         let editor = std.sys.spawn_io(c, std.sys.SpawnOptions.piped())?

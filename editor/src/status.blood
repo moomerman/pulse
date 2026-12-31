@@ -1,0 +1,125 @@
+/// What the editor says about a game, in words. Nothing here draws.
+namespace editor
+
+/// All that there is to know at one moment, copied out of the session, so that a test can make one up.
+struct Facts {
+    player: Player = .Building
+    status: supervisor.Status = .Waiting
+    build: supervisor.Build = .Building
+    failure: Option<supervisor.Failure> = .None
+    failures: u64 = 0
+    loaded: Option<supervisor.Loaded> = .None
+    picture: Option<wire.Picture> = .None
+}
+
+fn facts_of(s: supervisor.Session) -> Facts {
+    Facts {
+        player: .Ready, status: s.status(), build: s.build().to_owned(), failures: s.failures(), picture: s.picture()
+        failure: if s.failure() is .Some(f) { .Some(f.to_owned()) } else { .None }
+        loaded: if s.loaded() is .Some(l) { .Some(l.to_owned()) } else { .None }
+    }
+}
+
+/// How something is meant, for its colour.
+@derive(Copy, Eq, Show)
+enum Tone { Plain, Good, Notice, Bad }
+
+/// What the session is doing, in a word or two.
+fn Facts.headline(f: Facts) -> (str, Tone) {
+    match f.player {
+        .Building => return ("Building the player", .Plain)
+        .Failed { .. } => return ("No player", .Bad)
+        .Ready => {}
+    }
+    match f.status {
+        .Waiting => if f.build is .Failed { .. } { ("Waiting for a build that works", .Bad) } else { ("Building", .Plain) }
+        .Starting => ("Starting", .Plain)
+        .Running => ("Running", .Good)
+        .Paused => ("Paused", .Notice)
+        .Quit => ("The game has quit", .Notice)
+        .GaveUp => ("Gave up", .Bad)
+    }
+}
+
+/// Whether the picture is of now.
+fn Facts.is_live(f: Facts) -> bool { f.status is .Running | .Paused }
+
+fn Facts.build_line(f: Facts) -> (str, Tone) {
+    if !(f.player is .Ready) { return ("after the player", .Plain) }
+    match f.build {
+        .Building => ("building", .Plain)
+        .Ready { number, took_ns } => ("number $number, in ${took_ns / 1_000_000} ms", .Good)
+        .Failed { .. } => ("failed", .Bad)
+    }
+}
+
+/// What became of the state with the last build that was loaded.
+fn Facts.state_line(f: Facts) -> (str, Tone) {
+    let .Some(l) = f.loaded else { return ("none yet", .Plain) }
+    match l.state {
+        .New => ("a new game", .Plain)
+        .Restored => ("restored from the last snapshot", .Notice)
+        .Kept => ("kept as it was", .Good)
+        .Carried => ("carried over to new fields", .Good)
+        .Lost { why } => ("lost: $why", .Bad)
+    }
+}
+
+/// Something to read whole.
+@derive(Eq, Show)
+struct Problem {
+    title: str
+    text: str
+    /// What to do about it.
+    advice: str
+    /// It stays until it is put away, and not until it is mended.
+    can_dismiss: bool = false
+}
+
+/// The compiler's and the game's troubles, the one to mend first at the top. `seen` failures have been put away.
+fn Facts.problems(f: Facts, seen: u64) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    if f.player is .Failed { text } {
+        out.push(Problem {
+            title: "The player cannot be built", text: text.clone()
+            advice: "The game's workspace has to have the packages pulse, wire and player. Reload tries again."
+        })
+        return out
+    }
+    if f.build is .Failed { text } {
+        let still = if f.is_live() { "The game goes on with the build before." } else { "" }
+        out.push(Problem { title: "The build failed", text: text.clone(), advice: "$still Saving a change builds again.".trim() })
+    }
+    if f.failures > seen { if f.failure is .Some(x) {
+        let title = match x.kind { .Died => "The game died", .Hung => "The game hung", .NotStarted => "The player did not start" }
+        let advice = if f.status is .GaveUp {
+            "It is left alone now. Save a change, or press Reload to try again with the same state, or Restart for a new game."
+        } else if f.status is .Running | .Paused && f.loaded is .Some(l) && l.state is .Restored {
+            "It goes on from its last snapshot, at most about a second before."
+        } else { "" }
+        out.push(Problem { title, text: x.message.clone(), advice, can_dismiss: true })
+    } }
+    out
+}
+
+fn ms(ns: u64) -> str { "${fixed(ns.to_f64() / 1.0e6, 2)} ms" }
+
+/// With so many decimals. Never negative.
+fn fixed(x: f64, decimals: u64) -> str {
+    let unit = 1u64
+    for _i in 0..decimals { unit *= 10 }
+    let n = (x * unit.to_f64() + 0.5).to_u64()
+    if decimals == 0 { return "$n" }
+    let rest = "${n % unit}"
+    while rest.len() < decimals { rest = "0$rest" }
+    "${n / unit}.$rest"
+}
+
+/// What the window says, as text, for whoever does not see it.
+fn Editor.words(e: Editor) -> str {
+    let f = e.facts
+    let out = "${f.headline().0}; build: ${f.build_line().0}; state: ${f.state_line().0}"
+    if f.picture is .Some(p) { out.push("; update ${p.frame}, at ${fixed(p.time, 2)} s, by build ${p.build}") }
+    for p in f.problems(e.seen) { out.push("\n${p.title}: ${p.text}\n${p.advice}") }
+    out
+}

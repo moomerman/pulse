@@ -1,0 +1,69 @@
+/// What a game project is, to the editor: a folder with a package. Everything else is where it always is.
+namespace editor
+
+/// The paths are absolute.
+@derive(Eq, Show)
+struct Project {
+    /// Of the package. `NAME.hot.game` is what is built.
+    name: str
+    /// With `package.blood`, `src/hot.blood` and `assets/`.
+    folder: str
+    /// With `workspace.blood`: the folder itself or the nearest one around it. The player is built there.
+    workspace: str
+    /// Where the builds go. One for the window and one for runs without: an agent may try the game while the user has it open.
+    output: str
+}
+
+struct NoProject { why: str }
+
+fn Project.open(path: str, offscreen: bool) -> Project needs { std.sys.Fs } fails { NoProject } {
+    // `resolve` also takes a path to nothing.
+    if !(std.sys.Fs.exists(path) ?? false) { fail NoProject { why: "there is no folder $path" } }
+    let folder = std.sys.Fs.resolve(path) catch { _ => fail NoProject { why: "there is no folder $path" } }
+    let manifest = std.sys.Fs.read_text(std.path.join(folder, "package.blood")) catch {
+        _ => fail NoProject { why: "$path has no package.blood, so it is no game project. tools/new_game.sh makes one" }
+    }
+    let .Some(name) = package_name(manifest) else { fail NoProject { why: "$path/package.blood has no name" } }
+    if !(std.sys.Fs.exists(std.path.join(folder, "src/hot.blood")) ?? false) {
+        fail NoProject { why: "$path has no src/hot.blood, which gives an editor the game: see templates/game/src/hot.blood" }
+    }
+    let workspace = folder.clone()
+    while !(std.sys.Fs.exists(std.path.join(workspace, "workspace.blood")) ?? false) {
+        let up = std.path.parent(workspace) catch { _ => "" }
+        if up == "" || up == workspace { fail NoProject { why: "there is no workspace.blood in $path or around it" } }
+        workspace = up
+    }
+    Project { name, output: std.path.join(folder, if offscreen { ".editor/offscreen" } else { ".editor/window" }), folder, workspace }
+}
+
+/// The package's own `name`, and not that of one of its `deps`: the one that is one brace deep.
+fn package_name(manifest: str) -> Option<str> {
+    let depth = 0u64
+    for raw in manifest.lines() {
+        let line = without_comment(raw)
+        let start = 0u64
+        for i in 0..line.len() {
+            match line.byte(i) {
+                '{' => {
+                    depth += 1
+                    start = i + 1
+                }
+                '}' => { depth = if depth > 0 { depth - 1 } else { 0 } }
+                '"' => {
+                    if depth == 1 && line[start..i].trim().ends_with("name:") {
+                        let rest = line[i + 1..line.len()]
+                        let end = rest.find("\"") catch { _ => return .None }
+                        return .Some(rest[0..end].clone())
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    .None
+}
+
+priv fn without_comment(line: str) -> view str {
+    let at = line.find("//") catch { _ => return line }
+    line[0..at]
+}

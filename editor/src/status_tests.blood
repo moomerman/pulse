@@ -1,0 +1,64 @@
+namespace editor
+
+fn a_picture(build: u32) -> wire.Picture { wire.Picture { width: 1920, height: 1080, build, frame: 70, time: 1.166, update_ns: 9_000, picture_ns: 5_000_000, copy_ns: 300_000 } }
+fn died() -> supervisor.Failure { supervisor.Failure { kind: .Died, message: "blood trap: bounds_check in bat at bat/src/bat.blood:12\nbacktrace:\n  #0 bat.update" } }
+fn failed() -> supervisor.Build { .Failed { text: "error: unbound name `spede`\n  --> bat/src/bat.blood:9:5" } }
+fn loaded(number: u32, state: wire.State) -> Option<supervisor.Loaded> { .Some(supervisor.Loaded { number, state: state.clone(), took_ns: 5_000_000 }) }
+fn running() -> Facts { Facts { player: .Ready, status: .Running, build: .Ready { number: 1, took_ns: 340_000_000 }, loaded: loaded(1, .New), picture: .Some(a_picture(1)) } }
+
+test "a headline for every state of a session" {
+    let on = running()
+    assert Facts {}.headline().0 == "Building the player"
+    assert Facts { player: .Failed { text: "no" } }.headline() == ("No player", .Bad)
+    assert Facts { player: .Ready }.headline() == ("Building", .Plain)
+    assert Facts { player: .Ready, build: failed() }.headline() == ("Waiting for a build that works", .Bad)
+    for (status, text) in [(supervisor.Status.Starting, "Starting"), (.Running, "Running"), (.Paused, "Paused"), (.Quit, "The game has quit"), (.GaveUp, "Gave up")] {
+        assert Facts { status, ..on.clone() }.headline().0 == text
+    }
+}
+
+test "what became of the state" {
+    for (state, text) in [(wire.State.New, "a new game"), (.Restored, "restored from the last snapshot"), (.Kept, "kept as it was"), (.Carried, "carried over to new fields")] {
+        assert Facts { loaded: loaded(2, state), ..running() }.state_line().0 == text
+    }
+    assert Facts { loaded: loaded(2, .Lost { why: "no nectar" }), ..running() }.state_line() == ("lost: no nectar", .Bad)
+}
+
+test "problems are told whole, and the compiler's first" {
+    assert running().problems(0).is_empty()
+    let f = Facts { build: failed(), failure: .Some(died()), failures: 1, loaded: loaded(1, .Restored), ..running() }
+    let all = f.problems(0)
+    assert all.len() == 2
+    assert all[0].text.contains("bat.blood:9:5") && all[0].advice.contains("goes on with the build before") && !all[0].can_dismiss
+    assert all[1].title == "The game died" && all[1].text == died().message && all[1].advice.contains("last snapshot") && all[1].can_dismiss
+    assert f.problems(1).len() == 1
+    assert Facts { status: .GaveUp, failure: .Some(died()), failures: 3, ..running() }.problems(0)[0].advice.contains("left alone")
+    assert Facts { player: .Failed { text: "no package player" }, build: failed() }.problems(0).len() == 1
+}
+
+test "a failure is there until it is put away, or a newer build runs" {
+    let e = Editor { name: "bat", pad: Pad { width: 800.0, height: 600.0 } }
+    let after = Facts { failure: .Some(died()), failures: 1, loaded: loaded(1, .Restored), ..running() }
+    assert e.look(running(), []) && !e.look(running(), [])
+    let _ = e.look(after, [])
+    assert e.facts.problems(e.seen).len() == 1
+    let _ = e.look(Facts { build: .Ready { number: 2, took_ns: 1 }, loaded: loaded(2, .Kept), ..after.clone() }, [])
+    assert e.facts.problems(e.seen).is_empty()
+    // And the next one.
+    let _ = e.look(Facts { failures: 2, loaded: loaded(2, .Kept), ..after }, [])
+    assert e.facts.problems(e.seen).len() == 1
+    let _ = on(mut e, .Dismiss, ui.Cmds.new<Msg>())
+    assert e.facts.problems(e.seen).is_empty()
+}
+
+test "numbers" {
+    assert fixed(1.166, 2) == "1.17" && fixed(0.05, 2) == "0.05" && fixed(59.94, 1) == "59.9" && fixed(3.0, 0) == "3" && ms(5_250_000) == "5.25 ms"
+}
+
+test "the meter tells rates twice a second" {
+    let m = Meter {}
+    let told = 0u64
+    for i in 0..60u64 { if m.add(Turn { whole: 16_666_667, fresh: i % 2 == 0, picture: 5, ui: i }) { told += 1 } }
+    assert told == 1 || told == 2
+    assert std.f64.abs(m.shown.turns - 60.0) < 0.1 && std.f64.abs(m.shown.pictures - 30.0) < 2.1 && m.shown.picture == 5 && m.all_pictures == 30
+}

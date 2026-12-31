@@ -1,0 +1,42 @@
+/// Builds the player, the program that a game runs in, before anything else.
+///
+/// That is done each time the editor starts: the player has to be of the same `pulse` as the game, and the compiler knows best whether
+/// anything has changed. If not, it takes a quarter of a second.
+namespace editor
+
+@derive(Eq, Show)
+enum Player { Building, Ready, Failed { text: str } }
+
+linear struct PlayerBuild { child: std.sys.IoChild, said: std.bytes.Bytes }
+
+fn Project.player(p: Project) -> str { std.path.join(p.output, "player") }
+
+fn PlayerBuild.start(p: Project) -> PlayerBuild needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(p.output)?
+    let c = std.sys.command("blood")
+    for a in ["--no-color", "build", "player.main", "--release", "--export-rt", "-o", p.player()] { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, p.workspace)
+    let options = std.sys.SpawnOptions { stderr: std.sys.Stream.MergeStdout, stdin: std.sys.StdinMode.Null, ..std.sys.SpawnOptions.piped() }
+    PlayerBuild { child: std.sys.spawn_io(c, options)?, said: std.bytes.Bytes.new() }
+}
+
+/// `Building` until it is over. Never waits.
+fn PlayerBuild.turn(mut b: PlayerBuild) -> Player {
+    while true {
+        let n = b.child.read_stdout_within(mut b.said, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return .Building
+            _ => 0
+        }
+        if n == 0 { break }
+    }
+    match b.child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) } {
+        .None => .Building
+        .Some(.Code { code: 0 }) => .Ready
+        .Some(_) => .Failed { text: std.text.from_utf8_lossy(b.said.view_of()).trim() }
+    }
+}
+
+fn PlayerBuild.close(move b: PlayerBuild) needs { std.sys.Process } {
+    let PlayerBuild { child, .. } = move b
+    child.abort()
+}

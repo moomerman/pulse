@@ -1,0 +1,35 @@
+namespace editor
+
+test "the name is the package's own" {
+    assert package_name("Package { name: \"bat\" }") == .Some("bat")
+    assert package_name("/// name: \"no\"\nPackage {\n    // name: \"no\"\n    deps: [Dep { name: \"pulse\" }]\n    name: \"bat\" // name: \"no\"\n}\n") == .Some("bat")
+    assert package_name("Package {\n  entry: \"a.main\", name:   \"bat_2\"\n}") == .Some("bat_2")
+    assert package_name("Package { deps: [Dep { name: \"pulse\" }] }") is .None
+    assert package_name("Package { name: \"bat") is .None && package_name("") is .None
+}
+
+priv fn why(path: str) -> str needs { std.sys.Fs } { match try Project.open(path, true) { .Ok(_) => "", .Err(e) => e.why } }
+
+test "a project is a folder with a package and hot.blood, in a workspace" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-editor")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = std.sys.Fs.resolve(dir.path())?
+        let bat = "$root/games/bat"
+        assert why(bat).contains("no folder")
+        std.sys.Fs.make_dir_all("$bat/src")?
+        assert why(bat).contains("no package.blood")
+        std.sys.write_text("$bat/package.blood", "Package {}")?
+        assert why(bat).contains("no name")
+        std.sys.write_text("$bat/package.blood", "Package { name: \"bat\" }")?
+        assert why(bat).contains("src/hot.blood")
+        std.sys.write_text("$bat/src/hot.blood", "")?
+        assert why(bat).contains("workspace.blood")
+        std.sys.write_text("$root/workspace.blood", "")?
+        assert Project.open(bat, false)? == Project { name: "bat", folder: bat.clone(), workspace: root.clone(), output: "$bat/.editor/window" }
+        // A project of its own has it beside the package.
+        std.sys.write_text("$bat/workspace.blood", "")?
+        let p = Project.open(bat, true)?
+        assert p.workspace == bat && p.player() == "$bat/.editor/offscreen/player"
+    }
+}

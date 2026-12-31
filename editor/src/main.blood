@@ -1,0 +1,154 @@
+/// An editor for games made with `pulse`: it shows the game, and builds it anew whenever its source is saved.
+///
+///     blood build editor.main --release -o editor/editor
+///     editor/editor examples/garden
+namespace editor
+
+/// Runs a game project, and goes on with every change to its source
+@derive(cli.Command)
+@cli.Command(name: "editor", after_help: "F5 reloads the assets, Shift+F5 starts a new game, F6 pauses and plays, F7 is one step. All other keys are the game's.\ntools/new_game.sh PATH makes a new project. README.md says what a project is, and --do help what --do can do.")
+pub struct Options {
+    /// The folder of the game's package
+    @cli.Command(positional, value_name: "PROJECT")
+    project: str
+    /// The game's size in points
+    @cli.Command(value_name: "WxH", default: "800x600")
+    size: str
+    /// Stop after so many turns. Without a terminal, a window needs this
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+    /// Draw everything, but open no window
+    @cli.Command
+    offscreen: bool
+    /// Save what the window shows at the end as a PNG file
+    @cli.Command(value_name: "PATH")
+    screenshot: Option<str>
+    /// Actions, separated by ";", such as "until running; tap w; screenshot a.png". The program ends with them, unless there is --frames
+    @cli.Command(long: "do", value_name: "ACTIONS")
+    script: Option<str>
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, wire.Posix, ui.WindowHost } {
+        cli.run<Options> { o =>
+            try { edit(o)? } catch {
+                NoProject { why } | BadScript { why } | Refused { why } => {
+                    std.sys.Stdio.eprintln("editor: $why")
+                    2
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("editor: cannot use $path")
+                    1
+                }
+            }
+        }
+    }
+}
+
+priv struct Refused { why: str }
+
+priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, ui.WindowHost } fails { NoProject, BadScript, Refused, std.sys.IoError } {
+    let sides = [std.num.parse_u64(s) ?? 0 for s in o.size.split("x")]
+    if sides.len() != 2 || sides[0] == 0 || sides[1] == 0 || sides[0] > 4096 || sides[1] > 4096 { fail Refused { why: "--size is WxH, each at most 4096" } }
+    if o.script == .Some("help") {
+        std.sys.Stdio.write_out("$SCRIPT_HELP\n")?
+        return 0
+    }
+    let script = parse_script(o.script.clone() ?? "")?
+    let unattended = !std.sys.Stdio.is_tty(0)
+    if o.frames is .None && !o.offscreen && unattended { fail Refused { why: "nobody is at a terminal to close the window: use --frames N or --offscreen" } }
+    if o.frames is .None && o.offscreen && script.is_empty() { fail Refused { why: "--offscreen needs --frames N or --do, or it would never end" } }
+    let project = Project.open(o.project, o.offscreen)?
+
+    let game = ui.Size { w: sides[0].to_f32(), h: sides[1].to_f32() }
+    let .Some(desk) = Desk.open("${project.name} – pulse", window_size(game), o.offscreen, o.frames, move script) else {
+        fail Refused { why: "cannot open a window that shows pictures" }
+    }
+    defer desk.window.close()
+    let e = Editor { name: project.name.clone(), pad: Pad { width: game.w, height: game.h } }
+    let meter = Meter {}
+    if prepare(project, mut desk, mut e)? { play(project, mut desk, mut e, mut meter)? }
+    if o.screenshot is .Some(path) {
+        desk.shot = .Some(path.clone())
+        desk.show(e, true, false)
+    }
+    if unattended || o.offscreen {
+        let seconds = meter.all_ns.to_f64() / 1.0e9
+        if seconds > 0.0 {
+            std.sys.Stdio.eprintln("${meter.all_turns} turns, ${fixed(meter.all_turns.to_f64() / seconds, 1)} a second; ${meter.all_pictures} pictures, ${fixed(meter.all_pictures.to_f64() / seconds, 1)} a second")
+        }
+        if !o.offscreen && desk.ticks == 0 { std.sys.Stdio.eprintln("nobody could see the window, and macOS slows that down: these are not its real rates") }
+        std.sys.Stdio.eprintln(e.words())
+    }
+    if desk.trouble != "" {
+        std.sys.Stdio.eprintln("editor: ${desk.trouble}")
+        return 1
+    }
+    0
+}
+
+/// Builds the player. False if the program is to end.
+priv fn prepare(project: Project, mut desk: Desk, mut e: Editor) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+    while true {
+        let build = PlayerBuild.start(project)?
+        defer build.close()
+        while e.facts.player is .Building {
+            if !desk.begin(mut e) { return false }
+            e.asked.clear()
+            let player = build.turn()
+            let new = e.look(Facts { player }, [])
+            desk.show(e, new, false)
+        }
+        if e.facts.player is .Ready { return true }
+        while !e.asked.contains(.Reload) {
+            if e.asked.contains(.Copy) { let _ = desk.window.clipboard_write(e.report()) }
+            e.asked.clear()
+            if !desk.begin(mut e) { return false }
+            desk.show(e, false, false)
+        }
+        e.asked.clear()
+        let _ = e.look(Facts {}, [])
+    }
+    false
+}
+
+/// The editor's loop, until the program is to end.
+priv fn play(project: Project, mut desk: Desk, mut e: Editor, mut meter: Meter) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, ui.WindowHost } fails { std.sys.IoError } {
+    let s = supervisor.Session.open(.{
+        name: project.name.clone(), folder: project.folder.clone(), workspace: project.workspace.clone()
+        output: project.output.clone(), player: project.player(), width: e.pad.width, height: e.pad.height
+    })?
+    defer s.close()
+    let before = std.perf.now_ns()
+    while desk.begin(mut e) {
+        for ask in e.asked {
+            match ask {
+                .PlayPause => if s.is_playing() { s.pause() } else { s.play() }
+                .Step => s.step()
+                .Reload => s.reload()
+                .Restart => s.restart()
+                .Copy => { let _ = desk.window.clipboard_write(e.report()) }
+            }
+        }
+        e.asked.clear()
+        for event in e.pad.events { s.send(event) }
+        e.pad.events.clear()
+
+        let turn = Turn { fresh: s.turn() }
+        let t0 = std.perf.now_ns()
+        if turn.fresh { if s.picture() is .Some(p) {
+            desk.upload(p, s.pixels())
+            turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
+        } }
+        let t1 = std.perf.now_ns()
+        let new = e.look(facts_of(s), s.log())
+        desk.show(e, turn.fresh || new, s.is_playing())
+        let t2 = std.perf.now_ns()
+        turn = Turn { whole: t2 - before, upload: t1 - t0, ui: t2 - t1, ..turn }
+        before = t2
+        if meter.add(turn) {
+            e.rates = meter.shown
+            desk.scene.invalidate()
+        }
+    }
+}

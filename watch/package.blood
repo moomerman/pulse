@@ -1,0 +1,12 @@
+/// `supervisor` as a program without a window. It is a package of its own because Blood lets no program be in a package that
+/// another one, here `editor`, depends on.
+Package {
+    name: "watch"
+    version: "0.1.0"
+    entry: "watch.main"
+    deps: [
+        Dep { name: "pulse", source: .Path { path: "../pulse" }, allow_ffi: true }
+        Dep { name: "wire", source: .Path { path: "../wire" }, allow_ffi: true }
+        Dep { name: "supervisor", source: .Path { path: "../supervisor" }, allow_ffi: true }
+    ]
+}

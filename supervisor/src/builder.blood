@@ -52,7 +52,8 @@ priv fn add_file(mut all: str, path: str) needs { std.sys.Fs } {
 /// Games are built with `--release`: with `--dev` they draw half as many pictures, and take as long to build.
 priv fn Builder.command(b: Builder) -> std.sys.Command {
     let c = std.sys.command(b.config.blood)
-    for a in ["--no-color", "build", "${b.config.name}.hot.game", "--release", "--emit", "dylib", "--state-type", b.config.state.clone(), "-o", b.staged.clone()] { std.sys.arg(mut c, a) }
+    for a in ["--no-color", "build", "${b.config.name}.hot.game", "--release", "--emit", "dylib", "-o", b.staged.clone()] { std.sys.arg(mut c, a) }
+    if b.config.state != "" { for a in ["--state-type", b.config.state.clone()] { std.sys.arg(mut c, a) } }
     std.sys.in_dir(mut c, b.config.workspace)
     c
 }

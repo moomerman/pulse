@@ -1,0 +1,173 @@
+/// `ui`'s input for the game's picture, as events of the game.
+///
+/// `ui` gives a letter as `Text`, again for every repeat, and then as a `KeyUp` with the letter as it is without Shift. All that is not
+/// a letter comes as `Key` and `KeyUp`. The game wants to hear once that a key goes down and once that it goes up, so what is held is
+/// kept here.
+namespace editor
+
+/// The keyboard and mouse as the game knows them.
+struct Pad {
+    /// The game's size in points.
+    width: f32
+    height: f32
+    held: Vec<pulse.Key> = []
+    buttons: Vec<pulse.MouseButton> = []
+    mods: ui.Mods = ui.Mods {}
+    /// The picture has the keyboard, inside the window.
+    picture: bool = false
+    /// The window has it. `ui` leaves the focus on the picture when another program's window takes over.
+    window: bool = true
+    /// For the game, with the next turn.
+    events: Vec<pulse.Event> = []
+}
+
+/// F5, F6 and F7 are the editor's, and so is what is pressed together with Cmd.
+fn is_for_editor(e: ui.InputEvent) -> bool {
+    match e.kind {
+        .Key { key, .. } | .KeyUp { key } => key is .F { n } && n >= 5 && n <= 7 || e.mods.cmd
+        .Text { .. } => e.mods.cmd
+        _ => false
+    }
+}
+
+fn Pad.take(mut p: Pad, e: ui.InputEvent) {
+    match e.kind {
+        .Move => p.move_to(e)
+        .Down { button, .. } => {
+            p.move_to(e)
+            let b = mouse_button(button)
+            if !p.buttons.contains(b) { p.buttons.push(b) }
+            p.events.push(.Button { button: b, down: true })
+        }
+        .Up { button } => {
+            p.move_to(e)
+            p.button_up(mouse_button(button))
+        }
+        .Cancel => p.release_buttons()
+        .Wheel { dx, dy, precise } => {
+            // A step of a wheel is about ten points. The game's y is positive away from the user.
+            let unit: f32 = if precise { 10.0 } else { 1.0 }
+            p.events.push(.Scroll { by: pulse.Vec2 { x: dx / unit, y: 0.0 - dy / unit } })
+        }
+        .Key { key, .. } => {
+            if named_key(key) is .Some(k) { p.key_down(k) }
+            if key is .Space { p.events.push(.Char { char: 32 }) }
+        }
+        .KeyUp { key } => { if named_key(key) is .Some(k) { p.key_up(k) } }
+        .Text { text } => {
+            for c in text.chars() {
+                let char: u32 = c
+                if char_key(char) is .Some(k) { p.key_down(k) }
+                p.events.push(.Char { char })
+            }
+        }
+        .Mods => p.set_mods(e.mods)
+        .Focus => p.set_focus(true, p.window)
+        .Blur => p.set_focus(false, p.window)
+        _ => {}
+    }
+}
+
+/// The game hears of it only if this changes whether the keyboard is its own.
+fn Pad.set_focus(mut p: Pad, picture: bool, window: bool) {
+    let before = p.picture && p.window
+    p.picture = picture
+    p.window = window
+    let now = picture && window
+    if now && !before { p.events.push(.FocusGained) }
+    if before && !now {
+        p.release()
+        p.events.push(.FocusLost)
+    }
+    // A button can be down although the picture never had the keyboard.
+    if !window { p.release() }
+}
+
+/// Lets go of everything: nobody will say when it goes up.
+fn Pad.release(mut p: Pad) {
+    p.release_keys()
+    p.release_buttons()
+    p.mods = ui.Mods {}
+}
+
+priv fn Pad.release_keys(mut p: Pad) {
+    for key in p.held { p.events.push(.Key { key, down: false }) }
+    p.held.clear()
+}
+
+priv fn Pad.release_buttons(mut p: Pad) {
+    for button in p.buttons { p.events.push(.Button { button, down: false }) }
+    p.buttons.clear()
+}
+
+priv fn Pad.move_to(mut p: Pad, e: ui.InputEvent) {
+    // A picture that has no room has no places either.
+    if e.rect.w < 1.0 || e.rect.h < 1.0 { return }
+    p.events.push(.MouseMove { to: pulse.Vec2 { x: e.x * p.width / e.rect.w, y: e.y * p.height / e.rect.h } })
+}
+
+priv fn Pad.button_up(mut p: Pad, button: pulse.MouseButton) {
+    p.buttons.retain { b => b != button }
+    p.events.push(.Button { button, down: false })
+}
+
+/// Nothing if it is down already: a repeat.
+priv fn Pad.key_down(mut p: Pad, key: pulse.Key) {
+    if p.held.contains(key) { return }
+    p.held.push(key)
+    p.events.push(.Key { key, down: true })
+}
+
+priv fn Pad.key_up(mut p: Pad, key: pulse.Key) {
+    if !p.held.contains(key) { return }
+    p.held.retain { k => k != key }
+    p.events.push(.Key { key, down: false })
+}
+
+/// `ui` does not say which of two Shifts it is.
+priv fn Pad.set_mods(mut p: Pad, now: ui.Mods) {
+    // While Cmd is down macOS does not say that a letter goes up.
+    if now.cmd && !p.mods.cmd { p.release_keys() }
+    for (key, down) in [(pulse.Key.LeftShift, now.shift), (.LeftControl, now.ctrl), (.LeftAlt, now.opt), (.LeftSuper, now.cmd)] {
+        if down { p.key_down(key) } else { p.key_up(key) }
+    }
+    p.mods = now
+}
+
+fn mouse_button(b: ui.Button) -> pulse.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }
+
+fn named_key(k: ui.KeyIn) -> Option<pulse.Key> {
+    match k {
+        .Char { ch } => char_key(ch)
+        .Tab => .Some(.Tab), .Enter => .Some(.Enter), .Escape => .Some(.Escape), .Backspace => .Some(.Backspace), .Space => .Some(.Space)
+        .Insert => .Some(.Insert), .Delete => .Some(.Delete), .Home => .Some(.Home), .End => .Some(.End)
+        .PageUp => .Some(.PageUp), .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left), .Right => .Some(.Right), .Up => .Some(.Up), .Down => .Some(.Down)
+        .F { n } => if n >= 1 && n <= 12 { .Some(F_KEYS[n.to_u64() - 1]) } else { .None }
+        .Hotkey { .. } => .None
+    }
+}
+
+priv const F_KEYS: [pulse.Key; 12] = [.F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
+priv const LETTERS: [pulse.Key; 26] = [
+    .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z,
+]
+priv const DIGITS: [pulse.Key; 10] = [.Digit0, .Digit1, .Digit2, .Digit3, .Digit4, .Digit5, .Digit6, .Digit7, .Digit8, .Digit9]
+/// What Shift makes of the digits on a US keyboard.
+priv const SHIFTED_DIGITS: str = ")!@#$$%^&*("
+/// The other keys that print something, without and with Shift.
+priv const SIGNS: str = "'\",<-_.>/?;:=+[{\\|]}`~"
+priv const SIGN_KEYS: [pulse.Key; 11] = [
+    .Apostrophe, .Comma, .Minus, .Period, .Slash, .Semicolon, .Equal, .LeftBracket, .Backslash, .RightBracket, .Backquote,
+]
+
+/// The key that prints this on a US keyboard, with Shift or without: `ui` does not say where on the keyboard a key is.
+fn char_key(ch: u32) -> Option<pulse.Key> {
+    if ch >= 97 && ch <= 122 { return .Some(LETTERS[ch.to_u64() - 97]) }
+    if ch >= 65 && ch <= 90 { return .Some(LETTERS[ch.to_u64() - 65]) }
+    if ch >= 48 && ch <= 57 { return .Some(DIGITS[ch.to_u64() - 48]) }
+    if ch == 32 { return .Some(.Space) }
+    for i in 0..SHIFTED_DIGITS.len() { if SHIFTED_DIGITS.byte(i).to_u32() == ch { return .Some(DIGITS[i]) } }
+    for i in 0..SIGNS.len() { if SIGNS.byte(i).to_u32() == ch { return .Some(SIGN_KEYS[i / 2]) } }
+    .None
+}

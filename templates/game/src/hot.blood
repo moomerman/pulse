@@ -1,0 +1,12 @@
+/// The game for the editor, which builds this and loads it again after every change. Nothing in here changes with the game.
+namespace starter.hot
+
+@export("hot_game")
+pub fn game(mut call: pulse.hot.Call) -> bool {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        pulse.hot.handle(mut call, starter.ASSETS, starter.World.new, starter.World.update, starter.World.save, starter.World.load) catch {
+            pulse.Error { message, .. } => call.refuse(message)
+            std.json.Bad { field, expected, .. } => call.refuse("the saved state cannot be loaded: ${field ?? "it"} should be $expected")
+        }
+    }
+}

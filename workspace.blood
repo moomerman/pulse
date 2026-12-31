@@ -1,1 +1,1 @@
-Workspace { members: ["pulse", "wire", "player", "supervisor", "examples/*"] }
+Workspace { members: ["pulse", "wire", "player", "supervisor", "watch", "editor", "templates/*", "examples/*"] }

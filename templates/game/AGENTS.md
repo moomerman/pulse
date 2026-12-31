@@ -1,0 +1,40 @@
+This is a game, `starter`, written in Blood with the library `pulse`, which is in `engine/pulse`. Run every command in this folder.
+Run `blood guide` for the language, `blood guide std` for the standard library, and `blood map --sig 'pulse.*' | grep pub` for all that `pulse` offers. `engine/pulse/src/pulse/readme_tests.blood` has short examples of most of it.
+The game is `src/game.blood`. Split it into more files of `namespace starter` when it grows. `src/hot.blood`, `src/web.blood` and `src/main.blood` only run it, and stay as they are.
+
+## After a change
+
+`blood check` finds mistakes, in a second.
+`blood test starter` runs the game's own tests. Without the name it also runs those of the engine, which open windows.
+Look at a picture before you say that something looks right: `blood build starter.main -o starter && ./starter --snapshot /tmp/a.png --time 3` plays three seconds with nobody at the keys, without a window.
+The editor can play it without a window too, with keys and the mouse, and says how the build went and whether the game died: `@EDITOR@ . --offscreen --do "until running; down right; wait 30; up right; screenshot /tmp/b.png; print"`. `--do help` lists what else it can do.
+Never open a window that nobody closes: `./starter` needs `--frames N`, and so does the editor.
+If the user has the editor open, it builds and shows every change that you save, and the game goes on where it was. So save only what compiles, if you can.
+
+## State and art
+
+Everything that changes while the game runs is in `State`, and nothing else is: the editor saves it as text and puts it into the next build. A test can start from any `State` too.
+Every field of `State` needs a default. A state that was saved before the field was there gets it, and without one the state is lost when you add the field.
+A struct or enum inside `State` needs `@derive(std.Json)`, and its new fields defaults as well.
+Renaming a field, or changing its type, loses its value. That is fine while you work on the game.
+Textures never go in `State`. They are fields of `World`, loaded in `World.new`, which runs again whenever a build or its assets are loaded.
+Random numbers come from something in `State`, as `dropped` does here: then a test, and a game that goes on from a snapshot, see the same.
+
+## Rules of pulse
+
+`update` changes the game, once for each picture; `dt` is the time since the last one, in seconds. Multiply speeds with it.
+`draw` only draws. It may run at any time, twice, or right after `load`, so it never changes anything or decides anything.
+Units are points, with y down, and `Vec2`, `Rect` and `dt` are `f32`. `Window.time` is an `f64`.
+A new file in `assets/` goes in `ASSETS` too, by its name. Only PNG pictures can be drawn. The editor reads assets again with Reload (F5).
+Test rules of the game with `pulse.Headless`, as `src/game_tests.blood` does: send keys, run some updates, look at `h.game.state`.
+
+## What not to do
+
+Do not change `engine/`: it is a copy, and the next one overwrites it. If `pulse` lacks something, say so.
+Do not add an `entry` to `package.blood`, nor a second `@export`.
+Do not use `std.sys` in `update`: files, clocks and the network are not there in a browser. The time is `w.time()`.
+Do not commit `engine/pulse/vendor`; `sh engine/pulse/tools/fetch_native.sh engine/pulse` fetches it again.
+
+## In a browser
+
+`blood build starter.web --target wasm32-unknown-unknown --emit cdylib -o web/starter.wasm`, then `python3 -m http.server 8000 --bind 127.0.0.1` and http://127.0.0.1:8000/web/. It needs `wasm-ld`.
