@@ -5,10 +5,7 @@
 namespace village
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "village.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "gardener.sprite" }, .{ name: "gardener.png" }
-    .{ name: "apple.sprite" }, .{ name: "apple.png" }, .{ name: "duck.sprite" }, .{ name: "duck.png" }
-]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "village.scene" }]
 
 const FOREST: u32 = 0x173a22
 const SPEED: f32 = 150.0

@@ -59,11 +59,17 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
     e.studio.under = .None
     e.new_sprite = .None
     e.leave_sound()
+    e.apply_typed(true)
+    e.let_scene_go()
 }
 
 /// Brings its tab to the front, or asks for it to be read.
 fn Editor.open_named(mut e: Editor, name: str) {
     e.refused = ""
+    if name.ends_with(".scene") {
+        e.open_scene(name)
+        return
+    }
     for i in 0..e.sounds.len() { if e.sounds[i].name == name {
         e.go_to_sound(i)
         return
