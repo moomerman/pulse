@@ -1,0 +1,150 @@
+/// Sounds that are made and not recorded: a tone or a noise, how it swells and fades, and how its pitch moves. A few numbers in a
+/// `.sound` file are enough for a jump, a coin or an explosion, and the game makes the samples of them when it loads.
+namespace pulse
+
+/// What an effect sounds like. Times are in seconds, and pitches in semitones: 12 of them are an octave.
+@derive(Eq, std.Json)
+pub struct Effect {
+    /// One of `Effect.TONES`.
+    pub tone: str = "square"
+    /// How much of a square wave is up: 0.5 is hollow, and less is thinner. Only for `"square"`.
+    pub width: f64 = 0.5
+    /// How long it takes to get loud, how long it stays so, and how long it takes to fade.
+    pub rise: f64 = 0.0
+    pub hold: f64 = 0.1
+    pub fall: f64 = 0.2
+    /// How much louder it is when it begins to hold: 0 to 1.
+    pub punch: f64 = 0.0
+    /// The pitch at the start. 60 is the C in the middle of a piano, and 69 the A of 440 Hz.
+    pub note: f64 = 72.0
+    /// How far the pitch has moved at the end.
+    pub slide: f64 = 0.0
+    /// How far the pitch jumps, and when.
+    pub jump: f64 = 0.0
+    pub jump_at: f64 = 0.0
+    /// How far the pitch goes up and down, and how often in a second.
+    pub wobble: f64 = 0.0
+    pub wobble_speed: f64 = 8.0
+    /// Takes away what is lower than this, and what is higher, in Hz. 0 takes away nothing.
+    pub low_cut: f64 = 0.0
+    pub high_cut: f64 = 0.0
+}
+
+pub const Effect.TONES: [str; 6] = ["square", "saw", "sine", "triangle", "noise", "metal"]
+/// Samples in a second.
+pub const Effect.RATE: u32 = 44100
+/// The longest there can be, in seconds.
+pub const Effect.LONGEST: f64 = 10.0
+
+pub fn Effect.duration(e: Effect) -> f64 { e.rise + e.hold + e.fall }
+
+/// Fails if one of the numbers makes no sense.
+pub fn Effect.check(e: Effect) fails { Error } {
+    if !(std.slice.any(Effect.TONES[..]) { t => t == e.tone }) { fail asset_error("there is no tone \"${e.tone}\", only ${std.text.join(Effect.TONES[..].to_vec(), ", ")}") }
+    let numbers: [(view str, f64, f64, f64); 13] = [
+        ("width", e.width, 0.01, 0.99), ("rise", e.rise, 0.0, Effect.LONGEST), ("hold", e.hold, 0.0, Effect.LONGEST), ("fall", e.fall, 0.0, Effect.LONGEST)
+        ("punch", e.punch, 0.0, 1.0), ("note", e.note, 0.0, 135.0), ("slide", e.slide, -120.0, 120.0), ("jump", e.jump, -120.0, 120.0)
+        ("jump_at", e.jump_at, 0.0, Effect.LONGEST), ("wobble", e.wobble, 0.0, 24.0), ("wobble_speed", e.wobble_speed, 0.0, 100.0)
+        ("low_cut", e.low_cut, 0.0, 20000.0), ("high_cut", e.high_cut, 0.0, 20000.0),
+    ]
+    for (name, x, least, most) in numbers {
+        // Also for what is no number.
+        if !(x >= least && x <= most) { fail asset_error("$name is $x, but goes from $least to $most") }
+    }
+    if e.duration() <= 0.0 || e.duration() > Effect.LONGEST { fail asset_error("rise, hold and fall together have to be more than 0 and at most ${Effect.LONGEST} seconds") }
+}
+
+/// How loud it is after so many seconds, from 0 to 1.
+pub fn Effect.level(e: Effect, at: f64) -> f64 {
+    let after = at - e.rise - e.hold
+    let shape = if at < 0.0 || after >= e.fall { return 0.0 } else if at < e.rise { at / e.rise } else if after < 0.0 {
+        1.0 + e.punch * (1.0 - (at - e.rise) / e.hold)
+    } else {
+        // The ear hears this as even.
+        let left = 1.0 - after / e.fall
+        left * left
+    }
+    shape / (1.0 + e.punch)
+}
+
+/// Its pitch after so many seconds, in semitones like `note`.
+pub fn Effect.pitch(e: Effect, at: f64) -> f64 {
+    e.note + e.slide * at / e.duration() + (if e.jump != 0.0 && at >= e.jump_at { e.jump } else { 0.0 }) + e.wobble * std.f64.sin(std.f64.TAU * e.wobble_speed * at)
+}
+
+/// The sound itself, `Effect.RATE` samples a second from -1 to 1. The same every time.
+pub fn Effect.samples(e: Effect) -> Vec<f32> {
+    let rate = Effect.RATE.to_f64()
+    let count = std.f64.ceil(std.f64.clamp(e.duration(), 0.0, Effect.LONGEST) * rate).to_u64()
+    let out = Vec.with_capacity<f32>(count)
+    let rng = std.rand.seeded(1)
+    // Noise is a new number many times in each period, and metal the same few of them over and over.
+    let dice: Vec<f64> = [rng.range_f64(-1.0, 1.0) for _i in 0..NOISE_STEPS]
+    let tone = e.tone.clone()
+    let phase = 0.0f64
+    let step = -1i64
+    let held = 0.0f64
+    let low = [0.0f64, 0.0]
+    let high = [0.0f64, 0.0]
+    let low_share = share_of(e.high_cut, rate)
+    let high_share = share_of(e.low_cut, rate)
+    for i in 0..count {
+        let at = i.to_f64() / rate
+        let dx = std.f64.min(hertz(e.pitch(at)) / rate, 0.45)
+        let x = match tone {
+            "saw" => 2.0 * phase - 1.0 - smooth_step(phase, dx)
+            "sine" => std.f64.sin(std.f64.TAU * phase)
+            "triangle" => 1.0 - 4.0 * std.f64.abs(phase - 0.5)
+            "noise" | "metal" => {
+                let k = std.f64.floor(phase * NOISE_STEPS.to_f64()).to_i64()
+                if k != step {
+                    step = k
+                    held = if tone == "noise" { rng.range_f64(-1.0, 1.0) } else { dice[k.to_u64() % NOISE_STEPS] }
+                }
+                held
+            }
+            _ => {
+                let up = if phase < e.width { 1.0f64 } else { -1.0 }
+                // The middle of a thin one is not 0, which would click.
+                up + smooth_step(phase, dx) - smooth_step(std.f64.fract(phase - e.width + 1.0), dx) - (2.0 * e.width - 1.0)
+            }
+        }
+        phase = std.f64.fract(phase + dx)
+        // Two filters each, one after the other.
+        if e.high_cut > 0.0 {
+            low[0] += low_share * (x - low[0])
+            low[1] += low_share * (low[0] - low[1])
+            x = low[1]
+        }
+        if e.low_cut > 0.0 {
+            high[0] += high_share * (x - high[0])
+            x -= high[0]
+            high[1] += high_share * (x - high[1])
+            x -= high[1]
+        }
+        out.push((std.f64.clamp(x, -1.0, 1.0) * e.level(at) * LOUDNESS).to_f32())
+    }
+    out
+}
+
+priv const NOISE_STEPS: u64 = 32
+/// Room for a few of them at once.
+priv const LOUDNESS: f64 = 0.6
+
+priv fn hertz(note: f64) -> f64 { 440.0 * std.f64.exp2((note - 69.0) / 12.0) }
+
+/// How far a filter goes toward its input with each sample.
+priv fn share_of(cut: f64, rate: f64) -> f64 { 1.0 - std.f64.exp(-std.f64.TAU * cut / rate) }
+
+/// What to add to a step up at 0, of a height of 2, for it to have no tones that are too high to be there: they would be heard as
+/// wrong ones.
+priv fn smooth_step(phase: f64, dx: f64) -> f64 {
+    if dx <= 0.0 { return 0.0 }
+    if phase < dx {
+        let t = phase / dx
+        2.0 * t - t * t - 1.0
+    } else if phase > 1.0 - dx {
+        let t = (phase - 1.0) / dx
+        t * t + 2.0 * t + 1.0
+    } else { 0.0 }
+}

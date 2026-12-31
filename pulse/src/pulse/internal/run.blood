@@ -18,8 +18,8 @@ namespace pulse.internal
 
 /// `pulse.run`, counting what happens, which `pulse.debug` tells.
 fn run_counted<G: pulse.Game + std.Storable>(config: pulse.Config, new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> () fails E) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop } fails { pulse.Error, E } {
-    let (game, textures) = make(config.assets, new)?
-    let s = open_session(config, move game, move textures)?
+    let (game, textures, sounds) = make(config.assets, new)?
+    let s = open_session(config, move game, move textures, move sounds)?
     close_session<G>(loop_session<G>(move s, config.max_frames, update)?)?
 }
 
@@ -81,13 +81,14 @@ priv linear struct Session {
     link: Link
     mem: wgpu.Mem
     window: pulse.Window
+    speaker: AudioDevice
     timer: FrameTimer
     hidden: bool
     turns: u64
     presented: u64
 }
 
-priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G, move textures: pulse.Textures) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
+priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
     let host = try { open_host(c)? } catch {
         wgpu.Error { stage, message } => fail gpu_error(.{ stage, message })
         glfw.Error { kind, code } => fail window_error(.{ kind, code })
@@ -103,7 +104,7 @@ priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G
     let p = mem.alloc<Link>(1)
     p.write(link)
     connect(link.window, p.raw())
-    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures), timer: FrameTimer {}, hidden: false, turns: 0, presented: 0 }
+    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures, move sounds), speaker: AudioDevice.new(), timer: FrameTimer {}, hidden: false, turns: 0, presented: 0 }
 }
 
 /// One trip round the loop. False if it was the last.
@@ -116,12 +117,16 @@ priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut p
     if !s.hidden {
         update_boxed<G>(mut s, update)?
         send_textures(mut s)
+        s.speaker.run(s.window.sounds, false)
+        Access.forget_sound_commands<Granted>(mut s.window)
         if s.window.quitting { return false }
         // Not in the update, because this makes GLFW call back.
         if s.window.wanted_size is .Some(size) { link.window.resize(size.0.to_u32(), size.1.to_u32()) }
     }
     let shown = present(link)
     s.hidden = shown is .Hidden
+    // The game stands still then, and so does its time.
+    s.speaker.pause(s.hidden)
     if shown is .Presented { s.presented += 1 }
     if shown is .Failed { return false }
     // Everything is in its box here: callbacks may draw.
@@ -166,7 +171,8 @@ priv fn screen_of(w: glfw.WindowPtr) -> Screen needs { glfw.Glfw } {
 priv struct Remains<G> { game: G, stats: pulse.debug.Stats, failure: Option<wgpu.Error> }
 
 priv fn end_session<G: pulse.Game + std.Storable>(move s: Session) -> Remains<G> needs { std.Unsafe, pulse.Desktop } {
-    let Session { link, mem, window, turns, presented, .. } = move s
+    let Session { link, mem, window, speaker, turns, presented, .. } = move s
+    AudioDevice.release(move speaker)
     glfw.Glfw.set_window_user_pointer(link.window, 0)
     wgpu.Mem.free(move mem)
     let host = std.hot.box_into_inner<Host>(link.host)

@@ -11,18 +11,20 @@ trait Access {
     /// For the function that makes the game.
     fn new_assets(bundle: view pulse.AssetBundle) -> pulse.Assets
     /// What it has made, for the window.
-    fn textures_of(move a: pulse.Assets) -> pulse.Textures
+    fn parts_of(move a: pulse.Assets) -> (pulse.Textures, pulse.Sounds)
     /// Adds an asset whose contents are in the program. False if they are not.
     fn embed(mut b: pulse.AssetBundle, a: pulse.Asset) -> bool
     /// Nothing, if it is not in `from`.
     fn copy_asset(from: pulse.AssetBundle, name: str, mut to: pulse.AssetBundle) -> ()
     /// Before the first update. `start` is what `Window.time` will be in it.
-    fn new_window(start: f64, focused: bool, move textures: pulse.Textures) -> pulse.Window
+    fn new_window(start: f64, focused: bool, move textures: pulse.Textures, move sounds: pulse.Sounds) -> pulse.Window
     fn begin_update(mut w: pulse.Window, screen: Screen, dt: f64, events: [pulse.Event]) -> ()
     /// Not after one that failed, which does not count.
     fn end_update(mut w: pulse.Window) -> ()
     /// Forgets the texture commands, once they have been carried out.
     fn forget_commands(mut w: pulse.Window) -> ()
+    /// The same for sounds.
+    fn forget_sound_commands(mut w: pulse.Window) -> ()
     fn new_canvas() -> pulse.Canvas
     /// Tells it which textures there are now. After every update that made or destroyed one.
     fn learn_textures(mut c: pulse.Canvas, t: pulse.Textures) -> ()

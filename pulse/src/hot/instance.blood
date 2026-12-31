@@ -16,7 +16,7 @@ pub struct Config {
 }
 
 /// A game that is made. It lasts until `close`.
-pub struct Instance { priv game: u64, priv frame: u64, priv time: f64 }
+pub struct Instance { priv game: u64, priv frame: u64, priv time: f64, priv sounds: bool }
 
 /// A `pulse.Painter`, where the code of every build finds it. One is enough for all the games and builds of a player, since they all use
 /// the player's own wgpu-native. The game's code draws with it, because only that knows the game's type.
@@ -34,6 +34,31 @@ pub fn PainterBox.open() -> PainterBox needs { std.Unsafe, pulse.Offscreen } fai
 
 pub fn PainterBox.close(move b: PainterBox) needs { pulse.Offscreen } {
     match move std.hot.try_box_into_inner<pulse.Painter>(b.handle) { .Some(painter) => pulse.Painter.release(move painter), .None => {} }
+}
+
+/// A `pulse.Speaker` in the same way. It opens the sound device when a game wants to be heard.
+pub struct SpeakerBox { priv handle: u64 }
+
+/// `.None` if there is no room.
+pub fn SpeakerBox.open() -> Option<SpeakerBox> needs { pulse.Offscreen } {
+    match move std.hot.try_box_new(pulse.Speaker.new()) {
+        .Ok(handle) => .Some(SpeakerBox { handle })
+        .Err(speaker) => {
+            pulse.Speaker.release(move speaker)
+            .None
+        }
+    }
+}
+
+pub fn SpeakerBox.close(move b: SpeakerBox) needs { pulse.Offscreen } {
+    match move std.hot.try_box_into_inner<pulse.Speaker>(b.handle) { .Some(speaker) => pulse.Speaker.release(move speaker), .None => {} }
+}
+
+/// `pulse.Speaker.pause`, or `resume`.
+pub fn SpeakerBox.pause(b: SpeakerBox, paused: bool) needs { pulse.Offscreen } {
+    let .Some(speaker) = std.hot.try_box_take<pulse.Speaker>(b.handle) else { return }
+    if paused { speaker.pause() } else { speaker.resume() }
+    std.hot.box_put(b.handle, move speaker)
 }
 
 /// Why a build did not do what it was asked. `Show` writes the message.
@@ -59,7 +84,7 @@ impl Show for Error { fn show(e: Error, mut s: str) { s.push(e.message) } }
 pub fn Instance.open(config: Config, snapshot: Option<str>, entry: |mut Call| -> bool) -> Instance fails { Error } {
     let call = Call { op: .Make, input: boxed(Making { config: config.clone(), snapshot: snapshot.clone() }) }
     if !entry(mut call) { fail call.error() }
-    Instance { game: call.game, frame: call.frame, time: call.time }
+    Instance { game: call.game, frame: call.frame, time: call.time, sounds: call.sounds != 0 }
 }
 
 /// One update, `dt` after the last: `pulse.Headless.step_by`. A window passes 0 to the first, and later at most `pulse.MAX_DT`. False,
@@ -88,6 +113,15 @@ pub fn Instance.picture(mut i: Instance, painter: PainterBox, entry: |mut Call| 
     if !entry(mut call) { fail call.error() }
     i.note(call)
     std.hot.try_box_into_inner<pulse.Pixels>(call.output) ?? broken()?
+}
+
+/// Has the sounds heard that have come up since the last time: `pulse.Speaker.play`. After every update, and after `swap_assets`, and for a
+/// game that has been made again.
+@inline
+pub fn Instance.sound(mut i: Instance, speaker: SpeakerBox, entry: |mut Call| -> bool) fails { Error } {
+    let call = Call { op: .Sound, game: i.game, input: speaker.handle }
+    if !entry(mut call) { fail call.error() }
+    i.note(call)
 }
 
 /// Its state as text, for `Instance.open`.
@@ -127,12 +161,15 @@ pub fn Instance.close(move i: Instance, entry: |mut Call| -> bool) {
 
 /// Updates so far, also those before a snapshot that it was made from.
 pub fn Instance.frame(i: Instance) -> u64 { i.frame }
+/// Whether there is something for `sound` to do.
+pub fn Instance.has_sounds(i: Instance) -> bool { i.sounds }
 /// `Window.time` of the last update.
 pub fn Instance.time(i: Instance) -> f64 { i.time }
 
 priv fn Instance.note(mut i: Instance, call: Call) {
     i.frame = call.frame
     i.time = call.time
+    i.sounds = call.sounds != 0
 }
 
 priv fn Call.error(call: Call) -> Error {

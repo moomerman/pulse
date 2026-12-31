@@ -23,11 +23,12 @@ fn FrameTimer.advance(mut t: FrameTimer, now: f64) -> f64 {
     std.f64.clamp(dt, 0.0, pulse.MAX_DT)
 }
 
-/// Makes a game, and the textures that it starts with. They reach the graphics device before its first picture.
-fn make<G>(assets: pulse.AssetBundle, new: |mut pulse.Assets| -> G fails E) -> (G, pulse.Textures) fails E {
+/// Makes a game, and the textures and sounds that it starts with. The textures reach the graphics device before its first picture.
+fn make<G>(assets: pulse.AssetBundle, new: |mut pulse.Assets| -> G fails E) -> (G, pulse.Textures, pulse.Sounds) fails E {
     let a = Access.new_assets<Granted>(assets)
     let game = new(mut a)?
-    (move game, Access.textures_of<Granted>(move a))
+    let (textures, sounds) = Access.parts_of<Granted>(move a)
+    (move game, move textures, move sounds)
 }
 
 /// One update. `events` are those since the last one.

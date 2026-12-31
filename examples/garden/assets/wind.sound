@@ -1,0 +1,8 @@
+{
+  "file": "wind.wav",
+  "group": "ambience",
+  "volume": 0.5,
+  "loops": true,
+  "fade_in": 2,
+  "fade_out": 1
+}

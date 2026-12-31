@@ -1,0 +1,32 @@
+/// Lets a game be heard that has no window.
+namespace pulse
+
+/// Plays the sounds of a `Headless` game, for a program that shows its pictures: a `Painter` for the ears. It opens the system's sound
+/// device when there is something to hear. Where there is none, the game is silent, and nothing fails.
+///
+///     let speaker = pulse.Speaker.new()
+///     defer pulse.Speaker.release(move speaker)
+///     while h.step(Bat.update) { speaker.play(mut h) }
+pub linear struct Speaker { priv device: internal.AudioDevice }
+
+pub fn Speaker.new() -> Speaker { Speaker { device: internal.AudioDevice.new() } }
+
+pub fn Speaker.release(move s: Speaker) needs { Offscreen } {
+    let Speaker { device } = move s
+    internal.AudioDevice.release(move device)
+}
+
+/// Has the sounds heard that the game has begun, changed and stopped since the last time. Call it after every update. If it is another game
+/// than the last time, that one falls silent.
+pub fn Speaker.play<G>(mut s: Speaker, mut h: Headless<G>) needs { Offscreen } {
+    s.device.run(h.window.sounds, !h.heard)
+    h.heard = true
+    forget_sound_commands(mut h.window.sounds)
+}
+
+/// Holds everything where it is, for as long as the game stands still.
+pub fn Speaker.pause(mut s: Speaker) needs { Offscreen } { s.device.pause(true) }
+pub fn Speaker.resume(mut s: Speaker) needs { Offscreen } { s.device.pause(false) }
+
+/// Whether there is a sound device, and something has been played on it.
+pub fn Speaker.is_heard(s: Speaker) -> bool needs { Offscreen } { s.device.is_heard() }

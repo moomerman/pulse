@@ -15,13 +15,16 @@
 // Everything about the picture comes from the module (src/web/web.blood): shader, vertex layout, blend modes,
 // textures, triangles, the list of draws, uniform contents, clear colour. This file owns the canvas, the GPU
 // objects and the clock, and fetches the files that the game needs. src/pulse/internal/frame.blood describes the data, and how a frame is drawn.
+// So it is with sounds: the module says what to play, and src/pulse/internal/audio.blood describes how it does.
 
 /// `Op` in web.blood.
 const LOAD = 0, OPEN = 1, UPDATE = 2, DRAW = 3, CLOSE = 4
 /// `TextureCommand.op` in frame.blood.
 const CREATE = 0, WRITE = 1, DESTROY = 2
-/// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood.
-const CALL_BYTES = 96, SETUP_BYTES = 76, INFO_FIELDS = 10, DRAW_FIELDS = 9, COMMAND_FIELDS = 7
+/// `SoundCommand.op` in audio.blood. `CREATE` is 0 there, too.
+const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
+/// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
+const CALL_BYTES = 104, SETUP_BYTES = 76, INFO_FIELDS = 12, DRAW_FIELDS = 9, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
 
 /// The module and its memory. After an exception the instance must not be used again.
 class GameModule {
@@ -188,15 +191,17 @@ class GameModule {
   }
 
   /// Draws the game as it is, which does not change it. The arrays are views: see `bytes`. If there is work to do
-  /// on the textures first, `runCommands(commands, bytes)` is called with it, once.
-  draw(area, runCommands) {
+  /// on the textures first, `runCommands(commands, bytes)` is called with it, once. So is `playSounds(view, bytes)`, with a `DataView` of
+  /// the commands, if there is something to do for the ears.
+  draw(area, runCommands, playSounds) {
     this.call(DRAW, 0, area)
     // `Call.picture`, a `FrameInfo` in web.blood.
     const info = this.callPtr + 52
-    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, , , , , quit] =
+    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit] =
       new Uint32Array(this.exports.memory.buffer, info, INFO_FIELDS)
-    const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 20, 4)
+    const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 28, 4)
     if (commandCount > 0) this.textures(commandCount, textureBytes, runCommands)
+    if (soundCount > 0) this.sounds(soundCount, soundBytes, playSounds)
 
     this.reserve(this.vertices, vertexFloats * 4)
     this.reserve(this.triangles, triangleCount * 12)
@@ -220,6 +225,16 @@ class GameModule {
     this.check(this.exports.web_textures(this.handle, commands, commandCount, pixels, byteCount), 'web_textures')
     runCommands(new Uint32Array(this.exports.memory.buffer, commands, commandCount * COMMAND_FIELDS), this.bytes(pixels, byteCount))
     this.exports.blood_free(pixels, Math.max(byteCount, 1))
+    this.exports.blood_free(commands, commandBytes)
+  }
+
+  sounds(commandCount, byteCount, playSounds) {
+    const commandBytes = commandCount * SOUND_FIELDS * 4
+    const commands = this.alloc(commandBytes)
+    const bytes = this.alloc(Math.max(byteCount, 1))
+    this.check(this.exports.web_sounds(this.handle, commands, commandCount, bytes, byteCount), 'web_sounds')
+    playSounds(new DataView(this.exports.memory.buffer, commands, commandBytes), this.bytes(bytes, byteCount))
+    this.exports.blood_free(bytes, Math.max(byteCount, 1))
     this.exports.blood_free(commands, commandBytes)
   }
 }
@@ -377,6 +392,197 @@ class Renderer {
   }
 }
 
+/// Seconds in which a loudness changes, so that it does not click.
+const SMOOTH = 0.008
+/// Of `SoundGroup` in sound.blood.
+const GROUPS = 3
+/// How far the curve below reaches.
+const LOUDEST = 4
+
+/// An `AudioParam` that is moved evenly, and can be moved again on its way. What `value` says then is not the same in every browser.
+class Dial {
+  constructor(param, value) {
+    this.param = param
+    this.from = this.to = param.value = value
+    this.begin = this.end = 0
+  }
+
+  glide(to, seconds, now) {
+    const at = now >= this.end ? this.to : this.from + (this.to - this.from) * (now - this.begin) / (this.end - this.begin)
+    this.param.cancelScheduledValues(0)
+    this.param.setValueAtTime(at, now)
+    this.param.linearRampToValueAtTime(to, now + seconds)
+    Object.assign(this, { from: at, to, begin: now, end: now + seconds })
+  }
+}
+
+/// The browser's counterpart of native/audio.c. Change both together.
+///
+/// A page may not make a sound before the player has pressed a key or a button in it. What goes round is kept until then, and the rest is not heard.
+class Speaker {
+  constructor() {
+    // Made for the first sound, since many games have none.
+    this.context = null
+    // By slot: `{ buffer }`, null until it is decoded, or `{ failed: true }`.
+    this.samples = []
+    // By number.
+    this.voices = new Map()
+    this.groups = []
+    this.touched = false
+    this.hidden = document.hidden
+  }
+
+  open() {
+    const context = new AudioContext({ latencyHint: 'interactive' })
+    // Above 0.8 it bends, and never goes past 1. audio.c has the same curve.
+    const soften = (x) => Math.abs(x) <= 0.8 ? x : Math.sign(x) * (0.8 + 0.2 * Math.tanh((Math.abs(x) - 0.8) / 0.2))
+    const shaper = new WaveShaperNode(context, { curve: Float32Array.from({ length: 8001 }, (_, i) => soften((i / 4000 - 1) * LOUDEST)) })
+    const all = new GainNode(context, { gain: 1 / LOUDEST })
+    this.running = new GainNode(context)
+    all.connect(shaper).connect(this.running).connect(context.destination)
+    for (let i = 0; i < GROUPS; i++) {
+      const node = new GainNode(context)
+      node.connect(all)
+      this.groups.push({ node, dial: new Dial(node.gain, 1) })
+    }
+    this.context = context
+    this.hush()
+  }
+
+  /// After every key and button: from the first on, sounds are allowed.
+  touch() {
+    this.touched = true
+    if (!this.hidden && this.context?.state === 'suspended') this.context.resume().catch(() => {})
+  }
+
+  isAllowed() {
+    return this.context.state === 'running' || (navigator.userActivation?.hasBeenActive ?? this.touched)
+  }
+
+  /// When the page is hidden everything stops where it is, like the game.
+  hide(hidden) {
+    this.hidden = hidden
+    if (this.context) this.hush()
+  }
+
+  hush() {
+    const { context, hidden } = this
+    this.running.gain.setTargetAtTime(hidden ? 0 : 1, context.currentTime, SMOOTH / 3)
+    if (!hidden) context.resume().catch(() => {})
+    else setTimeout(() => { if (this.hidden && context.state === 'running') context.suspend() }, 1000 * SMOOTH * 4)
+  }
+
+  close() {
+    this.context?.close()
+    this.context = null
+  }
+
+  /// Carries out `SoundCommand`s.
+  runCommands(view, bytes) {
+    if (!this.context) this.open()
+    for (let at = 0; at < view.byteLength; at += SOUND_FIELDS * 4) {
+      const [op, slot, voice, group, firstByte, byteCount, channels, rate] = Array.from({ length: 8 }, (_, i) => view.getUint32(at + 4 * i, true))
+      const [volume, pan, speed, begin, end, loopFrom, loopTo, fade] = Array.from({ length: 8 }, (_, i) => view.getFloat32(at + 32 + 4 * i, true))
+      if (op === CREATE) this.create(slot, bytes.slice(firstByte, firstByte + byteCount), channels, rate)
+      else if (op === REMOVE) this.samples[slot] = undefined
+      else if (op === PLAY) this.play(slot, voice, group, { volume, pan, speed, begin, end, loopFrom, loopTo, fade })
+      else if (op === STOP) this.stop(voice, Math.max(fade, SMOOTH))
+      else if (op === CHANGE) this.change(voice, volume, pan, speed)
+      else if (op === GROUP) this.groups[group].dial.glide(volume, Math.max(fade, SMOOTH), this.context.currentTime)
+    }
+  }
+
+  /// Voices of what was in `slot` go on with that.
+  create(slot, bytes, channels, rate) {
+    const sample = { buffer: null, waiting: [] }
+    this.samples[slot] = sample
+    if (channels > 0) {
+      sample.buffer = this.bufferOf(new Float32Array(bytes.buffer), channels, rate)
+      return
+    }
+    this.context.decodeAudioData(bytes.buffer).then((buffer) => {
+      sample.buffer = buffer
+      if (this.context) for (const start of sample.waiting) start()
+    }, (error) => console.warn(`a sound cannot be decoded: ${error.message}`)).finally(() => { sample.waiting = [] })
+  }
+
+  bufferOf(samples, channels, rate) {
+    const frames = Math.floor(samples.length / channels)
+    // Every browser takes these rates. The others are brought up to one.
+    const times = rate < 8000 ? Math.ceil(8000 / rate) : 1
+    const buffer = new AudioBuffer({ length: Math.max(frames * times, 1), numberOfChannels: channels, sampleRate: rate * times })
+    for (let c = 0; c < channels; c++) {
+      const out = buffer.getChannelData(c)
+      for (let i = 0; i < frames * times; i++) {
+        const k = Math.floor(i / times), a = samples[k * channels + c], b = samples[Math.min(k + 1, frames - 1) * channels + c]
+        out[i] = a + (b - a) * (i % times) / times
+      }
+    }
+    return buffer
+  }
+
+  play(slot, id, group, { volume, pan, speed, begin, end, loopFrom, loopTo, fade }) {
+    const { context } = this
+    const sample = this.samples[slot]
+    const loop = loopTo > loopFrom
+    if (!sample || (!loop && !this.isAllowed())) return
+    const source = new AudioBufferSourceNode(context, { playbackRate: speed, loop, loopStart: loopFrom, loopEnd: loopTo })
+    // One channel becomes two that are alike.
+    const swell = new GainNode(context, { channelCount: 2, channelCountMode: 'explicit' })
+    const split = new ChannelSplitterNode(context, { numberOfOutputs: 2 })
+    const merge = new ChannelMergerNode(context, { numberOfInputs: 2 })
+    const sides = [new GainNode(context), new GainNode(context)]
+    source.connect(swell).connect(split)
+    sides.forEach((side, i) => split.connect(side, i).connect(merge, 0, i))
+    merge.connect(this.groups[group].node)
+    const voice = {
+      source, swell: new Dial(swell.gain, fade > 0 ? 0 : 1), begun: false, stopped: false,
+      sides: sides.map((side, i) => new Dial(side.gain, volume * balance(pan, i))),
+    }
+    this.voices.set(id, voice)
+    source.onended = () => {
+      merge.disconnect()
+      this.voices.delete(id)
+    }
+    const start = () => {
+      if (voice.stopped) return
+      voice.begun = true
+      source.buffer = sample.buffer
+      if (fade > 0) voice.swell.glide(1, fade, context.currentTime)
+      if (loop) source.start(0, begin)
+      else source.start(0, begin, end > 0 ? Math.max(end - begin, 0) : undefined)
+    }
+    if (sample.buffer) start()
+    else sample.waiting.push(start)
+  }
+
+  stop(id, fade) {
+    const voice = this.voices.get(id)
+    if (!voice) return
+    voice.stopped = true
+    if (!voice.begun) {
+      this.voices.delete(id)
+      return
+    }
+    const now = this.context.currentTime
+    voice.swell.glide(0, fade, now)
+    voice.source.stop(now + fade)
+  }
+
+  change(id, volume, pan, speed) {
+    const voice = this.voices.get(id)
+    if (!voice) return
+    const now = this.context.currentTime
+    voice.sides.forEach((dial, i) => dial.glide(volume * balance(pan, i), SMOOTH, now))
+    voice.source.playbackRate.setValueAtTime(speed, now)
+  }
+}
+
+/// How much of the left side, 0, or of the right one, 1, is heard.
+function balance(pan, side) {
+  return Math.min(1, side === 0 ? 1 - pan : 1 + pan)
+}
+
 /// `points` in screen pixels. `exact` is the browser's own rounding: absent in Safari, and wrong in the
 /// device emulation of Chrome's DevTools, where it ignores the emulated pixel ratio.
 function pixels(points, exact) {
@@ -515,11 +721,13 @@ export function play(wasmUrl, { assets = 'assets', canvas, title = document.titl
 /// quits, leaving its last frame on the canvas, or `onError(message)` when it cannot go on.
 async function start(canvas, wasmUrl, assets, onQuit, onError) {
   let running = true
+  let speaker = null
   const input = new AbortController()
   const stop = (error) => {
     if (!running) return
     running = false
     input.abort()
+    speaker?.close()
     console.error(error)
     // A trap says only "unreachable".
     onError(error instanceof WebAssembly.RuntimeError ? `${wasmUrl} crashed: ${error.message}` : error?.message ?? String(error))
@@ -550,11 +758,15 @@ async function start(canvas, wasmUrl, assets, onQuit, onError) {
       get pixelWidth() { return canvas.width },
       get pixelHeight() { return canvas.height },
     }
+    // A page that stands still makes no sound.
+    speaker = frozen === null ? new Speaker() : null
+    for (const type of ['keydown', 'mousedown', 'mouseup', 'touchend']) window.addEventListener(type, () => speaker?.touch(), { signal: input.signal })
+    document.addEventListener('visibilitychange', () => speaker?.hide(document.hidden), { signal: input.signal })
     let requested = false
     let updated = false
     /// Draws the game as it is. Returns whether it has quit.
     const draw = () => {
-      const picture = game.draw(area, (commands, bytes) => renderer.runCommands(commands, bytes))
+      const picture = game.draw(area, (commands, bytes) => renderer.runCommands(commands, bytes), (view, bytes) => speaker?.runCommands(view, bytes))
       renderer.render(picture)
       return picture.quit
     }
@@ -568,6 +780,7 @@ async function start(canvas, wasmUrl, assets, onQuit, onError) {
           if (draw()) {
             running = false
             input.abort()
+            speaker?.close()
             game.close()
             onQuit()
             return

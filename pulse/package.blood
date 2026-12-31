@@ -11,6 +11,8 @@ Package {
             "blood_wgpu_*",
             // callbacks of src/pulse/internal/run.blood
             "blood_pulse_*",
+            // native/audio.c
+            "pulse_audio_*",
             // exports of src/web, for the browser build
             "web_*",
             "glfw*",
@@ -30,19 +32,19 @@ Package {
             "backingScaleFactor",
         ]
         macos: Link {
-            libs: ["wgpu_native", "glfw3"]
+            libs: ["wgpu_native", "glfw3", "pulse_audio"]
             lib_dirs: ["vendor/macos/lib"]
             frameworks: ["Cocoa", "Metal", "QuartzCore", "Foundation", "CoreFoundation", "IOKit"]
         }
         // GLFW loads the X11 or Wayland client libraries, and wgpu-native loads Vulkan, when they start.
         linux: Link {
-            libs: ["wgpu_native", "glfw3", "m", "dl"]
+            libs: ["wgpu_native", "glfw3", "pulse_audio", "m", "dl"]
             lib_dirs: ["vendor/linux/lib"]
             ld_flags: ["-pthread"]
         }
         // Never run on Windows: see the README.
         windows: Link {
-            libs: ["wgpu_native", "glfw3", "user32", "gdi32", "shell32", "ntdll", "userenv"]
+            libs: ["wgpu_native", "glfw3", "pulse_audio", "user32", "gdi32", "shell32", "ntdll", "userenv"]
             lib_dirs: ["vendor/windows/lib"]
         }
     }

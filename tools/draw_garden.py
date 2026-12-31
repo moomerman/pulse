@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Draws the pictures of examples/garden from the text below. What their frames are is in the .sprite files beside them.
+"""Draws the pictures of examples/garden from the text below, and makes its wind. What their frames are is in the .sprite files
+beside them, and how the wind is played in wind.sound.
 
 usage: python3 -I tools/draw_garden.py examples/garden/assets
 """
+import math
+import random
 import struct
 import sys
 import zlib
@@ -96,6 +99,31 @@ def png(frames):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(data, 9)) + chunk(b'IEND', b'')
 
 
+WIND_RATE = 11025
+WIND_SECONDS = 6
+
+
+def wind():
+    """A WAV file with noise that swells and fades, and ends where it begins."""
+    rng = random.Random(1)
+    count = WIND_RATE * WIND_SECONDS
+    noise = [rng.uniform(-1, 1) for _ in range(count)]
+    out = [0.0] * count
+    low = [0.0, 0.0]
+    # The filter knows in the second round how the first has ended.
+    for i in list(range(count)) * 2:
+        turn = 2 * math.pi * i / count
+        gust = 0.5 + 0.3 * math.sin(turn) + 0.2 * math.sin(3 * turn + 1)
+        share = 1 - math.exp(-2 * math.pi * (250 + 500 * gust) / WIND_RATE)
+        low[0] += share * (noise[i] - low[0])
+        low[1] += share * (low[0] - low[1])
+        out[i] = low[1] * (0.4 + 0.6 * gust)
+    loudest = max(map(abs, out))
+    data = b''.join(struct.pack('<h', round(24000 * x / loudest)) for x in out)
+    header = struct.pack('<4sIHHIIHH4sI', b'fmt ', 16, 1, 1, WIND_RATE, 2 * WIND_RATE, 2, 16, b'data', len(data))
+    return struct.pack('<4sI4s', b'RIFF', 4 + len(header) + len(data), b'WAVE') + header + data
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -103,6 +131,7 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'bee.png').write_bytes(png([wings + BODY for wings in WINGS]))
     (folder / 'flower.png').write_bytes(png([BUD, FLOWER]))
+    (folder / 'wind.wav').write_bytes(wind())
 
 
 main()
