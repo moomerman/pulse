@@ -83,7 +83,7 @@ blood build garden.main -o examples/garden/garden
 examples/garden/garden
 ```
 
-**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys, WASD, a gamepad or a thumb on a touch screen move the gardener, who looks for five apples; walls, fences, trees and water are in the way. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. `python3 -I tools/draw_village.py examples/village/assets` draws its pictures.
+**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys, WASD, a gamepad or a thumb on a touch screen move the gardener, who looks for five apples; walls, fences, trees and water are in the way. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. The apples shine now and then, and the ducks float in the water: [shaders](#shaders). `python3 -I tools/draw_village.py examples/village/assets` draws its pictures.
 
 ```sh
 blood build village.main -o examples/village/village
@@ -417,6 +417,7 @@ test "the cat walks to the mouse" {
 | `sprite(name, options)` | A [sprite](#sprites), from a `.sprite` file and its picture |
 | `scene(name, options)` | [A scene](#scenes-and-maps), from a `.scene` file and all that it names |
 | `sound(name)` | A [sound](#sound), from a WAV, MP3 or FLAC file, or a `.sound` file |
+| `shader(name)` | [A shader](#shaders), from a `.wgsl` file, or one of Pulse's own |
 | `pixels(name)` | Its pixels, to cut up, change or read as a map |
 | `read(name)` | The bytes of any file |
 | `textures.create`, `sounds.create`, ... | As in `Window` |
@@ -564,6 +565,7 @@ The `.scene` file brings along the `.sprite` files that it names, and those thei
 | `turn` | Degrees, clockwise |
 | `play`, `tint`, `flip_x`, `flip_y` | As for `sprite`, and `tint` is like `"#ff8000"` |
 | `hidden`, `tags` | Not drawn. Words of your own |
+| `shader` | [A shader](#shaders) and its settings: `{ "use": "outline", "width": 2, "color": "#ffd34d" }`. A `.wgsl` file comes with the scene |
 
 Three settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
 
@@ -608,7 +610,71 @@ fn draw_lamp(mut c: pulse.Canvas, room: pulse.Rect, glow: pulse.Texture, lamp: p
 
 Both work on everything a canvas draws, and end with their block. In blocks in blocks, the inner blend mode counts, and a clip leaves only what the outer one does too. A clip is an upright area on whole pixels: the transform around it moves it, and if that turns, it is the smallest upright area around the turned one.
 
-**What is fast.** What follows on each other with the same texture, filter, wrap, blend mode and clip is one draw call, whatever its transforms and colours. All shapes and text share one texture. So a game with its sprites in one sheet needs few draw calls, and one that goes back and forth between textures many. `pulse.debug.draw_calls(h.draw())` counts them in a test.
+**What is fast.** What follows on each other with the same texture, filter, wrap, blend mode, clip and shader is one draw call, whatever its transforms and colours. All shapes and text share one texture. So a game with its sprites in one sheet needs few draw calls, and one that goes back and forth between textures many. `pulse.debug.draw_calls(h.draw())` counts them in a test.
+
+### Shaders
+
+A shader is a small program for the graphics device that says what colour each pixel of a sprite or an image becomes. It is a file among the game's assets, `frost.wgsl`:
+
+```wgsl
+// Turns it to ice.
+// for: sprite
+struct Settings {
+    color: vec4f,  // colour = #bfe8ff
+    amount: f32,   // 0 to 1 = 0.6
+}
+
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    let grey = dot(here.rgb, vec3f(0.3, 0.59, 0.11));
+    let glint = step(0.93, random(floor(at) + floor(thing.time * 3.0)));
+    return vec4f(mix(here.rgb, s.color.rgb * (0.4 + grey) + glint, s.amount), here.a);
+}
+```
+
+`shade` returns the colour of one pixel. `at` is where that is in the picture, counted in the picture's own pixels, and all colours have straight alpha. The comments count: the first line says what it does, `for:` what it suits, and the one behind each setting how far it goes and where it starts. A setting is a number, `f32`, or a colour, `vec4f`.
+
+| In a shader | |
+|---|---|
+| `pixel(at)` | The colour of the picture at a place. Clear outside of it |
+| `thing.size`, `thing.place`, `thing.time` | The size of the picture in its pixels, where this pixel is on the canvas in points, and the time that the game gives it |
+| `random(p)`, `noise(p)` | From 0 to 1 and always the same for a place: a grain, and smooth hills about as wide as 1 |
+| `// room: 2` | Lets it draw so many pixels around the picture as well, for an outline or something that bends |
+
+A game loads it beside its textures, and draws with it in a block:
+
+```blood
+pub struct Pond { duck: pulse.Texture, frost: pulse.Shader, outline: pulse.Shader, cold: f32, time: f64 }
+
+fn Pond.new(mut assets: pulse.Assets) -> Pond fails { pulse.Error } {
+    Pond { duck: assets.texture("duck.png")?, frost: assets.shader("frost.wgsl")?, outline: assets.shader("outline")?, cold: 0.0, time: 0.0 }
+}
+
+impl pulse.Game for Pond {
+    fn draw(p: Pond, mut c: pulse.Canvas) {
+        c.shade(p.frost.with("amount", p.cold), time: p.time) { mut c => c.image(p.duck, .{ x: 40.0, y: 40.0, w: 72.0, h: 60.0 }) }
+        c.shade(p.outline) { mut c => c.image(p.duck, .{ x: 160.0, y: 40.0, w: 72.0, h: 60.0 }) }
+    }
+}
+```
+
+Pulse has a few of its own, whose names have no ending:
+
+| | | Settings |
+|---|---|---|
+| `outline` | A line around it | `color`, `width` |
+| `flash` | All of it in one colour, for a hit | `color`, `amount` |
+| `sway` | Bends in the wind | `reach`, `speed` |
+| `dissolve` | Crumbles away, with a glowing edge | `glow`, `amount` |
+| `shine` | A band of light runs over it now and then | `color`, `every`, `width` |
+| `ghost` | Pale, striped and drifting | `color`, `clear` |
+| `wobble` | As if seen through water or hot air | `reach`, `size`, `speed` |
+
+`with(name, value)` and `with_color` return a copy with other settings, and `set` and `set_color` change one that the game keeps. A setting that the shader does not have is a pink box. In [a scene](#scenes-and-maps) a sprite has its shader in the file, and `g.farm.edit("duck") { mut duck => duck.set("amount", 0.8) }` changes it.
+
+Shapes, text and maps in the block are drawn as always. Sprites with the same picture, shader and settings are one draw call, also if their `time` differs.
+
+A mistake in a shader is a `pulse.Error` with its line, in the same words for you and for whoever wrote it for you: ``frost.wgsl, line 12: no definition in scope for identifier: `gray` ``. What the comments say is checked when the game is made, and the rest before the first picture, since only the graphics device can. Textures cannot be read other than with `pixel`, because browsers refuse much of what a desktop would take. A shader that is right on one system can still be too slow on a small one, above all with loops: only a look at it on a phone tells.
 
 ### Text
 
@@ -1274,13 +1340,16 @@ The player makes one update for each picture, as a window does, and starts on th
 
 | | |
 |---|---|
-| Texture commands | Create, write or destroy the texture in a slot. Queued by `Window.textures`, and carried out once, before the next picture |
-| Vertices | 32 bytes: position in points after all transforms, place on the texture, colour with straight alpha |
+| Texture commands | Create, write or destroy the texture in a slot, or put a shader there. Queued by `Window.textures`, and carried out once, before the next picture |
+| Vertices | 32 bytes: position in points after all transforms, place on the texture, colour with straight alpha. Two for each corner of a picture with a shader |
 | Indices | Three for each triangle |
-| Draws | A range of the indices, and their texture slot, sampler, blend mode and clip in pixels |
+| Draws | A range of the indices, and their texture slot, sampler, blend mode, clip in pixels, shader and its settings |
+| Settings | 256 bytes for each shader with settings of its own |
 | Uniform, clear colour | From points to clip space, and the background |
 
 `begin` in `canvas.blood` starts a new draw when the state differs from the last draw's. Slot 0 is a white pixel, which shapes and the built-in font are drawn with, so they are no special case. Each blend mode is a pipeline, and a second one for the letters of fonts from files, each sampler a bind group with the uniform (group 0), and each texture a bind group (group 1).
+
+A shader of the game's is a pipeline for each blend mode, made when it is loaded. `shade.blood` has what goes around the author's text: the vertex shader, `pixel` and the rest. It comes after that text, so that the lines in a message are those of the file. The settings are in a buffer that is written once, and each draw says with an offset (group 2) which part of it is its own.
 
 WebGPU carries out all of a frame's buffer and texture writes before its first draw. So nothing is written twice for one frame, and what differs between draws has to be in the `Draw`. Texture changes come from `update` only, which has ended by then.
 
@@ -1307,6 +1376,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/painter.blood` | `Painter`: many pictures of them, with one graphics device |
 | `pulse/src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
+| `pulse/src/pulse/shader.blood` | `Shader`: what the comments of a `.wgsl` file say, and `Canvas.shade` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
 | `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
@@ -1319,6 +1389,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/tools/gen_font_tests.py`, `… font_tests_assets.blood` | And for fonts |
 | `pulse/src/pulse/internal/` | `pulse.internal`: what `pulse`, `pulse.web` and `pulse.debug` share, and [no game uses](#what-is-public) |
 | `… frame.blood` | [A frame](#a-frame) as data: vertices, draws, texture commands, blend modes and the WGSL shader, shared by both renderers |
+| `… shade.blood`, `shaders.blood` | What a shader is besides its file, and what the device says against it in one line. Pulse's own shaders |
 | `… step.blood`, `run.blood` | One update and one picture, for every host. The loop of a window, and GLFW's callbacks |
 | `… audio.blood`, `recording.blood` | [What is heard](#what-is-heard) as data, and who carries it out. What the header of a recording says |
 | `… truetype.blood`, `distance.blood` | What is in a `.ttf` file: outlines, widths and pairs. An outline as a picture of distances |

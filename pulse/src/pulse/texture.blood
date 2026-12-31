@@ -56,14 +56,15 @@ pub fn Texture.with_wrap(t: Texture, wrap: Wrap) -> Texture { Texture { options:
 /// The longest side of a texture. Every WebGPU device has room for it.
 pub const MAX_TEXTURE_SIDE: u32 = 8192
 
-/// The textures of a game: `Assets.textures` while it is made, and then `Window.textures`.
+/// The textures of a game, and its shaders, which have slots among them: `Assets.textures` while it is made, and then `Window.textures`.
 pub struct Textures {
-    /// By slot. Odd while it holds a texture, and one more after each `create` and `destroy`.
+    /// By slot. Odd while it holds a texture or a shader, and one more after each `create` and `destroy`.
     priv generations: Vec<u32>
     priv commands: Vec<internal.TextureCommand>
     priv bytes: Vec<u8>
     /// Those that are all of a file, for `Headless.swap_assets`.
     priv files: Vec<FileTexture>
+    priv shaders: Vec<FileShader> = []
 }
 
 priv struct FileTexture { name: str, texture: Texture }
@@ -82,14 +83,20 @@ pub fn Textures.create(mut t: Textures, pixels: Pixels, options: TextureOptions 
     requires pixels.width <= MAX_TEXTURE_SIDE && pixels.height <= MAX_TEXTURE_SIDE
 {
     let Pixels { width, height, .. } = pixels
+    let slot = take_slot(mut t)
+    let made = Texture { slot, generation: t.generations[slot.to_u64()], width, height, options }
+    t.commands.push(internal.TextureCommand { op: internal.TextureCommand.CREATE, slot: made.slot, width, height })
+    t.write(made.slot, pixels, 0, 0)
+    made
+}
+
+/// The first that is free.
+priv fn take_slot(mut t: Textures) -> u32 {
     let slot = 0u64
     while slot < t.generations.len() && t.generations[slot] % 2 == 1 { slot += 1 }
     if slot == t.generations.len() { t.generations.push(0) }
     t.generations[slot] += 1
-    let made = Texture { slot: slot.to_u32(), generation: t.generations[slot], width, height, options }
-    t.commands.push(internal.TextureCommand { op: internal.TextureCommand.CREATE, slot: made.slot, width, height })
-    t.write(made.slot, pixels, 0, 0)
-    made
+    slot.to_u32()
 }
 
 /// Replaces the pixels of a texture, from its top left corner or from `x`, `y`. The new ones must fit in it, and what

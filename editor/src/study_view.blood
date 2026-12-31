@@ -130,6 +130,8 @@ fn why_new(s: pulse.debug.Study, i: u64) -> str {
     if a.texture != b.texture { return if b.texture == 0 { "no picture" } else { "other picture" } }
     if a.blend != b.blend { return "blend mode" }
     if a.sampler != b.sampler { return "filter or wrap" }
+    if a.shader != b.shader { return if b.shader == 0 { "no shader" } else { "other shader" } }
+    if a.settings != b.settings { return "other settings" }
     "clip"
 }
 
@@ -147,7 +149,7 @@ fn fewer_calls(s: pulse.debug.Study) -> (u32, u32) {
     let (one_file, all) = (0u32, 0u32)
     for i in 1..std.num.max(s.calls.len(), 1) {
         let (a, b) = (s.calls[i - 1], s.calls[i])
-        let same_way = a.sampler == b.sampler && a.blend == b.blend && (a.clip_x, a.clip_y, a.clip_width, a.clip_height) == (b.clip_x, b.clip_y, b.clip_width, b.clip_height)
+        let same_way = a.sampler == b.sampler && a.shader == b.shader && a.settings == b.settings && a.blend == b.blend && (a.clip_x, a.clip_y, a.clip_width, a.clip_height) == (b.clip_x, b.clip_y, b.clip_width, b.clip_height)
         if !same_way { continue }
         if a.texture != 0 && b.texture != 0 { one_file += 1 } else { all += 1 }
     }

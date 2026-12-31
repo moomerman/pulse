@@ -301,3 +301,37 @@ test "a tile with edges takes each quarter from the frame that goes with the til
     assert (try path_yard("[0, 1, 2]")) is .Err(e) && e.message.contains("four frames")
     assert (try path_yard("[0, 1, 2, 5]")) is .Err(e) && e.message.contains("an edge of")
 }
+
+/// The hen has this shader.
+priv fn shaded_yard(shader: str) -> Headless<Yard> fails { Error } {
+    let hen = "\"at\": { \"x\": 30, \"y\": 40 }, \"scale\": 2,"
+    yard_of(YARD.replace(hen, "$hen \"shader\": $shader,"))?
+}
+
+priv fn shaded_message(shader: str) -> str { match try shaded_yard(shader) { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+/// Which draws have a shader.
+priv fn shaded_draws(h: Headless<Yard>) -> Vec<bool> { [d.shader != 0 for d in h.draw().draws] }
+
+priv fn hen_shader(h: Headless<Yard>) -> (f32, Color) {
+    if h.game.yard.get("hen") is .Some(hen) { if hen.shader is .Some(s) { return (s.get("width") ?? 0.0, s.get_color("color") ?? BLUE) } }
+    (0.0, BLUE)
+}
+
+test "a sprite in a scene has a shader, with its settings" {
+    let h = shaded_yard(("{ \"use\": \"outline\", \"width\": 2, \"color\": \"#ff0000\" }"))?
+    assert hen_shader(h) == (2.0, Color { r: 1.0, g: 0.0, b: 0.0 })
+    h.game.yard.edit("hen") { mut hen =>
+        hen.set("width", 1.5)
+        hen.set_color("color", GREEN)
+    }
+    assert hen_shader(h) == (1.5, GREEN)
+    assert shaded_draws(h) == [false, true, false, false]
+    h.game.yard.edit("hen") { mut hen => hen.shader = .None }
+    assert shaded_draws(h) == [false, false, false]
+    assert shaded_message("{ \"use\": \"outline\", \"wide\": 2 }") == "yard/yard.scene: \"hen\": outline has no such setting: \"wide\". It has color, width"
+    for wrong in ["{ \"use\": \"outline\", \"width\": true }", "{ \"use\": \"outline\", \"color\": \"red\" }", "3", "{}"] { assert shaded_message(wrong).contains("should look like") }
+    assert shaded_message("{ \"use\": \"outlin\" }").contains("no shader called \"outlin\"")
+    // A file comes with the scene, and Pulse's own is none.
+    assert named_files(std.bytes.of_str("{ \"shader\": { \"use\": \"frost.wgsl\" }, \"b\": { \"use\": \"outline\" }, \"use\": 3, \"file\": \"a.png\" }")) == ["frost.wgsl", "a.png"]
+}

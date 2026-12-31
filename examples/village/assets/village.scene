@@ -25,13 +25,13 @@
                 "TTTTTTTTTTTTTTTTTTTTTTTTT"
             ]
         },
-        { "kind": "sprite", "name": "duck 1", "sprite": "duck.sprite", "at": { "x": 744, "y": 288 }, "scale": 3 },
-        { "kind": "sprite", "name": "duck 2", "sprite": "duck.sprite", "at": { "x": 912, "y": 360 }, "scale": 3, "flip_x": true },
-        { "kind": "sprite", "name": "apple 1", "sprite": "apple.sprite", "at": { "x": 120, "y": 87 }, "scale": 3, "tags": ["apple"] },
-        { "kind": "sprite", "name": "apple 2", "sprite": "apple.sprite", "at": { "x": 1080, "y": 264 }, "scale": 3, "tags": ["apple"] },
-        { "kind": "sprite", "name": "apple 3", "sprite": "apple.sprite", "at": { "x": 600, "y": 744 }, "scale": 3, "tags": ["apple"] },
-        { "kind": "sprite", "name": "apple 4", "sprite": "apple.sprite", "at": { "x": 1080, "y": 792 }, "scale": 3, "tags": ["apple"] },
-        { "kind": "sprite", "name": "apple 5", "sprite": "apple.sprite", "at": { "x": 72, "y": 792 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "duck 1", "sprite": "duck.sprite", "at": { "x": 744, "y": 288 }, "scale": 3, "shader": { "use": "afloat.wgsl" } },
+        { "kind": "sprite", "name": "duck 2", "sprite": "duck.sprite", "at": { "x": 912, "y": 360 }, "scale": 3, "flip_x": true, "shader": { "use": "afloat.wgsl" } },
+        { "kind": "sprite", "name": "apple 1", "sprite": "apple.sprite", "at": { "x": 120, "y": 87 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
+        { "kind": "sprite", "name": "apple 2", "sprite": "apple.sprite", "at": { "x": 1080, "y": 264 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
+        { "kind": "sprite", "name": "apple 3", "sprite": "apple.sprite", "at": { "x": 600, "y": 744 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
+        { "kind": "sprite", "name": "apple 4", "sprite": "apple.sprite", "at": { "x": 1080, "y": 792 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
+        { "kind": "sprite", "name": "apple 5", "sprite": "apple.sprite", "at": { "x": 72, "y": 792 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
         { "kind": "sprite", "name": "gardener", "sprite": "gardener.sprite", "at": { "x": 312, "y": 360 }, "scale": 3 },
         {
             "kind": "map", "name": "crowns", "tiles": "ground.sprite", "scale": 3,

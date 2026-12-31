@@ -1,5 +1,5 @@
 /// `Canvas` records shapes as triangles, and sorts them into draws: runs of triangles with the same texture,
-/// sampling, blend mode and clip. internal/frame.blood says what becomes of them.
+/// sampling, blend mode, clip and shader. internal/frame.blood says what becomes of them.
 namespace pulse
 
 /// How what is drawn combines with what is there already.
@@ -28,6 +28,8 @@ pub struct Canvas {
     priv triangles: Vec<[u32; 3]>
     /// In order. `index_count` is not filled in: `internal.draw_at` works it out.
     priv draws: Vec<internal.Draw>
+    /// Those of the shaders, `internal.SETTINGS_FLOATS` for each `Draw.settings`.
+    priv settings: Vec<f32> = []
     /// Whether the next triangle still belongs to the last of `draws`, if it has the same texture and sampler.
     priv open: bool
     /// The scenes that have been drawn, each once.
@@ -37,7 +39,7 @@ pub struct Canvas {
     priv timers: Timers
 }
 
-/// What the `transform`, `blend` and `clip` blocks around a call have set.
+/// What the `transform`, `blend`, `clip` and `shade` blocks around a call have set.
 @derive(Copy, Eq)
 priv struct Scope {
     /// `.None` outside `transform`, where points stay exactly as they are.
@@ -45,6 +47,8 @@ priv struct Scope {
     blend: BlendMode = .Alpha
     /// `.None` is all of the canvas.
     clip: Option<internal.PixelRect> = .None
+    /// `.None` draws pictures as they are.
+    shade: Option<Shading> = .None
 }
 
 priv fn new_canvas() -> Canvas {
@@ -79,8 +83,8 @@ pub fn Canvas.bounds(c: Canvas) -> Rect { c.screen.bounds() }
 pub fn Canvas.transform(mut c: Canvas, t: Transform, body: |mut Canvas| -> () fails E) fails E {
     let before = c.scope
     let after = if before.transform is .Some(outer) { outer.mul(t) } else { t }
-    c.enter(.{ transform: if after == Transform.IDENTITY { .None } else { .Some(after) }, ..before })
-    defer { c.enter(before) }
+    enter(mut c, .{ transform: if after == Transform.IDENTITY { .None } else { .Some(after) }, ..before })
+    defer { enter(mut c, before) }
     body(mut c)?
 }
 
@@ -91,8 +95,8 @@ pub fn Canvas.transform(mut c: Canvas, t: Transform, body: |mut Canvas| -> () fa
 /// In a block in a block, the inner one counts.
 pub fn Canvas.blend(mut c: Canvas, mode: BlendMode, body: |mut Canvas| -> () fails E) fails E {
     let before = c.scope
-    c.enter(.{ blend: mode, ..before })
-    defer { c.enter(before) }
+    enter(mut c, .{ blend: mode, ..before })
+    defer { enter(mut c, before) }
     body(mut c)?
 }
 
@@ -103,14 +107,14 @@ pub fn Canvas.blend(mut c: Canvas, mode: BlendMode, body: |mut Canvas| -> () fai
 /// Its edges move to the nearest whole pixel, and are not smoothed.
 pub fn Canvas.clip(mut c: Canvas, area: Rect, body: |mut Canvas| -> () fails E) fails E {
     let before = c.scope
-    c.enter(.{ clip: .Some(c.clip_to(area)), ..before })
-    defer { c.enter(before) }
+    enter(mut c, .{ clip: .Some(c.clip_to(area)), ..before })
+    defer { enter(mut c, before) }
     body(mut c)?
 }
 
 /// At the start and end of every block.
-priv fn Canvas.enter(mut c: Canvas, scope: Scope) {
-    if scope.blend != c.scope.blend || scope.clip != c.scope.clip { c.open = false }
+priv fn enter(mut c: Canvas, scope: Scope) {
+    if scope.blend != c.scope.blend || scope.clip != c.scope.clip || scope.shade != c.scope.shade { c.open = false }
     c.scope = scope
 }
 
@@ -152,15 +156,15 @@ priv fn begin(mut c: Canvas, texture: u32, sampler: u32, letters: bool = false) 
         let last = c.draws.len() - 1
         if c.draws[last].texture == texture && c.draws[last].sampler == sampler { return true }
     }
-    begin_draw(mut c, texture, sampler, letters)
+    begin_draw(mut c, texture, sampler, internal.blend_index(c.scope.blend, letters), 0, 0)
 }
 
 /// Starts another draw, unless the last one will do after all, as after a block in which nothing was drawn.
 @inline(never)
-priv fn begin_draw(mut c: Canvas, texture: u32, sampler: u32, letters: bool) -> bool {
+priv fn begin_draw(mut c: Canvas, texture: u32, sampler: u32, blend: u32, shader: u32, settings: u32) -> bool {
     let clip = c.current_clip()
     if clip.width == 0 || clip.height == 0 { return false }
-    let next = internal.Draw { first_index: internal.index_count(c), index_count: 0, texture, sampler, blend: internal.blend_index(c.scope.blend, letters), clip }
+    let next = internal.Draw { first_index: internal.index_count(c), index_count: 0, texture, sampler, blend, clip, shader, settings }
     let same = c.draws.len() > 0 && internal.Draw { first_index: next.first_index, ..c.draws[c.draws.len() - 1] } == next
     if !same { c.draws.push(next) }
     c.open = true
@@ -182,13 +186,14 @@ priv fn face(mut c: Canvas, i: u32, j: u32, k: u32) { c.triangles.push([i, j, k]
 priv fn begin_plain(mut c: Canvas) -> bool { begin(mut c, WHITE_SLOT, 0) }
 priv fn plain_vertex(mut c: Canvas, point: Vec2, color: Color) -> u32 { vertex(mut c, point, Vec2.ZERO, color) }
 
-/// Fills everything, over anything drawn so far. In a `transform`, `blend` or `clip` block, the
+/// Fills everything, over anything drawn so far. In a `transform`, `blend`, `clip` or `shade` block, the
 /// rest of the block is drawn as if there were none around it.
 pub fn Canvas.clear(mut c: Canvas, color: Color) {
     c.scope = Scope { transform: c.look }
     c.background = color
     c.scenes.clear()
     c.vertices.clear()
+    c.settings.clear()
     c.triangles.clear()
     c.draws.clear()
     c.open = false

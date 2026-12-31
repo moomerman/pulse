@@ -23,7 +23,7 @@ pub struct Headless<G> {
     priv played: Vec<str> = []
 }
 
-/// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot.
+/// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot. A shader has its text, `width` bytes, and a `height` of 0.
 priv struct Kept {
     width: u32 = 0
     height: u32 = 0
@@ -70,16 +70,17 @@ pub fn Headless.new<G: Game>(new: |mut Assets| -> G fails E, config: Headless.Co
 }
 
 /// Goes on with other versions of the files that the game was made with. True if that is all it takes: every file that has
-/// changed is a sound, or a picture of the same size as before, and the game has the new ones now. False, changing nothing, if the
+/// changed is a sound, a picture of the same size as before, or a shader with the same settings, and the game has the new ones now. False, changing nothing, if the
 /// game has to be made again to see the change. So it is with a level, or a `.sprite` file. Fails if one of the pictures cannot be read.
 ///
-/// It goes by the textures and sounds that `Assets.texture`, `Assets.sprite` and `Assets.sound` made. What a game has made of the same picture by other
+/// It goes by the textures, shaders and sounds that `Assets.texture`, `Assets.sprite`, `Assets.shader` and `Assets.sound` made. What a game has made of the same picture by other
 /// means, from its `Assets.pixels` for instance, stays as it is.
 pub fn Headless.swap_assets<G>(mut h: Headless<G>, assets: AssetBundle) -> bool fails { Error } {
     let files = digests_of(assets)
     if files.len() != h.files.len() { return false }
     let changed: Vec<(Texture, Pixels)> = []
     let heard: Vec<Reloaded> = []
+    let shaders: Vec<(u32, str)> = []
     for i in 0..files.len() {
         if files[i].name != h.files[i].name { return false }
         if files[i].digest == h.files[i].digest { continue }
@@ -91,11 +92,20 @@ pub fn Headless.swap_assets<G>(mut h: Headless<G>, assets: AssetBundle) -> bool 
             changed.push((f.texture, move pixels))
             shown = true
         }
+        for f in h.window.textures.shaders {
+            if f.name != files[i].name { continue }
+            let text = shader_text(assets, f.name)?
+            // The game has the settings of the old one, and the values that it has given them.
+            if parse_shader(f.name, text)? != f.file { return false }
+            shaders.push((f.slot, internal.whole_shader(f.name, text, f.file.room.to_f32(), !f.file.settings.is_empty())))
+            shown = true
+        }
         let again = reload_sounds(h.window.sounds, assets, files[i].name)?
         if !shown && again.is_empty() { return false }
         heard.append_move(move again)
     }
     for (texture, pixels) in changed { h.window.textures.update(texture, pixels) }
+    for (slot, whole) in shaders { write_shader(mut h.window.textures, slot, whole) }
     for r in heard { swap_sound(mut h.window.sounds, r) }
     h.run_commands()
     h.files = move files
@@ -182,6 +192,10 @@ priv fn Headless.run_commands<G>(mut h: Headless<G>) {
         if c.op == internal.TextureCommand.CREATE {
             if slot == h.kept.len() { h.kept.push(Kept {}) }
             h.kept[slot] = Kept { width: c.width, height: c.height, bytes: Vec.zeroed_u8(internal.byte_count(c.width, c.height)) }
+        } else if c.op == internal.TextureCommand.SHADER {
+            if slot == h.kept.len() { h.kept.push(Kept {}) }
+            let text = internal.bytes_of(h.window.textures, c)
+            h.kept[slot] = Kept { width: c.width, bytes: text.to_vec(), digest: std.hash.wyhash(text, 0) }
         } else if c.op == internal.TextureCommand.WRITE {
             let rows = internal.bytes_of(h.window.textures, c)
             let row = c.width.to_u64() * 4

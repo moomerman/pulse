@@ -53,7 +53,7 @@ fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
         let others: Vec<str> = []
         if i < parts.len() {
             match file.things[i] {
-                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "tags"])
+                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "tags", "shader"])
                 .Map { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "tiles", "at", "scale", "base", "key", "rows"])
             }
         }
@@ -83,6 +83,7 @@ priv fn thing_text(t: Thing) -> str {
             if s.tint != "#ffffff" { fields.push("\"tint\": ${std.json.encode(s.tint)}") }
             if s.hidden { fields.push("\"hidden\": true") }
             if !s.tags.is_empty() { fields.push("\"tags\": [${std.text.join([std.json.encode(x) for x in s.tags], ", ")}]") }
+            if s.shader != "" { fields.push("\"shader\": ${s.shader}") }
             for o in t.others { fields.push(o.clone()) }
             "        { ${std.text.join(fields, ", ")} }"
         }

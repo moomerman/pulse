@@ -11,7 +11,7 @@ priv const POND: str = """
                 "#~"
             ]
         },
-        { "kind": "sprite", "name": "duck 1", "sprite": "duck.sprite", "at": { "x": 20, "y": 30.5 }, "scale": 2, "tags": ["bird"], "note": {"by":"me"} },
+        { "kind": "sprite", "name": "duck 1", "sprite": "duck.sprite", "at": { "x": 20, "y": 30.5 }, "scale": 2, "tags": ["bird"], "shader": { "use": "outline", "width": 2 }, "note": {"by":"me"} },
         { "kind": "sprite", "sprite": "duck.sprite", "at": { "x": 24, "y": 30 }, "turn": 90, "flip_x": true, "play": "swim", "tint": "#ff0000", "hidden": true }
     ],
     "grid": 8
