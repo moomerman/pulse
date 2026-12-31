@@ -1,0 +1,59 @@
+namespace pulse.internal
+
+priv fn read(mut r: PadReader, readings: [PadReading], focused: bool) -> Vec<pulse.Event> {
+    let events: Vec<pulse.Event> = []
+    r.read(readings, focused, mut events)
+    events
+}
+
+test "only changes become events" {
+    let r = PadReader {}
+    assert read(mut r, [], true).is_empty()
+    let pad = PadReading { device: 5, buttons: 1, left_x: 0.5, right_trigger: 0.25 }
+    assert read(mut r, [pad], true) == [
+        pulse.Event.PadConnected { pad: 0, connected: true }, .PadButton { pad: 0, button: .South, down: true }
+        .PadStick { pad: 0, side: .Left, to: .{ x: 0.5, y: 0.0 } }, .PadTrigger { pad: 0, side: .Right, to: 0.25 }
+    ]
+    assert read(mut r, [pad], true).is_empty()
+    assert read(mut r, [PadReading { buttons: 1u32 << 15, ..pad }], true) == [
+        pulse.Event.PadButton { pad: 0, button: .South, down: false }, .PadButton { pad: 0, button: .Right, down: true }
+    ]
+}
+
+test "a player keeps the pad, and the next one gets the first free place" {
+    let r = PadReader {}
+    let (a, b, c) = (PadReading { device: 3 }, PadReading { device: 8 }, PadReading { device: 1 })
+    assert read(mut r, [a, b], true).len() == 2
+    assert read(mut r, [b], true) == [pulse.Event.PadConnected { pad: 0, connected: false }]
+    assert read(mut r, [PadReading { buttons: 2, ..b }], true) == [pulse.Event.PadButton { pad: 1, button: .East, down: true }]
+    assert read(mut r, [c, PadReading { buttons: 2, ..b }], true) == [pulse.Event.PadConnected { pad: 0, connected: true }]
+    // There are four places.
+    assert read(mut r, [c, PadReading { buttons: 2, ..b }, a, .{ device: 20 }, .{ device: 21, buttons: 1 }], true).len() == 2
+}
+
+test "a pad is let go while the game has not got the keyboard, and what a driver says is made fit" {
+    let r = PadReader {}
+    let pad = PadReading { buttons: 1, left_y: -1.5, left_trigger: std.f32.NAN }
+    let seen = read(mut r, [pad], true)
+    assert seen.contains(.PadStick { pad: 0, side: .Left, to: .{ x: 0.0, y: -1.0 } }) && seen.len() == 3
+    assert read(mut r, [pad], false) == [pulse.Event.PadButton { pad: 0, button: .South, down: false }, .PadStick { pad: 0, side: .Left, to: pulse.Vec2.ZERO }]
+    assert read(mut r, [pad], false).is_empty()
+}
+
+test "a GLFW pad has the same buttons as a browser's" {
+    // From glfw3.h: a `GLFWgamepadstate` of 40 bytes, with the axes at 16.
+    assert std.mem.size_of<glfw.GamepadState>() == 40 && std.mem.size_of<PadReading>() == 32
+    let names: [pulse.PadButton; 15] = [.South, .East, .West, .North, .LeftShoulder, .RightShoulder, .Select, .Start, .South, .LeftStick, .RightStick, .Up, .Right, .Down, .Left]
+    for i in 0..15u64 {
+        let s = glfw.GamepadState {}
+        s.buttons[i] = 1
+        // The one with the logo is no button of ours.
+        let want: Vec<pulse.Event> = if i == 8 { [] } else { [.PadButton { pad: 0, button: names[i], down: true }] }
+        let r = PadReader {}
+        let _ = read(mut r, [reading_of(0, glfw.GamepadState {})], true)
+        assert read(mut r, [reading_of(0, s)], true) == want
+    }
+    let s = glfw.GamepadState {}
+    s.axes = [0.1, 0.2, 0.3, 0.4, -1.0, 1.0]
+    assert reading_of(4, s) == PadReading { device: 4, left_x: 0.1, left_y: 0.2, right_x: 0.3, right_y: 0.4, right_trigger: 1.0 }
+}

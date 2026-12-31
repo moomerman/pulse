@@ -26,6 +26,10 @@ pub trait Game {
 pub struct Window {
     pub keys: Keys
     pub mouse: Mouse
+    /// Gamepads.
+    pub pads: Pads
+    /// Fingers on a touch screen.
+    pub touches: Touches
     /// Makes, changes and destroys textures. Those that the game always needs it makes at the start, from its `Assets`.
     pub textures: Textures
     /// Plays and stops sounds, which the game makes at the start as well.
@@ -35,6 +39,7 @@ pub struct Window {
     priv frame: u64
     priv focused: bool
     priv lost_focus: bool
+    priv controls: Controls
     priv quitting: bool
     priv wanted_size: Option<(f32, f32)>
     priv timers: Timers
@@ -43,8 +48,8 @@ pub struct Window {
 /// Before the first update. `start` is what `Window.time` will be in it.
 priv fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds) -> Window {
     Window {
-        keys: new_keys(), mouse: new_mouse(), textures: move textures, sounds: move sounds, screen: internal.Screen.new(1.0, 1.0, 1.0)
-        time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None, timers: Timers {}
+        keys: new_keys(), mouse: new_mouse(), pads: new_pads(), touches: new_touches(), textures: move textures, sounds: move sounds, screen: internal.Screen.new(1.0, 1.0, 1.0)
+        time: start, frame: 0, focused, lost_focus: false, controls: .Keyboard, quitting: false, wanted_size: .None, timers: Timers {}
     }
 }
 
@@ -67,6 +72,9 @@ pub fn Window.is_focused(w: Window) -> bool { w.focused }
 /// Whether the user went to another window since the last update, for a game that then pauses itself. Also
 /// true if they have come back already.
 pub fn Window.lost_focus(w: Window) -> bool { w.lost_focus }
+/// What the player used last, for a hint that names the right button: "press Space", or "tap". On a phone or tablet it is `.Touch` from the
+/// start.
+pub fn Window.controls(w: Window) -> Controls { w.controls }
 
 /// Makes this update the last.
 pub fn Window.quit(mut w: Window) { w.quitting = true }

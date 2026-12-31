@@ -1,0 +1,125 @@
+/// Fingers on a touch screen, and a stick to be drawn on one. Only a browser has them: GLFW passes on a touch screen as a mouse.
+namespace pulse
+
+/// A finger on the screen, or one that has just left it. Points are as for the mouse.
+@derive(Copy, Eq, Show)
+pub struct Touch {
+    /// The same until it is lifted, and no other's in the meantime.
+    pub id: u32
+    pub at: Vec2
+    /// Where it came down.
+    pub start: Vec2
+    /// Movement since the last update.
+    pub delta: Vec2
+    /// It came down since the last update.
+    pub began: bool
+    /// It was lifted since the last update. Then this is the last update that has it, and `at` is where that was. A quick tap has both.
+    pub ended: bool
+}
+
+/// The fingers on the screen. `Window.touches` in an update.
+///
+/// The first finger is the mouse as well, with its left button held. So a game that asks only for the mouse can be played with a finger.
+pub struct Touches { priv touches: Vec<Touch> }
+
+priv fn new_touches() -> Touches { Touches { touches: [] } }
+
+/// Every finger that is there or was since the last update, the one that came first first.
+pub fn Touches.all(t: Touches) -> [Touch] { t.touches }
+/// One of them, for a game that goes on with the same finger.
+pub fn Touches.get(t: Touches, id: u32) -> Option<Touch> {
+    let found: Option<Touch> = .None
+    // The last of that number: another finger may have come down since the first was lifted.
+    for f in t.touches { if f.id == id { found = .Some(f) } }
+    found
+}
+/// Whether a finger came down in `area` since the last update: a button on the screen.
+pub fn Touches.pressed_in(t: Touches, area: Rect) -> bool { std.slice.any(t.touches) { f => f.began && area.contains(f.start) } }
+/// Whether a finger is in `area` now, wherever it came down. A quick tap counts, for one update.
+pub fn Touches.held_in(t: Touches, area: Rect) -> bool { std.slice.any(t.touches) { f => (!f.ended || f.began) && area.contains(f.at) } }
+
+priv fn begin_touches(mut t: Touches) {
+    t.touches.retain { f => !f.ended }
+    for f in mut t.touches {
+        f.delta = Vec2.ZERO
+        f.began = false
+    }
+}
+
+/// False if there is a finger of this number already.
+priv fn press_touch(mut t: Touches, id: u32, at: Vec2) -> bool {
+    for f in t.touches { if f.id == id && !f.ended { return false } }
+    t.touches.push(Touch { id, at, start: at, delta: Vec2.ZERO, began: true, ended: false })
+    true
+}
+
+priv fn move_touch(mut t: Touches, id: u32, to: Vec2) {
+    for f in mut t.touches {
+        if f.id == id && !f.ended {
+            f.delta = f.delta.add(to.sub(f.at))
+            f.at = to
+        }
+    }
+}
+
+priv fn lift_touch(mut t: Touches, id: u32) { for f in mut t.touches { if f.id == id { f.ended = true } } }
+priv fn lift_all(mut t: Touches) { for f in mut t.touches { f.ended = true } }
+
+/// A stick on the screen, for a thumb. It comes up wherever a finger touches its area, and is gone when that is lifted.
+///
+///     g.stick.update(w.touches, .{ w: w.width() / 2.0, ..w.bounds() })     // the left half
+///     let way = g.stick.direction()
+///     ...
+///     g.stick.draw(mut c)                                                  // last, over everything else
+@derive(Copy)
+pub struct TouchStick {
+    /// The finger that has it.
+    priv finger: Option<u32>
+    priv base: Vec2
+    priv knob: Vec2
+}
+
+/// From its middle to its edge.
+priv const STICK_REACH: f32 = 56.0
+
+pub fn TouchStick.new() -> TouchStick { TouchStick { finger: .None, base: Vec2.ZERO, knob: Vec2.ZERO } }
+
+/// Follows its finger, or takes one that comes down in `area`. In every update.
+pub fn TouchStick.update(mut s: TouchStick, touches: Touches, area: Rect) {
+    if s.finger is .Some(id) {
+        match touches.get(id) {
+            .Some(f) if !f.ended => {
+                s.knob = f.at
+                // It comes along with a thumb that goes too far, so that turning back is felt at once.
+                let off = s.knob.sub(s.base)
+                if off.length() > STICK_REACH { s.base = s.knob.sub(off.normalize_or_zero().scale(STICK_REACH)) }
+                return
+            }
+            _ => { s.finger = .None }
+        }
+    }
+    for f in touches.all() {
+        if f.began && !f.ended && area.contains(f.start) {
+            s = TouchStick { finger: .Some(f.id), base: f.start, knob: f.at }
+            return
+        }
+    }
+}
+
+/// As `Pad.stick`: exactly zero when nobody has it.
+pub fn TouchStick.direction(s: TouchStick) -> Vec2 {
+    if s.finger is .None { return Vec2.ZERO }
+    without_dead_zone(s.knob.sub(s.base).scale(1.0 / STICK_REACH))
+}
+/// Whether a finger has it.
+pub fn TouchStick.is_held(s: TouchStick) -> bool { s.finger is .Some(_) }
+
+/// Nothing, unless a finger has it. Outside every `transform`, since fingers know of none.
+pub fn TouchStick.draw(s: TouchStick, mut c: Canvas) {
+    if s.finger is .None { return }
+    let off = s.knob.sub(s.base)
+    let knob = s.base.add(off.normalize_or_zero().scale(std.f32.min(off.length(), STICK_REACH)))
+    c.circle(s.base, STICK_REACH + 12.0, Color.BLACK.with_alpha(0.22))
+    c.circle(s.base, STICK_REACH + 8.0, Color.WHITE.with_alpha(0.16))
+    c.circle(knob, 26.0, Color.WHITE.with_alpha(0.5))
+}

@@ -61,7 +61,7 @@ blood build thirst.main -o examples/thirst/thirst
 examples/thirst/thirst
 ```
 
-Arrow keys or WASD steer, Space or P pauses, Space starts again after the end, Escape quits. It also pauses when you go to another window. `--seed N` puts the drops in the same places every time, `--frames N` quits by itself, and `--shots DIR` plays without a window and saves pictures: PPM files, or PNG with `--png`.
+Arrow keys or WASD steer, Space or P pauses, Space starts again after the end, Escape quits. It also pauses when you go to another window. A gamepad steers with its stick or directional pad, and Start pauses. On a touch screen, swipe to steer; two fingers pause, and a tap goes on. `--seed N` puts the drops in the same places every time, `--frames N` quits by itself, and `--shots DIR` plays without a window and saves pictures: PPM files, or PNG with `--png`.
 
 **Sprites**, in `examples/sprites`, shows what textures can do: sprites from a sheet, filters, tiles, blend modes, clips, and one that changes in every frame. Two of them are PNG files, in `examples/sprites/assets`, and two are made in code. Space pauses, Escape quits.
 
@@ -74,14 +74,14 @@ blood build sprites.embedded.main -o examples/sprites/sprites-embedded   # the s
 
 `python3 -I tools/draw_sprites.py examples/sprites/assets` draws the files again, from the text in that script. After that, embed them again too: see [asset files](#asset-files).
 
-**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. Both are [sprites](#sprites). There are [sounds](#sound) for planting, for nectar and for the wind. `python3 -I tools/draw_garden.py examples/garden/assets` draws the pictures and makes the wind.
+**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. A gamepad's stick moves the bee too, and its lowest button plants; on a touch screen a tap plants, and the bee flies to a finger. Both are [sprites](#sprites). There are [sounds](#sound) for planting, for nectar and for the wind. `python3 -I tools/draw_garden.py examples/garden/assets` draws the pictures and makes the wind.
 
 ```sh
 blood build garden.main -o examples/garden/garden
 examples/garden/garden
 ```
 
-**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys or WASD move the gardener, who looks for five apples; walls, fences, trees and water are in the way. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. `python3 -I tools/draw_village.py examples/village/assets` draws its pictures.
+**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys, WASD, a gamepad or a thumb on a touch screen move the gardener, who looks for five apples; walls, fences, trees and water are in the way. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. `python3 -I tools/draw_village.py examples/village/assets` draws its pictures.
 
 ```sh
 blood build village.main -o examples/village/village
@@ -190,6 +190,7 @@ With other errors to catch as well, the pattern is `pulse.Error { message, .. } 
 | `keys.text` | The text typed |
 | `mouse.pressed`, `mouse.released`, `mouse.is_held` | `.Left`, `.Right`, `.Middle`, `.Back`, `.Forward` |
 | `mouse.position`, `mouse.delta`, `mouse.scroll` | Points, and wheel steps |
+| `pads`, `touches`, `controls` | [Gamepads, fingers, and which of them was used last](#gamepads-and-touch) |
 | `width`, `height`, `scale`, `bounds` | Size in points, pixels per point, and all of it as a `Rect` |
 | `textures.create`, `update`, `destroy`, `contains` | Pictures for `draw` to use, made or changed while the game runs: [textures](#textures) |
 | `time`, `frame` | Seconds played, and updates before this one |
@@ -223,6 +224,45 @@ Points are `pulse.Vec2`, areas `pulse.Rect` and colours `pulse.Color`. In a call
 | `Color` | `hex`, `with_alpha`, `mix`, `BLACK`, `WHITE` |
 
 Angles are in radians, from 0 to the right, and clockwise on screen. For numbers, there is `std.f32.lerp`. Colours can be constants: `const RUST: pulse.Color = pulse.Color.hex(0xb7410e)`. `mix` works on the sRGB values as they are, like gradients and blending, so mixing two colours gives what a gradient between them shows.
+
+### Gamepads and touch
+
+```blood
+pub struct Diver { at: pulse.Vec2, air: f32 = 1.0, stick: pulse.TouchStick }
+
+const BREATHE: pulse.Rect = pulse.Rect { x: 20.0, y: 20.0, w: 120.0, h: 60.0 }
+
+fn Diver.update(mut d: Diver, mut w: pulse.Window, dt: f32) {
+    // A thumb on the lower part of the screen, or a gamepad.
+    d.stick.update(w.touches, .{ y: 100.0, h: w.height() - 100.0, ..w.bounds() })
+    let way = if d.stick.is_held() { d.stick.direction() } else { w.pads.direction() }
+    d.at = d.at.add(way.scale(200.0 * dt))
+    if w.pads.pressed(.South) || w.touches.pressed_in(BREATHE) { d.air = 1.0 }
+}
+
+fn Diver.hint(w: pulse.Window) -> str {
+    match w.controls() { .Keyboard => "arrows swim", .Pad => "the stick swims", .Touch => "a thumb swims" }
+}
+```
+
+`draw` ends with `d.stick.draw(mut c)`, which draws the stick under the thumb.
+
+| `w.pads`, for one player with any gamepad | |
+|---|---|
+| `direction()` | Where to go: the directional pad, or else the left stick. As long as it is pushed far, from 0 to 1 |
+| `stick(.Left)`, `trigger(.Right)` | A stick, down and right positive, and exactly zero when it is let go. A trigger, from 0 to 1 |
+| `pressed`, `released`, `is_held`, `any_pressed`, `any_held` | `pulse.PadButton`, by place: `.South` is A on an Xbox pad and a cross on a PlayStation one. Then `.East`, `.West`, `.North`, `.LeftShoulder`, `.LeftTrigger`, `.Select`, `.Start`, `.LeftStick`, `.Up`, ... |
+| `player(1)` | The pad of the second player alone, with the same questions. There are up to four, and each keeps its number until it is unplugged |
+| `count()`, `lost()` | How many there are, and whether one was just unplugged, for a game that then pauses |
+
+| `w.touches`, in a browser | |
+|---|---|
+| `all()`, `get(id)` | Every `pulse.Touch`: `id`, `at`, `start`, `delta`, and whether it `began` or `ended` since the last update |
+| `pressed_in(area)`, `held_in(area)` | Buttons on the screen |
+
+The first finger is also the mouse, with the left button held, so a game that needs only the mouse can be played on a phone as it is. `w.mouse.is_touch()` tells the two apart. On a phone or tablet `w.controls()` is `.Touch` from the start.
+
+A pad that its maker laid out in a way nobody has told GLFW or the browser about is not seen. A browser shows a pad only after one of its buttons was pressed. While the game has not got the keyboard, pads and fingers count as let go. In a test, `h.tap_pad(.South)` and `h.touch(at)` are like `h.tap`. To try touch without a phone, use the device mode in a browser's developer tools.
 
 ### Transforms
 
@@ -904,6 +944,8 @@ In a project of `tools/new_game.sh` that is `python3 engine/pulse/tools/share_ga
 | `Bat.app` | On a Mac only: the game as an app, with its assets inside |
 | `bat-mac.zip` | The same, to send to somebody |
 
+`python3 pulse/tools/share_game.py bat try` plays what is in `web/` in the browser, until Ctrl+C.
+
 The page is the game's own `web/index.html`, with its `import` and folder of assets changed, and whatever else is in `web/` goes along. Its `<title>` is the game's name, also of the app, unless there is a `--title`. A square `icon.png` beside `package.blood`, best of 1024 by 1024 pixels, is the icon of both. The app needs a `main`, `bat.main`, and `--id com.example.bat` gives it an identifier of your own.
 
 A browser needs WebGPU, and the site HTTPS. The app is for the kind of Mac that it was made on, Apple silicon or Intel, with macOS 11 or later.
@@ -933,7 +975,7 @@ pulse.web.handle(mut call, [], { _, seed => cave.Cave.new(seed) }, cave.Cave.upd
 
 Add `?seed=7` to a page's address for the same random numbers every time, as with `--seed 7` in Thirst, and `?t=1.5` to freeze the time at 1.5 seconds.
 
-wgpu-native does not run in a browser, so `pulse/web/host.js` takes the place of `run.blood` and `renderer.blood` in `pulse/src/pulse/internal`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. In the same way it plays with Web Audio [what is to be heard](#what-is-heard). The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `pulse/package.blood` needs no wasm-only linker flags, which would break the native link.
+wgpu-native does not run in a browser, so `pulse/web/host.js` takes the place of `run.blood` and `renderer.blood` in `pulse/src/pulse/internal`. It passes the page's keyboard, mouse, wheel, touch and focus events to the module, tells it before every update how the gamepads are, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. In the same way it plays with Web Audio [what is to be heard](#what-is-heard). The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `pulse/package.blood` needs no wasm-only linker flags, which would break the native link.
 
 A module has fifteen of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to load, open, update, draw or close. `load` comes first: then `web_asset_name` tells the page which files to fetch, `web_asset` takes each, and `open` makes the game with them. If that fails, `web_message` says why. The others are the same for every game and stay in `pulse/src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
 
@@ -960,6 +1002,7 @@ The editor builds the player and the game itself, into `.editor/` in the project
 | Arrange | F8 | Stops the game, and what is in its [scene](#arranging-a-scene) can be moved |
 | Reload | F5 | Builds again if the source has changed, and reads the assets again. The state stays |
 | Restart | Shift+F5 | A new game |
+| Share | | Makes [what players get](#sharing-a-game) |
 
 All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
@@ -974,6 +1017,14 @@ editor/editor examples/garden --offscreen --do "open bee.sprite; wait 3; colour 
 ```
 
 The last one changes `bee.png`.
+
+### Sharing from the editor
+
+"Share" runs [`share_game.py`](#sharing-a-game) for the project, while the game goes on, and the panel on the right lists what is in `share/` then: a folder and a zip for the web, and on a Mac an app and its zip. "Try it in the browser" plays the web page from this machine, until the editor ends, and "Show in Finder" opens the folder. If the game does not build, the panel says why. Signing for Apple needs the command. A project from before this was there needs a new copy of `pulse` in `engine/`.
+
+```sh
+editor/editor examples/garden --offscreen --do "until running; share; until shared; print"
+```
 
 ### Speed
 
@@ -1232,6 +1283,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/text.blood`, `font.blood` | `Canvas.text` and `text_bounds`, and the dots of the built-in font |
 | `pulse/src/pulse/typeface.blood` | `Font` and `Assets.font`: the letters of a file on one texture, and where they go in a line |
 | `pulse/src/pulse/input.blood`, `key.blood` | `Keys`, `Mouse` and `Event`: what is held and what changed |
+| `pulse/src/pulse/pads.blood`, `touches.blood` | `Pads`, and `Touches` with `TouchStick`. `internal/pad_reader.blood` compares how the gamepads are with how they were |
 | `pulse/src/pulse/run.blood` | `Config`, `run` and the layers it needs |
 | `pulse/src/pulse/headless.blood` | `Headless`: games without a window |
 | `pulse/src/pulse/painter.blood` | `Painter`: many pictures of them, with one graphics device |
@@ -1307,7 +1359,7 @@ The second needs `clang`, and also checks that every size and offset is the same
 - Fonts only from `.ttf` files, without ligatures, and without scripts whose letters join or change places. The built-in font has printable ASCII only.
 - Of image files, only PNG can be read. Colour profiles in them are ignored. No mipmaps or drawing into a texture. A clip is always upright.
 - All files are read before the game starts, and stay in memory until it has been made. None can be loaded later, nor again when it changes, except [in an editor](#changing-a-game-while-it-runs).
-- The numeric keypad, gamepads, touch and key repeats are not covered. In a browser, how far one wheel step scrolls is a guess.
+- The numeric keypad and key repeats are not covered. Gamepads do not rumble, and do not reach a game that runs in the editor. Touch is for browsers: in a window a touch screen is a mouse. Gamepads were tried only in tests and with a simulated one in Chromium, and touch with simulated fingers there. In a browser, how far one wheel step scrolls is a guess.
 - A lost surface is configured again, not created again.
 - In a browser the scene needs WebGPU, on `localhost` or over HTTPS, and has no fallback. After a lost device or any other error it stops and says so; reload to start again.
 - The browser build has only been run in headless Chrome on macOS.

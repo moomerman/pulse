@@ -1,0 +1,248 @@
+/// A game to give away. pulse/tools/share_game.py makes it; here are the button that starts that, and the panel that says what came of it.
+namespace editor
+
+/// What the panel's buttons ask for.
+@derive(Copy, Eq, Show)
+enum ShareDo {
+    /// From the toolbar: shows the panel, too.
+    Begin
+    /// Plays what was made for the web, in the browser.
+    Try
+    /// Shows the folder in the system's own window for files.
+    Reveal
+}
+
+/// How far it is.
+@derive(Eq, Show)
+enum Shared { Never, Working, Done { made: Vec<Made> }, Failed { text: str } }
+
+/// Something that is there now: `path` begins in the project's `share/`.
+@derive(Eq, Show)
+struct Made { path: str, size: str }
+
+struct Sharing {
+    shared: Shared = .Never
+    /// For the workshop.
+    asked: Option<ShareDo> = .None
+    /// Why the browser or the folder cannot be shown.
+    trouble: str = ""
+}
+
+fn Sharing.is_over(s: Sharing) -> bool { s.shared is .Done { .. } | .Failed { .. } }
+
+fn Editor.do_share(mut e: Editor, what: ShareDo) {
+    e.sharing.trouble = ""
+    if what == .Begin {
+        e.go_to_tab(.None)
+        e.stop_arranging()
+        e.panel = .Share
+        // Once is enough.
+        if e.sharing.shared is .Working { return }
+        e.sharing.shared = .Working
+    }
+    e.sharing.asked = .Some(what)
+}
+
+/// Another program, which the editor never waits for.
+linear struct Job { child: std.sys.IoChild, said: std.bytes.Bytes }
+
+enum JobTurn { Busy, Over { ok: bool, text: str } }
+
+fn Job.start(folder: str, args: [str]) -> Option<Job> needs { std.sys.Process } {
+    let c = std.sys.command(args[0])
+    for a in args[1..args.len()] { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, folder)
+    let options = std.sys.SpawnOptions { stderr: std.sys.Stream.MergeStdout, stdin: std.sys.StdinMode.Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(c, options) catch { _ => return .None }
+    .Some(Job { child: move child, said: std.bytes.Bytes.new() })
+}
+
+fn Job.turn(mut j: Job) -> JobTurn {
+    while true {
+        let n = j.child.read_stdout_within(mut j.said, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return .Busy
+            _ => 0
+        }
+        if n == 0 { break }
+    }
+    match j.child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) } {
+        .None => .Busy
+        .Some(code) => .Over { ok: code is .Code { code: 0 }, text: std.text.from_utf8_lossy(j.said.view_of()).trim() }
+    }
+}
+
+fn Job.close(move j: Job) needs { std.sys.Process } {
+    let Job { child, .. } = move j
+    child.abort()
+}
+
+/// The lines of the tool that have a size and a path in `folder`/share, as "   0.8 MB  /games/bat/share/web".
+fn made_of(text: str, folder: str) -> Vec<Made> {
+    let out: Vec<Made> = []
+    let start = "$folder/share/"
+    for raw in text.lines() {
+        let line = raw.trim()
+        let at = line.find(start) catch { _ => continue }
+        let size = line[0..at].trim()
+        if size.ends_with(" MB") { out.push(Made { path: line[at + start.len()..line.len()].clone(), size: size.clone() }) }
+    }
+    out
+}
+
+/// What the tool said, without its own name before it.
+fn share_trouble(text: str) -> str { if text.trim() == "" { "It ended without a word." } else { text.trim().replace("share_game.py: ", "") } }
+
+/// The tool of the `pulse` that the game is made with, or nothing if that is from before there was one.
+priv fn Workshop.share_tool(w: Workshop) -> Option<str> needs { std.sys.Fs } {
+    for part in ["pulse", "engine/pulse"] {
+        let path = std.path.join(w.workspace, "$part/tools/share_game.py")
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    }
+    .None
+}
+
+/// True if the window has to be drawn again.
+fn Workshop.turn_share(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let new = false
+    let folder = w.folder.clone()
+    if e.sharing.asked.take() is .Some(what) {
+        new = true
+        match what {
+            .Begin => {
+                if w.share_tool() is .Some(tool) {
+                    let job = Job.start(w.workspace, ["python3", tool, folder.clone()])
+                    if job is .None { e.sharing.shared = .Failed { text: "It needs python3, which is not installed." } }
+                    if move std.mem.replace(mut w.sharing, move job) is .Some(old) { old.close() }
+                } else {
+                    e.sharing.shared = .Failed { text: "This project's copy of pulse is from before games could be shared. Copy the folder pulse of the repository to engine/pulse again." }
+                }
+            }
+            .Try => {
+                if w.share_tool() is .Some(tool) {
+                    let job = Job.start(w.workspace, ["python3", tool, folder.clone(), "try"])
+                    if move std.mem.replace(mut w.serving, move job) is .Some(old) { old.close() }
+                }
+            }
+            .Reveal => {
+                let job = Job.start(folder, [if std.os.target() is .MacOs { "open" } else { "xdg-open" }, "$folder/share"])
+                if job is .None { e.sharing.trouble = "It is in $folder/share." }
+                if move std.mem.replace(mut w.revealing, move job) is .Some(old) { old.close() }
+            }
+        }
+    }
+    let kept: Option<Job> = match move w.sharing.take() {
+        .Some(j) => match move j.turn() {
+            .Busy => .Some(move j)
+            .Over { ok, text } => {
+                j.close()
+                e.sharing.shared = if ok { .Done { made: made_of(text, folder) } } else { .Failed { text: share_trouble(text) } }
+                new = true
+                .None
+            }
+        }
+        .None => .None
+    }
+    if move std.mem.replace(mut w.sharing, move kept) is .Some(old) { old.close() }
+    // It goes on until the editor ends, so an end is a trouble.
+    let kept: Option<Job> = match move w.serving.take() {
+        .Some(j) => match move j.turn() {
+            .Busy => .Some(move j)
+            .Over { text, .. } => {
+                j.close()
+                e.sharing.trouble = share_trouble(text)
+                new = true
+                .None
+            }
+        }
+        .None => .None
+    }
+    if move std.mem.replace(mut w.serving, move kept) is .Some(old) { old.close() }
+    let kept: Option<Job> = match move w.revealing.take() {
+        .Some(j) => match move j.turn() {
+            .Busy => .Some(move j)
+            .Over { ok, .. } => {
+                j.close()
+                if !ok {
+                    e.sharing.trouble = "It is in $folder/share."
+                    new = true
+                }
+                .None
+            }
+        }
+        .None => .None
+    }
+    if move std.mem.replace(mut w.revealing, move kept) is .Some(old) { old.close() }
+    new
+}
+
+/// For the line at the bottom, which every tab has. Nothing before the first time.
+fn Sharing.line(s: Sharing) -> Option<(str, Tone)> {
+    match s.shared {
+        .Never => .None
+        .Working => .Some(("building", .Plain))
+        .Done { .. } => .Some(("ready", .Good))
+        .Failed { .. } => .Some(("failed", .Bad))
+    }
+}
+
+/// The same for whoever does not see the window.
+fn Sharing.report(s: Sharing) -> str {
+    let out = match s.shared {
+        .Never => return ""
+        .Working => "sharing: building"
+        .Done { made } => "sharing: made ${std.text.join(["${m.path} (${m.size})" for m in made], ", ")}"
+        .Failed { text } => "sharing failed: $text"
+    }
+    if s.trouble != "" { out.push("\n${s.trouble}") }
+    out
+}
+
+/// What a thing in `share/` is for.
+priv fn use_of(path: str) -> str {
+    if path == "web" { return "For any web host, in a folder of any name" }
+    if path.ends_with("-web.zip") { return "The same for itch.io, or any site that takes a zip" }
+    if path.ends_with(".app") { return "The game as a Mac app" }
+    if path.ends_with("-mac.zip") { return "The app, to send to somebody" }
+    ""
+}
+
+fn share_panel(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let small = ui.kit.ButtonStyle { size: .Sm, fill: true }
+    let first = ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }
+    match e.sharing.shared {
+        .Never => {
+            paragraph(mut v, "what", "Makes a web page of the game and, on a Mac, an app. Both go into share/ in the project, ready to give away. Nothing is put online.", t.muted)
+            ui.kit.button(mut v, "begin", "Share", first, .Dark, .Share(.Begin))
+        }
+        .Working => paragraph(mut v, "what", "Building what players get. The game goes on meanwhile.", t.muted)
+        .Done { made } => {
+            for i in 0..made.len() {
+                let m = made[i]
+                v.col_ix(i, ui.Box { gap: 1.0, pad: ui.Insets { bottom: 5.0 } }) { mut v =>
+                    v.row("line", ui.Box { gap: 8.0 }) { mut v =>
+                        v.text_box("path", m.path, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(t.text) }))
+                        words(mut v, "size", m.size, 11.0, ui.FACE_REGULAR, t.subtle)
+                    }
+                    paragraph(mut v, "use", use_of(m.path), t.muted)
+                }
+            }
+            if std.slice.any(made, { m => m.path == "web" }) { ui.kit.button(mut v, "try", "Try it in the browser", first, .Dark, .Share(.Try)) }
+            ui.kit.button(mut v, "reveal", if std.os.target() is .MacOs { "Show in Finder" } else { "Show the folder" }, small, .Dark, .Share(.Reveal))
+            ui.kit.button(mut v, "begin", "Share again", small, .Dark, .Share(.Begin))
+            if std.slice.any(made, { m => m.path.ends_with(".app") }) {
+                paragraph(mut v, "apple", "Apple has not checked the app. Whoever downloads it opens it once, and then allows it in System Settings, Privacy & Security, Open Anyway.", t.muted)
+            }
+        }
+        .Failed { text } => {
+            words(mut v, "title", "It could not be made", 13.0, ui.FACE_SEMIBOLD, tone_color(.Bad))
+            v.text_box("text", text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.text) }))
+            ui.kit.button(mut v, "begin", "Try again", first, .Dark, .Share(.Begin))
+        }
+    }
+    if e.sharing.trouble != "" { paragraph(mut v, "trouble", e.sharing.trouble, tone_color(.Bad)) }
+}
+
+priv fn paragraph(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(color) }))
+}

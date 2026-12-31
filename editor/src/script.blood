@@ -48,6 +48,7 @@ enum Action {
     /// From now on, writes what the window hears.
     Trace
     Panel(Panel)
+    Share
     /// Clicks the bar that is so many before the newest.
     Frame(u64)
     Scene(SceneDo)
@@ -62,6 +63,8 @@ enum Goal {
     Running, Paused, HasQuit, GaveUp
     /// The compiler, or the player, does not take the last build.
     Failed
+    /// What was to be shared is made, or cannot be.
+    Shared
     /// The game has died or hung since the last time that this was waited for.
     Died
     /// The picture is of this build or a later one.
@@ -72,7 +75,7 @@ struct BadScript { why: str }
 
 const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   wait N                         N turns, 60 a second
-  until running|paused|quit|gave-up|failed|died|build N
+  until running|paused|quit|gave-up|failed|died|shared|build N
                                  at most a minute; "failed" is the build, "died" the game
   play-pause, step [N], reload, restart
   down KEY, up KEY, tap KEY      a, 1, space, enter, tab, escape, backspace, delete, left, right, up, down, f1 to f12;
@@ -119,7 +122,8 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   scroll N                       steps of the wheel, positive away from the user
   leave, return                  another program's window takes over, and gives back
   resize W H                     the window
-  panel speed|output             what the panel on the right shows
+  share                          makes what players get, in share/ of the project
+  panel speed|output|share       what the panel on the right shows
   frame N                        clicks a bar of the graph, N before the newest: the game pauses, and that frame is shown;
                                  left and right go on from there
   screenshot PATH                the window as a PNG file
@@ -258,7 +262,8 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "return" if n == 1 => out.push(.Window { focused: true })
             "resize" if n == 3 => out.push(.Resize { w: count(words[1])?.to_u32(), h: count(words[2])?.to_u32() })
             "screenshot" if n >= 2 => out.push(.Screenshot(raw.trim()["screenshot".len()..raw.trim().len()].trim()))
-            "panel" if n == 2 && (words[1] == "speed" || words[1] == "output") => out.push(.Panel(if words[1] == "speed" { .Speed } else { .Output }))
+            "panel" if n == 2 => out.push(.Panel(PANELS[one_of(["speed", "output", "share"], words[1])?]))
+            "share" if n == 1 => out.push(.Share)
             "frame" if n == 2 => out.push(.Frame(count(words[1])?))
             "print" if n == 1 => out.push(.Print)
             "speed" if n == 1 => out.push(.Speed)
@@ -292,6 +297,7 @@ priv fn goal(words: [str]) -> Goal fails { BadScript } {
             "gave-up" => return .GaveUp
             "failed" => return .Failed
             "died" => return .Died
+            "shared" => return .Shared
             _ => {}
         }
     }
@@ -344,6 +350,8 @@ fn Goal.is_reached(g: Goal, f: Facts, failures: u64) -> bool {
         .GaveUp => f.status == .GaveUp
         .Failed => f.build is .Failed { .. } || f.player is .Failed { .. }
         .Died => f.failures > failures
+        // The session knows nothing of it: see `Desk.act`.
+        .Shared => false
         .Build(n) => f.picture is .Some(p) && p.build >= n
     }
 }
