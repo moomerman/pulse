@@ -23,11 +23,11 @@ impl pulse.Game for Sketch {
 }
 
 /// What a game's `web_game` does.
-priv fn web_game(mut call: Call) -> bool needs { Browser } { handle(mut call, Sketch.new, Sketch.update) }
+priv fn web_game(mut call: Call) -> bool needs { Browser } { handle(mut call, [], { _, seed => Sketch.new(seed) }, Sketch.update) }
 
 priv fn opened(start: f64, seed: u64) -> Call needs { Browser } {
     let call = Call { time: start, seed, width: 800.0, height: 600.0, pixel_width: 1600, pixel_height: 1200 }
-    assert web_game(mut call) && call.page != 0
+    assert web_game(mut call) && run(mut call, .Open) && call.page != 0
     call
 }
 
@@ -44,17 +44,17 @@ priv fn frame(mut call: Call, now: f64) -> bool needs { Browser } {
 
 /// A native run of the same game at one time.
 priv fn native(t: f64, seed: u64) -> pulse.Headless<Sketch> {
-    let h = pulse.Headless.new(Sketch.new(seed), .{ start: t })
+    let h = pulse.Headless.new({ _ => Sketch.new(seed) }, .{ start: t })
     let _ = h.step(Sketch.update)
     h
 }
 
-priv const NO_VERTEX: pulse.Vertex = pulse.Vertex { at: pulse.Vec2.ZERO, uv: pulse.Vec2.ZERO, color: pulse.Color.BLACK }
-priv const NO_DRAW: pulse.Draw = pulse.Draw { first_index: 0, index_count: 0, texture: 0, sampler: 0, blend: 0, clip: pulse.PixelRect { x: 0, y: 0, width: 0, height: 0 } }
+priv const NO_VERTEX: pulse.internal.Vertex = pulse.internal.Vertex { at: pulse.Vec2.ZERO, uv: pulse.Vec2.ZERO, color: pulse.Color.BLACK }
+priv const NO_DRAW: pulse.internal.Draw = pulse.internal.Draw { first_index: 0, index_count: 0, texture: 0, sampler: 0, blend: 0, clip: pulse.internal.PixelRect { x: 0, y: 0, width: 0, height: 0 } }
 
 test "a picture is the native canvas, value for value" {
     provide { Browser } {
-        let previous: Vec<pulse.Vertex> = []
+        let previous: Vec<pulse.internal.Vertex> = []
         for (t, seed) in [(0.0f64, 3u64), (1.5, 3), (1.5, 4), (3600.25, 3)] {
             let call = opened(t, seed)
             let c = native(t, seed).draw()
@@ -75,7 +75,7 @@ test "a picture is the native canvas, value for value" {
             assert vertices == c.vertices
             assert triangles == c.triangles
             // The page has two pixels for each point, and the native canvas one.
-            assert draws == [pulse.Draw { clip: .{ x: 0, y: 0, width: 1600, height: 1200 }, ..c.draw_at(0) }]
+            assert draws == [pulse.internal.Draw { clip: .{ x: 0, y: 0, width: 1600, height: 1200 }, ..pulse.internal.draw_at(c, 0) }]
             assert uniform == [2.0 / 800.0, -2.0 / 600.0, -1.0, 1.0]
             assert vertices != previous
             previous = vertices
@@ -142,7 +142,7 @@ test "the page's input reaches the game in its next update" {
 test "a page may open without the keyboard" {
     provide { Browser } {
         let call = Call { focused: 0 }
-        assert web_game(mut call) && frame(mut call, 0.0)
+        assert web_game(mut call) && run(mut call, .Open) && frame(mut call, 0.0)
         assert game_of(call.page).unfocused == 1
         assert run(mut call, .Close)
     }
@@ -152,34 +152,37 @@ test "closed handles and wrong lengths are refused" {
     provide { Browser } {
         let call = opened(0.0, 0)
         assert frame(mut call, 0.0)
-        let short: [pulse.Vertex; 1] = [NO_VERTEX]
+        let short: [pulse.internal.Vertex; 1] = [NO_VERTEX]
         let triangle: [[u32; 3]; 1] = [[7, 7, 7]]
-        let draws: [pulse.Draw; 1] = [NO_DRAW]
+        let draws: [pulse.internal.Draw; 1] = [NO_DRAW]
         let uniform: [f32; 4] = [7.0, 7.0, 7.0, 7.0]
         assert copy_picture(call.page, mut short, mut triangle, mut draws, mut uniform) == 0
         assert short == [NO_VERTEX]
         assert run(mut call, .Close)
         for page in [call.page, 0] {
             call.page = page
-            for op in [Op.Update, Op.Draw, Op.Close] { assert !run(mut call, op) }
+            for op in [Op.Open, Op.Update, Op.Draw, Op.Close] { assert !run(mut call, op) }
         }
     }
 }
 
-/// Makes a texture in its first update, and destroys it in its third.
+/// Destroys its texture in its third update.
 @derive(Copy)
-priv struct Painter { texture: pulse.Texture = pulse.Texture.NONE }
+priv struct Painter { texture: pulse.Texture }
+
+priv fn Painter.new(mut a: pulse.Assets, _seed: u64) -> Painter fails { pulse.Error } {
+    Painter { texture: a.textures.create(pulse.Pixels.from_rgba(2, 1, [10, 20, 30, 255, 40, 50, 60, 0])?, filter: .Linear) }
+}
 
 priv fn Painter.update(mut p: Painter, mut w: pulse.Window, _dt: f32) {
-    if w.frame() == 0 { p.texture = w.textures.create([10, 20, 30, 255, 40, 50, 60, 0], 2, 1, filter: .Linear) }
     if w.frame() == 2 { w.textures.destroy(p.texture) }
 }
 
 impl pulse.Game for Painter { fn draw(p: Painter, mut c: pulse.Canvas) { c.image(p.texture, c.bounds()) } }
 
 /// What host.js does before it draws a picture.
-priv fn commands_for(call: Call) -> (Vec<pulse.TextureCommand>, Vec<u8>) needs { Browser } {
-    let commands = [pulse.TextureCommand { op: pulse.TextureCommand.DESTROY, slot: 99 } for _ in 0..call.picture.texture_commands]
+priv fn commands_for(call: Call) -> (Vec<pulse.internal.TextureCommand>, Vec<u8>) needs { Browser } {
+    let commands = [pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.DESTROY, slot: 99 } for _ in 0..call.picture.texture_commands]
     let bytes = [9u8 for _ in 0..call.picture.texture_bytes]
     assert Browser.copy_textures(call.page, mut commands, mut bytes) == 1
     (move commands, move bytes)
@@ -188,19 +191,19 @@ priv fn commands_for(call: Call) -> (Vec<pulse.TextureCommand>, Vec<u8>) needs {
 test "texture commands reach the page once, in order, before the picture that needs them" {
     provide { Browser } {
         let call = Call { width: 80.0, height: 60.0 }
-        for op in [Op.Open, .Update, .Draw, .Draw] {
+        for op in [Op.Load, .Open, .Update, .Draw, .Draw] {
             call.op = op
-            assert handle(mut call, { _seed => Painter {} }, Painter.update)
+            assert handle(mut call, [], Painter.new, Painter.update)?
         }
         assert call.picture.texture_commands == 4 && call.picture.texture_bytes == 12
-        let short: [pulse.TextureCommand; 1] = [pulse.TextureCommand { op: pulse.TextureCommand.WRITE, slot: 7 }]
+        let short: [pulse.internal.TextureCommand; 1] = [pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.WRITE, slot: 7 }]
         let none: [u8; 0] = []
         assert copy_textures(call.page, mut short, mut none) == 0 && short[0].slot == 7
         let (commands, bytes) = commands_for(call)
         assert commands == [
             // The white pixel of shapes without a texture.
-            pulse.TextureCommand { op: pulse.TextureCommand.CREATE, slot: 0, width: 1, height: 1 }, pulse.TextureCommand { op: pulse.TextureCommand.WRITE, slot: 0, width: 1, height: 1 },
-            pulse.TextureCommand { op: pulse.TextureCommand.CREATE, slot: 1, width: 2, height: 1 }, pulse.TextureCommand { op: pulse.TextureCommand.WRITE, slot: 1, width: 2, height: 1, first_byte: 4 },
+            pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.CREATE, slot: 0, width: 1, height: 1 }, pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.WRITE, slot: 0, width: 1, height: 1 },
+            pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.CREATE, slot: 1, width: 2, height: 1 }, pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.WRITE, slot: 1, width: 2, height: 1, first_byte: 4 },
         ]
         // Multiplied by their alpha.
         assert bytes == [255, 255, 255, 255, 10, 20, 30, 255, 0, 0, 0, 0]
@@ -208,14 +211,14 @@ test "texture commands reach the page once, in order, before the picture that ne
         for turn in 0..2u32 {
             for op in [Op.Update, .Draw] {
                 call.op = op
-                assert handle(mut call, { _seed => Painter {} }, Painter.update)
+                assert handle(mut call, [], Painter.new, Painter.update)?
             }
             assert call.picture.texture_commands == turn && call.picture.draw_count == 1 - turn
         }
         let (last, _) = commands_for(call)
-        assert last == [pulse.TextureCommand { op: pulse.TextureCommand.DESTROY, slot: 1 }]
+        assert last == [pulse.internal.TextureCommand { op: pulse.internal.TextureCommand.DESTROY, slot: 1 }]
         call.op = .Close
-        assert handle(mut call, { _seed => Painter {} }, Painter.update)
+        assert handle(mut call, [], Painter.new, Painter.update)?
         assert copy_textures(call.page, mut short, mut none) == 0
     }
 }
@@ -225,17 +228,17 @@ test "setup describes the shared shader and vertex layout" {
     setup(mut s)
     let text = [0u8 for _ in 0..s.shader_bytes]
     assert shader(mut text) == 1
-    assert text == std.bytes.of_str(pulse.WGSL)
+    assert text == std.bytes.of_str(pulse.internal.WGSL)
     assert s.vertex_stride == 32 && s.position_offset == 0 && s.uv_offset == 8 && s.color_offset == 16
     assert s.samples == 4 && s.uniform_bytes == 16
     let short: [u8; 2] = [0, 0]
     assert shader(mut short) == 0
-    assert s.blends == pulse.BLENDS
+    assert s.blends == pulse.internal.BLENDS
     // host.js has these numbers.
-    assert pulse.TextureCommand.CREATE == 0 && pulse.TextureCommand.WRITE == 1 && pulse.TextureCommand.DESTROY == 2
-    assert pulse.Blend.ZERO == 0 && pulse.Blend.ONE == 1 && pulse.Blend.DST == 2 && pulse.Blend.ONE_MINUS_SRC_ALPHA == 3
+    assert pulse.internal.TextureCommand.CREATE == 0 && pulse.internal.TextureCommand.WRITE == 1 && pulse.internal.TextureCommand.DESTROY == 2
+    assert pulse.internal.Blend.ZERO == 0 && pulse.internal.Blend.ONE == 1 && pulse.internal.Blend.DST == 2 && pulse.internal.Blend.ONE_MINUS_SRC_ALPHA == 3
     // `frameGroups` in host.js is in this order.
-    assert pulse.sampler_index(.Linear, .Clamp) == 1 && pulse.sampler_index(.Nearest, .Repeat) == 2 && pulse.sampler_index(.Linear, .Mirror) == 5
+    assert pulse.internal.sampler_index(.Linear, .Clamp) == 1 && pulse.internal.sampler_index(.Nearest, .Repeat) == 2 && pulse.internal.sampler_index(.Linear, .Mirror) == 5
 }
 
 test "structs have the sizes host.js reads" {
@@ -243,9 +246,9 @@ test "structs have the sizes host.js reads" {
     assert std.mem.size_of<FrameInfo>() == 40
     // `page` at 24, after 5 four-byte fields and a gap; `picture` at 52, after 3 of eight bytes and `focused`.
     assert std.mem.size_of<Call>() == 96
-    assert std.mem.size_of<pulse.Vertex>() == pulse.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
-    assert std.mem.size_of<pulse.Draw>() == 36
-    assert std.mem.size_of<pulse.TextureCommand>() == 28
+    assert std.mem.size_of<pulse.internal.Vertex>() == pulse.internal.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
+    assert std.mem.size_of<pulse.internal.Draw>() == 36
+    assert std.mem.size_of<pulse.internal.TextureCommand>() == 28
 }
 
 /// Any function that takes a service.
@@ -258,7 +261,67 @@ test "an update may use services that its export provides" {
     provide { Browser, std.sys.Random.Fixed } {
         let call = opened(0.0, 0)
         call.op = .Update
-        assert handle(mut call, Sketch.new, update_with_random)
+        assert handle(mut call, [], { _, seed => Sketch.new(seed) }, update_with_random)
         assert run(mut call, .Close)
+    }
+}
+
+/// Makes a texture of one file, and reads another that is in the module.
+priv struct Reader { sheet: pulse.Texture, bytes: Vec<u8> }
+
+priv fn Reader.new(mut a: pulse.Assets, _seed: u64) -> Reader fails { pulse.Error } {
+    Reader { sheet: a.texture("a sheet/ö.png")?, bytes: a.read("hello.txt")? }
+}
+
+priv fn Reader.update(mut _r: Reader, mut _w: pulse.Window, _dt: f32) {}
+
+impl pulse.Game for Reader { fn draw(r: Reader, mut c: pulse.Canvas) { c.image(r.sheet, c.bounds()) } }
+
+priv const READS: Vec<pulse.Asset> = [.{ name: "hello.txt", base64: .Some("aGVsbG8=") }, .{ name: "a sheet/ö.png" }]
+
+priv fn reader(mut call: Call, op: Op) -> bool needs { Browser } {
+    call.op = op
+    handle(mut call, READS, Reader.new, Reader.update) catch { e => call.refuse("$e") }
+}
+
+priv fn text_of(copy: |mut [u8]| -> u32) -> str {
+    let room: [u8; 200] = [0; 200]
+    let length = copy(mut room).to_u64()
+    std.text.from_utf8(room[0..length].to_vec()) ?? "?"
+}
+
+test "the page is told which files to fetch, and hands them in" {
+    provide { Browser } {
+        let call = Call {}
+        assert reader(mut call, .Load)
+        let loading = call.page
+        // Only the one that is not embedded.
+        assert text_of({ mut out => Browser.asset_name(loading, 0, mut out) }) == "a sheet/ö.png"
+        assert text_of({ mut out => Browser.asset_name(loading, 1, mut out) }) == ""
+        // Without room, only the length: in bytes.
+        let short: [u8; 3] = [7; 3]
+        assert Browser.asset_name(loading, 0, mut short) == 14 && short == [7, 7, 7]
+        assert Browser.asset(loading, 1, b"x") == 0
+        assert Browser.asset(loading, 0, pulse.Pixels.new(5, 4).to_png()?) == 1
+        assert reader(mut call, .Open) && call.page != loading
+        assert std.hot.with_box<Page, u64>(call.page) { p => p.game } != 0
+        assert std.hot.with_box<Reader, bool>(std.hot.with_box<Page, u64>(call.page) { p => p.game }) { r => r.sheet.width == 5 && r.bytes == b"hello".to_vec() }
+        assert Browser.asset(loading, 0, b"x") == 0 && Browser.asset_name(loading, 0, mut short) == 0
+        assert reader(mut call, .Update) && reader(mut call, .Draw) && reader(mut call, .Close)
+    }
+}
+
+test "a page that cannot make its game is told why" {
+    provide { Browser } {
+        for (file, reason) in [(Option.Some("GIF89a"), "a sheet/ö.png: not a PNG file"), (Option.None, "a sheet/ö.png: not in the game's list of assets")] {
+            let call = Call {}
+            assert reader(mut call, .Load)
+            if file is .Some(text) { assert Browser.asset(call.page, 0, std.bytes.of_str(text)) == 1 }
+            assert !reader(mut call, .Open)
+            assert text_of({ mut out => Browser.message(call.page, mut out) }) == reason
+            // It is not open.
+            assert !reader(mut call, .Update) && !reader(mut call, .Draw)
+        }
+        assert text_of({ mut out => Browser.message(0, mut out) }) == ""
     }
 }

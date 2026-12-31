@@ -3,7 +3,7 @@ namespace wgpu
 
 /// `stage` names the call; `message` is wgpu's own text when it gave one.
 @derive(Show)
-pub struct GpuError { stage: str, message: str }
+pub struct Error { stage: str, message: str }
 
 /// Instance + adapter + device + queue. `release` when done.
 pub linear struct Gpu {
@@ -15,14 +15,14 @@ pub linear struct Gpu {
     priv errors: std.ffi.MutPtr<ErrorCount>
 }
 
-pub fn new_instance() -> Instance needs { Api } fails { GpuError } {
-    let .Some(i) = Api.create_instance(.None) else { fail GpuError { stage: "create_instance", message: "returned NULL" } }
+pub fn new_instance() -> Instance needs { Api } fails { Error } {
+    let .Some(i) = Api.create_instance(.None) else { fail Error { stage: "create_instance", message: "returned NULL" } }
     i
 }
 
 /// Runs both requests to completion. Pass the window's surface so the adapter can present to it, or
 /// `.None` offscreen. Takes the instance: on failure it is released.
-pub fn Gpu.open(instance: Instance, surface: Option<Surface>) -> Gpu needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.open(instance: Instance, surface: Option<Surface>) -> Gpu needs { std.Unsafe, Api, CMem } fails { Error } {
     errdefer Api.instance_release(instance)
     let m = Mem.new()
     errdefer Mem.free(move m)
@@ -58,17 +58,17 @@ pub fn Gpu.open(instance: Instance, surface: Option<Surface>) -> Gpu needs { std
     if out.read().status == 0 { Api.instance_process_events(instance) }
     let device = Device { raw: take_reply("request_device", out, text)? }
     errdefer Api.device_release(device)
-    let .Some(queue) = Api.device_get_queue(device) else { fail GpuError { stage: "get_queue", message: "returned NULL" } }
+    let .Some(queue) = Api.device_get_queue(device) else { fail Error { stage: "get_queue", message: "returned NULL" } }
     Gpu { instance, adapter, device, queue, mem: move m, errors }
 }
 
-priv fn take_reply(stage: str, out: std.ffi.MutPtr<Reply>, text: std.ffi.MutPtr<u8>) -> u64 needs { std.Unsafe, CMem } fails { GpuError } {
+priv fn take_reply(stage: str, out: std.ffi.MutPtr<Reply>, text: std.ffi.MutPtr<u8>) -> u64 needs { std.Unsafe, CMem } fails { Error } {
     let r = out.read()
-    if r.status == 0 { fail GpuError { stage: stage.clone(), message: "callback never ran" } }
+    if r.status == 0 { fail Error { stage: stage.clone(), message: "callback never ran" } }
     // Success is 1 in the adapter, device and map status enums alike.
     if r.status != 1 {
         let view = StringView { data: std.ffi.Ptr.as_const(text), length: r.text_len.to_u64() }
-        fail GpuError { stage: stage.clone(), message: "status ${r.status}: ${view.to_text()}" }
+        fail Error { stage: stage.clone(), message: "status ${r.status}: ${view.to_text()}" }
     }
     r.handle
 }
@@ -87,9 +87,9 @@ pub fn Gpu.release(move g: Gpu) needs { Api, CMem } {
 pub fn Gpu.error_count(g: Gpu) -> u32 needs { std.Unsafe } { g.errors.read().errors }
 
 /// Creation calls hand back a non-NULL *invalid* object on validation errors, so check this after setup.
-pub fn Gpu.check(g: Gpu, stage: str) needs { std.Unsafe } fails { GpuError } {
+pub fn Gpu.check(g: Gpu, stage: str) needs { std.Unsafe } fails { Error } {
     let n = g.error_count()
-    if n != 0 { fail GpuError { stage: stage.clone(), message: "$n wgpu error(s), see stderr" } }
+    if n != 0 { fail Error { stage: stage.clone(), message: "$n wgpu error(s), see stderr" } }
 }
 
 /// "Apple M1 Pro" style name of the adapter.
@@ -104,12 +104,12 @@ pub fn Gpu.adapter_name(g: Gpu) -> str needs { std.Unsafe, Api, CMem } {
     name
 }
 
-priv fn need<T>(move x: Option<T>, stage: str) -> T fails { GpuError } {
-    let .Some(v) = move x else { fail GpuError { stage: stage.clone(), message: "returned NULL" } }
+priv fn need<T>(move x: Option<T>, stage: str) -> T fails { Error } {
+    let .Some(v) = move x else { fail Error { stage: stage.clone(), message: "returned NULL" } }
     v
 }
 
-pub fn Gpu.shader(g: Gpu, label: str, wgsl: str) -> ShaderModule needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.shader(g: Gpu, label: str, wgsl: str) -> ShaderModule needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     let source = m.one(ShaderSourceWGSL { code: m.text(wgsl) })
@@ -119,7 +119,7 @@ pub fn Gpu.shader(g: Gpu, label: str, wgsl: str) -> ShaderModule needs { std.Uns
 }
 
 /// `size` must be a multiple of 4. `usage` is `BufferUsage.*` or-ed together.
-pub fn Gpu.buffer(g: Gpu, label: str, usage: u64, size: u64) -> Buffer needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.buffer(g: Gpu, label: str, usage: u64, size: u64) -> Buffer needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     need(Api.device_create_buffer(g.device, BufferDescriptor { label: m.text(label), usage, size }), "create_buffer")?
@@ -134,12 +134,12 @@ pub fn Gpu.write_u32(g: Gpu, b: Buffer, offset: u64, data: [u32]) needs { Api } 
 }
 
 /// A single-mip, single-sample 2D texture.
-pub fn Gpu.texture_2d(g: Gpu, label: str, usage: u64, format: u32, width: u32, height: u32) -> Texture needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.texture_2d(g: Gpu, label: str, usage: u64, format: u32, width: u32, height: u32) -> Texture needs { std.Unsafe, Api, CMem } fails { Error } {
     g.texture_2d_samples(label, usage, format, width, height, 1)?
 }
 
 /// `samples` is 1 or 4; a 4-sample texture is a render target to resolve from, never one to copy.
-pub fn Gpu.texture_2d_samples(g: Gpu, label: str, usage: u64, format: u32, width: u32, height: u32, samples: u32) -> Texture needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.texture_2d_samples(g: Gpu, label: str, usage: u64, format: u32, width: u32, height: u32, samples: u32) -> Texture needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     need(Api.device_create_texture(g.device, TextureDescriptor {
@@ -147,7 +147,7 @@ pub fn Gpu.texture_2d_samples(g: Gpu, label: str, usage: u64, format: u32, width
     }), "create_texture")?
 }
 
-pub fn texture_view(t: Texture) -> TextureView needs { Api } fails { GpuError } {
+pub fn texture_view(t: Texture) -> TextureView needs { Api } fails { Error } {
     need(Api.texture_create_view(t, .None), "create_view")?
 }
 
@@ -159,7 +159,7 @@ pub fn Gpu.write_pixels(g: Gpu, t: Texture, x: u32, y: u32, width: u32, height: 
 }
 
 /// `filter` is a `FilterMode`, and `wrap` an `AddressMode` for both directions.
-pub fn Gpu.sampler(g: Gpu, filter: u32, wrap: u32) -> Sampler needs { Api } fails { GpuError } {
+pub fn Gpu.sampler(g: Gpu, filter: u32, wrap: u32) -> Sampler needs { Api } fails { Error } {
     need(Api.device_create_sampler(g.device, .Some(SamplerDescriptor {
         address_mode_u: wrap, address_mode_v: wrap, address_mode_w: wrap, mag_filter: filter, min_filter: filter
     })), "create_sampler")?
@@ -177,7 +177,7 @@ pub fn texture_entry(binding: u32, visibility: u64) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry { binding, visibility, texture: TextureBindingLayout { sample_type: TextureSampleType.FLOAT, view_dimension: TextureViewDimension.D2 } }
 }
 
-pub fn Gpu.bind_group_layout(g: Gpu, entries: [BindGroupLayoutEntry]) -> BindGroupLayout needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.bind_group_layout(g: Gpu, entries: [BindGroupLayoutEntry]) -> BindGroupLayout needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     need(Api.device_create_bind_group_layout(g.device, BindGroupLayoutDescriptor {
@@ -185,7 +185,7 @@ pub fn Gpu.bind_group_layout(g: Gpu, entries: [BindGroupLayoutEntry]) -> BindGro
     }), "create_bind_group_layout")?
 }
 
-pub fn Gpu.bind_group(g: Gpu, layout: BindGroupLayout, entries: [BindGroupEntry]) -> BindGroup needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.bind_group(g: Gpu, layout: BindGroupLayout, entries: [BindGroupEntry]) -> BindGroup needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     need(Api.device_create_bind_group(g.device, BindGroupDescriptor {
@@ -198,7 +198,7 @@ pub struct Attribute { format: u32, offset: u64, location: u32 }
 
 /// `vs_main`/`fs_main`, triangle list, one interleaved vertex buffer, one target blended by `blend`, no depth.
 /// `groups` may be empty. `samples` must match the pass's attachment.
-pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], blend: BlendState, samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], blend: BlendState, samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     let layout = need(Api.device_create_pipeline_layout(g.device, PipelineLayoutDescriptor {
@@ -225,13 +225,13 @@ pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, strid
     }), "create_render_pipeline")?
 }
 
-pub fn Gpu.encoder(g: Gpu) -> CommandEncoder needs { Api } fails { GpuError } {
+pub fn Gpu.encoder(g: Gpu) -> CommandEncoder needs { Api } fails { Error } {
     need(Api.device_create_command_encoder(g.device, .None), "create_command_encoder")?
 }
 
 /// Begins a pass that clears `target` to `clear`. With `resolve`, `target` is multisampled: it is averaged
 /// into `resolve` and then discarded; otherwise `target` itself is stored. End with `end_pass`.
-pub fn begin_clear_pass(e: CommandEncoder, target: TextureView, resolve: Option<TextureView>, clear: Color) -> RenderPassEncoder needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn begin_clear_pass(e: CommandEncoder, target: TextureView, resolve: Option<TextureView>, clear: Color) -> RenderPassEncoder needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     let color = m.one(RenderPassColorAttachment {
@@ -253,7 +253,7 @@ pub fn end_pass(p: RenderPassEncoder) needs { Api } {
 }
 
 /// Finishes the encoder, submits, and releases both.
-pub fn Gpu.submit(g: Gpu, e: CommandEncoder) needs { Api } fails { GpuError } {
+pub fn Gpu.submit(g: Gpu, e: CommandEncoder) needs { Api } fails { Error } {
     let cmd = need(Api.command_encoder_finish(e, .None), "command_encoder_finish")?
     Api.queue_submit(g.queue, 1, [cmd])
     Api.command_buffer_release(cmd)
@@ -264,7 +264,7 @@ pub fn Gpu.submit(g: Gpu, e: CommandEncoder) needs { Api } fails { GpuError } {
 pub fn padded_row(width: u32) -> u32 { (width * 4 + 255) / 256 * 256 }
 
 /// Copies a 4-byte-per-pixel `COPY_SRC` texture into tightly packed rows. Submits and blocks.
-pub fn Gpu.read_pixels(g: Gpu, t: Texture, width: u32, height: u32) -> Vec<u8> needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.read_pixels(g: Gpu, t: Texture, width: u32, height: u32) -> Vec<u8> needs { std.Unsafe, Api, CMem } fails { Error } {
     let row = padded_row(width)
     let size = row.to_u64() * height.to_u64()
     let staging = g.buffer("readback", BufferUsage.MAP_READ | BufferUsage.COPY_DST, size)?

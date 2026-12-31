@@ -1,0 +1,23 @@
+namespace pulse
+
+test "a clock stands still while it is paused, and goes on where it was" {
+    let c = Clock.new()
+    assert c.time() == 0.0
+    c.tick(1.5)
+    assert c.time() == 1.5 && !c.is_paused()
+    c.pause()
+    c.tick(4.0)
+    // Paused already, so this does not stop it anew.
+    c.pause()
+    assert c.time() == 1.5 && c.is_paused()
+    c.resume()
+    c.resume()
+    assert c.time() == 1.5
+    c.tick(4.25)
+    assert c.time() == 1.75
+    c.toggle()
+    c.tick(9.0)
+    c.toggle()
+    c.tick(9.5)
+    assert c.time() == 2.25 && !c.is_paused()
+}

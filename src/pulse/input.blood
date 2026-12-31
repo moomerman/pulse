@@ -46,7 +46,7 @@ priv fn Switch.set(mut s: Switch, down: bool) {
 
 /// The keyboard. `Window.keys` in an update.
 pub struct Keys {
-    // Indexed by `Key.code`. An array's length has to be written out.
+    // Indexed by `internal.key_code`. An array's length has to be written out.
     priv switches: [Switch; 348]
     priv presses: Vec<Key>
     priv text: str
@@ -55,7 +55,7 @@ pub struct Keys {
 /// The mouse and its buttons. `Window.mouse` in an update.
 @derive(Copy)
 pub struct Mouse {
-    // Indexed by `MouseButton.code`.
+    // Indexed by `internal.button_code`.
     priv switches: [Switch; 5]
     priv position: Option<Vec2>
     priv delta: Vec2
@@ -66,10 +66,10 @@ priv fn new_keys() -> Keys { Keys { switches: [Switch {}; 348], presses: [], tex
 priv fn new_mouse() -> Mouse { Mouse { switches: [Switch {}; 5], position: .None, delta: Vec2.ZERO, scroll: Vec2.ZERO } }
 
 /// Pressed since the last update. Not repeated while held.
-pub fn Keys.pressed(k: Keys, key: Key) -> bool { k.switches[key.code().to_u64()].went_down }
+pub fn Keys.pressed(k: Keys, key: Key) -> bool { k.switches[internal.key_code(key).to_u64()].went_down }
 /// Let go since the last update.
-pub fn Keys.released(k: Keys, key: Key) -> bool { k.switches[key.code().to_u64()].went_up }
-pub fn Keys.is_held(k: Keys, key: Key) -> bool { k.switches[key.code().to_u64()].held }
+pub fn Keys.released(k: Keys, key: Key) -> bool { k.switches[internal.key_code(key).to_u64()].went_up }
+pub fn Keys.is_held(k: Keys, key: Key) -> bool { k.switches[internal.key_code(key).to_u64()].held }
 /// Whether any of `keys` was pressed since the last update, for an action with more than one key:
 /// `w.keys.any_pressed([.Up, .W])`.
 pub fn Keys.any_pressed(k: Keys, keys: [Key]) -> bool { std.slice.any(keys) { key => k.pressed(key) } }
@@ -80,10 +80,10 @@ pub fn Keys.presses(k: Keys) -> [Key] { k.presses }
 pub fn Keys.text(k: Keys) -> view str { k.text }
 
 /// Pressed since the last update.
-pub fn Mouse.pressed(m: Mouse, button: MouseButton) -> bool { m.switches[button.code().to_u64()].went_down }
+pub fn Mouse.pressed(m: Mouse, button: MouseButton) -> bool { m.switches[internal.button_code(button).to_u64()].went_down }
 /// Let go since the last update.
-pub fn Mouse.released(m: Mouse, button: MouseButton) -> bool { m.switches[button.code().to_u64()].went_up }
-pub fn Mouse.is_held(m: Mouse, button: MouseButton) -> bool { m.switches[button.code().to_u64()].held }
+pub fn Mouse.released(m: Mouse, button: MouseButton) -> bool { m.switches[internal.button_code(button).to_u64()].went_up }
+pub fn Mouse.is_held(m: Mouse, button: MouseButton) -> bool { m.switches[internal.button_code(button).to_u64()].held }
 /// In points; the top left corner until the mouse first moves.
 pub fn Mouse.position(m: Mouse) -> Vec2 { m.position ?? Vec2.ZERO }
 /// Movement since the last update.
@@ -106,11 +106,11 @@ priv fn take_events(mut w: Window, events: [Event]) {
 priv fn take_event(mut w: Window, e: Event) {
     match e {
         .Key { key, down } => {
-            let i = key.code().to_u64()
+            let i = internal.key_code(key).to_u64()
             if down && !w.keys.switches[i].is_down() { w.keys.presses.push(key) }
             w.keys.switches[i].set(down)
         }
-        .Button { button, down } => w.mouse.switches[button.code().to_u64()].set(down)
+        .Button { button, down } => w.mouse.switches[internal.button_code(button).to_u64()].set(down)
         .MouseMove { to } => {
             // The first position is not a movement.
             w.mouse.delta = w.mouse.delta.add(to.sub(w.mouse.position ?? to))

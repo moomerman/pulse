@@ -70,7 +70,7 @@ test "dots of whole pixels are sharp, also centred and scaled" {
     provide { std.Unsafe, Offscreen } {
         for (units, scale) in [(1.0f32, 1u32), (2.0, 1), (0.5, 2)] {
             let c = blank_at(scale)
-            c.with_transform(Transform.from_translation(.{ x: 31.3, y: 20.4 }).scaled(units)) { mut c =>
+            c.transform(Transform.from_translation(.{ x: 31.3, y: 20.4 }).scaled(units)) { mut c =>
                 c.text("Hi", Vec2.ZERO, 10.0, RED, align: .Center, vertical: .Middle)
             }
             let p = pixels(c)?
@@ -93,7 +93,7 @@ test "letters keep their size when they are not whole pixels" {
 
 test "text follows a transform" {
     let c = blank()
-    c.with_transform(Transform.from_translation(AT).rotated(std.f32.HALF_PI).scaled(2.0)) { mut c => c.text("HH", Vec2.ZERO, 10.0, RED) }
+    c.transform(Transform.from_translation(AT).rotated(std.f32.HALF_PI).scaled(2.0)) { mut c => c.text("HH", Vec2.ZERO, 10.0, RED) }
     // 11 by 7, twice as large, going down from `AT`.
     assert close(extent(c), .{ x: 16.0, y: 20.0, w: 14.0, h: 22.0 })
 }

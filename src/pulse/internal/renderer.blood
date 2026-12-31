@@ -1,6 +1,6 @@
 /// Draws a `Canvas` with wgpu-native, into a window or an offscreen texture: see frame.blood. web/host.js does the
-/// same with a browser's WebGPU, so change both together. Not part of the public API.
-namespace pulse
+/// same with a browser's WebGPU, so change both together.
+namespace pulse.internal
 
 /// Where a canvas is drawn: a window's surface texture or an offscreen one. It has as many pixels as the
 /// canvas's `Screen` says.
@@ -45,7 +45,7 @@ extern service Uploads {
 
 /// `format` is that of every `Target` this will draw to. Colours are written as they are, so use a
 /// format without `_SRGB`; one with it would encode them a second time and look washed out.
-fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     let shader = g.shader("pulse", WGSL)?
     errdefer wgpu.Api.shader_module_release(shader)
     let frame_layout = g.bind_group_layout([
@@ -104,10 +104,10 @@ priv fn blend_component(src: u32, dst: u32) -> wgpu.BlendComponent {
     wgpu.BlendComponent { operation: wgpu.BlendOperation.ADD, src_factor: BLEND_FACTORS[src.to_u64()], dst_factor: BLEND_FACTORS[dst.to_u64()] }
 }
 
-priv fn vertex_buffer(g: wgpu.Gpu, bytes: u64) -> wgpu.Buffer needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+priv fn vertex_buffer(g: wgpu.Gpu, bytes: u64) -> wgpu.Buffer needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     g.buffer("pulse vertices", wgpu.BufferUsage.VERTEX | wgpu.BufferUsage.COPY_DST, bytes)?
 }
-priv fn index_buffer(g: wgpu.Gpu, bytes: u64) -> wgpu.Buffer needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+priv fn index_buffer(g: wgpu.Gpu, bytes: u64) -> wgpu.Buffer needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     g.buffer("pulse indices", wgpu.BufferUsage.INDEX | wgpu.BufferUsage.COPY_DST, bytes)?
 }
 
@@ -131,7 +131,7 @@ priv fn release_samplers(all: [wgpu.Sampler]) needs { wgpu.Api } { for s in all 
 priv fn release_groups(all: [wgpu.BindGroup]) needs { wgpu.Api } { for b in all { wgpu.Api.bind_group_release(b) } }
 
 /// Carries out what the last update asked of its textures. Call it between two frames.
-fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: Textures) needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: pulse.Textures) needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     for c in t.commands {
         let slot = c.slot.to_u64()
         if c.op == TextureCommand.CREATE {
@@ -139,7 +139,7 @@ fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: Textures) needs { std.
             if slot == r.textures.len() { r.textures.push(.None) }
             r.textures[slot] = .Some(new_texture(g, r.texture_layout, c.width, c.height)?)
         } else if c.op == TextureCommand.WRITE {
-            if r.textures[slot] is .Some(held) { g.write_pixels(held.texture, c.x, c.y, c.width, c.height, t.bytes_of(c)) }
+            if r.textures[slot] is .Some(held) { g.write_pixels(held.texture, c.x, c.y, c.width, c.height, bytes_of(t, c)) }
         } else {
             release_texture_slot(r.textures[slot])
             r.textures[slot] = .None
@@ -148,7 +148,7 @@ fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: Textures) needs { std.
     g.check("textures")?
 }
 
-priv fn new_texture(g: wgpu.Gpu, layout: wgpu.BindGroupLayout, width: u32, height: u32) -> GpuTexture needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+priv fn new_texture(g: wgpu.Gpu, layout: wgpu.BindGroupLayout, width: u32, height: u32) -> GpuTexture needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     let texture = g.texture_2d("pulse texture", wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST, wgpu.TextureFormat.RGBA8_UNORM, width, height)?
     errdefer wgpu.Api.texture_release(texture)
     let view = wgpu.texture_view(texture)?
@@ -170,7 +170,7 @@ priv fn release_msaa(t: wgpu.Texture, view: wgpu.TextureView) needs { wgpu.Api }
 }
 
 /// Makes the multisampled attachment match `target`'s size.
-priv fn fit_msaa(mut r: Renderer, g: wgpu.Gpu, target: Target) needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+priv fn fit_msaa(mut r: Renderer, g: wgpu.Gpu, target: Target) needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     if r.msaa_width == target.width && r.msaa_height == target.height { return }
     let msaa = g.texture_2d_samples("pulse msaa", wgpu.TextureUsage.RENDER_ATTACHMENT, r.format, target.width, target.height, SAMPLES)?
     errdefer wgpu.Api.texture_release(msaa)
@@ -183,7 +183,7 @@ priv fn fit_msaa(mut r: Renderer, g: wgpu.Gpu, target: Target) needs { std.Unsaf
 }
 
 /// Clears `target`, draws all of `c` and submits. Its textures must be there: see `run_commands`.
-fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: Canvas, target: Target) needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, target: Target) needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     fit_msaa(mut r, g, target)?
     let vertex_bytes = c.vertices.len() * VERTEX_STRIDE
     if vertex_bytes > r.vertex_bytes {
@@ -192,21 +192,21 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: Canvas, target: Target) need
         r.vertices = bigger
         r.vertex_bytes = vertex_bytes * 2
     }
-    let index_bytes = c.index_count().to_u64() * 4
+    let index_bytes = index_count(c).to_u64() * 4
     if index_bytes > r.index_bytes {
         let bigger = index_buffer(g, index_bytes * 2)?
         wgpu.Api.buffer_release(r.indices)
         r.indices = bigger
         r.index_bytes = index_bytes * 2
     }
-    g.write_f32(r.uniforms, 0, c.uniform())
+    g.write_f32(r.uniforms, 0, uniform_of(c))
     if index_bytes > 0 {
         Uploads.write_vertices(g.queue, r.vertices, 0, c.vertices, vertex_bytes)
         Uploads.write_triangles(g.queue, r.indices, 0, c.triangles, index_bytes)
     }
 
     let e = g.encoder()?
-    let clear = c.clear_color()
+    let clear = clear_color(c)
     let pass = wgpu.begin_clear_pass(e, r.msaa_view, .Some(target.view),
         wgpu.Color { r: clear.r.to_f64(), g: clear.g.to_f64(), b: clear.b.to_f64(), a: clear.a.to_f64() })?
     if index_bytes > 0 {
@@ -214,8 +214,8 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: Canvas, target: Target) need
         wgpu.Api.render_pass_encoder_set_index_buffer(pass, r.indices, wgpu.IndexFormat.UINT32, 0, index_bytes)
     }
     for i in 0..c.draws.len() {
-        let d = c.draw_at(i)
-        let .Some(held) = r.textures[d.texture.to_u64()] else { fail wgpu.GpuError { stage: "draw", message: "no texture in slot ${d.texture}" } }
+        let d = draw_at(c, i)
+        let .Some(held) = r.textures[d.texture.to_u64()] else { fail wgpu.Error { stage: "draw", message: "no texture in slot ${d.texture}" } }
         wgpu.Api.render_pass_encoder_set_pipeline(pass, r.pipelines[d.blend.to_u64()])
         wgpu.Api.render_pass_encoder_set_bind_group(pass, 0, .Some(r.frame_groups[d.sampler.to_u64()]), 0, .None)
         wgpu.Api.render_pass_encoder_set_bind_group(pass, 1, .Some(held.group), 0, .None)
@@ -228,7 +228,7 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: Canvas, target: Target) need
 
 /// Renders into a fresh offscreen texture, as many pixels as the canvas has, and returns tightly packed RGBA8
 /// rows, top first. The renderer's format must be `RGBA8_UNORM`.
-fn Renderer.render_offscreen(mut r: Renderer, g: wgpu.Gpu, c: Canvas) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+fn Renderer.render_offscreen(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas) -> Vec<u8> needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
     let width = c.screen.pixel_width
     let height = c.screen.pixel_height
     let texture = g.texture_2d("offscreen", wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC, r.format, width, height)?

@@ -1,9 +1,9 @@
-/// The showcase in a browser: the one export that pulse's web/host.js needs from it.
+/// The showcase in a browser: the one export that pulse's web/host.js needs from it. The page fetches the files.
 ///
 ///     blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites.wasm
 namespace sprites.web
 
 @export("web_game")
 pub fn game(mut call: pulse.web.Call) -> bool {
-    provide { pulse.web.Browser } { pulse.web.handle(mut call, { _seed => sprites.Sprites.new() }, sprites.Sprites.update) }
+    provide { pulse.web.Browser } { sprites.handle(mut call, sprites.ASSETS) }
 }

@@ -1,0 +1,19 @@
+/// What `pulse.debug` may do to a `Call`: see src/pulse/internal/access.blood.
+namespace pulse.web
+
+impl pulse.internal.WebAccess for pulse.internal.Granted {
+    fn open_call(config: pulse.Headless.Config, seed: u64) -> Call {
+        let area = pulse.internal.Screen.new(config.width, config.height, config.scale)
+        Call { width: area.width, height: area.height, pixel_width: area.pixel_width, pixel_height: area.pixel_height, seed, time: config.start }
+    }
+
+    fn hand_over(call: Call, b: pulse.AssetBundle) {
+        let _ = std.hot.try_with_box_mut<Loading, ()>(call.page) { mut l =>
+            for name in l.wanted { pulse.internal.Access.copy_asset<pulse.internal.Granted>(b, name, mut l.bundle) }
+        }
+    }
+
+    fn next_call(mut call: Call) { call.op = match call.op { .Load => .Open, .Open => .Update, .Update => .Draw, .Draw | .Close => .Close } }
+
+    fn canvas_of(call: Call) -> pulse.Canvas { std.hot.with_box<Page, pulse.Canvas>(call.page) { p => p.canvas.clone() } }
+}

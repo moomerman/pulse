@@ -1,0 +1,39 @@
+/// What the rest of the package may do to a `Window` and a `Canvas` besides what games may: see internal/access.blood.
+namespace pulse
+
+impl internal.Access for internal.Granted {
+    fn new_assets(bundle: view AssetBundle) -> Assets { Assets { textures: new_textures(), bundle } }
+
+    fn embed(mut b: AssetBundle, a: Asset) -> bool { embed_asset(mut b, a) }
+
+    fn copy_asset(from: AssetBundle, name: str, mut to: AssetBundle) {
+        if (try contents_of(from, name)) is .Ok(bytes) { to.insert(name, move bytes) }
+    }
+
+    fn textures_of(move a: Assets) -> Textures {
+        let Assets { textures, .. } = move a
+        move textures
+    }
+
+    fn new_window(start: f64, focused: bool, move textures: Textures) -> Window { new_window(start, focused, move textures) }
+
+    fn begin_update(mut w: Window, screen: internal.Screen, dt: f64, events: [Event]) {
+        w.screen = screen
+        w.time += dt
+        w.wanted_size = .None
+        take_events(mut w, events)
+    }
+
+    fn end_update(mut w: Window) { w.frame += 1 }
+
+    fn forget_commands(mut w: Window) { forget_commands(mut w.textures) }
+
+    fn new_canvas() -> Canvas { new_canvas() }
+
+    fn learn_textures(mut c: Canvas, t: Textures) { learn_textures(mut c, t) }
+
+    fn begin_picture(mut c: Canvas, screen: internal.Screen) {
+        c.screen = screen
+        c.clear(Color.BLACK)
+    }
+}

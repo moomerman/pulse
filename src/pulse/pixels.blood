@@ -1,0 +1,115 @@
+/// Pictures on the CPU: what a texture is made from, what `Headless.picture` returns, and what image files hold.
+/// A picture on the graphics device, to draw with, is a `Texture`.
+namespace pulse
+
+/// Pixels in rows from the top left, at least one of them. Each is `[red, green, blue, alpha]`, sRGB with straight
+/// alpha, as in a PNG file.
+@derive(Eq)
+pub struct Pixels {
+    priv width: u32
+    priv height: u32
+    /// `width * height * 4` bytes.
+    priv rgba: Vec<u8>
+}
+
+/// All clear: `[0, 0, 0, 0]`.
+pub fn Pixels.new(width: u32, height: u32) -> Pixels requires width >= 1 && height >= 1 {
+    Pixels { width, height, rgba: Vec.zeroed_u8(internal.byte_count(width, height)) }
+}
+
+/// All the same.
+pub fn Pixels.filled(width: u32, height: u32, color: [u8; 4]) -> Pixels requires width >= 1 && height >= 1 {
+    let p = Pixels.new(width, height)
+    for i in 0..p.rgba.len() { p.rgba[i] = color[i % 4] }
+    p
+}
+
+/// Takes bytes that are there already: four for each pixel, row after row. Fails if there are more or fewer.
+///
+///     let checker = pulse.Pixels.from_rgba(2, 2, [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255])?
+pub fn Pixels.from_rgba(width: u32, height: u32, move bytes: Vec<u8>) -> Pixels fails { Error } {
+    if width == 0 || height == 0 { fail image_error("a picture of $width by $height pixels has none") }
+    // In this order nothing can overflow.
+    if bytes.len() % 4 != 0 || bytes.len() / 4 != width.to_u64() * height.to_u64() {
+        fail image_error("$width by $height pixels take four bytes each, but there are ${bytes.len()}")
+    }
+    Pixels { width, height, rgba: move bytes }
+}
+
+pub fn Pixels.width(p: Pixels) -> u32 { p.width }
+pub fn Pixels.height(p: Pixels) -> u32 { p.height }
+
+/// All the bytes, as `from_rgba` takes them.
+pub fn Pixels.as_rgba(p: Pixels) -> [u8] { p.rgba }
+
+/// One pixel. Traps outside the picture, like `v[i]`.
+pub fn Pixels.at(p: Pixels, x: u32, y: u32) -> [u8; 4] requires x < p.width && y < p.height {
+    let i = p.index(x, y)
+    [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2], p.rgba[i + 3]]
+}
+
+pub fn Pixels.set(mut p: Pixels, x: u32, y: u32, color: [u8; 4]) requires x < p.width && y < p.height {
+    let i = p.index(x, y)
+    for k in 0..4u64 { p.rgba[i + k] = color[k] }
+}
+
+/// A copy of a part, which must be inside the picture: one sprite of a sheet, for instance.
+pub fn Pixels.crop(p: Pixels, x: u32, y: u32, width: u32, height: u32) -> Pixels
+    requires width >= 1 && height >= 1 && x < p.width && width <= p.width - x && y < p.height && height <= p.height - y
+{
+    let out = Pixels.new(width, height)
+    let row = width.to_u64() * 4
+    for i in 0..height { out.rgba.copy_from_slice(i.to_u64() * row, p.rgba, p.index(x, y + i), row) }
+    out
+}
+
+/// Where a pixel starts in `rgba`.
+priv fn Pixels.index(p: Pixels, x: u32, y: u32) -> u64 { (y.to_u64() * p.width.to_u64() + x.to_u64()) * 4 }
+
+/// Decodes a PNG file: any that the format allows, interlaced ones too. Of 16 bits for a colour, the upper 8 are kept.
+/// Colour profiles are ignored. Fails if the file is damaged, or larger than 32 million pixels.
+pub fn Pixels.from_png(bytes: [u8]) -> Pixels fails { Error } {
+    if !std.bytes.starts_with(bytes, b"\x89PNG\r\n\x1a\n") { fail image_error("not a PNG file") }
+    // Blood's own `image`, which reads other formats too. Naming only its PNG half keeps the rest out of the program.
+    let image.Image { w, h, pixels } = try { image.png_decode(bytes, image.Caps.default(), .Libpng)? } catch { e => fail png_error(e) }
+    Pixels { width: w, height: h, rgba: move pixels }
+}
+
+/// A PNG file that has exactly these pixels. Fails if they are too many for one, which is far more than a screen's.
+pub fn Pixels.to_png(p: Pixels) -> Vec<u8> fails { Error } {
+    try { image.png_encode(image.Image { w: p.width, h: p.height, pixels: p.rgba.clone() })? } catch { e => fail png_error(e) }
+}
+
+/// A binary PPM (P6) file. It has no alpha: what is not opaque is shown over black.
+pub fn Pixels.to_ppm(p: Pixels) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(p.width.to_u64() * p.height.to_u64() * 3 + 32)
+    out.push_str("P6\n${p.width} ${p.height}\n255\n")
+    for i in 0..(p.rgba.len() / 4) {
+        let a = p.rgba[4 * i + 3]
+        out.push_bytes([multiplied(p.rgba[4 * i], a), multiplied(p.rgba[4 * i + 1], a), multiplied(p.rgba[4 * i + 2], a)])
+    }
+    out.into_vec()
+}
+
+/// A colour as the graphics device has it, multiplied by its alpha.
+priv fn multiplied(c: u8, a: u8) -> u8 { ((c.to_u32() * a.to_u32() + 127) / 255).to_u8() }
+
+/// Pixels from the graphics device, in which colours are multiplied by their alpha. `multiplied` gives those back.
+priv fn from_multiplied(width: u32, height: u32, move rgba: Vec<u8>) -> Pixels {
+    for i in 0..rgba.len() / 4 {
+        let a = rgba[4 * i + 3].to_u32()
+        if a == 255 || a == 0 { continue }
+        for k in 0..3u64 { rgba[4 * i + k] = std.num.min((rgba[4 * i + k].to_u32() * 255 + a / 2) / a, 255).to_u8() }
+    }
+    Pixels { width, height, rgba: move rgba }
+}
+
+priv fn image_error(message: str) -> Error { Error { kind: .Image, message: message.clone() } }
+
+priv fn png_error(e: image.Error) -> Error {
+    image_error(match e {
+        .Malformed => "the PNG file is damaged or cut short"
+        .Unsupported => "the PNG file is of a kind that does not exist or is not supported"
+        .PixelLimit { w, h } => "a PNG file of $w by $h pixels is too large"
+    })
+}

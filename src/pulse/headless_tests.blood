@@ -9,7 +9,7 @@ priv fn Log.update(mut g: Log, mut w: Window, dt: f32) {
     g.dts.push(dt)
     g.widths.push(w.width())
     if w.keys.pressed(.Space) { g.taps += 1 }
-    if w.keys.pressed(.R) { w.resize(320, 200) }
+    if w.keys.pressed(.R) { w.resize(320.0, 200.0) }
     if w.frame() == g.quit_at { w.quit() }
 }
 
@@ -21,14 +21,14 @@ impl Game for Log {
 }
 
 test "time moves by exactly dt an update, and the first dt is 0" {
-    let h = Headless.new(Log {}, .{ start: 1.5, dt: 0.25 })
+    let h = Headless.new({ _ => Log {} }, .{ start: 1.5, dt: 0.25 })
     assert h.run(4, Log.update) == 4
     assert h.game.times == [1.5, 1.75, 2.0, 2.25]
     assert h.game.dts == [0.0, 0.25, 0.25, 0.25]
 }
 
 test "events reach the next update only" {
-    let h = Headless.new(Log {}, .{})
+    let h = Headless.new({ _ => Log {} }, .{})
     let _ = h.step(Log.update)
     h.tap(.Space)
     assert h.game.taps == 0
@@ -40,7 +40,7 @@ test "events reach the next update only" {
 }
 
 test "a tap is a press, one update held, and a release" {
-    let h = Headless.new(Log {}, .{})
+    let h = Headless.new({ _ => Log {} }, .{})
     h.tap(.A)
     h.tap(.B)
     let _ = h.step(Log.update)
@@ -50,7 +50,7 @@ test "a tap is a press, one update held, and a release" {
 }
 
 test "drawing changes nothing, and takes no time or input" {
-    let h = Headless.new(Log {}, .{ dt: 0.25 })
+    let h = Headless.new({ _ => Log {} }, .{ dt: 0.25 })
     let _ = h.run(2, Log.update)
     h.send(.Key { key: .Space, down: true })
     let first = h.draw()
@@ -65,22 +65,22 @@ test "drawing changes nothing, and takes no time or input" {
 }
 
 test "quit makes the current update the last" {
-    let h = Headless.new(Log { quit_at: 2 }, .{})
+    let h = Headless.new({ _ => Log { quit_at: 2 } }, .{})
     assert h.run(10, Log.update) == 3
     assert !h.step(Log.update)
     assert h.frame() == 3 && h.game.times.len() == 3
 }
 
 test "a resize happens after the update that asks for it" {
-    let h = Headless.new(Log {}, .{})
+    let h = Headless.new({ _ => Log {} }, .{})
     h.send(.Key { key: .R, down: true })
     let _ = h.run(3, Log.update)
     assert h.game.widths == [800.0, 320.0, 320.0]
     assert h.draw().width() == 320.0 && h.draw().height() == 200.0
 }
 
-test "a clock never goes back, and does not jump" {
-    let c = Clock {}
+test "a frame timer never goes back, and does not jump" {
+    let c = internal.FrameTimer {}
     assert c.advance(100.0) == 0.0
     assert c.advance(100.03125) == 0.03125
     // Hidden for a minute.
@@ -100,7 +100,7 @@ priv fn update_from_clock(mut g: Log, mut w: Window, _dt: f32) needs { std.sys.C
 
 test "an update may use services, and may fail" {
     provide { std.sys.Clock.Fixed } {
-        let h = Headless.new(Log {}, .{})
+        let h = Headless.new({ _ => Log {} }, .{})
         assert h.run(2, update_from_clock)? == 2
         assert h.game.times == [0.0, 0.0]
         let failed = try {
@@ -113,9 +113,9 @@ test "an update may use services, and may fail" {
 
 test "a picture has scale times as many pixels" {
     provide { std.Unsafe, Offscreen } {
-        let p = Headless.new(Log {}, .{ width: 64, height: 48, scale: 2 }).picture()?
-        assert p.width == 128 && p.height == 96
-        assert p.rgba[4 * (128 * 19 + 19)..4 * (128 * 19 + 19) + 3] == [0xff, 0x80, 0x40]
-        assert p.rgba[4 * (128 * 19 + 20)..4 * (128 * 19 + 20) + 3] == [0x33, 0x66, 0x99]
+        let p = Headless.new({ _ => Log {} }, .{ width: 64.0, height: 48.0, scale: 2.0 }).picture()?
+        assert p.width() == 128 && p.height() == 96
+        assert p.at(19, 19) == [0xff, 0x80, 0x40, 0xff]
+        assert p.at(20, 19) == [0x33, 0x66, 0x99, 0xff]
     }
 }

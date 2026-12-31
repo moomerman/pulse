@@ -14,28 +14,32 @@
 //
 // Everything about the picture comes from the module (src/web/web.blood): shader, vertex layout, blend modes,
 // textures, triangles, the list of draws, uniform contents, clear colour. This file owns the canvas, the GPU
-// objects and the clock. src/pulse/frame.blood describes the data, and how a frame is drawn.
+// objects and the clock, and fetches the files that the game needs. src/pulse/internal/frame.blood describes the data, and how a frame is drawn.
 
 /// `Op` in web.blood.
-const OPEN = 0, UPDATE = 1, DRAW = 2, CLOSE = 3
-/// `TextureCommand.op` in texture.blood.
+const LOAD = 0, OPEN = 1, UPDATE = 2, DRAW = 3, CLOSE = 4
+/// `TextureCommand.op` in frame.blood.
 const CREATE = 0, WRITE = 1, DESTROY = 2
-/// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` in frame.blood and `TextureCommand` in texture.blood.
+/// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood.
 const CALL_BYTES = 96, SETUP_BYTES = 76, INFO_FIELDS = 10, DRAW_FIELDS = 9, COMMAND_FIELDS = 7
 
 /// The module and its memory. After an exception the instance must not be used again.
 class GameModule {
-  /// `start` is the game's time in its first update, in seconds. `seed` is a BigInt.
-  static async load(url, start, seed) {
+  /// Fetches the module, and then the files that the game says it needs, from the folder `assets`. `start` is the game's
+  /// time in its first update, in seconds. `seed` is a BigInt.
+  static async load(url, assets, start, seed) {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}. Has it been built?`)
     // Not instantiateStreaming, which insists on the server sending application/wasm.
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {})
       .catch((error) => { throw new Error(`${url}: ${error.message}`) })
-    return new GameModule(url, instance.exports, start, seed)
+    const game = new GameModule(url, instance.exports)
+    await game.loadAssets(assets)
+    game.open(start, seed)
+    return game
   }
 
-  constructor(url, exports, start, seed) {
+  constructor(url, exports) {
     this.url = url
     this.exports = exports
     exports.__wasm_call_ctors?.()
@@ -48,11 +52,63 @@ class GameModule {
     this.draws = { ptr: 0, bytes: 0 }
     // `Call` in web.blood. `call` writes the fields before `page`, and `time`; `web_game` writes `page`.
     this.bytes(this.callPtr, CALL_BYTES).fill(0)
+  }
+
+  /// `Call.page`: what it is a handle for depends on the last `Op`.
+  page() {
+    return this.callView().getBigUint64(24, true)
+  }
+
+  /// Gives the module every file that it asks for. All are fetched at once.
+  async loadAssets(folder) {
+    this.call(LOAD, 0)
+    const loading = this.page()
+    const names = []
+    for (let i = 0; ; i++) {
+      const name = this.text((ptr, bytes) => this.exports.web_asset_name(loading, i, ptr, bytes))
+      if (name === '') break
+      names.push(name)
+    }
+    const files = await Promise.all(names.map(async (name) => {
+      const url = `${folder}/${name.split('/').map(encodeURIComponent).join('/')}`
+      const response = await fetch(url).catch((error) => { throw new Error(`${url}: ${error.message}`) })
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}. The game needs this file.`)
+      return new Uint8Array(await response.arrayBuffer())
+    }))
+    files.forEach((file, i) => {
+      const room = Math.max(file.length, 1)
+      const ptr = this.alloc(room)
+      this.bytes(ptr, file.length).set(file)
+      this.check(this.exports.web_asset(loading, i, ptr, file.length), 'web_asset')
+      this.exports.blood_free(ptr, room)
+    })
+  }
+
+  open(start, seed) {
     const view = this.callView()
     view.setBigUint64(32, seed, true)
     view.setUint32(48, document.hasFocus() ? 1 : 0, true)
-    this.call(OPEN, start)
-    this.handle = this.callView().getBigUint64(24, true)
+    view.setFloat64(40, start, true)
+    view.setUint32(0, OPEN, true)
+    if (!this.exports.web_game(this.callPtr)) {
+      const refusal = this.page()
+      const reason = this.text((ptr, bytes) => this.exports.web_message(refusal, ptr, bytes))
+      throw new Error(reason || `${this.url}: web_game failed`)
+    }
+    this.handle = this.page()
+  }
+
+  /// The text that `copy(ptr, bytes)` puts there. It returns the length of the text, which may be more than `bytes`; then
+  /// it has copied nothing, and is called again.
+  text(copy) {
+    for (let room = 256; ;) {
+      const ptr = this.alloc(room)
+      const length = copy(ptr, room)
+      const text = length <= room ? new TextDecoder().decode(this.bytes(ptr, length)) : null
+      this.exports.blood_free(ptr, room)
+      if (text !== null) return text
+      room = length
+    }
   }
 
   alloc(bytes) {
@@ -174,7 +230,7 @@ const BLEND_FACTORS = ['zero', 'one', 'dst', 'one-minus-src-alpha']
 const FILTER_MODES = ['nearest', 'linear']
 const ADDRESS_MODES = ['clamp-to-edge', 'repeat', 'mirror-repeat']
 
-/// The browser's counterpart of src/pulse/renderer.blood, step for step. Change both together.
+/// The browser's counterpart of src/pulse/internal/renderer.blood, step for step. Change both together.
 class Renderer {
   constructor(device, context, format, setup) {
     this.device = device
@@ -430,10 +486,11 @@ function chooseSeed(query) {
 
 /// Runs the game in `wasmUrl`, which is relative to the page, and says so on the page when it quits or cannot
 /// go on. Every option may be left out:
+/// - `assets`: the folder with the files that the game asks for, relative to the page. Otherwise `assets`.
 /// - `canvas`: an element of the page. Otherwise the game fills the page with one of its own.
 /// - `title`: the game's name, for the tab, messages and screen readers. Otherwise the page's `<title>`.
 /// - `onQuit()`, `onError(message)`: called at most once, instead of showing a message.
-export function play(wasmUrl, { canvas, title = document.title || 'The game', onQuit, onError } = {}) {
+export function play(wasmUrl, { assets = 'assets', canvas, title = document.title || 'The game', onQuit, onError } = {}) {
   document.title = title
   if (!canvas) {
     canvas = document.createElement('canvas')
@@ -451,12 +508,12 @@ export function play(wasmUrl, { canvas, title = document.title || 'The game', on
     message.textContent = text
     document.body.append(message)
   }
-  return start(canvas, wasmUrl, onQuit ?? (() => show(`${title} has quit. Reload to start again.`)), onError ?? show)
+  return start(canvas, wasmUrl, assets, onQuit ?? (() => show(`${title} has quit. Reload to start again.`)), onError ?? show)
 }
 
 /// What `play` does with the canvas it has. One of these is called at most once: `onQuit()` when the game
 /// quits, leaving its last frame on the canvas, or `onError(message)` when it cannot go on.
-async function start(canvas, wasmUrl, onQuit, onError) {
+async function start(canvas, wasmUrl, assets, onQuit, onError) {
   let running = true
   const input = new AbortController()
   const stop = (error) => {
@@ -482,7 +539,7 @@ async function start(canvas, wasmUrl, onQuit, onError) {
     device.lost.then(({ message }) => stop(new Error(`The graphics device was lost. Reload to try again. ${message}`)))
     device.addEventListener('uncapturederror', ({ error }) => stop(error))
 
-    const game = await GameModule.load(wasmUrl, frozen ?? 0, seed)
+    const game = await GameModule.load(wasmUrl, assets, frozen ?? 0, seed)
     const context = canvas.getContext('webgpu')
     const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), game.setup())
 

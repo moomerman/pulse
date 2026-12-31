@@ -62,9 +62,9 @@ pub fn Window.native(w: Window) -> NativeWindow needs { Glfw, Cocoa, LinuxDeskto
         .MacOs => {
             let pool = Cocoa.pool_push()
             defer Cocoa.pool_pop(pool)
-            let .Some(ns) = Cocoa.get_cocoa_window(w.ptr) else { fail Error.NoNativeWindow { platform } }
-            let .Some(view) = Cocoa.content_view(ns) else { fail Error.NoNativeWindow { platform } }
-            let .Some(layer) = Cocoa.new_layer(Cocoa.metal_layer_class()) else { fail Error.NoNativeWindow { platform } }
+            let .Some(ns) = Cocoa.get_cocoa_window(w.ptr) else { fail Error { kind: .NoNativeWindow, code: platform } }
+            let .Some(view) = Cocoa.content_view(ns) else { fail Error { kind: .NoNativeWindow, code: platform } }
+            let .Some(layer) = Cocoa.new_layer(Cocoa.metal_layer_class()) else { fail Error { kind: .NoNativeWindow, code: platform } }
             Cocoa.set_contents_scale(layer, Cocoa.backing_scale(ns))
             Cocoa.set_layer(view, layer)
             Cocoa.set_wants_layer(view, true)
@@ -74,22 +74,22 @@ pub fn Window.native(w: Window) -> NativeWindow needs { Glfw, Cocoa, LinuxDeskto
             if platform == PLATFORM_WAYLAND {
                 let display = LinuxDesktop.get_wayland_display()
                 let surface = LinuxDesktop.get_wayland_window(w.ptr)
-                if display == 0 || surface == 0 { fail Error.NoNativeWindow { platform } }
+                if display == 0 || surface == 0 { fail Error { kind: .NoNativeWindow, code: platform } }
                 return NativeWindow.Wayland { display, surface }
             }
-            if platform != PLATFORM_X11 { fail Error.NoNativeWindow { platform } }
+            if platform != PLATFORM_X11 { fail Error { kind: .NoNativeWindow, code: platform } }
             let display = LinuxDesktop.get_x11_display()
             let window = LinuxDesktop.get_x11_window(w.ptr)
-            if display == 0 || window == 0 { fail Error.NoNativeWindow { platform } }
+            if display == 0 || window == 0 { fail Error { kind: .NoNativeWindow, code: platform } }
             NativeWindow.Xlib { display, window }
         }
         .Windows => {
             let hinstance = Win32.get_module_handle(.None)
             let hwnd = Win32.get_win32_window(w.ptr)
-            if hinstance == 0 || hwnd == 0 { fail Error.NoNativeWindow { platform } }
+            if hinstance == 0 || hwnd == 0 { fail Error { kind: .NoNativeWindow, code: platform } }
             NativeWindow.Win32 { hinstance, hwnd }
         }
-        .Wasm => fail Error.NoNativeWindow { platform }
+        .Wasm => fail Error { kind: .NoNativeWindow, code: platform }
     }
 }
 

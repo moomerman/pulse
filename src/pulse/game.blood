@@ -2,14 +2,17 @@
 ///
 ///     fn Pong.update(mut p: Pong, mut w: pulse.Window, dt: f32) { p.x += 300.0 * dt }
 ///     impl pulse.Game for Pong { fn draw(p: Pong, mut c: pulse.Canvas) { c.circle(.{ x: p.x, y: 80.0 }, 8.0, SAND) } }
-///     let pong = pulse.run(pulse.Config {}, Pong {}, Pong.update)?
+///     let pong = pulse.run(pulse.Config {}, { _assets => Pong {} }, Pong.update)?
+///
+/// The function that makes the game gets its `Assets`: the files it needs, already read, and textures. So a game never
+/// has a field for something that is not there yet.
 ///
 /// The library owns the loop, and runs the game in a window (`run`), without one (`Headless`), or in a
 /// browser page (src/web).
 ///
 /// `update` is an argument: it is only ever called from the loop, so like any callback parameter it may
 /// use whatever services and failures its caller has. `draw` is a trait function: a window callback, which
-/// is C and knows only the game's type, has to find it (see run.blood). Blood allows a trait function no
+/// is C and knows only the game's type, has to find it (see internal/run.blood). Blood allows a trait function no
 /// `needs`, so the compiler makes sure that drawing only reads the game.
 namespace pulse
 
@@ -23,21 +26,21 @@ pub trait Game {
 pub struct Window {
     pub keys: Keys
     pub mouse: Mouse
-    /// Makes, changes and destroys textures.
+    /// Makes, changes and destroys textures. Those that the game always needs it makes at the start, from its `Assets`.
     pub textures: Textures
-    priv screen: Screen
+    priv screen: internal.Screen
     priv time: f64
     priv frame: u64
     priv focused: bool
     priv lost_focus: bool
     priv quitting: bool
-    priv wanted_size: Option<(u32, u32)>
+    priv wanted_size: Option<(f32, f32)>
 }
 
 /// Before the first update. `start` is what `Window.time` will be in it.
-fn new_window(start: f64, focused: bool) -> Window {
+priv fn new_window(start: f64, focused: bool, move textures: Textures) -> Window {
     Window {
-        keys: new_keys(), mouse: new_mouse(), textures: new_textures(), screen: Screen.new(1.0, 1.0, 1.0)
+        keys: new_keys(), mouse: new_mouse(), textures: move textures, screen: internal.Screen.new(1.0, 1.0, 1.0)
         time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None
     }
 }
@@ -50,7 +53,7 @@ pub fn Window.bounds(w: Window) -> Rect { w.screen.bounds() }
 /// Pixels per point: 2 on most Macs.
 pub fn Window.scale(w: Window) -> f32 { w.screen.scale() }
 
-/// Seconds played: the sum of every `dt` so far, this one included. It stands still while the window is
+/// Seconds played, in an `f64`, which stays exact in a long run: the sum of every `dt` so far, this one included. It stands still while the window is
 /// hidden.
 pub fn Window.time(w: Window) -> f64 { w.time }
 /// Updates before this one.
@@ -64,66 +67,28 @@ pub fn Window.lost_focus(w: Window) -> bool { w.lost_focus }
 
 /// Makes this update the last.
 pub fn Window.quit(mut w: Window) { w.quitting = true }
-/// Asks for a new size in points, for after this update. A browser page ignores it.
-pub fn Window.resize(mut w: Window, width: u32, height: u32) { w.wanted_size = .Some((width, height)) }
+/// Asks for a new size in whole points, for after this update. A browser page ignores it.
+pub fn Window.resize(mut w: Window, width: f32, height: f32) { w.wanted_size = .Some((std.f32.round(width), std.f32.round(height))) }
 
 /// The longest `dt` that a window or page passes to `update`, in seconds. A window that was hidden, or a
 /// frame that took longer, does not make the game jump: it loses that time instead.
 pub const MAX_DT: f64 = 0.1
 
-/// Turns readings of a real clock, in seconds from any start, into `dt`s.
-@derive(Copy)
-struct Clock { last: Option<f64> = .None }
+/// Why a window could not be opened, a picture not be made, or a file not be used. `Show` writes the message, for an `e` in a `catch`:
+/// `std.sys.Stdio.eprintln("bat: $e")`.
+@derive(Eq)
+pub struct Error { pub kind: Error.Kind, pub message: str }
 
-/// Seconds since the last reading, from 0 to `MAX_DT`; 0 for the first.
-fn Clock.advance(mut c: Clock, now: f64) -> f64 {
-    let dt = now - (c.last ?? now)
-    c.last = .Some(now)
-    std.f64.clamp(dt, 0.0, MAX_DT)
-}
-
-/// One update. `events` are those since the last one.
-fn step<G>(mut game: G, mut w: Window, screen: Screen, dt: f64, events: [Event], update: |mut G, mut Window, f32| -> () fails E) fails E {
-    w.screen = screen
-    w.time += dt
-    w.wanted_size = .None
-    take_events(mut w, events)
-    update(mut game, mut w, dt.to_f32())?
-    w.frame += 1
-}
-
-/// One picture. The canvas forgets the last one, but keeps its memory.
-priv fn paint<G: Game>(game: G, mut c: Canvas, screen: Screen) {
-    c.screen = screen
-    c.clear(Color.BLACK)
-    Game.draw<G>(game, mut c)
-}
-
-/// `paint`, for a game in a box of `std.hot`. False if it is not there, because it is being updated.
-fn paint_boxed<G: Game + std.Storable>(handle: u64, mut c: Canvas, screen: Screen) -> bool {
-    // Taken out and put back: a closure given to `try_with_box` could not write to `c`.
-    let .Some(game) = std.hot.try_box_take<G>(handle) else { return false }
-    paint(game, mut c, screen)
-    std.hot.box_put(handle, move game)
-    true
-}
-
-/// Why a window could not be opened or a picture not be made.
-@derive(Eq, Show)
-pub enum Error {
+@derive(Copy, Eq, Show)
+pub enum Error.Kind {
     /// No display, or none that we can draw on.
-    Window { message: str }
+    Window
     /// No usable graphics device, or it failed.
-    Gpu { message: str }
+    Gpu
+    /// A file of the game's is missing or cannot be read.
+    Asset
+    /// What should be a picture is not one, or has the wrong size.
+    Image
 }
 
-priv fn glfw_error(e: glfw.Error) -> Error {
-    let message = match e {
-        .InitFailed { code } => "GLFW did not start (error $code)"
-        .CreateWindowFailed { code } => "GLFW could not open a window (error $code)"
-        .NoNativeWindow { platform } => "cannot draw on this GLFW window (platform $platform)"
-    }
-    Error.Window { message }
-}
-
-priv fn gpu_error(e: wgpu.GpuError) -> Error { Error.Gpu { message: "${e.stage}: ${e.message}" } }
+impl Show for Error { fn show(e: Error, mut s: str) { s.push(e.message) } }

@@ -8,7 +8,9 @@ The start of a 2D game library in Blood, `pulse`, with three examples: a [demo](
 sh tools/fetch_native.sh .   # puts wgpu-native v29.0.1.1 and GLFW 3.5.1 in vendor/ (not committed)
 ```
 
-Both are linked statically, so the program needs only libraries that come with the system. The script picks the builds for the machine it runs on, or for a target given as its second argument.
+`blood` itself fetches the one package that `pulse` needs, Blood's own `image`, which reads and writes PNG files. `package.lock` says which version.
+
+Both libraries are linked statically, so the program needs only libraries that come with the system. The script picks the builds for the machine it runs on, or for a target given as its second argument.
 
 | System | Also needed | Status |
 |---|---|---|
@@ -44,8 +46,7 @@ blood test                      # draws offscreen; a few tests briefly open a wi
 blood build demo.main -o examples/demo/demo
 examples/demo/demo
 examples/demo/demo --frames 180                 # quits by itself
-examples/demo/demo --snapshot out.ppm --time 1.5 --size 800x600
-sips -s format png out.ppm --out out.png        # macOS; elsewhere, ImageMagick: convert out.ppm out.png
+examples/demo/demo --snapshot out.png --time 1.5 --size 800x600     # or out.ppm
 ```
 
 **Thirst**, in `examples/thirst`, is a game. A starved vampire wyrm hunts drops of blood in a crypt. Each drop travels down its body as a lump, and makes it longer when it reaches the tail. The walls let in daylight, which burns it, and it can bite itself. It gets faster as it feeds.
@@ -55,15 +56,18 @@ blood build thirst.main -o examples/thirst/thirst
 examples/thirst/thirst
 ```
 
-Arrow keys or WASD steer, Space or P pauses, Space starts again after the end, Escape quits. It also pauses when you go to another window. `--seed N` puts the drops in the same places every time, `--frames N` quits by itself, and `--shots DIR` plays without a window and saves pictures.
+Arrow keys or WASD steer, Space or P pauses, Space starts again after the end, Escape quits. It also pauses when you go to another window. `--seed N` puts the drops in the same places every time, `--frames N` quits by itself, and `--shots DIR` plays without a window and saves pictures: PPM files, or PNG with `--png`.
 
-**Sprites**, in `examples/sprites`, shows what textures can do: sprites from a sheet, filters, tiles, blend modes, clips, and one that changes in every frame. They are all made in code. Space pauses, Escape quits.
+**Sprites**, in `examples/sprites`, shows what textures can do: sprites from a sheet, filters, tiles, blend modes, clips, and one that changes in every frame. Two of them are PNG files, in `examples/sprites/assets`, and two are made in code. Space pauses, Escape quits.
 
 ```sh
 blood build sprites.main -o examples/sprites/sprites
 examples/sprites/sprites
-examples/sprites/sprites --snapshot out.ppm --time 1.5 --scale 2
+examples/sprites/sprites --snapshot out.png --time 1.5 --scale 2
+blood build sprites.embedded.main -o examples/sprites/sprites-embedded   # the same with the files inside
 ```
+
+`python3 -I tools/draw_sprites.py examples/sprites/assets` draws the files again, from the text in that script. After that, embed them again too: see [asset files](#asset-files).
 
 **In a browser**, all at once:
 
@@ -71,14 +75,15 @@ examples/sprites/sprites --snapshot out.ppm --time 1.5 --scale 2
 blood build demo.web --target wasm32-unknown-unknown --emit cdylib -o examples/demo/web/demo.wasm
 blood build thirst.web --target wasm32-unknown-unknown --emit cdylib -o examples/thirst/web/thirst.wasm
 blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites.wasm
+blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites-embedded.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst` or `sprites`. The whole repository is served because the pages share `web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst` or `sprites`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `web/host.js`.
 
 ## Writing a game
 
-A game is a struct, a function that moves it on, and a function that draws it. The library owns the loop:
+A game is a struct, a function that makes it, one that moves it on, and one that draws it. The library owns the loop:
 
 ```blood
 namespace bat
@@ -118,16 +123,34 @@ impl pulse.Game for Bat {
 
 pub fn main() fails { pulse.Error } {
     provide { std.Unsafe, pulse.Desktop } {
-        let _ = pulse.run(.{ title: "Bat", width: 800, height: 600 }, Bat {}, Bat.update)?
+        let _ = pulse.run(.{ title: "Bat", width: 800.0, height: 600.0 }, { _ => Bat {} }, Bat.update)?
     }
 }
 ```
 
-Set up the struct before `run`, and clean up after it: `run` returns the game as its last update left it. `src/pulse/readme_tests.blood` keeps this example and those below compiling, and `examples/demo/src/demo.blood` is another.
+`run` makes the game before it opens the window. The function for that gets the game's `pulse.Assets`: textures, and [files](#asset-files). This game needs none, so it is a closure that ignores them. `run` returns the game as its last update left it, also when the user closed the window. That is what the `let _` lets go of. `src/pulse/readme_tests.blood` keeps this example and those below compiling, and `examples/demo/src/demo.blood` is another.
 
 **`update` changes the game, `draw` only reads it.** The loop calls `update` once and then `draw`, over and over. `draw` also runs on its own, whenever the picture is needed again: while the user drags an edge of the window, for instance. So anything `draw` needs, such as where the mouse is, `update` puts in the struct.
 
 **`update` may use services and may fail.** `run` takes it as an argument, a function or a closure, so it can have `needs { std.sys.Clock }` or `fails { MyError }`; then the function that calls `run` needs or fails with the same. A failure closes the window. `draw` can do neither: a window callback has to find it by the game's type alone, so it is a trait function, and Blood allows those no `needs`.
+
+**Errors.** `run` fails with a `pulse.Error`, which has a `kind`, `.Window`, `.Gpu`, `.Asset` or `.Image`, and a `message`. It also fails with whatever making the game does. Blood ends a program whose `main` lets one through, but prints only the name of its type. So a finished game catches it, and writes the message, which is what `"$e"` shows:
+
+```blood
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        try {
+            let _ = pulse.run(.{ title: "Bat" }, { _ => Bat {} }, Bat.update)?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("bat: $e")
+            1
+        } }
+    }
+}
+```
+
+With other errors to catch as well, the pattern is `pulse.Error { message, .. } =>`. The examples do that, and read their options with Blood's `cli`.
 
 | `pulse.Window`, in `update` | |
 |---|---|
@@ -138,27 +161,26 @@ Set up the struct before `run`, and clean up after it: `run` returns the game as
 | `mouse.pressed`, `mouse.released`, `mouse.is_held` | `.Left`, `.Right`, `.Middle`, `.Back`, `.Forward` |
 | `mouse.position`, `mouse.delta`, `mouse.scroll` | Points, and wheel steps |
 | `width`, `height`, `scale`, `bounds` | Size in points, pixels per point, and all of it as a `Rect` |
-| `textures.create`, `update`, `destroy`, `contains` | Pictures for `draw` to use: [textures](#textures) |
+| `textures.create`, `update`, `destroy`, `contains` | Pictures for `draw` to use, made or changed while the game runs: [textures](#textures) |
 | `time`, `frame` | Seconds played, and updates before this one |
 | `is_focused`, `lost_focus` | Whether the keyboard is the game's, and whether the user just went to another window |
 | `quit`, `resize` | After this update. The close button also ends `run` |
 
 "Pressed", "released", "presses", "delta", "scroll", "text" and "lost" mean since the last update. A key pressed and released between two updates is held for one update. Key repeats are not reported.
 
-A game that should wait for its player pauses itself: `if w.lost_focus() { g.paused = true }`.
+A game that should wait for its player pauses itself: see [time](#time).
 
 | `pulse.Canvas`, in `draw` | |
 |---|---|
 | `clear(color)` | A picture starts out black. Also drops the transform, blend mode and clip, for the rest of its block |
-| `rect(rect, color)`, `rotated_rect(rect, radians, color)` | About its centre, clockwise |
-| `circle(center, radius, color)`, `line(p, q, thickness, color)` | |
+| `rect(rect, color)`, `circle(center, radius, color)`, `line(p, q, thickness, color)` | |
 | `triangle(p, q, r, color)`, `quad(p, q, r, s, color)` | |
 | `gradient_rect(rect, top, bottom)`, `gradient_quad(p, q, r, s, start, end)` | |
 | `image(texture, rect)` | [Textures](#textures), with options |
 | `image_quad(texture, corners, source, tint)`, `image_triangle(...)` | The same for any four or three points |
 | `text(text, at, size, color)` | [Text](#text), with options |
-| `with_transform(transform) { mut c => ... }` | Moves, turns and scales what the block draws: [transforms](#transforms) |
-| `with_blend(mode) { mut c => ... }`, `with_clip(rect) { mut c => ... }` | How it combines with what is there, and where it is cut off: [blending and clipping](#blending-and-clipping) |
+| `transform(transform) { mut c => ... }` | Moves, turns and scales what the block draws: [transforms](#transforms) |
+| `blend(mode) { mut c => ... }`, `clip(rect) { mut c => ... }` | How it combines with what is there, and where it is cut off: [blending and clipping](#blending-and-clipping) |
 | `width`, `height`, `scale`, `bounds` | As in `Window`, whatever the transform |
 
 Points are `pulse.Vec2`, areas `pulse.Rect` and colours `pulse.Color`. In a call, `.{ x: 10.0, y: 20.0 }` is enough.
@@ -180,10 +202,10 @@ const ROOM: pulse.Rect = pulse.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
 
 fn draw_room(mut c: pulse.Canvas, ship: pulse.Vec2, heading: f32, score: u32) {
     c.clear(pulse.Color.BLACK)
-    c.with_transform(pulse.Transform.fit(ROOM, c.bounds())) { mut c =>
+    c.transform(pulse.Transform.fit(ROOM, c.bounds())) { mut c =>
         c.rect(ROOM, pulse.Color.hex(0x141a33))
         // In here 0, 0 is the middle of the ship, and x points ahead.
-        c.with_transform(pulse.Transform.from_translation(ship).rotated(heading)) { mut c =>
+        c.transform(pulse.Transform.from_translation(ship).rotated(heading)) { mut c =>
             c.triangle(.{ x: 20.0, y: 0.0 }, .{ x: -12.0, y: 12.0 }, .{ x: -12.0, y: -12.0 }, pulse.Color.WHITE)
         }
         c.text("$score", .{ x: 780.0, y: 20.0 }, 40.0, pulse.Color.hex(0xffc857), align: .Right)
@@ -197,23 +219,28 @@ fn aim(w: pulse.Window) -> Option<pulse.Vec2> {
 }
 ```
 
-A `pulse.Transform` starts with `from_translation`, `fit` or `IDENTITY`, and goes on with `translated`, `rotated`, `scaled` and `stretched`, each inside the ones before it. Blocks in blocks do the same, and `outer.mul(inner)` does it to two values. `fit` shows all of a rect in the middle of another, as large as possible without distortion. To cut off what is drawn past its edges, put `c.with_clip(ROOM)` inside. When its block ends, a transform ends too.
+A `pulse.Transform` starts with `from_translation`, `fit` or `IDENTITY`, and goes on with `translated`, `rotated`, `scaled` and `stretched`, each inside the ones before it. Blocks in blocks do the same, and `outer.mul(inner)` does it to two values. `fit` shows all of a rect in the middle of another, as large as possible without distortion. To cut off what is drawn past its edges, put `c.clip(ROOM)` inside. When its block ends, a transform ends too.
+
+To turn a shape about its own middle, put 0, 0 there: `c.transform(pulse.Transform.from_translation(at).rotated(angle)) { mut c => c.rect(pulse.Rect.from_center(pulse.Vec2.ZERO, 40.0, 10.0), RUST) }`.
 
 Everything is scaled: the thickness of lines, the radius of circles, and text. `stretched(x, y)` treats the axes differently, and the picture with them, so circles become ellipses, and an upright line gets another thickness than a level one.
 
 ### Textures
 
-`update` makes textures and keeps their handles in the game; `draw` draws them:
+The function that makes the game makes its textures too, and keeps their handles in the struct; `draw` draws them:
 
 ```blood
 const CHECKER: [u8; 16] = [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255]
 
 @derive(Copy)
-pub struct Board { tiles: pulse.Texture = pulse.Texture.NONE }
+pub struct Board { tiles: pulse.Texture }
 
-fn Board.update(mut b: Board, mut w: pulse.Window, _dt: f32) {
-    if w.frame() == 0 { b.tiles = w.textures.create(CHECKER, 2, 2, wrap: .Repeat) }
+fn Board.new(mut assets: pulse.Assets) -> Board fails { pulse.Error } {
+    let checker = pulse.Pixels.from_rgba(2, 2, CHECKER.to_vec())?
+    Board { tiles: assets.textures.create(checker, wrap: .Repeat) }
 }
+
+fn Board.update(mut _b: Board, mut _w: pulse.Window, _dt: f32) {}
 
 impl pulse.Game for Board {
     fn draw(b: Board, mut c: pulse.Canvas) {
@@ -223,7 +250,18 @@ impl pulse.Game for Board {
 }
 ```
 
-`create` takes RGBA pixels: four bytes each, with straight alpha, row after row from the top left. There is no loader for image files yet: whatever decodes one only has to give those bytes to `create`. A `pulse.Texture` is a small value to copy and keep anywhere. `w.textures.update(t, pixels, width, height, x: 8, y: 0)` replaces a part of its pixels, and `destroy` gives back its memory. A handle to a destroyed texture draws nothing, and never the one that came after it, so it is safe to keep. Textures end with `run`.
+It runs with `pulse.run(.{}, Board.new, Board.update)`. A picture in a PNG file is one call, `assets.texture("board.png", wrap: .Repeat)?`: see [asset files](#asset-files).
+
+A `pulse.Texture` is a small value to copy and keep anywhere. In `update`, `w.textures` makes more of them, `w.textures.update(t, pixels, 8, 0)` replaces the part of one that starts at 8, 0, and `destroy` gives back its memory. A handle to a destroyed texture draws nothing, and never the one that came after it, so it is safe to keep. For a texture that is not always there, use an `Option<pulse.Texture>`. Textures end with `run`.
+
+| `pulse.Pixels`: a picture that is not on the graphics device | |
+|---|---|
+| `new(width, height)`, `filled(width, height, color)` | Clear, or all of one colour |
+| `from_rgba(width, height, bytes)`, `from_png(bytes)` | Fail with a `pulse.Error` if there are too few or too many bytes, or if they are not a PNG file |
+| `width`, `height`, `at(x, y)`, `set(x, y, color)`, `crop(x, y, width, height)` | A colour is `[red, green, blue, alpha]`, a byte each. Outside the picture they trap, like an index into a `Vec` |
+| `as_rgba`, `to_png`, `to_ppm` | All of it as bytes, or as a file |
+
+They are sRGB with straight alpha, row after row from the top left. `Headless.picture` returns one too.
 
 | Option of `image` | |
 |---|---|
@@ -238,12 +276,95 @@ impl pulse.Game for Board {
 
 These two belong to the handle, not to the pixels: `t.with_filter(.Linear)` is the same texture looked at in another way. In a sheet for `.Linear`, leave a clear pixel around each sprite, or its edges mix with its neighbour's. There are no mipmaps, so a texture drawn at less than half its size flickers when it moves.
 
+### Asset files
+
+A whole game with a picture in a file:
+
+```blood
+namespace pounce
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "cat.png" }]
+
+/// A cat that walks to where the mouse is.
+@derive(Copy)
+pub struct Pounce {
+    cat: pulse.Texture
+    at: pulse.Vec2 = pulse.Vec2 { x: 100.0, y: 300.0 }
+    goes_left: bool = false
+}
+
+fn Pounce.new(mut assets: pulse.Assets) -> Pounce fails { pulse.Error } { Pounce { cat: assets.texture("cat.png")? } }
+
+fn Pounce.update(mut p: Pounce, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    let way = w.mouse.position().sub(p.at)
+    if way.length() > 4.0 {
+        p.at = p.at.add(way.normalize_or_zero().scale(200.0 * dt))
+        p.goes_left = way.x < 0.0
+    }
+}
+
+impl pulse.Game for Pounce {
+    fn draw(p: Pounce, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x141a33))
+        c.image(p.cat, pulse.Rect.from_center(p.at, 64.0, 64.0), flip_x: p.goes_left)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        try {
+            let assets = pulse.AssetBundle.open(ASSETS)?
+            let _ = pulse.run(.{ title: "Pounce", assets }, Pounce.new, Pounce.update)?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("pounce: $e")
+            1
+        } }
+    }
+}
+
+test "the cat walks to the mouse" {
+    provide { std.sys.Host } {
+        let assets = pulse.AssetBundle.open_in("pounce/assets", ASSETS)?
+        let h = pulse.Headless.new(Pounce.new, .{ assets })?
+        h.send(.MouseMove { to: .{ x: 20.0, y: 300.0 } })
+        let _ = h.run(60, Pounce.update)
+        assert h.game.at.x < 30.0 && h.game.goes_left
+    }
+}
+```
+
+`ASSETS` lists every file that the game needs, by its path in the folder of assets, with `/` on every system. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
+
+| `pulse.Assets`, in the function that makes the game | |
+|---|---|
+| `texture(name, options)` | A texture of a PNG file. The options are those of `create` |
+| `pixels(name)` | Its pixels, to cut up, change or read as a map |
+| `read(name)` | The bytes of any file |
+| `textures.create`, ... | As in `Window` |
+
+A file that is missing, damaged or not in the list is a `pulse.Error`, with the file's name in the message: `cat.png: the PNG file is damaged or cut short`. Every kind of PNG can be read, also interlaced or with 16 bits, of which the upper 8 are kept.
+
+**Where the files are.** `AssetBundle.open` looks for a folder called `assets` beside the program, and if there is none, in the current folder. `open_in(folder, ASSETS)` takes another. To give the game away, put `assets` beside the program.
+
+**In the program itself.** A tool writes the files as Blood source, and then the program is all there is:
+
+```sh
+python3 -I pulse/tools/embed_assets.py pounce/assets pounce.embedded pounce/src/embedded_assets.blood
+```
+
+Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
+
+**Both.** `examples/sprites` has a program and a browser module for each way. Its `package.blood` has no `entry`, since only that one could be a `main` that opens a window.
+
 ### Blending and clipping
 
 ```blood
 fn draw_lamp(mut c: pulse.Canvas, room: pulse.Rect, glow: pulse.Texture, lamp: pulse.Vec2) {
-    c.with_clip(room) { mut c =>
-        c.with_blend(.Additive) { mut c => c.image(glow, pulse.Rect.from_center(lamp, 200.0, 200.0), tint: pulse.Color.hex(0xffa53c)) }
+    c.clip(room) { mut c =>
+        c.blend(.Additive) { mut c => c.image(glow, pulse.Rect.from_center(lamp, 200.0, 200.0), tint: pulse.Color.hex(0xffa53c)) }
     }
 }
 ```
@@ -277,7 +398,23 @@ The size is a font size as in CSS, in points: capitals are 0.7 of it high. Text 
 
 The only font so far is built in, and made of dots, ten to the size. It has the printable ASCII characters, and draws a box for any other. Its letters are sharp when a dot is a whole number of pixels, so when the size is a multiple of 10 pixels. Such text also moves to the nearest whole pixel, unless it is turned.
 
-**Time.** `dt` is the time since the last update: 0 in the first, and at most `pulse.MAX_DT`, a tenth of a second. `Window.time` is the sum of all `dt`s. While a window is hidden or minimized there are no updates, and when it is seen again the game goes on where it was. A game that runs slower than ten updates a second slows down. For fixed steps, add up `dt` in the struct.
+### Time
+
+`dt` is the time since the last update: 0 in the first, and at most `pulse.MAX_DT`, a tenth of a second. `Window.time` is the sum of all `dt`s. While a window is hidden or minimized there are no updates, and when it is seen again the game goes on where it was. A game that runs slower than ten updates a second slows down. For fixed steps, add up `dt` in the struct.
+
+`Window.time` goes on when the game pauses. A `pulse.Clock` in the struct is a time that can stop:
+
+```blood
+fn Lamp.update(mut l: Lamp, mut w: pulse.Window, _dt: f32) {
+    l.clock.tick(w.time())
+    if w.keys.pressed(.Space) { l.clock.toggle() }
+    if w.lost_focus() { l.clock.pause() }
+}
+```
+
+It starts as `pulse.Clock.new()`. `time` is its time in seconds, and there are `resume` and `is_paused`.
+
+**Numbers.** Points and all that is measured in them are `f32`: positions, sizes, the window's too, and speeds. So is `dt`, which they are multiplied with. Times from a start on are `f64`, or they would get coarse in a long run: `Window.time`, `Clock.time`, `Headless.Config.start` and the `dt` that is added up to them there. Pixels of textures and pictures are counted, in `u32`.
 
 **`max_frames`** in `pulse.Config` ends a run by itself, for a script or a test that nobody watches: `pulse.run(.{ max_frames: .Some(120) }, ...)`. Frames in which the window is hidden count too, about ten a second, so such a run always ends.
 
@@ -287,28 +424,28 @@ The only font so far is built in, and made of dots, ten to the size. It has the 
 
 ```blood
 test "holding Right moves the bat" {
-    let h = pulse.Headless.new(Bat {}, .{ width: 800, height: 600 })
+    let h = pulse.Headless.new({ _ => Bat {} }, .{ width: 800.0, height: 600.0 })
     h.send(.Key { key: .Right, down: true })
     assert h.run(60, Bat.update) == 60
     assert h.game.x > 790.0
 }
 
 test "Escape quits" {
-    let h = pulse.Headless.new(Bat {}, .{})
+    let h = pulse.Headless.new({ _ => Bat {} }, .{})
     h.tap(.Escape)
     assert h.run(5, Bat.update) == 1
 }
 
 test "a picture" {
     provide { std.Unsafe, pulse.Offscreen } {
-        let h = pulse.Headless.new(Bat {}, .{ width: 800, height: 600 })
+        let h = pulse.Headless.new({ _ => Bat {} }, .{ width: 800.0, height: 600.0 })
         let picture = h.picture()?
-        assert picture.width == 800
+        assert picture.width() == 800
     }
 }
 ```
 
-`h.tap(key)` presses a key and lets go of it, for the next update, and `h.send` queues any `pulse.Event`. `h.step(Bat.update)` is a single update, `h.game` is open to look at and change, and `h.draw()` draws without a GPU.
+`h.tap(key)` presses a key and lets go of it, for the next update, and `h.send` queues any `pulse.Event`. `h.step(Bat.update)` is a single update, `h.game` is open to look at and change, and `h.draw()` draws without a GPU. `h.picture()?.to_png()?` is a file to look at. `Headless.Config` has `assets` too. Tests run in the folder of the workspace, so there it is `AssetBundle.open_in("bat/assets", ASSETS)?`, or one made with `AssetBundle.new()` and `insert(name, bytes)`. `pulse.debug.vertices` tells whether two such pictures are the same, and `pulse.debug.web_canvas` gets one from the game's export [for a browser](#for-a-browser).
 
 ### In a package of its own
 
@@ -340,6 +477,7 @@ Package {
 `allow_ffi` and `ffi` are there because `pulse.run` needs `std.Unsafe`, which only the `main` that is the package's `entry` may provide. Libraries to link come from the manifest of `pulse`, whose `vendor/` has to be [fetched](#setup). Then, next to `workspace.blood`:
 
 ```sh
+blood pkg lock                      # once: for the package that `pulse` needs
 blood check && blood test
 blood build bat.main -o bat/bat
 ```
@@ -354,9 +492,24 @@ namespace bat.web
 
 @export("web_game")
 pub fn game(mut call: pulse.web.Call) -> bool {
-    provide { pulse.web.Browser } { pulse.web.handle(mut call, { _seed => bat.Bat {} }, bat.Bat.update) }
+    provide { pulse.web.Browser } { pulse.web.handle(mut call, [], { _assets, _seed => bat.Bat {} }, bat.Bat.update) }
 }
 ```
+
+The empty list is that of its [files](#asset-files). With files, making the game can fail, and `refuse` has the page say why:
+
+```blood
+namespace pounce.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, pounce.ASSETS, { mut assets, _seed => pounce.Pounce.new(mut assets)? }, pounce.Pounce.update) catch { e => call.refuse("$e") }
+    }
+}
+```
+
+The page fetches the files that the list names, all at once, before the game is made. The module asks for them, so the page needs no list of its own, only the folder if that is not `assets` beside it: `play('pounce.wasm', { assets: '../assets' })`. Files that are [embedded](#asset-files) are not fetched. If one is missing, the page says `../assets/cat.png: HTTP 404. The game needs this file.`
 
 ```html
 <!-- bat/web/index.html -->
@@ -377,35 +530,36 @@ blood build bat.web --target wasm32-unknown-unknown --emit cdylib -o bat/web/bat
 python3 -m http.server 8000 --bind 127.0.0.1   # then open http://127.0.0.1:8000/bat/web/
 ```
 
-The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, put `index.html`, `bat.wasm` and a copy of `host.js` in one folder of any static site, and change the `import`.
+The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, put `index.html`, `bat.wasm`, the folder `assets` if there is one, and a copy of `host.js` in one folder of any static site, and change the `import`.
 
-`play` fills the page with the game, and shows a message when it quits or cannot run. It takes options for a page that has more on it: `play('bat.wasm', { canvas, title, onQuit, onError })`, described in `web/host.js`.
+`play` fills the page with the game, and shows a message when it quits or cannot run. It takes options for a page that has more on it: `play('bat.wasm', { assets, canvas, title, onQuit, onError })`, described in `web/host.js`.
 
 ### Random numbers
 
-A game that uses them keeps a `std.rand.Rng`, and has a function that makes a new game from a seed. Then the same seed and input give the same game, in a test too. `main` gets the seed from the system, and a browser's page passes one to the second argument of `pulse.web.handle`:
+A game that uses them keeps a `std.rand.Rng`, and has a function that makes a new game from a seed. Then the same seed and input give the same game, in a test too. `main` gets the seed from the system, and a browser's page passes one to the function that makes the game in `pulse.web.handle`:
 
 ```blood
 pub fn Cave.new(seed: u64) -> Cave { Cave { rng: std.rand.seeded(seed) } }
 
 // in `main`, which then also provides `std.sys.Host` and handles `std.os.Errno`
-let _ = pulse.run(.{ title: "Cave" }, Cave.new(std.rand.below(std.u64.MAX)?), Cave.update)?
+let seed = std.rand.below(std.u64.MAX)?
+let _ = pulse.run(.{ title: "Cave" }, { _ => Cave.new(seed) }, Cave.update)?
 
 // in the export
-pulse.web.handle(mut call, cave.Cave.new, cave.Cave.update)
+pulse.web.handle(mut call, [], { _, seed => cave.Cave.new(seed) }, cave.Cave.update)
 ```
 
 ## In a browser
 
 Add `?seed=7` to a page's address for the same random numbers every time, as with `--seed 7` in Thirst, and `?t=1.5` to freeze the time at 1.5 seconds.
 
-wgpu-native does not run in a browser, so `web/host.js` takes the place of `run.blood` and `renderer.blood`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `package.blood` needs no wasm-only linker flags, which would break the native link.
+wgpu-native does not run in a browser, so `web/host.js` takes the place of `run.blood` and `renderer.blood` in `src/pulse/internal`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `package.blood` needs no wasm-only linker flags, which would break the native link.
 
-A module has eleven of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to open, update, draw or close. The others are the same for every game and stay in `src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
+A module has fourteen of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to load, open, update, draw or close. `load` comes first: then `web_asset_name` tells the page which files to fetch, `web_asset` takes each, and `open` makes the game with them. If that fails, `web_message` says why. The others are the same for every game and stay in `src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
 
 An export cannot declare `needs { std.sys.Random }`, but it can `provide` a layer in its body, next to `pulse.web.Browser`, for an `update` that has such `needs`. Only layers written in Blood will do: `std.sys.Random.Live` calls the system's `getentropy`, which a page does not have, so the module does not link. That is why the page passes a seed.
 
-If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, `Draw` or the numbers in `Blend` in `src/pulse/frame.blood`, or `TextureCommand` in `src/pulse/texture.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
+If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, or `Draw`, `TextureCommand` or the numbers in `Blend` in `src/pulse/internal/frame.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
 
 ## A frame
 
@@ -427,28 +581,38 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 
 | Path | Contents |
 |---|---|
-| `src/pulse/game.blood` | `Game`, `Window` and `Error`: what a game sees besides the canvas. Also the clock |
+| `src/pulse/game.blood`, `clock.blood` | `Game`, `Window` and `Error`: what a game sees besides the canvas. `Clock` |
 | `src/pulse/canvas.blood`, `geometry.blood`, `transform.blood` | `Canvas`: collects shapes as triangles, on the CPU. `Vec2`, `Rect`, `Color`. `Transform` |
 | `src/pulse/text.blood`, `font.blood` | `Canvas.text` and `text_bounds`, and the dots of the built-in font |
 | `src/pulse/input.blood`, `key.blood` | `Keys`, `Mouse` and `Event`: what is held and what changed |
-| `src/pulse/run.blood` | `run`: the loop, and GLFW's callbacks |
+| `src/pulse/run.blood` | `Config`, `run` and the layers it needs |
 | `src/pulse/headless.blood` | `Headless`: games without a window |
-| `src/pulse/debug.blood` | `pulse.debug`: `run` with counters, and a canvas's vertices, for tests |
-| `src/pulse/frame.blood` | [A frame](#a-frame) as data: vertices, draws, blend modes and the WGSL shader, shared by both renderers |
-| `src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, with the commands for the GPU. `Canvas.image` |
-| `src/pulse/renderer.blood` | `Renderer`: draws a canvas into a window's surface or an offscreen texture |
+| `src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
+| `src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
+| `src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
+| `src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
+| `tools/embed_assets.py` | A folder of files as Blood source |
+| `tools/gen_png_tests.py`, `src/pulse/internal/png_tests_assets.blood` | PNG files of every kind for the tests, and how they were made |
+| `src/pulse/internal/` | `pulse.internal`: what `pulse`, `pulse.web` and `pulse.debug` share, and [no game uses](#what-is-public) |
+| `… frame.blood` | [A frame](#a-frame) as data: vertices, draws, texture commands, blend modes and the WGSL shader, shared by both renderers |
+| `… step.blood`, `run.blood` | One update and one picture, for every host. The loop of a window, and GLFW's callbacks |
+| `… renderer.blood` | `Renderer`: draws a canvas into a window's surface or an offscreen texture |
+| `… key_codes.blood` | What GLFW and browsers call the keys and buttons |
+| `… access.blood` | How the namespaces beside `pulse` write its private fields. The other halves are `src/pulse/access.blood` and `src/web/access.blood` |
 | `src/web/` | `pulse.web`: a `pulse` game as a WebAssembly module |
 | `web/host.js` | The page's half of that: feeds the module input and draws its frames with WebGPU |
 | `examples/demo/` | The demo: command line, the game, its scene, its export and page |
 | `examples/thirst/` | Thirst, the same way |
-| `examples/sprites/` | The page of textures. Their pixels are in `src/art.blood` |
+| `examples/sprites/` | The page of textures. Files in `assets/`, and in the program in `src/embedded_assets.blood`; what is made in code is in `src/art.blood` |
 | `src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
 | `src/wgpu/gpu.blood`, `surface.blood` | Typed helpers over the raw API |
 | `src/wgpu/mem.blood`, `callbacks.blood` | C memory for descriptors to point to, and C callbacks |
 | `src/wgpu/sys.blood`, `layout_tests.blood` | Generated; do not edit |
 
-**Public** is what is marked `pub`. In `src/pulse`, an item without `pub` or `priv` is there for `src/web` and `pulse.debug` only, although Blood does not stop others from using it yet.
+### What is public
+
+What is marked `pub` in `pulse`, `pulse.web` and `pulse.debug`: `blood map --sig 'pulse.*' | grep pub` lists it. The rest is `priv` where one namespace is enough for it, and Blood then lets no other package name it. What several namespaces share has to be open to all in Blood today, so it is in `pulse.internal`, without a `pub`, and may change at any time. `glfw` and `wgpu` are bindings for this library's own use. In `pulse.web`, a game uses `Call`, `Browser`, `handle` and `Call.refuse`.
 
 **Coordinates** are points, with the origin at the top left and y down. The canvas is the window's logical size and is stretched to the framebuffer, so shapes keep their size on a high-density screen and are drawn at its full resolution. GLFW itself counts pixels on Windows and X11; `glfw.WindowPtr.size` and `resize` convert, and so does the mouse position. A snapshot has one pixel per point.
 
@@ -456,7 +620,7 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 
 ## Platform-specific code
 
-Mark an `extern service` with `@target(os: "macos")` (or `linux`, `windows`) and call it only inside the matching branch of `match std.os.target()`. The compiler drops the other branches, so the other systems never see its symbols. Libraries go in the `macos`, `linux` or `windows` part of `ffi` in `package.blood`. To add a kind of window: a `NativeWindow` case in `src/glfw/native.blood`, a `surface_from_*` in `src/wgpu/surface.blood`, and a line in `surface_for` in `src/pulse/run.blood`.
+Mark an `extern service` with `@target(os: "macos")` (or `linux`, `windows`) and call it only inside the matching branch of `match std.os.target()`. The compiler drops the other branches, so the other systems never see its symbols. Libraries go in the `macos`, `linux` or `windows` part of `ffi` in `package.blood`. To add a kind of window: a `NativeWindow` case in `src/glfw/native.blood`, a `surface_from_*` in `src/wgpu/surface.blood`, and a line in `surface_for` in `src/pulse/internal/run.blood`.
 
 ## Regenerate the bindings
 
@@ -475,7 +639,8 @@ The second needs `clang`, and also checks that every size and offset is the same
 - One window per process, and one after another does not work reliably either: on macOS, GLFW can hang when it starts a second time.
 - Drawing while a window edge is dragged has been checked on macOS with resizes made by the program, including an animated one that blocks GLFW as a drag does. It has not been checked by hand, nor at all on Windows.
 - One built-in font, with printable ASCII only.
-- Textures come from pixels in memory: no image files, mipmaps or drawing into a texture. A clip is always upright.
+- Of image files, only PNG can be read. Colour profiles in them are ignored. No mipmaps or drawing into a texture. A clip is always upright.
+- All files are read before the game starts, and stay in memory until it has been made. None can be loaded later, nor again when it changes.
 - The numeric keypad, gamepads, touch and key repeats are not covered. In a browser, how far one wheel step scrolls is a guess.
 - A lost surface is configured again, not created again.
 - In a browser the scene needs WebGPU, on `localhost` or over HTTPS, and has no fallback. After a lost device or any other error it stops and says so; reload to start again.

@@ -1,0 +1,53 @@
+/// What every host does with a game, whether it has a window, a page or neither: making it, one update, and one picture.
+namespace pulse.internal
+
+/// The area that a game plays in and is drawn on: points, and the pixels that they are stretched over.
+@derive(Copy, Eq, Show)
+struct Screen { width: f32, height: f32, pixel_width: u32, pixel_height: u32 }
+
+/// `scale` pixels per point.
+fn Screen.new(width: f32, height: f32, scale: f32) -> Screen {
+    Screen { width, height, pixel_width: std.f32.round(width * scale).to_u32(), pixel_height: std.f32.round(height * scale).to_u32() }
+}
+fn Screen.scale(s: Screen) -> f32 { if s.width > 0.0 { s.pixel_width.to_f32() / s.width } else { 1.0 } }
+fn Screen.bounds(s: Screen) -> pulse.Rect { pulse.Rect { x: 0.0, y: 0.0, w: s.width, h: s.height } }
+
+/// Turns readings of a real clock, in seconds from any start, into `dt`s.
+@derive(Copy)
+struct FrameTimer { last: Option<f64> = .None }
+
+/// Seconds since the last reading, from 0 to `pulse.MAX_DT`; 0 for the first.
+fn FrameTimer.advance(mut t: FrameTimer, now: f64) -> f64 {
+    let dt = now - (t.last ?? now)
+    t.last = .Some(now)
+    std.f64.clamp(dt, 0.0, pulse.MAX_DT)
+}
+
+/// Makes a game, and the textures that it starts with. They reach the graphics device before its first picture.
+fn make<G>(assets: pulse.AssetBundle, new: |mut pulse.Assets| -> G fails E) -> (G, pulse.Textures) fails E {
+    let a = Access.new_assets<Granted>(assets)
+    let game = new(mut a)?
+    (move game, Access.textures_of<Granted>(move a))
+}
+
+/// One update. `events` are those since the last one.
+fn step<G>(mut game: G, mut w: pulse.Window, screen: Screen, dt: f64, events: [pulse.Event], update: |mut G, mut pulse.Window, f32| -> () fails E) fails E {
+    Access.begin_update<Granted>(mut w, screen, dt, events)
+    update(mut game, mut w, dt.to_f32())?
+    Access.end_update<Granted>(mut w)
+}
+
+/// One picture. The canvas forgets the last one, but keeps its memory.
+fn paint<G: pulse.Game>(game: G, mut c: pulse.Canvas, screen: Screen) {
+    Access.begin_picture<Granted>(mut c, screen)
+    pulse.Game.draw<G>(game, mut c)
+}
+
+/// `paint`, for a game in a box of `std.hot`. False if it is not there, because it is being updated.
+fn paint_boxed<G: pulse.Game + std.Storable>(handle: u64, mut c: pulse.Canvas, screen: Screen) -> bool {
+    // Taken out and put back: a closure given to `try_with_box` could not write to `c`.
+    let .Some(game) = std.hot.try_box_take<G>(handle) else { return false }
+    paint(game, mut c, screen)
+    std.hot.box_put(handle, move game)
+    true
+}

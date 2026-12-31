@@ -5,5 +5,5 @@ namespace demo.web
 
 @export("web_game")
 pub fn game(mut call: pulse.web.Call) -> bool {
-    provide { pulse.web.Browser } { pulse.web.handle(mut call, { _seed => demo.Demo.new() }, demo.Demo.update) }
+    provide { pulse.web.Browser } { pulse.web.handle(mut call, [], { _, _ => demo.Demo.new() }, demo.Demo.update) }
 }

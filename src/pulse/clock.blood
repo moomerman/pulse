@@ -1,0 +1,34 @@
+namespace pulse
+
+/// The time of a game that can pause. `Window.time` goes on whatever the game does; this stands still between
+/// `pause` and `resume`. A game keeps one, and brings it up to date at the start of every update:
+///
+///     g.clock.tick(w.time())
+///     if w.keys.pressed(.Space) { g.clock.toggle() }
+@derive(Copy, Eq, Show)
+pub struct Clock { priv now: f64, priv paused_at: Option<f64>, priv time_paused: f64 }
+
+/// Running. Before the first `tick` its time is 0, and after it the same as `Window.time`.
+pub fn Clock.new() -> Clock { Clock { now: 0.0, paused_at: .None, time_paused: 0.0 } }
+
+/// `now` is `Window.time`, or seconds of any other clock that never goes back.
+pub fn Clock.tick(mut c: Clock, now: f64) { c.now = now }
+
+/// Seconds, without those spent paused.
+pub fn Clock.time(c: Clock) -> f64 { (c.paused_at ?? c.now) - c.time_paused }
+
+/// Stops it at the last `tick`. Does nothing if it is paused already.
+pub fn Clock.pause(mut c: Clock) { if c.paused_at.is_none() { c.paused_at = .Some(c.now) } }
+
+/// Goes on from the last `tick`, with the time it was paused at. Does nothing if it is running.
+pub fn Clock.resume(mut c: Clock) {
+    if c.paused_at is .Some(since) {
+        c.time_paused += c.now - since
+        c.paused_at = .None
+    }
+}
+
+/// `pause` or `resume`, for a key that does both.
+pub fn Clock.toggle(mut c: Clock) { if c.is_paused() { c.resume() } else { c.pause() } }
+
+pub fn Clock.is_paused(c: Clock) -> bool { c.paused_at.is_some() }

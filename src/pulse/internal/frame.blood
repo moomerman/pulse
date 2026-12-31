@@ -1,7 +1,7 @@
 /// A picture as data: what a `Canvas` records, and all that whoever draws it has to know. renderer.blood does
 /// so with wgpu-native and web/host.js with a browser's WebGPU, both in the same steps:
 ///
-/// 1. Carry out the `TextureCommand`s that have come in since the last picture (texture.blood).
+/// 1. Carry out the `TextureCommand`s that have come in since the last picture (../texture.blood).
 /// 2. Upload the vertices, the indices and the uniform: once for the whole frame.
 /// 3. Clear, and then for each `Draw`, in order, set what it names and draw its indices.
 ///
@@ -11,17 +11,17 @@
 /// WebGPU carries out every `queue.writeBuffer` and `writeTexture` before any of the frame's draws. So nothing
 /// may be written twice for one frame: whatever differs between draws goes in the `Draw`, or in a part of a
 /// buffer that no other draw uses.
-namespace pulse
+namespace pulse.internal
 
 /// The corner of a triangle: 32 bytes, eight `f32`s.
 @repr(C) @derive(Copy, Eq, Show)
 struct Vertex {
     /// In points, after every transform.
-    at: Vec2
+    at: pulse.Vec2
     /// On the texture: 0, 0 is its top left corner and 1, 1 its bottom right one.
-    uv: Vec2
+    uv: pulse.Vec2
     /// With straight alpha.
-    color: Color
+    color: pulse.Color
 }
 
 const VERTEX_STRIDE: u64 = 32
@@ -49,19 +49,8 @@ struct Draw {
 }
 
 const SAMPLER_COUNT: u32 = 6
-fn sampler_index(filter: Filter, wrap: Wrap) -> u32 {
+fn sampler_index(filter: pulse.Filter, wrap: pulse.Wrap) -> u32 {
     (match filter { .Nearest => 0, .Linear => 1 }) + 2 * (match wrap { .Clamp => 0, .Repeat => 1, .Mirror => 2 })
-}
-
-/// How what is drawn combines with what is there already.
-@derive(Copy, Eq, Show)
-pub enum BlendMode {
-    /// Covers it, as far as it is opaque.
-    Alpha
-    /// Adds light to it, for glows, fire and sparks. Black adds nothing.
-    Additive
-    /// Darkens it, for shadows and tints. White changes nothing.
-    Multiply
 }
 
 /// `src * src_color + dst * dst_color`, and the same for alpha. `src` has been multiplied by its alpha already.
@@ -84,7 +73,8 @@ const BLENDS: [Blend; 3] = [
     // dst * (src + 1 - a), which is dst times something between white and the colour before it was multiplied.
     Blend { src_color: Blend.DST, dst_color: Blend.ONE_MINUS_SRC_ALPHA, src_alpha: Blend.ZERO, dst_alpha: Blend.ONE },
 ]
-fn BlendMode.index(b: BlendMode) -> u32 { match b { .Alpha => 0, .Additive => 1, .Multiply => 2 } }
+/// The place of `b` in `BLENDS`.
+fn blend_index(b: pulse.BlendMode) -> u32 { match b { .Alpha => 0, .Additive => 1, .Multiply => 2 } }
 
 /// 4x multisampling gives every shape smooth edges; WebGPU guarantees it for the 8-bit colour formats.
 const SAMPLES: u32 = 4
@@ -93,7 +83,7 @@ const SAMPLES: u32 = 4
 /// same texture. Shapes without one use a texture of a single white pixel.
 ///
 /// Colours go in with straight alpha and are multiplied by it here, after a gradient has been worked out from
-/// them, so a gradient shows what `Color.mix` returns. The pixels of textures are multiplied already.
+/// them, so a gradient shows what `pulse.Color.mix` returns. The pixels of textures are multiplied already.
 const WGSL: str = r#"
 struct Screen { scale: vec2f, offset: vec2f }
 @group(0) @binding(0) var<uniform> screen: Screen;
@@ -120,3 +110,52 @@ struct VsOut {
 
 /// The bytes of the shader's `Screen` uniform.
 const UNIFORM_BYTES: u64 = 16
+
+/// Something to do to the texture in a slot, in order. Every field is a `u32`: host.js reads them by position.
+@repr(C) @derive(Copy, Eq, Show)
+struct TextureCommand {
+    /// One of the three below.
+    op: u32
+    slot: u32
+    x: u32 = 0
+    y: u32 = 0
+    width: u32 = 0
+    height: u32 = 0
+    /// Of a `WRITE`: where its pixels start in `Textures.bytes`. They are RGBA8 rows, top first, without gaps,
+    /// and multiplied by their alpha.
+    first_byte: u32 = 0
+}
+
+/// Makes an empty texture of `width` by `height` in `slot`, which holds none.
+const TextureCommand.CREATE: u32 = 0
+/// Overwrites the pixels from `x`, `y`, `width` by `height` of them.
+const TextureCommand.WRITE: u32 = 1
+/// Leaves `slot` empty.
+const TextureCommand.DESTROY: u32 = 2
+
+fn byte_count(width: u32, height: u32) -> u64 { width.to_u64() * height.to_u64() * 4 }
+
+/// The pixels of a `WRITE`.
+fn bytes_of(t: pulse.Textures, c: TextureCommand) -> [u8] {
+    t.bytes[c.first_byte.to_u64()..c.first_byte.to_u64() + byte_count(c.width, c.height)]
+}
+
+// What the executors read of a canvas.
+
+/// Three for each triangle.
+fn index_count(c: pulse.Canvas) -> u32 { (c.triangles.len() * 3).to_u32() }
+
+/// One of `c.draws`, complete.
+fn draw_at(c: pulse.Canvas, i: u64) -> Draw {
+    let d = c.draws[i]
+    let end = if i + 1 < c.draws.len() { c.draws[i + 1].first_index } else { index_count(c) }
+    Draw { index_count: end - d.first_index, ..d }
+}
+
+/// The contents of the shader's `Screen` uniform: from points to clip space, scale and then offset.
+fn uniform_of(c: pulse.Canvas) -> [f32; 4] { [2.0 / c.screen.width, -2.0 / c.screen.height, -1.0, 1.0] }
+/// The background, multiplied by its alpha like all that is drawn over it.
+fn clear_color(c: pulse.Canvas) -> pulse.Color {
+    let b = c.background
+    pulse.Color { r: b.r * b.a, g: b.g * b.a, b: b.b * b.a, a: b.a }
+}

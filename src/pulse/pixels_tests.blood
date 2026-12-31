@@ -1,0 +1,171 @@
+namespace pulse
+
+/// What tools/gen_png_tests.py made: PNG files, and expected.txt.
+priv fn png_test(name: str) -> Vec<u8> fails { Error } {
+    let b = AssetBundle.new()
+    for a in internal.png_tests.ASSETS { if a.name == name { let _ = embed_asset(mut b, a) } }
+    contents_of(b, name)?
+}
+
+/// The lines of expected.txt.
+priv fn png_tests() -> Vec<str> fails { Error } {
+    [line.clone() for line in (std.text.from_utf8(png_test("expected.txt")?) ?? "").lines()]
+}
+
+/// 0 1 2
+/// 3 4 5, each of them red.
+priv fn six() -> Pixels {
+    let p = Pixels.new(3, 2)
+    for y in 0..2u32 { for x in 0..3u32 { p.set(x, y, [(y * 3 + x).to_u8(), 0, 0, 255]) } }
+    p
+}
+
+priv fn reds(p: Pixels) -> Vec<u8> { [p.as_rgba()[4 * i] for i in 0..p.as_rgba().len() / 4] }
+
+/// Why making pixels failed, or "" if it did not.
+priv fn failure(made: Result<Pixels, Error>) -> str {
+    match made {
+        .Ok(_) => ""
+        .Err(e) => {
+            assert e.kind == .Image && !e.message.is_empty()
+            e.message.clone()
+        }
+    }
+}
+
+test "pixels are set, read and copied by row and column" {
+    let p = six()
+    assert p.width() == 3 && p.height() == 2 && reds(p) == [0, 1, 2, 3, 4, 5]
+    assert p.at(2, 1) == [5, 0, 0, 255]
+    p.set(2, 1, [9, 8, 7, 6])
+    assert p.at(2, 1) == [9, 8, 7, 6] && p.at(1, 1) == [4, 0, 0, 255]
+    assert reds(p.crop(1, 0, 2, 2)) == [1, 2, 4, 9] && reds(p.crop(0, 1, 1, 1)) == [3]
+    assert p.crop(0, 0, 3, 2) == p && p != six()
+    assert Pixels.new(2, 1).as_rgba() == [0, 0, 0, 0, 0, 0, 0, 0]
+    assert Pixels.filled(2, 1, [1, 2, 3, 4]).as_rgba() == [1, 2, 3, 4, 1, 2, 3, 4]
+}
+
+test "bytes of the wrong size are refused" {
+    assert Pixels.from_rgba(1, 2, [1, 2, 3, 4, 5, 6, 7, 8])?.at(0, 1) == [5, 6, 7, 8]
+    assert failure(try Pixels.from_rgba(1, 2, [1, 2, 3, 4])) == "1 by 2 pixels take four bytes each, but there are 4"
+    assert failure(try Pixels.from_rgba(1, 1, [1, 2, 3, 4, 5])) != ""
+    assert failure(try Pixels.from_rgba(0, 5, [])) == "a picture of 0 by 5 pixels has none"
+    assert failure(try Pixels.from_rgba(std.u32.MAX, std.u32.MAX, [1, 2, 3, 4])) != ""
+}
+
+test "a PPM shows what is not opaque over black" {
+    let p = Pixels.from_rgba(2, 1, [200, 100, 1, 128, 9, 9, 9, 0])?
+    assert p.to_ppm() == b"P6\n2 1\n255\n\x64\x32\x01\x00\x00\x00".to_vec()
+}
+
+test "pixels from the graphics device lose nothing when their alpha is taken out" {
+    // Every colour that can be there, with every alpha.
+    let bytes: Vec<u8> = []
+    for a in 0..256u32 { for c in 0..=a { bytes.push_bytes([c.to_u8(), 0, a.to_u8(), a.to_u8()]) } }
+    let count = (bytes.len() / 4).to_u32()
+    let p = from_multiplied(count, 1, bytes.clone())
+    for i in 0..count {
+        let c = p.at(i, 0)
+        assert [multiplied(c[0], c[3]), 0, multiplied(c[2], c[3]), c[3]] == bytes[4 * i.to_u64()..4 * i.to_u64() + 4]
+        assert c[2] == if c[3] == 0 { 0 } else { 255 }
+    }
+}
+
+test "PNG files of every kind have the pixels that they should" {
+    let count: u64 = 0
+    for line in png_tests()? {
+        let words = line.split(" ")
+        let p = Pixels.from_png(png_test("${words[0]}.png")?)?
+        assert "${words[0]} ${p.width()} ${p.height()} ${std.hash.crc32(p.as_rgba())}" == line
+        count += 1
+    }
+    assert count == 75
+}
+
+test "damaged and impossible PNG files are refused, with a reason" {
+    let count: u64 = 0
+    for file in internal.png_tests.ASSETS {
+        if !file.name.starts_with("bad/") { continue }
+        count += 1
+        let reason = failure(try Pixels.from_png(png_test(file.name)?))
+        // `failure` is "" for a file that has been decoded.
+        if reason == "" { std.test.fail_msg(file.name) }
+    }
+    assert count == 22
+    assert failure(try Pixels.from_png([])) == "not a PNG file" && failure(try Pixels.from_png(b"GIF89a")) == "not a PNG file"
+}
+
+/// Makes every chunk's checksum right again, so that what is wrong in it gets as far as it can.
+priv fn repair(mut png: Vec<u8>) {
+    let at: u64 = 8
+    while at + 12 <= png.len() {
+        let length = std.bytes.load_u32_be(png, at).to_u64()
+        if length > png.len() - at - 12 { return }
+        png.put_u32_be(at + 8 + length, std.hash.crc32(png[at + 4..at + 8 + length]))
+        at += 12 + length
+    }
+}
+
+/// Decodes it, and only makes sure that what comes out is a picture or an error.
+priv fn survives(png: [u8]) -> bool {
+    match try Pixels.from_png(png) {
+        .Ok(p) => {
+            assert p.as_rgba().len() == internal.byte_count(p.width(), p.height()) && p.width() >= 1 && p.height() >= 1
+            true
+        }
+        .Err(e) => {
+            assert e.kind == .Image
+            false
+        }
+    }
+}
+
+test "a PNG file that is cut short, or has a wrong byte, is refused" {
+    for name in ["rgba8", "palette4_trns", "grey16_interlaced", "many_idat"] {
+        let png = png_test("$name.png")?
+        for end in 0..png.len() { assert !survives(png[0..end]) }
+        for i in 0..png.len() {
+            let was = png[i]
+            png[i] = was ^ (1u8 << (i % 8).to_u8())
+            // With another name, a chunk that a decoder may leave out is one that it does not know, and leaves out.
+            let renamed = name == "palette4_trns" && i >= 97 && i < 101
+            if survives(png) && !renamed { std.test.fail_msg("$name $i") }
+            png[i] = was
+        }
+        assert survives(png)
+    }
+}
+
+test "wrong bytes with a right checksum never do worse than fail" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let decoded: u64 = 0
+    for line in png_tests()? {
+        let original = png_test("${line.split(" ")[0]}.png")?
+        for _ in 0..40u32 {
+            let png = original.clone()
+            for _ in 0..1 + rng.below(4) { png[8 + rng.below(png.len() - 8)] = rng.below(256).to_u8() }
+            if rng.below(4) == 0 { png.truncate(8 + rng.below(png.len() - 8)) }
+            repair(mut png)
+            if survives(png) { decoded += 1 }
+        }
+    }
+    // Some do no harm, so not all of this stops at the first check.
+    assert decoded > 0
+}
+
+test "what is encoded as PNG comes back" {
+    let rng = std.rand.seeded(5)
+    for (width, height) in [(1u32, 1u32), (3, 2), (1, 40), (300, 1), (67, 33)] {
+        for alpha in [false, true] {
+            let p = Pixels.new(width, height)
+            for y in 0..height {
+                for x in 0..width { p.set(x, y, [(x * 3).to_u8(), (y * 5).to_u8(), rng.below(256).to_u8(), if alpha { rng.below(256).to_u8() } else { 255 }]) }
+            }
+            let png = p.to_png()?
+            assert Pixels.from_png(png)? == p
+        }
+    }
+    // Colours that nobody sees are kept too.
+    let hidden = Pixels.filled(2, 2, [10, 20, 30, 0])
+    assert Pixels.from_png(hidden.to_png()?)? == hidden
+}

@@ -1,4 +1,4 @@
-/// Names for keys and mouse buttons, and the numbers and names that GLFW and browsers give them.
+/// Names for keys and mouse buttons. What GLFW and browsers call them is in internal/key_codes.blood.
 namespace pulse
 
 /// A place on the keyboard, named after what a US layout prints there: `.A` is left of `.S` on every
@@ -16,103 +16,5 @@ pub enum Key {
     LeftControl, LeftAlt, LeftSuper, RightShift, RightControl, RightAlt, RightSuper,
 }
 
-/// GLFW's number for the key, at most 347.
-fn Key.code(k: Key) -> u32 {
-    match k {
-        .A => 65, .B => 66, .C => 67, .D => 68, .E => 69, .F => 70,
-        .G => 71, .H => 72, .I => 73, .J => 74, .K => 75, .L => 76,
-        .M => 77, .N => 78, .O => 79, .P => 80, .Q => 81, .R => 82,
-        .S => 83, .T => 84, .U => 85, .V => 86, .W => 87, .X => 88,
-        .Y => 89, .Z => 90, .Digit0 => 48, .Digit1 => 49, .Digit2 => 50, .Digit3 => 51,
-        .Digit4 => 52, .Digit5 => 53, .Digit6 => 54, .Digit7 => 55, .Digit8 => 56, .Digit9 => 57,
-        .Space => 32, .Apostrophe => 39, .Comma => 44, .Minus => 45, .Period => 46, .Slash => 47,
-        .Semicolon => 59, .Equal => 61, .LeftBracket => 91, .Backslash => 92, .RightBracket => 93, .Backquote => 96,
-        .Escape => 256, .Enter => 257, .Tab => 258, .Backspace => 259, .Insert => 260, .Delete => 261,
-        .Right => 262, .Left => 263, .Down => 264, .Up => 265, .PageUp => 266, .PageDown => 267,
-        .Home => 268, .End => 269, .CapsLock => 280, .F1 => 290, .F2 => 291, .F3 => 292,
-        .F4 => 293, .F5 => 294, .F6 => 295, .F7 => 296, .F8 => 297, .F9 => 298,
-        .F10 => 299, .F11 => 300, .F12 => 301, .LeftShift => 340, .LeftControl => 341, .LeftAlt => 342,
-        .LeftSuper => 343, .RightShift => 344, .RightControl => 345, .RightAlt => 346, .RightSuper => 347,
-    }
-}
-
-/// `.None` for a key that `Key` does not cover.
-fn Key.from_glfw(code: i32) -> Option<Key> {
-    match code {
-        65 => .Some(.A), 66 => .Some(.B), 67 => .Some(.C), 68 => .Some(.D),
-        69 => .Some(.E), 70 => .Some(.F), 71 => .Some(.G), 72 => .Some(.H),
-        73 => .Some(.I), 74 => .Some(.J), 75 => .Some(.K), 76 => .Some(.L),
-        77 => .Some(.M), 78 => .Some(.N), 79 => .Some(.O), 80 => .Some(.P),
-        81 => .Some(.Q), 82 => .Some(.R), 83 => .Some(.S), 84 => .Some(.T),
-        85 => .Some(.U), 86 => .Some(.V), 87 => .Some(.W), 88 => .Some(.X),
-        89 => .Some(.Y), 90 => .Some(.Z), 48 => .Some(.Digit0), 49 => .Some(.Digit1),
-        50 => .Some(.Digit2), 51 => .Some(.Digit3), 52 => .Some(.Digit4), 53 => .Some(.Digit5),
-        54 => .Some(.Digit6), 55 => .Some(.Digit7), 56 => .Some(.Digit8), 57 => .Some(.Digit9),
-        32 => .Some(.Space), 39 => .Some(.Apostrophe), 44 => .Some(.Comma), 45 => .Some(.Minus),
-        46 => .Some(.Period), 47 => .Some(.Slash), 59 => .Some(.Semicolon), 61 => .Some(.Equal),
-        91 => .Some(.LeftBracket), 92 => .Some(.Backslash), 93 => .Some(.RightBracket), 96 => .Some(.Backquote),
-        256 => .Some(.Escape), 257 => .Some(.Enter), 258 => .Some(.Tab), 259 => .Some(.Backspace),
-        260 => .Some(.Insert), 261 => .Some(.Delete), 262 => .Some(.Right), 263 => .Some(.Left),
-        264 => .Some(.Down), 265 => .Some(.Up), 266 => .Some(.PageUp), 267 => .Some(.PageDown),
-        268 => .Some(.Home), 269 => .Some(.End), 280 => .Some(.CapsLock), 290 => .Some(.F1),
-        291 => .Some(.F2), 292 => .Some(.F3), 293 => .Some(.F4), 294 => .Some(.F5),
-        295 => .Some(.F6), 296 => .Some(.F7), 297 => .Some(.F8), 298 => .Some(.F9),
-        299 => .Some(.F10), 300 => .Some(.F11), 301 => .Some(.F12), 340 => .Some(.LeftShift),
-        341 => .Some(.LeftControl), 342 => .Some(.LeftAlt), 343 => .Some(.LeftSuper), 344 => .Some(.RightShift),
-        345 => .Some(.RightControl), 346 => .Some(.RightAlt), 347 => .Some(.RightSuper),
-        _ => .None,
-    }
-}
-
-/// From a DOM `KeyboardEvent.code`.
-fn Key.from_dom(code: str) -> Option<Key> {
-    match code {
-        "KeyA" => .Some(.A), "KeyB" => .Some(.B), "KeyC" => .Some(.C),
-        "KeyD" => .Some(.D), "KeyE" => .Some(.E), "KeyF" => .Some(.F),
-        "KeyG" => .Some(.G), "KeyH" => .Some(.H), "KeyI" => .Some(.I),
-        "KeyJ" => .Some(.J), "KeyK" => .Some(.K), "KeyL" => .Some(.L),
-        "KeyM" => .Some(.M), "KeyN" => .Some(.N), "KeyO" => .Some(.O),
-        "KeyP" => .Some(.P), "KeyQ" => .Some(.Q), "KeyR" => .Some(.R),
-        "KeyS" => .Some(.S), "KeyT" => .Some(.T), "KeyU" => .Some(.U),
-        "KeyV" => .Some(.V), "KeyW" => .Some(.W), "KeyX" => .Some(.X),
-        "KeyY" => .Some(.Y), "KeyZ" => .Some(.Z), "Digit0" => .Some(.Digit0),
-        "Digit1" => .Some(.Digit1), "Digit2" => .Some(.Digit2), "Digit3" => .Some(.Digit3),
-        "Digit4" => .Some(.Digit4), "Digit5" => .Some(.Digit5), "Digit6" => .Some(.Digit6),
-        "Digit7" => .Some(.Digit7), "Digit8" => .Some(.Digit8), "Digit9" => .Some(.Digit9),
-        "Space" => .Some(.Space), "Quote" => .Some(.Apostrophe), "Comma" => .Some(.Comma),
-        "Minus" => .Some(.Minus), "Period" => .Some(.Period), "Slash" => .Some(.Slash),
-        "Semicolon" => .Some(.Semicolon), "Equal" => .Some(.Equal), "BracketLeft" => .Some(.LeftBracket),
-        "Backslash" => .Some(.Backslash), "BracketRight" => .Some(.RightBracket), "Backquote" => .Some(.Backquote),
-        "Escape" => .Some(.Escape), "Enter" => .Some(.Enter), "Tab" => .Some(.Tab),
-        "Backspace" => .Some(.Backspace), "Insert" => .Some(.Insert), "Delete" => .Some(.Delete),
-        "ArrowRight" => .Some(.Right), "ArrowLeft" => .Some(.Left), "ArrowDown" => .Some(.Down),
-        "ArrowUp" => .Some(.Up), "PageUp" => .Some(.PageUp), "PageDown" => .Some(.PageDown),
-        "Home" => .Some(.Home), "End" => .Some(.End), "CapsLock" => .Some(.CapsLock),
-        "F1" => .Some(.F1), "F2" => .Some(.F2), "F3" => .Some(.F3),
-        "F4" => .Some(.F4), "F5" => .Some(.F5), "F6" => .Some(.F6),
-        "F7" => .Some(.F7), "F8" => .Some(.F8), "F9" => .Some(.F9),
-        "F10" => .Some(.F10), "F11" => .Some(.F11), "F12" => .Some(.F12),
-        "ShiftLeft" => .Some(.LeftShift), "ControlLeft" => .Some(.LeftControl), "AltLeft" => .Some(.LeftAlt),
-        "MetaLeft" => .Some(.LeftSuper), "ShiftRight" => .Some(.RightShift), "ControlRight" => .Some(.RightControl),
-        "AltRight" => .Some(.RightAlt), "MetaRight" => .Some(.RightSuper),
-        _ => .None,
-    }
-}
-
 @derive(Copy, Eq, Show)
 pub enum MouseButton { Left, Right, Middle, Back, Forward }
-
-/// GLFW's number for the button, at most 4.
-fn MouseButton.code(b: MouseButton) -> u32 {
-    match b { .Left => 0, .Right => 1, .Middle => 2, .Back => 3, .Forward => 4 }
-}
-
-/// `.None` for a button past the fifth.
-fn MouseButton.from_glfw(code: i32) -> Option<MouseButton> {
-    match code { 0 => .Some(.Left), 1 => .Some(.Right), 2 => .Some(.Middle), 3 => .Some(.Back), 4 => .Some(.Forward), _ => .None }
-}
-
-/// From a DOM `MouseEvent.button`, which has right and middle the other way round.
-fn MouseButton.from_dom(button: i32) -> Option<MouseButton> {
-    match button { 1 => .Some(.Middle), 2 => .Some(.Right), _ => MouseButton.from_glfw(button) }
-}

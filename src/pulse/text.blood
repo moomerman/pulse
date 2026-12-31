@@ -30,12 +30,12 @@ pub enum VerticalAlign {
 
 @derive(Copy, Eq, Show)
 pub struct TextOptions {
-    align: Align = .Left
-    vertical: VerticalAlign = .Top
+    pub align: Align = .Left
+    pub vertical: VerticalAlign = .Top
     /// Added between letters, as a fraction of the size.
-    letter_spacing: f32 = 0.0
+    pub letter_spacing: f32 = 0.0
     /// From one baseline to the next, as a fraction of the size.
-    line_height: f32 = 1.2
+    pub line_height: f32 = 1.2
 }
 
 priv const DOTS_PER_SIZE: f32 = 10.0

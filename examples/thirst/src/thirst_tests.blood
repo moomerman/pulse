@@ -1,11 +1,11 @@
 namespace thirst
 
 /// An update crosses at most one cell, so tests can count cells.
-const TICK: pulse.Headless.Config = pulse.Headless.Config { width: 800, height: 600, dt: 0.01 }
+const TICK: pulse.Headless.Config = pulse.Headless.Config { width: 800.0, height: 600.0, dt: 0.01 }
 
 /// A game that has begun, with the drop out of the way in a corner.
 priv fn hunting(seed: u64) -> pulse.Headless<Thirst> {
-    let h = pulse.Headless.new(Thirst.new(seed), TICK)
+    let h = pulse.Headless.new({ _ => Thirst.new(seed) }, TICK)
     h.tap(.Space)
     // The first wakes it, and in the second it sets off.
     let _ = h.run(2, Thirst.update)
@@ -34,7 +34,7 @@ priv fn state(g: Thirst) -> str {
 }
 
 test "nothing moves until a key is pressed" {
-    let h = pulse.Headless.new(Thirst.new(1), TICK)
+    let h = pulse.Headless.new({ _ => Thirst.new(1) }, TICK)
     let _ = h.run(300, Thirst.update)
     assert h.game.phase == .Asleep
     let start = h.game.body[0]
@@ -240,7 +240,7 @@ test "the hunt pauses when the player goes to another window, and waits for them
     let _ = h.step(Thirst.update)
     assert h.game.phase == .Paused
     // Nothing to pause.
-    let asleep = pulse.Headless.new(Thirst.new(1), TICK)
+    let asleep = pulse.Headless.new({ _ => Thirst.new(1) }, TICK)
     asleep.send(.FocusLost)
     let _ = asleep.run(5, Thirst.update)
     assert asleep.game.phase == .Asleep
@@ -248,7 +248,7 @@ test "the hunt pauses when the player goes to another window, and waits for them
 
 test "any steering key wakes the wyrm, even one that cannot turn it" {
     for key in [pulse.Key.Left, pulse.Key.D, pulse.Key.Enter] {
-        let h = pulse.Headless.new(Thirst.new(1), TICK)
+        let h = pulse.Headless.new({ _ => Thirst.new(1) }, TICK)
         h.tap(key)
         let _ = h.step(Thirst.update)
         assert h.game.phase == .Hunting && h.game.turns.is_empty()
@@ -256,17 +256,10 @@ test "any steering key wakes the wyrm, even one that cannot turn it" {
 }
 
 test "the browser's export plays the same game from the same seed" {
-    let h = pulse.Headless.new(Thirst.new(7), .{ width: 640, height: 480, start: 2.0 })
+    let h = pulse.Headless.new({ _ => Thirst.new(7) }, .{ width: 640.0, height: 480.0, start: 2.0 })
     let _ = h.step(Thirst.update)
-    let call = pulse.web.Call { seed: 7, time: 2.0, width: 640.0, height: 480.0 }
-    assert thirst.web.game(mut call)
-    call.op = .Update
-    assert thirst.web.game(mut call)
-    call.op = .Draw
-    assert thirst.web.game(mut call)
-    assert call.picture.vertex_floats.to_u64() == pulse.debug.vertices(h.draw()).len()
-    call.op = .Close
-    assert thirst.web.game(mut call)
+    let c = pulse.debug.web_canvas(.{ width: 640.0, height: 480.0, start: 2.0 }, 7) { mut call => thirst.web.game(mut call) }
+    assert pulse.debug.vertices(c) == pulse.debug.vertices(h.draw())
 }
 
 test "a new run starts afresh, and keeps the best score" {
@@ -288,7 +281,7 @@ test "a new run starts afresh, and keeps the best score" {
 
 /// Plays by itself for `n` updates.
 priv fn play(seed: u64) -> str {
-    let r = Recorder { h: pulse.Headless.new(Thirst.new(seed), TICK), dir: "", keys: "" }
+    let r = Recorder { h: pulse.Headless.new({ _ => Thirst.new(seed) }, TICK), dir: "", keys: "" }
     let _ = r.h.run(5, Thirst.update)
     r.tap(.Space, "Space")
     r.step()
@@ -302,7 +295,7 @@ test "the same seed and input give the same game" {
 }
 
 test "drawing changes nothing, in any phase and size" {
-    let h = pulse.Headless.new(Thirst.new(1), TICK)
+    let h = pulse.Headless.new({ _ => Thirst.new(1) }, TICK)
     for key in [pulse.Key.F1, pulse.Key.Space, pulse.Key.P, pulse.Key.P] {
         h.tap(key)
         let _ = h.run(30, Thirst.update)
@@ -311,8 +304,8 @@ test "drawing changes nothing, in any phase and size" {
         assert pulse.debug.vertices(h.draw()) == pulse.debug.vertices(first)
         assert state(h.game) == before
     }
-    for (width, height) in [(1u32, 1u32), (300, 900), (2000, 200)] {
-        let small = pulse.Headless.new(Thirst.new(1), .{ width, height })
+    for (width, height) in [(1.0f32, 1.0f32), (300.0, 900.0), (2000.0, 200.0)] {
+        let small = pulse.Headless.new({ _ => Thirst.new(1) }, .{ width, height })
         let _ = small.step(Thirst.update)
         let _ = small.draw()
     }
@@ -320,7 +313,7 @@ test "drawing changes nothing, in any phase and size" {
 
 test "Escape quits, in any phase" {
     for key in [pulse.Key.F1, pulse.Key.Space] {
-        let h = pulse.Headless.new(Thirst.new(1), TICK)
+        let h = pulse.Headless.new({ _ => Thirst.new(1) }, TICK)
         h.tap(key)
         let _ = h.step(Thirst.update)
         h.tap(.Escape)
@@ -329,13 +322,13 @@ test "Escape quits, in any phase" {
 }
 
 test "options" {
-    let o = parse_options(["--seed", "7", "--frames", "60"])?
+    let o = cli.parse<Options>(["--seed", "7", "--frames", "60"])?
     assert o.seed == .Some(7) && o.frames == .Some(60) && o.shots.is_none()
     for args in [["--nope", ""], ["--seed", "x"], ["--frames", "-1"]] {
         let refused = try {
-            let _ = parse_options(args)?
+            let _ = cli.parse<Options>(args.to_vec())?
             false
-        } catch { UsageError { .. } => true }
+        } catch { cli.Usage { .. } => true }
         assert refused
     }
 }

@@ -35,35 +35,33 @@ impl pulse.Game for Bat {
 }
 
 test "holding Right moves the bat" {
-    let h = pulse.Headless.new(Bat {}, .{ width: 800, height: 600 })
+    let h = pulse.Headless.new({ _ => Bat {} }, .{ width: 800.0, height: 600.0 })
     h.send(.Key { key: .Right, down: true })
     assert h.run(60, Bat.update) == 60
     assert h.game.x > 790.0
 }
 
 test "Escape quits" {
-    let h = pulse.Headless.new(Bat {}, .{})
+    let h = pulse.Headless.new({ _ => Bat {} }, .{})
     h.tap(.Escape)
     assert h.run(5, Bat.update) == 1
 }
 
 test "a picture" {
     provide { std.Unsafe, pulse.Offscreen } {
-        let h = pulse.Headless.new(Bat {}, .{ width: 800, height: 600 })
+        let h = pulse.Headless.new({ _ => Bat {} }, .{ width: 800.0, height: 600.0 })
         let picture = h.picture()?
-        assert picture.width == 800
+        assert picture.width() == 800
     }
 }
 
-// What the game's `web_game` does. As an export it would need a namespace that a module is built from.
-priv fn game(mut call: pulse.web.Call) -> bool needs { pulse.web.Browser } { pulse.web.handle(mut call, { _seed => readme.Bat {} }, readme.Bat.update) }
-
 test "the browser's half" {
     provide { pulse.web.Browser } {
-        let call = pulse.web.Call {}
-        assert game(mut call)
-        call.op = .Close
-        assert game(mut call)
+        let h = pulse.Headless.new({ _ => Bat {} }, .{})
+        let _ = h.step(Bat.update)
+        // What the game's `web_game` does. As an export it would need a namespace that a module is built from.
+        let c = pulse.debug.web_canvas(.{}, 0) { mut call => pulse.web.handle(mut call, [], { _, _ => readme.Bat {} }, readme.Bat.update) }
+        assert pulse.debug.vertices(c) == pulse.debug.vertices(h.draw())
     }
 }
 
@@ -71,10 +69,10 @@ const ROOM: pulse.Rect = pulse.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
 
 fn draw_room(mut c: pulse.Canvas, ship: pulse.Vec2, heading: f32, score: u32) {
     c.clear(pulse.Color.BLACK)
-    c.with_transform(pulse.Transform.fit(ROOM, c.bounds())) { mut c =>
+    c.transform(pulse.Transform.fit(ROOM, c.bounds())) { mut c =>
         c.rect(ROOM, pulse.Color.hex(0x141a33))
         // In here 0, 0 is the middle of the ship, and x points ahead.
-        c.with_transform(pulse.Transform.from_translation(ship).rotated(heading)) { mut c =>
+        c.transform(pulse.Transform.from_translation(ship).rotated(heading)) { mut c =>
             c.triangle(.{ x: 20.0, y: 0.0 }, .{ x: -12.0, y: 12.0 }, .{ x: -12.0, y: -12.0 }, pulse.Color.WHITE)
         }
         c.text("$score", .{ x: 780.0, y: 20.0 }, 40.0, pulse.Color.hex(0xffc857), align: .Right)
@@ -90,11 +88,14 @@ fn aim(w: pulse.Window) -> Option<pulse.Vec2> {
 const CHECKER: [u8; 16] = [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255]
 
 @derive(Copy)
-pub struct Board { tiles: pulse.Texture = pulse.Texture.NONE }
+pub struct Board { tiles: pulse.Texture }
 
-fn Board.update(mut b: Board, mut w: pulse.Window, _dt: f32) {
-    if w.frame() == 0 { b.tiles = w.textures.create(CHECKER, 2, 2, wrap: .Repeat) }
+fn Board.new(mut assets: pulse.Assets) -> Board fails { pulse.Error } {
+    let checker = pulse.Pixels.from_rgba(2, 2, CHECKER.to_vec())?
+    Board { tiles: assets.textures.create(checker, wrap: .Repeat) }
 }
+
+fn Board.update(mut _b: Board, mut _w: pulse.Window, _dt: f32) {}
 
 impl pulse.Game for Board {
     fn draw(b: Board, mut c: pulse.Canvas) {
@@ -105,37 +106,126 @@ impl pulse.Game for Board {
 
 test "tiles" {
     provide { std.Unsafe, pulse.Offscreen } {
-        let h = pulse.Headless.new(Board {}, .{ width: 400, height: 400 })
+        let h = pulse.Headless.new(Board.new, .{ width: 400.0, height: 400.0 })?
         let _ = h.step(Board.update)
         let p = h.picture()?
         // The second tile of the first row, and the first of the third.
-        assert p.rgba[(60 * 400 + 100) * 4] == 60 && p.rgba[(140 * 400 + 60) * 4] == 230
+        assert p.at(100, 60) == [60, 40, 70, 255] && p.at(60, 140) == [230, 213, 198, 255]
     }
 }
 
 fn draw_lamp(mut c: pulse.Canvas, room: pulse.Rect, glow: pulse.Texture, lamp: pulse.Vec2) {
-    c.with_clip(room) { mut c =>
-        c.with_blend(.Additive) { mut c => c.image(glow, pulse.Rect.from_center(lamp, 200.0, 200.0), tint: pulse.Color.hex(0xffa53c)) }
+    c.clip(room) { mut c =>
+        c.blend(.Additive) { mut c => c.image(glow, pulse.Rect.from_center(lamp, 200.0, 200.0), tint: pulse.Color.hex(0xffa53c)) }
     }
 }
 
 @derive(Copy)
-priv struct Room { aimed: Option<pulse.Vec2> = .None }
+priv struct Room { glow: pulse.Texture, aimed: Option<pulse.Vec2> = .None }
 
 fn Room.update(mut r: Room, mut w: pulse.Window, _dt: f32) { r.aimed = aim(w) }
 
 impl pulse.Game for Room {
-    fn draw(_r: Room, mut c: pulse.Canvas) {
+    fn draw(r: Room, mut c: pulse.Canvas) {
         draw_room(mut c, .{ x: 400.0, y: 300.0 }, 1.0, 12)
-        draw_lamp(mut c, ROOM, pulse.Texture.NONE, .{ x: 1.0, y: 1.0 })
+        draw_lamp(mut c, ROOM, r.glow, .{ x: 1.0, y: 1.0 })
         c.text("GAME OVER\nPress Space", c.bounds().center(), 40.0, pulse.Color.WHITE, align: .Center, vertical: .Middle)
     }
 }
 
 test "a room in the middle of a wide window" {
-    let h = pulse.Headless.new(Room {}, .{ width: 1000, height: 300 })
+    let h = pulse.Headless.new({ mut a => Room { glow: a.textures.create(pulse.Pixels.filled(8, 8, [255, 255, 255, 60])) } }, .{ width: 1000.0, height: 300.0 })
     h.send(.MouseMove { to: .{ x: 500.0, y: 0.0 } })
     let _ = h.step(Room.update)
     assert h.game.aimed == .Some(.{ x: 400.0, y: 0.0 })
     let _ = h.draw()
+}
+
+@derive(Copy)
+priv struct Lamp { clock: pulse.Clock = pulse.Clock.new() }
+
+fn Lamp.update(mut l: Lamp, mut w: pulse.Window, _dt: f32) {
+    l.clock.tick(w.time())
+    if w.keys.pressed(.Space) { l.clock.toggle() }
+    if w.lost_focus() { l.clock.pause() }
+}
+
+impl pulse.Game for Lamp {
+    fn draw(_l: Lamp, mut c: pulse.Canvas) {
+        let RUST = pulse.Color.hex(0xb7410e)
+        let at = c.bounds().center()
+        let angle: f32 = 0.5
+        c.transform(pulse.Transform.from_translation(at).rotated(angle)) { mut c => c.rect(pulse.Rect.from_center(pulse.Vec2.ZERO, 40.0, 10.0), RUST) }
+    }
+}
+
+test "a clock stops when the user leaves" {
+    let h = pulse.Headless.new({ _ => Lamp {} }, .{ dt: 1.0 })
+    let _ = h.run(3, Lamp.update)
+    h.send(.FocusLost)
+    let _ = h.run(3, Lamp.update)
+    assert h.game.clock.time() == 3.0 && h.game.clock.is_paused()
+    h.tap(.Space)
+    let _ = h.run(2, Lamp.update)
+    assert h.game.clock.time() == 4.0
+    let _ = h.draw()
+}
+
+namespace readme.pounce
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "cat.png" }]
+
+/// A cat that walks to where the mouse is.
+@derive(Copy)
+pub struct Pounce {
+    cat: pulse.Texture
+    at: pulse.Vec2 = pulse.Vec2 { x: 100.0, y: 300.0 }
+    goes_left: bool = false
+}
+
+fn Pounce.new(mut assets: pulse.Assets) -> Pounce fails { pulse.Error } { Pounce { cat: assets.texture("cat.png")? } }
+
+fn Pounce.update(mut p: Pounce, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    let way = w.mouse.position().sub(p.at)
+    if way.length() > 4.0 {
+        p.at = p.at.add(way.normalize_or_zero().scale(200.0 * dt))
+        p.goes_left = way.x < 0.0
+    }
+}
+
+impl pulse.Game for Pounce {
+    fn draw(p: Pounce, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x141a33))
+        c.image(p.cat, pulse.Rect.from_center(p.at, 64.0, 64.0), flip_x: p.goes_left)
+    }
+}
+
+test "the cat walks to the mouse" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("pounce")?
+        std.sys.Fs.create_dir("pounce/assets")?
+        std.sys.Fs.write("pounce/assets/cat.png", pulse.Pixels.filled(16, 16, [90, 60, 110, 255]).to_png()?)?
+        let assets = pulse.AssetBundle.open_in("pounce/assets", ASSETS)?
+        let h = pulse.Headless.new(Pounce.new, .{ assets })?
+        h.send(.MouseMove { to: .{ x: 20.0, y: 300.0 } })
+        let _ = h.run(60, Pounce.update)
+        assert h.game.at.x < 30.0 && h.game.goes_left
+    }
+}
+
+/// What the game's `web_game` does.
+priv fn web_game(mut call: pulse.web.Call) -> bool needs { pulse.web.Browser } {
+    pulse.web.handle(mut call, readme.pounce.ASSETS, { mut assets, _seed => readme.pounce.Pounce.new(mut assets)? }, readme.pounce.Pounce.update) catch { e => call.refuse("$e") }
+}
+
+test "and in a browser" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("cat.png", pulse.Pixels.filled(16, 16, [90, 60, 110, 255]).to_png()?)
+    let h = pulse.Headless.new(Pounce.new, .{ assets: assets.clone() })?
+    let _ = h.step(Pounce.update)
+    provide { pulse.web.Browser } {
+        assert pulse.debug.vertices(pulse.debug.web_canvas(.{ assets }, 0) { mut call => web_game(mut call) }) == pulse.debug.vertices(h.draw())
+    }
 }

@@ -1,121 +1,81 @@
-/// The program: a window showing the demo, or one frame of it written to a file. See `USAGE`.
+/// The program: a window showing the demo, or one frame of it written to a file.
 namespace demo
 
-const USAGE: str = r#"usage: demo [--frames N]
-       demo --snapshot PATH [--time SECONDS] [--size WxH]
+const MAX_SIDE: u64 = 8192
 
-  --frames N       close the window after N frames
-  --snapshot PATH  write one frame as a binary PPM without opening a window
-  --time SECONDS   the scene time of the snapshot (default 0)
-  --size WxH       the size of the snapshot in pixels (default 800x600)
-
-Space pauses, the left mouse button shows a cursor, Escape quits.
-"#
-
-const WIDTH: u32 = 800
-const HEIGHT: u32 = 600
-const MAX_SNAPSHOT: u64 = 8192
-
-@derive(Show)
-pub struct UsageError { message: str }
-
+/// An animated scene, drawn with pulse
+@derive(cli.Command)
+@cli.Command(name: "demo", after_help: "Space pauses, the left mouse button shows a cursor, Escape quits.")
 pub struct Options {
-    frames: Option<u64> = .None
-    snapshot: Option<str> = .None
-    time: f64 = 0.0
-    width: u32 = WIDTH
-    height: u32 = HEIGHT
-    help: bool = false
-    // Undocumented: changes the window's size every 30 frames, which exercises reconfiguring and, on
-    // macOS and Windows, drawing from callbacks. Counts both at the end.
-    resize_test: bool = false
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+    /// Write one frame, as a PNG file if PATH ends in .png and otherwise as a binary PPM, without opening a window
+    @cli.Command(value_name: "PATH")
+    snapshot: Option<str>
+    /// The scene time of the snapshot
+    @cli.Command(value_name: "SECONDS", default: "0")
+    time: f64
+    /// The size of the snapshot in pixels
+    @cli.Command(value_name: "WxH", default: "800x600")
+    size: Size
+    /// Change the window's size every 30 frames, which on macOS and Windows draws from callbacks, and count both
+    @cli.Command(hidden: true)
+    resize_test: bool
 }
 
-pub fn parse_options(args: [str]) -> Options fails { UsageError } {
-    let o = Options {}
-    loop (i: u64 = 0) {
-        if i >= args.len() { break }
-        let flag: view str = args[i]
-        if flag == "--help" || flag == "-h" {
-            o.help = true
-            continue(i + 1)
+@derive(Copy, Eq, Show)
+pub struct Size { width: u32, height: u32 }
+
+impl cli.Value for Size {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Size fails { cli.ValueError } {
+        let sides = [std.num.parse_u64(side) ?? 0 for side in texts[0].split("x")]
+        if sides.len() != 2 || std.slice.any(sides, { n => n == 0 || n > MAX_SIDE }) {
+            fail cli.ValueError { text: texts[0].clone(), expected: "WxH, with sides from 1 to $MAX_SIDE" }
         }
-        if flag == "--resize-test" {
-            o.resize_test = true
-            continue(i + 1)
-        }
-        if flag != "--frames" && flag != "--snapshot" && flag != "--time" && flag != "--size" {
-            fail UsageError { message: "unknown argument $flag" }
-        }
-        if i + 1 >= args.len() { fail UsageError { message: "$flag needs a value" } }
-        let value = args[i + 1].clone()
-        if flag == "--snapshot" {
-            o.snapshot = .Some(value.clone())
-        } else if flag == "--frames" {
-            o.frames = .Some(whole(flag, value)?)
-        } else if flag == "--time" {
-            let t = std.num.parse_f64(value) catch { std.Malformed { .. } => -1.0 }
-            if !(t >= 0.0 && t < 1.0e9) { fail UsageError { message: "$flag needs a number of seconds, not $value" } }
-            o.time = t
-        } else {
-            let sides = value.split("x")
-            if sides.len() != 2 { fail UsageError { message: "$flag needs WxH, not $value" } }
-            let w = whole(flag, sides[0])?
-            let h = whole(flag, sides[1])?
-            if w == 0 || h == 0 || w > MAX_SNAPSHOT || h > MAX_SNAPSHOT {
-                fail UsageError { message: "$flag sides must be 1 to $MAX_SNAPSHOT" }
-            }
-            o.width = w.to_u32()
-            o.height = h.to_u32()
-        }
-        continue(i + 2)
+        Size { width: sides[0].to_u32(), height: sides[1].to_u32() }
     }
-    o
+    fn choices() -> Vec<str> { [] }
 }
 
-fn whole(flag: str, text: str) -> u64 fails { UsageError } {
-    std.num.parse_u64(text) catch {
-        std.Malformed { .. } | std.Overflow { .. } => fail UsageError { message: "$flag needs a whole number, not $text" }
-    }
+/// What the types of the options do not say.
+fn Options.check(o: Options) fails { cli.Usage } {
+    if !(o.time >= 0.0 && o.time < 1.0e9) { fail cli.refuse("--time must be from 0 to a billion seconds") }
 }
 
 /// Renders the demo at `o.time` offscreen, one pixel per point.
-fn snapshot(o: Options, path: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
-    let h = pulse.Headless.new(Demo.new(), .{ width: o.width, height: o.height, start: o.time })
+fn save_snapshot(o: Options, path: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    let h = pulse.Headless.new({ _ => Demo.new() }, .{ width: o.size.width.to_f32(), height: o.size.height.to_f32(), start: o.time })
     let _ = h.step(Demo.update)
-    std.sys.Fs.write(path, h.picture()?.to_ppm())?
+    let picture = h.picture()?
+    std.sys.Fs.write(path, if path.ends_with(".png") { picture.to_png()? } else { picture.to_ppm() })?
 }
 
 fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, pulse.Desktop } fails { pulse.Error, std.sys.IoError } {
-    let config = pulse.Config { title: "pulse demo", width: WIDTH, height: HEIGHT, max_frames: o.frames }
+    let config = pulse.Config { title: "pulse demo", max_frames: o.frames }
     if !o.resize_test {
-        let _ = pulse.run(config, Demo.new(), Demo.update)?
+        let _ = pulse.run(config, { _ => Demo.new() }, Demo.update)?
         return
     }
-    let done = pulse.debug.run(config, Demo { resize_test: true }, Demo.update)?
+    let done = pulse.debug.run(config, { _ => Demo { resize_test: true } }, Demo.update)?
     let s = done.stats
     std.sys.Stdio.write_out("${s.updates} updates in ${s.turns} turns of the loop and ${s.seconds} s; ${s.from_loop + s.from_callbacks} pictures: ${s.from_loop} from the loop, ${s.from_callbacks} from ${s.callbacks} callbacks, ${s.refused} refused; ${s.configures} configure(s), last ${s.points.width}x${s.points.height} points = ${s.pixels.width}x${s.pixels.height} pixels\n")?
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        provide { std.Unsafe, pulse.Desktop } {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        cli.run<Options> { o =>
             try {
-                let o = parse_options(std.os.args())?
-                if o.help {
-                    std.sys.Stdio.write_out(USAGE)?
-                } else if o.snapshot is .Some(path) {
-                    snapshot(o, path)?
-                } else {
-                    windowed(o)?
-                }
+                o.check()?
+                if o.snapshot is .Some(path) { save_snapshot(o, path)? } else { windowed(o)? }
                 0
             } catch {
-                UsageError { message } => {
-                    std.sys.Stdio.eprintln("demo: $message\n$USAGE")
-                    2
+                cli.Usage { message, code, .. } => {
+                    std.sys.Stdio.eprintln("demo: $message")
+                    code
                 }
-                pulse.Error.Window { message } | pulse.Error.Gpu { message } => {
+                pulse.Error { message, .. } => {
                     std.sys.Stdio.eprintln("demo: $message")
                     1
                 }

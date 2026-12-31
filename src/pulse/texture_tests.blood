@@ -3,6 +3,11 @@ namespace pulse
 /// Two by two: red, green; blue, half transparent white.
 const FOUR: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128]
 
+priv fn four() -> Pixels fails { Error } { Pixels.from_rgba(2, 2, FOUR.to_vec())? }
+
+/// A handle that no `create` returned.
+priv const NEVER: Texture = Texture { slot: 0, generation: 0, width: 0, height: 0, options: TextureOptions {} }
+
 priv const NOTHING: (u8, u8, u8, u8) = (0, 0, 0, 255)
 
 priv fn area(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
@@ -10,7 +15,7 @@ priv fn area(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
 /// A canvas that knows the textures in `t`.
 priv fn canvas_with(t: Textures) -> Canvas {
     let c = blank()
-    c.learn_textures(t)
+    learn_textures(mut c, t)
     c
 }
 
@@ -23,7 +28,7 @@ priv fn roughly(got: (u8, u8, u8, u8), r: f32, g: f32, b: f32) -> bool {
 priv fn draws(c: Canvas) -> Vec<(u32, u32, u32, u32)> {
     let out: Vec<(u32, u32, u32, u32)> = []
     for i in 0..c.draws.len() {
-        let d = c.draw_at(i)
+        let d = internal.draw_at(c, i)
         out.push((d.texture, d.sampler, d.blend, d.index_count))
     }
     out
@@ -31,23 +36,23 @@ priv fn draws(c: Canvas) -> Vec<(u32, u32, u32, u32)> {
 
 test "a change of state starts another draw, and only a change" {
     let t = new_textures()
-    let a = t.create(FOUR, 2, 2)
-    let b = t.create(FOUR, 2, 2, filter: .Linear, wrap: .Mirror)
+    let a = t.create(four()?)
+    let b = t.create(four()?, filter: .Linear, wrap: .Mirror)
     let c = canvas_with(t)
     let box = area(0.0, 0.0, 8.0, 8.0)
     c.rect(box, RED)
     c.circle(.{ x: 9.0, y: 9.0 }, 1.0, GREEN)
     c.triangle(.{ x: 0.0, y: 0.0 }, .{ x: 4.0, y: 0.0 }, .{ x: 0.0, y: 4.0 }, BLUE)
     // A transform is no state of a draw.
-    c.with_transform(Transform.IDENTITY.scaled(2.0)) { mut c => c.rect(box, RED) }
+    c.transform(Transform.IDENTITY.scaled(2.0)) { mut c => c.rect(box, RED) }
     assert c.draws.len() == 1
     c.image(a, box)
     c.image(a, box, flip_x: true, tint: RED)
     c.image(a.with_wrap(.Repeat), box)
     c.image(b, box)
-    c.with_blend(.Additive) { mut c => c.image(b, box) }
-    c.with_blend(.Additive) { mut c => c.with_blend(.Multiply) { mut c => c.image(b, box) } }
-    c.with_blend(.Multiply) { mut c => c.image(b, box) }
+    c.blend(.Additive) { mut c => c.image(b, box) }
+    c.blend(.Additive) { mut c => c.blend(.Multiply) { mut c => c.image(b, box) } }
+    c.blend(.Multiply) { mut c => c.image(b, box) }
     c.rect(box, RED)
     let circle = (c.triangles.len() - 2 - 1 - 2 - 7 * 2 - 2).to_u32()
     assert draws(c) == [
@@ -56,28 +61,28 @@ test "a change of state starts another draw, and only a change" {
     // They follow each other without gaps, so the order is that of the calls.
     let next: u32 = 0
     for i in 0..c.draws.len() {
-        assert c.draw_at(i).first_index == next
-        next += c.draw_at(i).index_count
+        assert internal.draw_at(c, i).first_index == next
+        next += internal.draw_at(c, i).index_count
     }
-    assert next == c.index_count()
+    assert next == internal.index_count(c)
 }
 
 test "a block that draws nothing does not split a draw" {
     let c = blank()
     c.rect(c.bounds(), RED)
-    c.with_blend(.Additive) { mut c => c.with_clip(area(0.0, 0.0, 9.0, 9.0)) { mut c => c.circle(Vec2.ZERO, 0.0, RED) } }
+    c.blend(.Additive) { mut c => c.clip(area(0.0, 0.0, 9.0, 9.0)) { mut c => c.circle(Vec2.ZERO, 0.0, RED) } }
     c.rect(c.bounds(), RED)
-    c.with_clip(c.bounds()) { mut c => c.rect(c.bounds(), RED) }
-    assert c.draws.len() == 1 && c.draw_at(0).index_count == 18
+    c.clip(c.bounds()) { mut c => c.rect(c.bounds(), RED) }
+    assert c.draws.len() == 1 && internal.draw_at(c, 0).index_count == 18
 }
 
 test "blend and clip end with their block, even if it fails" {
     let c = blank()
     let before = c.scope
     let failed = try {
-        c.with_blend(.Multiply) { mut c =>
+        c.blend(.Multiply) { mut c =>
             assert c.scope.blend == .Multiply
-            c.with_clip(area(1.0, 1.0, 5.0, 5.0)) { mut c => if c.scope.clip.is_some() { fail Jammed { at: 1 } } }?
+            c.clip(area(1.0, 1.0, 5.0, 5.0)) { mut c => if c.scope.clip.is_some() { fail Jammed { at: 1 } } }?
         }?
         false
     } catch { Jammed { .. } => true }
@@ -87,9 +92,9 @@ test "blend and clip end with their block, even if it fails" {
 test "clear forgets every setting for the rest of the block, and all draws" {
     provide { std.Unsafe, Offscreen } {
         let c = blank()
-        c.with_blend(.Additive) { mut c =>
-            c.with_clip(area(0.0, 0.0, 4.0, 4.0)) { mut c =>
-                c.with_transform(Transform.IDENTITY.scaled(0.5)) { mut c =>
+        c.blend(.Additive) { mut c =>
+            c.clip(area(0.0, 0.0, 4.0, 4.0)) { mut c =>
+                c.transform(Transform.IDENTITY.scaled(0.5)) { mut c =>
                     c.rect(c.bounds(), RED)
                     c.clear(GREEN)
                     assert c.draws.is_empty() && c.scope == Scope {}
@@ -117,26 +122,26 @@ test "a background that is not opaque is stored like everything else" {
 
 test "handles: a destroyed texture stays gone when its slot is used again" {
     let t = new_textures()
-    assert !t.contains(Texture.NONE)
-    let a = t.create(FOUR, 2, 2)
+    assert !t.contains(NEVER)
+    let a = t.create(four()?)
     let copy = a.with_filter(.Linear)
     assert t.contains(a) && t.contains(copy) && a.width() == 2 && a.height() == 2
     t.destroy(copy)
     assert !t.contains(a) && !t.contains(copy)
-    let b = t.create([1, 2, 3, 255], 1, 1)
+    let b = t.create(Pixels.from_rgba(1, 1, [1, 2, 3, 255])?)
     assert b.slot == a.slot && t.contains(b) && !t.contains(a)
     // Neither does anything to the one that took its place.
     let commands = t.commands.len()
     t.destroy(a)
-    t.update(a, FOUR, 2, 2)
-    t.update(Texture.NONE, [], 0, 0)
+    t.update(a, four()?)
+    t.update(NEVER, four()?)
     assert t.commands.len() == commands && t.contains(b)
     // The white pixel is nobody's to destroy.
-    t.destroy(Texture.NONE)
+    t.destroy(NEVER)
     assert t.contains(b) && t.generations[0] == 1
 
     let c = canvas_with(t)
-    for stale in [a, copy, Texture.NONE] {
+    for stale in [a, copy, NEVER] {
         c.image(stale, c.bounds())
         c.image_triangle(stale, [Vec2.ZERO, Vec2.ZERO, Vec2.ZERO], [Vec2.ZERO, Vec2.ZERO, Vec2.ZERO], RED)
     }
@@ -148,10 +153,10 @@ test "handles: a destroyed texture stays gone when its slot is used again" {
 test "an image has its top left pixel at the top left, one for each point" {
     provide { std.Unsafe, Offscreen } {
         let t = new_textures()
-        let four = t.create(FOUR, 2, 2)
+        let sheet = t.create(four()?)
         let c = canvas_with(t)
-        c.image(four, four.bounds().translated(.{ x: 10.0, y: 5.0 }))
-        c.image(four, area(20.0, 10.0, 8.0, 8.0))
+        c.image(sheet, sheet.bounds().translated(.{ x: 10.0, y: 5.0 }))
+        c.image(sheet, area(20.0, 10.0, 8.0, 8.0))
         let p = pixels_with(c, t)?
         assert px(p, W, 10, 5) == (255, 0, 0, 255) && px(p, W, 11, 5) == (0, 255, 0, 255) && px(p, W, 10, 6) == (0, 0, 255, 255)
         // Half white over black.
@@ -165,13 +170,13 @@ test "an image has its top left pixel at the top left, one for each point" {
 test "source, flips and tint" {
     provide { std.Unsafe, Offscreen } {
         let t = new_textures()
-        let four = t.create(FOUR, 2, 2)
+        let sheet = t.create(four()?)
         let c = canvas_with(t)
-        c.image(four, area(0.0, 0.0, 8.0, 8.0), source: .Some(area(1.0, 0.0, 1.0, 1.0)))
-        c.image(four, area(10.0, 0.0, 8.0, 8.0), flip_x: true)
-        c.image(four, area(20.0, 0.0, 8.0, 8.0), flip_y: true)
-        c.image(four, area(30.0, 0.0, 8.0, 8.0), flip_x: true, flip_y: true)
-        c.image(four, area(40.0, 0.0, 8.0, 8.0), source: .Some(area(1.0, 0.0, 1.0, 2.0)), tint: Color { r: 1.0, g: 0.6, b: 0.2, a: 0.5 })
+        c.image(sheet, area(0.0, 0.0, 8.0, 8.0), source: .Some(area(1.0, 0.0, 1.0, 1.0)))
+        c.image(sheet, area(10.0, 0.0, 8.0, 8.0), flip_x: true)
+        c.image(sheet, area(20.0, 0.0, 8.0, 8.0), flip_y: true)
+        c.image(sheet, area(30.0, 0.0, 8.0, 8.0), flip_x: true, flip_y: true)
+        c.image(sheet, area(40.0, 0.0, 8.0, 8.0), source: .Some(area(1.0, 0.0, 1.0, 2.0)), tint: Color { r: 1.0, g: 0.6, b: 0.2, a: 0.5 })
         let p = pixels_with(c, t)?
         let red: (u8, u8, u8, u8) = (255, 0, 0, 255)
         let green: (u8, u8, u8, u8) = (0, 255, 0, 255)
@@ -188,13 +193,13 @@ test "source, flips and tint" {
 test "images follow transforms, and take a quad or a triangle of any shape" {
     provide { std.Unsafe, Offscreen } {
         let t = new_textures()
-        let four = t.create(FOUR, 2, 2)
+        let sheet = t.create(four()?)
         let c = canvas_with(t)
         // A quarter turn clockwise: the top left pixel goes to the top right.
-        c.with_transform(Transform.from_translation(.{ x: 20.0, y: 10.0 }).rotated(std.f32.HALF_PI)) { mut c => c.image(four, area(0.0, 0.0, 8.0, 8.0)) }
-        let whole = four.bounds().corners()
-        c.image_quad(four, area(30.0, 10.0, 8.0, 8.0).corners(), whole, WHITE)
-        c.image_triangle(four, [.{ x: 40.0, y: 10.0 }, .{ x: 56.0, y: 10.0 }, .{ x: 40.0, y: 26.0 }], [whole[0], whole[1], whole[3]], WHITE)
+        c.transform(Transform.from_translation(.{ x: 20.0, y: 10.0 }).rotated(std.f32.HALF_PI)) { mut c => c.image(sheet, area(0.0, 0.0, 8.0, 8.0)) }
+        let whole = sheet.bounds().corners()
+        c.image_quad(sheet, area(30.0, 10.0, 8.0, 8.0).corners(), whole, WHITE)
+        c.image_triangle(sheet, [.{ x: 40.0, y: 10.0 }, .{ x: 56.0, y: 10.0 }, .{ x: 40.0, y: 26.0 }], [whole[0], whole[1], whole[3]], WHITE)
         let p = pixels_with(c, t)?
         assert px(p, W, 18, 12) == (255, 0, 0, 255) && px(p, W, 18, 16) == (0, 255, 0, 255) && px(p, W, 14, 12) == (0, 0, 255, 255)
         assert px(p, W, 32, 12) == (255, 0, 0, 255) && px(p, W, 36, 12) == (0, 255, 0, 255) && px(p, W, 32, 16) == (0, 0, 255, 255)
@@ -209,7 +214,7 @@ test "nearest is sharp where linear mixes, and clear pixels do not darken their 
     provide { std.Unsafe, Offscreen } {
         let t = new_textures()
         // White beside clear black.
-        let edge = t.create([255, 255, 255, 255, 0, 0, 0, 0], 2, 1)
+        let edge = t.create(Pixels.from_rgba(2, 1, [255, 255, 255, 255, 0, 0, 0, 0])?)
         let c = canvas_with(t)
         c.clear(WHITE)
         c.rect(area(0.0, 10.0, 64.0, 10.0), BLACK)
@@ -230,11 +235,11 @@ test "nearest is sharp where linear mixes, and clear pixels do not darken their 
 test "what is past the edge of a texture depends on its wrap" {
     provide { std.Unsafe, Offscreen } {
         let t = new_textures()
-        let pair = t.create([255, 0, 0, 255, 0, 255, 0, 255], 2, 1)
+        let pair = t.create(Pixels.from_rgba(2, 1, [255, 0, 0, 255, 0, 255, 0, 255])?)
         let c = canvas_with(t)
         let y: f32 = 0.0
         for wrap in [Wrap.Clamp, .Repeat, .Mirror] {
-            // One point for each pixel, from two before the texture to four after it.
+            // One point for each pixel, from two before the texture to sheet after it.
             c.image(pair.with_wrap(wrap), area(0.0, y, 8.0, 1.0), source: .Some(area(-2.0, 0.0, 8.0, 1.0)))
             y += 1.0
         }
@@ -253,7 +258,7 @@ test "blend modes" {
         c.clear(under)
         let x: f32 = 0.0
         for mode in [BlendMode.Alpha, .Additive, .Multiply] {
-            c.with_blend(mode) { mut c =>
+            c.blend(mode) { mut c =>
                 c.rect(area(x, 0.0, 8.0, 8.0), over)
                 c.rect(area(x, 10.0, 8.0, 8.0), over.with_alpha(1.0))
                 // Changes nothing: clear, black light, a white shade.
@@ -270,18 +275,18 @@ test "blend modes" {
 }
 
 /// The clip of the only draw of a rect over everything inside `body`'s blocks.
-priv fn clip_of(c: Canvas) -> PixelRect { c.draw_at(c.draws.len() - 1).clip }
+priv fn clip_of(c: Canvas) -> internal.PixelRect { internal.draw_at(c, c.draws.len() - 1).clip }
 
 test "a clip covers exactly its pixels, and clips in clips what both leave" {
     provide { std.Unsafe, Offscreen } {
         let c = blank()
-        c.with_clip(area(10.0, 5.0, 20.0, 12.0)) { mut c =>
+        c.clip(area(10.0, 5.0, 20.0, 12.0)) { mut c =>
             c.rect(c.bounds(), RED)
-            c.with_clip(area(0.0, 0.0, 20.0, 10.0)) { mut c => c.rect(c.bounds(), GREEN) }
+            c.clip(area(0.0, 0.0, 20.0, 10.0)) { mut c => c.rect(c.bounds(), GREEN) }
             // Nothing is left of these.
-            c.with_clip(area(40.0, 0.0, 10.0, 10.0)) { mut c => c.rect(c.bounds(), BLUE) }
-            c.with_clip(area(12.0, 6.0, -5.0, 5.0)) { mut c => c.rect(c.bounds(), BLUE) }
-            c.with_clip(area(-20.0, 6.0, 30.0, 5.0)) { mut c => c.rect(c.bounds(), BLUE) }
+            c.clip(area(40.0, 0.0, 10.0, 10.0)) { mut c => c.rect(c.bounds(), BLUE) }
+            c.clip(area(12.0, 6.0, -5.0, 5.0)) { mut c => c.rect(c.bounds(), BLUE) }
+            c.clip(area(-20.0, 6.0, 30.0, 5.0)) { mut c => c.rect(c.bounds(), BLUE) }
         }
         c.rect(area(50.0, 40.0, 2.0, 2.0), BLUE)
         assert c.draws.len() == 3
@@ -297,25 +302,25 @@ test "a clip covers exactly its pixels, and clips in clips what both leave" {
 test "a clip is moved by the transform around it, and not by those inside" {
     let c = blank_at(2)
     let box = area(1.0, 2.0, 10.0, 4.0)
-    c.with_transform(Transform.from_translation(.{ x: 30.0, y: 20.0 })) { mut c =>
-        c.with_clip(box) { mut c =>
-            c.with_transform(Transform.IDENTITY.scaled(3.0)) { mut c => c.rect(box, RED) }
+    c.transform(Transform.from_translation(.{ x: 30.0, y: 20.0 })) { mut c =>
+        c.clip(box) { mut c =>
+            c.transform(Transform.IDENTITY.scaled(3.0)) { mut c => c.rect(box, RED) }
         }
     }
-    assert clip_of(c) == PixelRect { x: 62, y: 44, width: 20, height: 8 }
+    assert clip_of(c) == internal.PixelRect { x: 62, y: 44, width: 20, height: 8 }
     // Mirrored, and a quarter turn: still the area of the same rect drawn.
-    c.with_transform(Transform.from_translation(.{ x: 30.0, y: 20.0 }).stretched(-1.0, 1.0)) { mut c => c.with_clip(box) { mut c => c.rect(box, RED) } }
-    assert clip_of(c) == PixelRect { x: 38, y: 44, width: 20, height: 8 }
-    c.with_transform(Transform.from_translation(.{ x: 30.0, y: 20.0 }).rotated(std.f32.HALF_PI)) { mut c => c.with_clip(box) { mut c => c.rect(box, RED) } }
-    assert clip_of(c) == PixelRect { x: 48, y: 42, width: 8, height: 20 }
+    c.transform(Transform.from_translation(.{ x: 30.0, y: 20.0 }).stretched(-1.0, 1.0)) { mut c => c.clip(box) { mut c => c.rect(box, RED) } }
+    assert clip_of(c) == internal.PixelRect { x: 38, y: 44, width: 20, height: 8 }
+    c.transform(Transform.from_translation(.{ x: 30.0, y: 20.0 }).rotated(std.f32.HALF_PI)) { mut c => c.clip(box) { mut c => c.rect(box, RED) } }
+    assert clip_of(c) == internal.PixelRect { x: 48, y: 42, width: 8, height: 20 }
     // An eighth of a turn: the upright area around it.
-    c.with_transform(Transform.from_translation(.{ x: 30.0, y: 20.0 }).rotated(std.f32.PI / 4.0)) { mut c => c.with_clip(area(-5.0, -5.0, 10.0, 10.0)) { mut c => c.rect(box, RED) } }
-    assert clip_of(c) == PixelRect { x: 46, y: 26, width: 28, height: 28 }
+    c.transform(Transform.from_translation(.{ x: 30.0, y: 20.0 }).rotated(std.f32.PI / 4.0)) { mut c => c.clip(area(-5.0, -5.0, 10.0, 10.0)) { mut c => c.rect(box, RED) } }
+    assert clip_of(c) == internal.PixelRect { x: 46, y: 26, width: 28, height: 28 }
     // To the nearest pixel, and never outside the canvas.
-    c.with_clip(area(-3.0, 0.2, 1000.0, 1.1)) { mut c => c.rect(box, RED) }
-    assert clip_of(c) == PixelRect { x: 0, y: 0, width: 128, height: 3 }
-    c.with_clip(area(0.0, 0.0, 1.0 / 0.0, 1.0e30)) { mut c => c.rect(box, RED) }
-    assert clip_of(c) == PixelRect { x: 0, y: 0, width: 128, height: 96 }
+    c.clip(area(-3.0, 0.2, 1000.0, 1.1)) { mut c => c.rect(box, RED) }
+    assert clip_of(c) == internal.PixelRect { x: 0, y: 0, width: 128, height: 3 }
+    c.clip(area(0.0, 0.0, 1.0 / 0.0, 1.0e30)) { mut c => c.rect(box, RED) }
+    assert clip_of(c) == internal.PixelRect { x: 0, y: 0, width: 128, height: 96 }
 }
 
 test "a clip keeps a picture inside a fitted area" {
@@ -323,7 +328,7 @@ test "a clip keeps a picture inside a fitted area" {
         // As in README.md: a square room in a wide window.
         let room = area(0.0, 0.0, 10.0, 10.0)
         let c = blank()
-        c.with_transform(Transform.fit(room, c.bounds())) { mut c => c.with_clip(room) { mut c => c.circle(.{ x: 5.0, y: 5.0 }, 20.0, RED) } }
+        c.transform(Transform.fit(room, c.bounds())) { mut c => c.clip(room) { mut c => c.circle(.{ x: 5.0, y: 5.0 }, 20.0, RED) } }
         let p = pixels(c)?
         assert px(p, W, 7, 24) == NOTHING && px(p, W, 8, 24) == (255, 0, 0, 255) && px(p, W, 55, 24) == (255, 0, 0, 255) && px(p, W, 56, 24) == NOTHING
     }
@@ -331,14 +336,15 @@ test "a clip keeps a picture inside a fitted area" {
 
 /// Makes, changes and destroys textures, one step in each update.
 @derive(Copy)
-priv struct Gallery { first: Texture = Texture.NONE, second: Texture = Texture.NONE }
+priv struct Gallery { first: Texture, second: Option<Texture> = .None }
 
-priv fn Gallery.update(mut g: Gallery, mut w: Window, _dt: f32) {
+priv fn Gallery.new(mut a: Assets) -> Gallery fails { Error } { Gallery { first: a.textures.create(four()?) } }
+
+priv fn Gallery.update(mut g: Gallery, mut w: Window, _dt: f32) fails { Error } {
     match w.frame() {
-        0 => { g.first = w.textures.create(FOUR, 2, 2) }
-        1 => { w.textures.update(g.first, [255, 255, 255, 255, 0, 0, 0, 255], 1, 2, x: 1) }
+        1 => { w.textures.update(g.first, Pixels.from_rgba(1, 2, [255, 255, 255, 255, 0, 0, 0, 255])?, 1) }
         2 => { w.textures.destroy(g.first) }
-        3 => { g.second = w.textures.create([0, 255, 0, 255], 1, 1) }
+        3 => { g.second = .Some(w.textures.create(Pixels.filled(1, 1, [0, 255, 0, 255]))) }
         _ => {}
     }
 }
@@ -346,13 +352,13 @@ priv fn Gallery.update(mut g: Gallery, mut w: Window, _dt: f32) {
 impl Game for Gallery {
     fn draw(g: Gallery, mut c: Canvas) {
         c.image(g.first, area(0.0, 0.0, 2.0, 2.0))
-        c.image(g.second, area(10.0, 0.0, 2.0, 2.0))
+        if g.second is .Some(second) { c.image(second, area(10.0, 0.0, 2.0, 2.0)) }
     }
 }
 
 test "textures of a game: made before the first picture, changed in part, destroyed, and replaced" {
     provide { std.Unsafe, Offscreen } {
-        let h = Headless.new(Gallery {}, .{ width: W, height: H })
+        let h = Headless.new(Gallery.new, .{ width: W.to_f32(), height: H.to_f32() })?
         let red: (u8, u8, u8, u8) = (255, 0, 0, 255)
         let expected = [
             [red, (0, 255, 0, 255), (0, 0, 255, 255), (128, 128, 128, 255), NOTHING],
@@ -363,11 +369,12 @@ test "textures of a game: made before the first picture, changed in part, destro
             [NOTHING, NOTHING, NOTHING, NOTHING, (0, 255, 0, 255)],
         ]
         for want in expected {
-            assert h.step(Gallery.update)
-            let p = h.picture()?.rgba
+            assert h.step(Gallery.update)?
+            let picture = h.picture()?
+            let p = picture.as_rgba()
             assert [px(p, W, 0, 0), px(p, W, 1, 0), px(p, W, 0, 1), px(p, W, 1, 1), px(p, W, 10, 0)] == want
         }
-        assert h.game.first.slot == h.game.second.slot
+        assert h.game.second is .Some(second) && h.game.first.slot == second.slot
     }
 }
 
@@ -375,17 +382,17 @@ test "one renderer carries out commands frame after frame" {
     provide { std.Unsafe, Offscreen } {
         let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
         defer wgpu.Gpu.release(move g)
-        let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
-        defer Renderer.release(move r)
+        let r = internal.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+        defer internal.Renderer.release(move r)
         let t = new_textures()
         let c = blank()
-        let last = Texture.NONE
+        let last = NEVER
         for i in 0..5u8 {
             t.destroy(last)
-            last = t.create([i * 50, 0, 0, 255], 1, 1)
-            c.learn_textures(t)
+            last = t.create(Pixels.from_rgba(1, 1, [i * 50, 0, 0, 255])?)
+            learn_textures(mut c, t)
             r.run_commands(g, t)?
-            t.forget_commands()
+            forget_commands(mut t)
             c.clear(BLACK)
             c.image(last, c.bounds())
             assert px(r.render_offscreen(g, c)?, W, 9, 9) == (i * 50, 0, 0, 255)
@@ -396,14 +403,14 @@ test "one renderer carries out commands frame after frame" {
 
 test "drawing again allocates nothing" {
     let t = new_textures()
-    let four = t.create(FOUR, 2, 2)
+    let sheet = t.create(four()?)
     let c = canvas_with(t)
     for i in 0..3u32 {
         let before = std.perf.heap_allocs()
         c.clear(BLACK)
         for k in 0..100u32 {
             c.rect(area(k.to_f32(), 0.0, 5.0, 5.0), RED)
-            c.with_blend(.Additive) { mut c => c.with_clip(area(0.0, 0.0, 20.0, 20.0)) { mut c => c.image(four, area(1.0, 1.0, 9.0, 9.0), flip_x: true) } }
+            c.blend(.Additive) { mut c => c.clip(area(0.0, 0.0, 20.0, 20.0)) { mut c => c.image(sheet, area(1.0, 1.0, 9.0, 9.0), flip_x: true) } }
         }
         assert c.draws.len() == 200
         if i > 0 { assert std.perf.heap_allocs() == before }

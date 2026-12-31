@@ -5,5 +5,5 @@ namespace thirst.web
 
 @export("web_game")
 pub fn game(mut call: pulse.web.Call) -> bool {
-    provide { pulse.web.Browser } { pulse.web.handle(mut call, thirst.Thirst.new, thirst.Thirst.update) }
+    provide { pulse.web.Browser } { pulse.web.handle(mut call, [], { _, seed => thirst.Thirst.new(seed) }, thirst.Thirst.update) }
 }

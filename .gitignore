@@ -10,6 +10,7 @@
 /examples/demo/demo
 /examples/thirst/thirst
 /examples/sprites/sprites
+/examples/sprites/sprites-embedded
 /examples/*/web/*.wasm
 # wgpu-native and GLFW; fetch with tools/fetch_native.sh
 /vendor/

@@ -61,13 +61,16 @@ pub extern service Glfw {
     fn set_window_refresh_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr) -> ()>) -> u64 = "glfwSetWindowRefreshCallback"
 }
 
-/// `code` is the `glfwGetError` value (0 when GLFW recorded none).
+/// `code` is the `glfwGetError` value, 0 if GLFW recorded none. For `NoNativeWindow` it is `Glfw.get_platform`.
 @derive(Copy, Eq, Show)
-pub enum Error {
-    InitFailed { code: i32 }
-    CreateWindowFailed { code: i32 }
+pub struct Error { kind: Error.Kind, code: i32 }
+
+@derive(Copy, Eq, Show)
+pub enum Error.Kind {
+    InitFailed
+    CreateWindowFailed
     /// GLFW gave no handle to draw on, or runs on a platform we cannot draw on.
-    NoNativeWindow { platform: i32 }
+    NoNativeWindow
 }
 
 @derive(Copy, Eq, Show)
@@ -77,7 +80,7 @@ pub struct Size { width: u32, height: u32 }
 pub linear struct Window { priv ptr: WindowPtr }
 
 pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs { Glfw } fails { Error } {
-    if Glfw.init() != TRUE { fail Error.InitFailed { code: Glfw.get_error(.None) } }
+    if Glfw.init() != TRUE { fail Error { kind: .InitFailed, code: Glfw.get_error(.None) } }
     Glfw.window_hint(CLIENT_API, NO_API)
     Glfw.window_hint(RESIZABLE, TRUE)
     // `width` and `height` are points: on Windows and X11, multiply them by the monitor's scale.
@@ -87,7 +90,7 @@ pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs
         .None => {
             let code = Glfw.get_error(.None)
             Glfw.terminate()
-            fail Error.CreateWindowFailed { code }
+            fail Error { kind: .CreateWindowFailed, code }
         }
     }
 }

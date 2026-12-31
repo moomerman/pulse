@@ -1,87 +1,68 @@
-/// The program: a window showing the cards, or one frame of them written to a file. See `USAGE`.
+/// The program: a window showing the cards, or one frame of them written to a file. It reads its assets when it starts;
+/// embedded.blood is the same with them inside.
 namespace sprites
 
-const USAGE: str = r#"usage: sprites [--frames N]
-       sprites --snapshot PATH [--time SECONDS] [--scale N]
+/// What pulse does with textures, one card for each thing
+@derive(cli.Command)
+@cli.Command(name: "sprites", after_help: "Space pauses, Escape quits.")
+pub struct Options {
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+    /// Write one frame, as a PNG file if PATH ends in .png and otherwise as a binary PPM, without opening a window
+    @cli.Command(value_name: "PATH")
+    snapshot: Option<str>
+    /// The time of the snapshot
+    @cli.Command(value_name: "SECONDS", default: "0")
+    time: f64
+    /// Pixels per point of the snapshot, 1 to 8
+    @cli.Command(value_name: "N", default: "1")
+    scale: u32
+}
 
-  --frames N       close the window after N frames
-  --snapshot PATH  write one frame as a binary PPM without opening a window
-  --time SECONDS   the time of the snapshot (default 0)
-  --scale N        pixels per point of the snapshot, 1 to 8 (default 1)
-
-Space pauses, Escape quits.
-"#
-
-const WIDTH: u32 = 800
-const HEIGHT: u32 = 600
-
-@derive(Show)
-pub struct UsageError { message: str }
-
-pub struct Options { frames: Option<u64> = .None, snapshot: Option<str> = .None, time: f64 = 0.0, scale: u32 = 1, help: bool = false }
-
-pub fn parse_options(args: [str]) -> Options fails { UsageError } {
-    let o = Options {}
-    loop (i: u64 = 0) {
-        if i >= args.len() { break }
-        let flag: view str = args[i]
-        if flag == "--help" || flag == "-h" {
-            o.help = true
-            continue(i + 1)
-        }
-        if flag != "--frames" && flag != "--snapshot" && flag != "--time" && flag != "--scale" { fail UsageError { message: "unknown argument $flag" } }
-        if i + 1 >= args.len() { fail UsageError { message: "$flag needs a value" } }
-        let value: view str = args[i + 1]
-        if flag == "--snapshot" {
-            o.snapshot = .Some(value.to_owned())
-        } else if flag == "--time" {
-            o.time = std.num.parse_f64(value) catch { std.Malformed { .. } => -1.0 }
-            if !(o.time >= 0.0 && o.time < 1.0e9) { fail UsageError { message: "$flag needs a number of seconds, not $value" } }
-        } else {
-            let n = std.num.parse_u64(value) catch {
-                std.Malformed { .. } | std.Overflow { .. } => fail UsageError { message: "$flag needs a whole number, not $value" }
-            }
-            if flag == "--frames" {
-                o.frames = .Some(n)
-            } else {
-                if n < 1 || n > 8 { fail UsageError { message: "$flag must be 1 to 8" } }
-                o.scale = n.to_u32()
-            }
-        }
-        continue(i + 2)
-    }
-    o
+/// What the types of the options do not say.
+fn Options.check(o: Options) fails { cli.Usage } {
+    if !(o.time >= 0.0 && o.time < 1.0e9) { fail cli.refuse("--time must be from 0 to a billion seconds") }
+    if o.scale < 1 || o.scale > 8 { fail cli.refuse("--scale must be 1 to 8") }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        provide { std.Unsafe, pulse.Desktop } {
-            try {
-                let o = parse_options(std.os.args())?
-                if o.help {
-                    std.sys.Stdio.write_out(USAGE)?
-                } else if o.snapshot is .Some(path) {
-                    let h = pulse.Headless.new(Sprites.new(), .{ width: WIDTH, height: HEIGHT, scale: o.scale, start: o.time })
-                    let _ = h.step(Sprites.update)
-                    std.sys.Fs.write(path, h.picture()?.to_ppm())?
-                } else {
-                    let _ = pulse.run(.{ title: "pulse sprites", width: WIDTH, height: HEIGHT, max_frames: o.frames }, Sprites.new(), Sprites.update)?
-                }
-                0
-            } catch {
-                UsageError { message } => {
-                    std.sys.Stdio.eprintln("sprites: $message\n$USAGE")
-                    2
-                }
-                pulse.Error.Window { message } | pulse.Error.Gpu { message } => {
-                    std.sys.Stdio.eprintln("sprites: $message")
-                    1
-                }
-                std.sys.IoError { path, .. } => {
-                    std.sys.Stdio.eprintln("sprites: cannot write $path")
-                    1
-                }
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } { start(ASSETS) }
+}
+
+/// The program, with its assets from either place.
+fn start(list: [pulse.Asset]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.Unsafe, pulse.Desktop } {
+    cli.run<Options> { o =>
+        try {
+            o.check()?
+            let assets = pulse.AssetBundle.open(list)?
+            if o.snapshot is .Some(path) {
+                let h = pulse.Headless.new(Sprites.new, .{ scale: o.scale.to_f32(), start: o.time, assets })?
+                let _ = h.step(Sprites.update)
+                let picture = h.picture()?
+                std.sys.Fs.write(path, if path.ends_with(".png") { picture.to_png()? } else { picture.to_ppm() })?
+            } else {
+                let _ = pulse.run(.{ title: "pulse sprites", max_frames: o.frames, assets }, Sprites.new, Sprites.update)?
+            }
+            0
+        } catch {
+            cli.Usage { message, code, .. } => {
+                std.sys.Stdio.eprintln("sprites: $message")
+                code
+            }
+            pulse.Error { message, .. } => {
+                std.sys.Stdio.eprintln("sprites: $message")
+                1
+            }
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("sprites: cannot write $path")
+                1
             }
         }
     }
+}
+
+/// What the exports for a browser do, with their assets from either place.
+fn handle(mut call: pulse.web.Call, list: [pulse.Asset]) -> bool needs { pulse.web.Browser } {
+    pulse.web.handle(mut call, list, { mut assets, _seed => Sprites.new(mut assets)? }, Sprites.update) catch { e => call.refuse("$e") }
 }

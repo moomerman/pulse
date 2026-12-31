@@ -1,9 +1,11 @@
-/// What `pulse` does with textures, one card for each thing. All of them are made in code: see src/art.blood.
+/// What `pulse` does with textures, one card for each thing. Some are PNG files in assets/, and the rest are made in code.
+///
+/// No `entry`, because there are two programs: `sprites.main` reads the files when it starts, and `sprites.embedded.main`
+/// has them inside. An `entry` would be the only one that may provide `std.Unsafe`, which `pulse.run` needs.
 Package {
     name: "sprites"
     version: "0.1.0"
-    entry: "sprites.main"
-    // The export in src/web.blood. `std.Unsafe`, which `pulse.run` needs, takes an `ffi` too, if only an empty one.
+    // The exports in src/web.blood. `std.Unsafe` takes an `ffi` too, if only an empty one.
     ffi: Ffi { symbols: ["web_*"] }
     deps: [Dep { name: "pulse", source: .Path { path: "../.." }, allow_ffi: true }]
 }

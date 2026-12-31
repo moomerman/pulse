@@ -1,0 +1,124 @@
+/// Files that come with a game: pictures, levels, and whatever else it reads when it starts.
+///
+/// A game lists them, as `Asset`s. Each is either read when the program starts, from a folder or by the browser's
+/// page, or it is in the program itself: tools/embed_assets.py writes such a list. The game sees no difference. All
+/// of them are in an `AssetBundle` by the time that the function which makes the game gets its `Assets`, so nothing
+/// has to wait for a file, or to say that it is not there yet.
+namespace pulse
+
+/// A file that a game needs, in a list that `AssetBundle.open` and `pulse.web.handle` take:
+///
+///     pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bat.png" }, .{ name: "levels/1.txt" }]
+pub struct Asset {
+    /// Its path in the folder of assets, with `/` on every system.
+    pub name: str
+    /// What is in the file, if it is embedded in the program. Text, because Blood takes far more of that in one
+    /// constant than of bytes.
+    pub base64: Option<str> = .None
+}
+
+/// Files in memory, by name.
+pub struct AssetBundle { priv files: Vec<AssetFile> = [] }
+
+priv struct AssetFile { name: str, contents: Contents }
+priv enum Contents { Bytes { bytes: Vec<u8> }, Base64 { text: str } }
+
+/// The folder that `AssetBundle.open` looks for.
+priv const FOLDER: str = "assets"
+
+/// None: for a game without any, and to `insert` some in a test.
+pub fn AssetBundle.new() -> AssetBundle { AssetBundle {} }
+
+/// Reads the assets that are not embedded from a folder called `assets`: the one beside the program or, if there is
+/// none, the one in the current folder. Fails if one of them is not there.
+pub fn AssetBundle.open(assets: [Asset]) -> AssetBundle needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let embedded = !std.slice.any(assets, { a => a.base64.is_none() })
+    // Then it is not looked for, and need not be there.
+    AssetBundle.open_in(if embedded { "" } else { find_folder()? }, assets)?
+}
+
+/// The same with another folder.
+pub fn AssetBundle.open_in(folder: str, assets: [Asset]) -> AssetBundle needs { std.sys.Fs } fails { Error } {
+    let b = AssetBundle.new()
+    for a in assets {
+        if !embed_asset(mut b, a) { b.insert(a.name, read_file(folder, a.name)?) }
+    }
+    b
+}
+
+/// Adds a file, or replaces it.
+pub fn AssetBundle.insert(mut b: AssetBundle, name: str, move bytes: Vec<u8>) { b.put(name, .Bytes { bytes: move bytes }) }
+
+/// Adds an asset if its contents are in the program. False if they have to come from somewhere else.
+priv fn embed_asset(mut b: AssetBundle, a: Asset) -> bool {
+    let .Some(text) = a.base64 else { return false }
+    b.put(a.name, .Base64 { text: text.clone() })
+    true
+}
+
+priv fn AssetBundle.put(mut b: AssetBundle, name: str, move contents: Contents) {
+    b.files.retain { f => f.name != name }
+    b.files.push(AssetFile { name: name.clone(), contents: move contents })
+}
+
+priv fn contents_of(b: AssetBundle, name: str) -> Vec<u8> fails { Error } {
+    for f in b.files {
+        if f.name != name { continue }
+        return match f.contents {
+            .Bytes { bytes } => bytes.clone()
+            .Base64 { text } => std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch {
+                std.Malformed { .. } => fail asset_error("$name: what is embedded in the program is damaged")
+            }
+        }
+    }
+    fail asset_error("$name: not in the game's list of assets")
+}
+
+priv fn find_folder() -> str needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    let program = std.os.self_path() ?? ""
+    let beside = std.path.join_in(std.path.host_flavor(), std.path.parent_in(std.path.host_flavor(), program) ?? "", FOLDER)
+    for folder in [beside.clone(), FOLDER.clone()] {
+        if std.sys.Fs.exists(folder) ?? false { return folder.clone() }
+    }
+    fail asset_error("no folder with the game's assets: neither $beside nor $FOLDER in the current folder")
+}
+
+priv fn read_file(folder: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    let path = std.path.join_in(std.path.host_flavor(), folder, name)
+    std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => fail asset_error(match kind {
+            .NotFound => "$path: no such file"
+            _ => "$path: cannot be read"
+        })
+    }
+}
+
+/// What the function that makes a game loads it with. The game keeps the textures and whatever else it makes of its
+/// files, and this is gone when it returns.
+///
+///     fn Bat.new(mut assets: pulse.Assets) -> Bat fails { pulse.Error } { Bat { sheet: assets.texture("bat.png")? } }
+pub struct Assets {
+    /// To make textures from pixels: the same as `Window.textures` in every update.
+    pub textures: Textures
+    priv bundle: view AssetBundle
+}
+
+/// Makes a texture from a PNG file.
+pub fn Assets.texture(mut a: Assets, name: str, options: TextureOptions = .{}) -> Texture fails { Error } {
+    let pixels = a.pixels(name)?
+    if std.num.max(pixels.width, pixels.height) > MAX_TEXTURE_SIDE {
+        fail image_error("$name: ${pixels.width} by ${pixels.height} pixels are too many for a texture, whose sides have at most $MAX_TEXTURE_SIDE")
+    }
+    a.textures.create(pixels, options)
+}
+
+/// The pixels of a PNG file, for something else than one texture of them all.
+pub fn Assets.pixels(a: Assets, name: str) -> Pixels fails { Error } {
+    let bytes = a.read(name)?
+    Pixels.from_png(bytes) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+}
+
+/// The bytes of any file.
+pub fn Assets.read(a: Assets, name: str) -> Vec<u8> fails { Error } { contents_of(a.bundle, name)? }
+
+priv fn asset_error(message: str) -> Error { Error { kind: .Asset, message: message.clone() } }

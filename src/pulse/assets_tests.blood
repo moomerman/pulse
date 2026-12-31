@@ -1,0 +1,66 @@
+namespace pulse
+
+priv struct Album { sheet: Texture, bytes: Vec<u8> }
+
+priv fn Album.new(mut a: Assets) -> Album fails { Error } { Album { sheet: a.texture("rgba8.png", filter: .Linear)?, bytes: a.read("rgba8.png")? } }
+
+priv fn Album.update(mut _a: Album, mut _w: Window, _dt: f32) {}
+
+impl Game for Album {
+    fn draw(a: Album, mut c: Canvas) { c.image(a.sheet, c.bounds()) }
+}
+
+/// Makes the album from a list of files and returns why that failed.
+priv fn album_error(assets: AssetBundle) -> Error {
+    match try Headless.new(Album.new, .{ assets: assets.clone() }) {
+        .Ok(_) => Error { kind: .Asset, message: "" }
+        .Err(e) => move e
+    }
+}
+
+test "a game is made with its files, from a folder or from the program" {
+    provide { std.sys.MemFs } {
+        let png = png_test("rgba8.png")?
+        std.sys.Fs.create_dir("assets")?
+        std.sys.Fs.write("assets/rgba8.png", png)?
+        let text = std.enc.base64_str(png, .Standard)
+        let inserted = AssetBundle.new()
+        inserted.insert("rgba8.png", png.clone())
+        let from_folder = AssetBundle.open_in("assets", [.{ name: "rgba8.png" }])?
+        // Nothing is read, so the folder need not be there.
+        let embedded = AssetBundle.open_in("no such folder", [.{ name: "rgba8.png", base64: .Some(text) }])?
+        for assets in [move inserted, move from_folder, move embedded] {
+            let h = Headless.new(Album.new, .{ assets: assets.clone() })?
+            assert h.game.bytes == png
+            assert h.game.sheet.width == 13 && h.game.sheet.height == 11 && h.game.sheet.options.filter == .Linear
+            let _ = h.step(Album.update)
+            assert debug.draw_calls(h.draw()) == 1
+        }
+    }
+}
+
+test "a missing file, one that is not listed and one that is no picture say which it is" {
+    provide { std.sys.MemFs } {
+        let missing = try AssetBundle.open_in("assets", [.{ name: "gone.png" }])
+        assert missing is .Err(e) && e.kind == .Asset && e.message.contains("gone.png: no such file")
+
+        let e = album_error(AssetBundle.new())
+        assert e.kind == .Asset && e.message == "rgba8.png: not in the game's list of assets"
+
+        let e = album_error(AssetBundle.open_in("assets", [.{ name: "rgba8.png", base64: .Some("not base64!") }])?)
+        assert e.kind == .Asset && e.message == "rgba8.png: what is embedded in the program is damaged"
+
+        let text = AssetBundle.new()
+        text.insert("rgba8.png", b"GIF89a".to_vec())
+        let e = album_error(text)
+        assert e.kind == .Image && e.message == "rgba8.png: not a PNG file"
+        // The last one counts.
+        text.insert("rgba8.png", png_test("rgba8.png")?[0..100].to_vec())
+        assert album_error(text).message == "rgba8.png: the PNG file is damaged or cut short"
+
+        let wide = AssetBundle.new()
+        wide.insert("rgba8.png", Pixels.new(MAX_TEXTURE_SIDE + 1, 1).to_png()?)
+        let e = album_error(wide)
+        assert e.kind == .Image && e.message.starts_with("rgba8.png: ") && e.message.contains("too many for a texture")
+    }
+}

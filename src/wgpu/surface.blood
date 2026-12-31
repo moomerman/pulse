@@ -6,27 +6,27 @@ namespace wgpu
 pub const SURFACE_OCCLUDED: u32 = 0x0003_0001
 
 /// `metal_layer` is a `CAMetalLayer *`, which must outlive the surface.
-pub fn surface_from_metal_layer(instance: Instance, metal_layer: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn surface_from_metal_layer(instance: Instance, metal_layer: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { Error } {
     create_surface(instance, SurfaceSourceMetalLayer { metal_layer })?
 }
 
 /// An Xlib `Display *` and `Window`, which must outlive the surface.
-pub fn surface_from_xlib_window(instance: Instance, display: u64, window: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn surface_from_xlib_window(instance: Instance, display: u64, window: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { Error } {
     create_surface(instance, SurfaceSourceXlibWindow { display, window })?
 }
 
 /// A `wl_display *` and `wl_surface *`, which must outlive the surface.
-pub fn surface_from_wayland_surface(instance: Instance, display: u64, surface: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn surface_from_wayland_surface(instance: Instance, display: u64, surface: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { Error } {
     create_surface(instance, SurfaceSourceWaylandSurface { display, surface })?
 }
 
 /// A Win32 `HINSTANCE` and `HWND`, which must outlive the surface.
-pub fn surface_from_windows_hwnd(instance: Instance, hinstance: u64, hwnd: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn surface_from_windows_hwnd(instance: Instance, hinstance: u64, hwnd: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { Error } {
     create_surface(instance, SurfaceSourceWindowsHWND { hinstance, hwnd })?
 }
 
 /// `source` is one of the `SurfaceSource*` structs, which all start with a chain header.
-priv fn create_surface<T: std.Copy>(instance: Instance, source: T) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+priv fn create_surface<T: std.Copy>(instance: Instance, source: T) -> Surface needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     let p = m.one<T>(source)
@@ -34,12 +34,12 @@ priv fn create_surface<T: std.Copy>(instance: Instance, source: T) -> Surface ne
 }
 
 /// `prefer` if the surface supports it, else the first format it lists.
-pub fn Gpu.surface_format(g: Gpu, s: Surface, prefer: u32) -> u32 needs { std.Unsafe, Api, CMem } fails { GpuError } {
+pub fn Gpu.surface_format(g: Gpu, s: Surface, prefer: u32) -> u32 needs { std.Unsafe, Api, CMem } fails { Error } {
     let m = Mem.new()
     defer Mem.free(move m)
     let p = m.alloc<SurfaceCapabilities>(1)
     if Api.surface_get_capabilities(s, g.adapter, p) != Status.SUCCESS {
-        fail GpuError { stage: "surface_get_capabilities", message: "failed" }
+        fail Error { stage: "surface_get_capabilities", message: "failed" }
     }
     let caps = p.read()
     let format = TextureFormat.UNDEFINED
@@ -49,7 +49,7 @@ pub fn Gpu.surface_format(g: Gpu, s: Surface, prefer: u32) -> u32 needs { std.Un
     }
     Api.surface_capabilities_free_members(caps)
     if format == TextureFormat.UNDEFINED {
-        fail GpuError { stage: "surface_get_capabilities", message: "adapter cannot present to this surface" }
+        fail Error { stage: "surface_get_capabilities", message: "adapter cannot present to this surface" }
     }
     format
 }
@@ -71,8 +71,8 @@ pub fn acquire(s: Surface) -> SurfaceTexture needs { std.Unsafe, Api, CMem } {
     p.read()
 }
 
-pub fn present(s: Surface) needs { Api } fails { GpuError } {
-    if Api.surface_present(s) != Status.SUCCESS { fail GpuError { stage: "surface_present", message: "failed" } }
+pub fn present(s: Surface) needs { Api } fails { Error } {
+    if Api.surface_present(s) != Status.SUCCESS { fail Error { stage: "surface_present", message: "failed" } }
 }
 
 /// Unconfigures and releases. Release the `Gpu` afterwards, not before.

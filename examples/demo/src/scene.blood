@@ -66,9 +66,10 @@ fn wave(mut c: pulse.Canvas, level: f32, swell: f32, count: f32, shift: f32, col
 /// Counter-rotating squares, three overlapping translucent discs, and a ring of triangles.
 fn centerpiece(mut c: pulse.Canvas, center: pulse.Vec2, unit: f32, t: f64) {
     let turn = phase(t, 12.0) * std.f32.TAU
-    let square = pulse.Rect.from_center(center, unit * 4.4, unit * 4.4)
-    c.rotated_rect(square, turn, pulse.Color.hex(0x6c5ce7).with_alpha(0.35))
-    c.rotated_rect(square, -turn, pulse.Color.hex(0x4aa3ff).with_alpha(0.35))
+    let square = pulse.Rect.from_center(pulse.Vec2.ZERO, unit * 4.4, unit * 4.4)
+    for (radians, color) in [(turn, pulse.Color.hex(0x6c5ce7)), (-turn, pulse.Color.hex(0x4aa3ff))] {
+        c.transform(pulse.Transform.from_translation(center).rotated(radians)) { mut c => c.rect(square, color.with_alpha(0.35)) }
+    }
 
     let spin = phase(t, 6.0) * std.f32.TAU
     let discs: [u32; 3] = [0xff4d6d, 0x3ddc84, 0x3d8bff]

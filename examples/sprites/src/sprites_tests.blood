@@ -1,60 +1,84 @@
 namespace sprites
 
-priv fn at_time(t: f64) -> pulse.Headless<Sprites> {
-    let h = pulse.Headless.new(Sprites.new(), .{ width: 400, height: 300, start: t, dt: 0.5 })
+/// Tests run in the folder of the workspace.
+priv fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in("examples/sprites/assets", ASSETS)? }
+
+priv fn at_time(t: f64) -> pulse.Headless<Sprites> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = files()?
+    let h = pulse.Headless.new(Sprites.new, .{ width: 400.0, height: 300.0, start: t, dt: 0.5, assets })?
     let _ = h.step(Sprites.update)
     h
 }
 
 test "a time always gives the same picture, and another time a different one" {
-    provide { std.Unsafe, pulse.Offscreen } {
-        let first = at_time(1.5).picture()?.rgba
-        assert at_time(1.5).picture()?.rgba == first
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let first = at_time(1.5)?.picture()?
+        assert at_time(1.5)?.picture()? == first
         // The same after another way there: the fire has been painted over.
-        let h = at_time(0.5)
+        let h = at_time(0.5)?
         let _ = h.run(2, Sprites.update)
-        assert h.picture()?.rgba == first
-        assert at_time(0.5).picture()?.rgba != first
+        assert h.picture()? == first
+        assert at_time(0.5)?.picture()? != first
     }
 }
 
 test "Space stops the time" {
-    let h = at_time(1.0)
-    h.tap(.Space)
-    let _ = h.run(3, Sprites.update)
-    assert h.game.time == 1.5
-    h.tap(.Space)
-    let _ = h.run(2, Sprites.update)
-    assert h.game.time == 2.0
+    provide { std.sys.Host } {
+        let h = at_time(1.0)?
+        h.tap(.Space)
+        let _ = h.run(3, Sprites.update)
+        assert h.game.clock.time() == 1.5
+        h.tap(.Space)
+        let _ = h.run(2, Sprites.update)
+        assert h.game.clock.time() == 2.0
+    }
 }
 
 test "every card is drawn, in a few draws each" {
-    let calls = pulse.debug.draw_calls(at_time(1.5).draw())
-    assert calls > 8 * 2 && calls < 8 * 6
+    provide { std.sys.Host } {
+        let calls = pulse.debug.draw_calls(at_time(1.5)?.draw())
+        assert calls > 8 * 2 && calls < 8 * 6
+    }
 }
 
-test "the browser's export shows the same picture" {
-    let call = pulse.web.Call { time: 1.5, width: 400.0, height: 300.0 }
-    for op in [pulse.web.Op.Open, .Update, .Draw] {
-        call.op = op
-        assert sprites.web.game(mut call)
+priv fn same_picture(c: pulse.Canvas) -> bool needs { std.sys.Fs } fails { pulse.Error } {
+    let native = at_time(1.5)?.draw()
+    pulse.debug.vertices(c) == pulse.debug.vertices(native) && pulse.debug.draw_calls(c) == pulse.debug.draw_calls(native)
+}
+
+test "the browser's export shows the same picture, with the files that the page brings" {
+    provide { std.sys.Host } {
+        assert same_picture(pulse.debug.web_canvas(.{ width: 400.0, height: 300.0, start: 1.5, assets: files()? }, 0) { mut call => sprites.web.game(mut call) })?
     }
-    let c = at_time(1.5).draw()
-    assert call.picture.vertex_floats.to_u64() == pulse.debug.vertices(c).len() && call.picture.draw_count.to_u64() == pulse.debug.draw_calls(c)
-    // Room for the white pixel and four textures, each made and filled.
-    assert call.picture.texture_commands == 10
-    call.op = .Close
-    assert sprites.web.game(mut call)
+}
+
+// Not through its export, which has the name of the other: a test is a program, and can have only one of them.
+test "and so does the one with the files inside" {
+    provide { std.sys.Host } {
+        assert same_picture(pulse.debug.web_canvas(.{ width: 400.0, height: 300.0, start: 1.5 }, 0) { mut call =>
+            provide { pulse.web.Browser } { handle(mut call, sprites.embedded.ASSETS) }
+        })?
+    }
+}
+
+test "what is embedded is what is in the files" {
+    provide { std.sys.Host } {
+        assert sprites.embedded.ASSETS.len() == ASSETS.len()
+        // Fails if tools/embed_assets.py has to be run again.
+        for a in sprites.embedded.ASSETS {
+            assert a.base64 == .Some(std.enc.base64_str(std.sys.Fs.read("examples/sprites/assets/${a.name}")?, .Standard))
+        }
+    }
 }
 
 test "options" {
-    let o = parse_options(["--snapshot", "a.ppm", "--time", "1.5", "--scale", "2"])?
+    let o = cli.parse<Options>(["--snapshot", "a.ppm", "--time", "1.5", "--scale", "2"])?
     assert o.snapshot == .Some("a.ppm") && o.time == 1.5 && o.scale == 2 && o.frames.is_none()
     for args in [["--nope", ""], ["--time", "-1"], ["--scale", "9"], ["--frames", "x"]] {
         let refused = try {
-            let _ = parse_options(args)?
+            cli.parse<Options>(args.to_vec())?.check()?
             false
-        } catch { UsageError { .. } => true }
+        } catch { cli.Usage { .. } => true }
         assert refused
     }
 }

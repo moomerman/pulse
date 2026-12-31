@@ -1,6 +1,6 @@
 namespace pulse
 
-/// Moves, turns and stretches what is drawn under it: see `Canvas.with_transform`. It takes a point `x`, `y`
+/// Moves, turns and stretches what is drawn under it: see `Canvas.transform`. It takes a point `x`, `y`
 /// to `x_axis * x + y_axis * y + translation`.
 ///
 /// It is built from the outside in. Every step happens inside what is there already, so this puts 0, 0 at
@@ -8,7 +8,7 @@ namespace pulse
 ///
 ///     pulse.Transform.from_translation(boat).rotated(heading).scaled(20.0)
 @derive(Copy, Eq, Show)
-pub struct Transform { x_axis: Vec2, y_axis: Vec2, translation: Vec2 }
+pub struct Transform { pub x_axis: Vec2, pub y_axis: Vec2, pub translation: Vec2 }
 
 pub const Transform.IDENTITY: Transform = Transform { x_axis: Vec2 { x: 1.0, y: 0.0 }, y_axis: Vec2 { x: 0.0, y: 1.0 }, translation: Vec2.ZERO }
 
@@ -58,7 +58,7 @@ pub fn Transform.try_inverse(t: Transform) -> Option<Transform> {
 priv fn Transform.turn(t: Transform, v: Vec2) -> Vec2 { t.x_axis.scale(v.x).add(t.y_axis.scale(v.y)) }
 
 /// How much longer it makes the line that it stretches most. Exactly 1 for the identity.
-fn Transform.max_stretch(t: Transform) -> f32 {
+priv fn max_stretch(t: Transform) -> f32 {
     // The larger singular value.
     let x = t.x_axis
     let y = t.y_axis

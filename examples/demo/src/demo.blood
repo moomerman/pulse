@@ -4,10 +4,8 @@ namespace demo
 
 @derive(Copy)
 pub struct Demo {
-    /// The scene's clock: `Window.time` less all the time spent paused.
-    priv time: f64 = 0.0
-    priv paused_at: Option<f64> = .None
-    priv time_paused: f64 = 0.0
+    /// The scene's.
+    priv clock: pulse.Clock = pulse.Clock.new()
     /// `.None` while the button is up.
     priv cursor: Option<Cursor> = .None
     /// Asks for another window size every 30 updates.
@@ -21,28 +19,19 @@ pub fn Demo.new() -> Demo { Demo {} }
 
 pub fn Demo.update(mut d: Demo, mut w: pulse.Window, _dt: f32) {
     if w.keys.pressed(.Escape) { w.quit() }
-    if w.keys.pressed(.Space) { d.toggle_pause(w.time()) }
-    d.time = (d.paused_at ?? w.time()) - d.time_paused
+    d.clock.tick(w.time())
+    if w.keys.pressed(.Space) { d.clock.toggle() }
     d.cursor = if w.mouse.is_held(.Left) { .Some(.{ at: w.mouse.position(), moved: w.mouse.delta() }) } else { .None }
     if d.resize_test && w.frame() % 30 == 29 {
         let n = w.frame() + 1
-        w.resize(500 + (n * 7 % 400).to_u32(), 400 + (n * 3 % 300).to_u32())
+        w.resize((500 + n * 7 % 400).to_f32(), (400 + n * 3 % 300).to_f32())
     }
 }
 
 impl pulse.Game for Demo {
     fn draw(d: Demo, mut c: pulse.Canvas) {
-        demo.scene.draw(mut c, d.time)
+        demo.scene.draw(mut c, d.clock.time())
         if d.cursor is .Some(cursor) { cursor.draw(mut c) }
-    }
-}
-
-priv fn Demo.toggle_pause(mut d: Demo, now: f64) {
-    if d.paused_at is .Some(since) {
-        d.time_paused += now - since
-        d.paused_at = .None
-    } else {
-        d.paused_at = .Some(now)
     }
 }
 

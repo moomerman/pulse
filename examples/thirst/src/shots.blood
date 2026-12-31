@@ -7,7 +7,7 @@ const SHOT_DT: f64 = 1.0 / 64.0
 /// Any will do, but another one gives other pictures.
 const SHOT_SEED: u64 = 0x3fee000000000000
 
-struct Recorder { h: pulse.Headless<Thirst>, dir: str, keys: str }
+struct Recorder { h: pulse.Headless<Thirst>, dir: str, png: bool = false, keys: str }
 
 /// Presses and lets go of a key for the next update.
 fn Recorder.tap(mut r: Recorder, key: pulse.Key, code: str) {
@@ -18,7 +18,9 @@ fn Recorder.tap(mut r: Recorder, key: pulse.Key, code: str) {
 fn Recorder.step(mut r: Recorder) { let _ = r.h.step(Thirst.update) }
 
 fn Recorder.shoot(mut r: Recorder, name: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
-    std.sys.Fs.write(std.path.join(r.dir, "$name.ppm"), r.h.picture()?.to_ppm())?
+    let picture = r.h.picture()?
+    let path = std.path.join(r.dir, name)
+    if r.png { std.sys.Fs.write("$path.png", picture.to_png()?)? } else { std.sys.Fs.write("$path.ppm", picture.to_ppm())? }
     r.keys.push("${r.h.frame()} =$name\n")
 }
 
@@ -81,8 +83,8 @@ fn distances(g: Thirst, start: Cell) -> Vec<Option<u64>> {
     found
 }
 
-fn save_shots(dir: str, seed: u64) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
-    let r = Recorder { h: pulse.Headless.new(Thirst.new(seed), .{ dt: SHOT_DT }), dir: dir.clone(), keys: "" }
+fn save_shots(dir: str, seed: u64, png: bool) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    let r = Recorder { h: pulse.Headless.new({ _ => Thirst.new(seed) }, .{ dt: SHOT_DT }), dir: dir.clone(), png, keys: "" }
     for _ in 0..60u32 { r.step() }
     r.shoot("1_start")?
     r.tap(.Space, "Space")

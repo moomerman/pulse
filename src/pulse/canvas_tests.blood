@@ -9,14 +9,14 @@ const BLUE: Color = Color { r: 0.0, g: 0.0, b: 1.0 }
 const BLACK: Color = Color.BLACK
 
 /// Draws `c` into a texture with as many pixels as it says.
-priv fn pixels(c: Canvas) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } { pixels_with(c, new_textures())? }
+priv fn pixels(c: Canvas) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } { pixels_with(c, new_textures())? }
 
 /// The same with textures to draw it with.
-priv fn pixels_with(c: Canvas, textures: Textures) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+priv fn pixels_with(c: Canvas, textures: Textures) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
     let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     defer wgpu.Gpu.release(move g)
-    let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
-    defer Renderer.release(move r)
+    let r = internal.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+    defer internal.Renderer.release(move r)
     r.run_commands(g, textures)?
     r.render_offscreen(g, c)?
 }
@@ -30,9 +30,14 @@ priv fn px(rgba: [u8], width: u32, x: u64, y: u64) -> (u8, u8, u8, u8) {
 priv fn blank() -> Canvas { blank_at(1) }
 priv fn blank_at(scale: u32) -> Canvas {
     let c = new_canvas()
-    c.screen = Screen.new(W.to_f32(), H.to_f32(), scale.to_f32())
-    c.learn_textures(new_textures())
+    c.screen = internal.Screen.new(W.to_f32(), H.to_f32(), scale.to_f32())
+    learn_textures(mut c, new_textures())
     c
+}
+
+/// A red one, `radians` about its centre.
+priv fn turned_rect(mut c: Canvas, center: Vec2, w: f32, h: f32, radians: f32) {
+    c.transform(Transform.from_translation(center).rotated(radians)) { mut c => c.rect(Rect.from_center(Vec2.ZERO, w, h), RED) }
 }
 
 /// Where the vertices are.
@@ -95,7 +100,7 @@ test "points stretch to a target with more pixels" {
     }
 }
 
-test "triangle, circle, line and rotated rect land where they should" {
+test "triangle, circle, line and turned rect land where they should" {
     provide { std.Unsafe, Offscreen } {
         let c = blank()
         // Right angle at the top left.
@@ -103,7 +108,7 @@ test "triangle, circle, line and rotated rect land where they should" {
         c.circle(.{ x: 32.0, y: 12.0 }, 8.0, GREEN)
         c.line(.{ x: 4.0, y: 30.0 }, .{ x: 24.0, y: 30.0 }, 4.0, BLUE)
         // 20 by 4, a quarter turn: 4 wide and 20 high.
-        c.rotated_rect(Rect.from_center(.{ x: 50.0, y: 30.0 }, 20.0, 4.0), std.f32.HALF_PI, RED)
+        turned_rect(mut c, .{ x: 50.0, y: 30.0 }, 20.0, 4.0, std.f32.HALF_PI)
         let p = pixels(c)?
         let black: (u8, u8, u8, u8) = (0, 0, 0, 255)
         assert px(p, W, 2, 2) == (255, 0, 0, 255)
@@ -124,7 +129,7 @@ test "triangle, circle, line and rotated rect land where they should" {
 test "rotation is clockwise on screen" {
     provide { std.Unsafe, Offscreen } {
         let c = blank()
-        c.rotated_rect(Rect.from_center(.{ x: 32.0, y: 24.0 }, 40.0, 4.0), std.f32.PI / 4.0, RED)
+        turned_rect(mut c, .{ x: 32.0, y: 24.0 }, 40.0, 4.0, std.f32.PI / 4.0)
         let p = pixels(c)?
         assert px(p, W, 42, 34) == (255, 0, 0, 255)
         assert px(p, W, 42, 14) == (0, 0, 0, 255)
@@ -147,8 +152,8 @@ test "one renderer copes with growing batches and changing target sizes" {
     provide { std.Unsafe, Offscreen } {
         let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
         defer wgpu.Gpu.release(move g)
-        let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
-        defer Renderer.release(move r)
+        let r = internal.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+        defer internal.Renderer.release(move r)
         r.run_commands(g, new_textures())?
         let c = blank()
         c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, RED)
@@ -156,14 +161,14 @@ test "one renderer copes with growing batches and changing target sizes" {
 
         // More than 65536 vertices: past the first buffers, and past what u16 indices could reach.
         c.clear(BLACK)
-        c.screen = Screen.new(W.to_f32(), H.to_f32(), 2.0)
+        c.screen = internal.Screen.new(W.to_f32(), H.to_f32(), 2.0)
         for _ in 0..20_000u32 { c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, RED) }
         c.rect(.{ x: 20.0, y: 0.0, w: 8.0, h: 8.0 }, GREEN)
         assert c.vertices.len() == 80_004 && c.draws.len() == 1
         assert px(r.render_offscreen(g, c)?, 128, 50, 4) == (0, 255, 0, 255)
 
         c.clear(BLACK)
-        c.screen = Screen.new(W.to_f32(), H.to_f32(), 1.0)
+        c.screen = internal.Screen.new(W.to_f32(), H.to_f32(), 1.0)
         c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, BLUE)
         let p = r.render_offscreen(g, c)?
         assert px(p, W, 4, 4) == (0, 0, 255, 255)
@@ -173,7 +178,7 @@ test "one renderer copes with growing batches and changing target sizes" {
 }
 
 test "ppm has a header and drops alpha" {
-    let p = Picture { width: 2, height: 1, rgba: [1, 2, 3, 255, 4, 5, 6, 255] }
+    let p = Pixels.from_rgba(2, 1, [1, 2, 3, 255, 4, 5, 6, 255])?
     assert p.to_ppm() == b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06".to_vec()
 }
 

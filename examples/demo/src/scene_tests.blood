@@ -6,8 +6,8 @@ const W: u32 = 400
 impl pulse.Game for Still { fn draw(s: Still, mut c: pulse.Canvas) { draw(mut c, s.t) } }
 
 priv fn picture(t: f64) -> Vec<u8> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
-    let p = pulse.Headless.new(Still { t }, .{ width: W, height: 300 }).picture()?
-    move p.rgba
+    let p = pulse.Headless.new({ _ => Still { t } }, .{ width: W.to_f32(), height: 300.0 }).picture()?
+    p.as_rgba().to_vec()
 }
 
 test "a time always gives the same picture, and another time a different one" {

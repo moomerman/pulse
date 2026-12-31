@@ -1,0 +1,407 @@
+/// The loop of a game in a window, and the GLFW callbacks that feed it.
+///
+/// macOS and Windows do not return from `Glfw.poll_events` while the user drags an edge of the window,
+/// but they do call the window's callbacks. So those must be able to draw, and `present` does just that:
+/// it draws the game as it is, whoever calls it. Only the loop updates the game, so a drag changes
+/// neither the game's time nor its input, which waits for the next update.
+///
+/// A callback reaches what `present` needs through the window's user pointer, so while GLFW may call back,
+/// the `Host` and the game are in boxes (`std.hot`), not in variables of the loop. `present` takes the
+/// `Host` out while it draws, and the loop takes the game out while it updates. A callback in either
+/// moment finds an empty box and does nothing.
+///
+/// Callbacks are C functions, which cannot be generic, but the game's type is. `Link.paint` bridges that:
+/// a plain function, made in `open_session` where the type is known, that finds the game in its box and
+/// draws it. It cannot use services. Blood does not let a function into a box, so `Link` lives in C
+/// memory, which the user pointer points to.
+namespace pulse.internal
+
+/// `pulse.run`, counting what happens, which `pulse.debug` tells.
+fn run_counted<G: pulse.Game + std.Storable>(config: pulse.Config, new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> () fails E) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop } fails { pulse.Error, E } {
+    let (game, textures) = make(config.assets, new)?
+    let s = open_session(config, move game, move textures)?
+    close_session<G>(loop_session<G>(move s, config.max_frames, update)?)?
+}
+
+/// Goes round the loop until it ends, and gives the session back. Closes it if `update` fails.
+priv fn loop_session<G: pulse.Game + std.Storable>(move s: Session, max_frames: Option<u64>, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Session needs { std.Unsafe, pulse.Desktop } fails E {
+    errdefer abandon_session<G>(move s)
+    while true {
+        if max_frames is .Some(n) { if s.turns >= n { break } }
+        if !turn<G>(mut s, update)? { break }
+    }
+    s
+}
+
+/// What the callbacks reach through the window's user pointer. Boxes are named by their handles.
+@derive(Copy)
+priv struct Link {
+    window: glfw.WindowPtr
+    host: u64
+    inbox: u64
+    game: u64
+    /// `paint_boxed`, for the game's type.
+    paint: fn(u64, mut pulse.Canvas, Screen) -> bool
+}
+
+/// Everything needed to draw, except the game.
+priv linear struct Host {
+    canvas: pulse.Canvas
+    window: glfw.Window
+    gpu: wgpu.Gpu
+    surface: wgpu.Surface
+    format: u32
+    renderer: Renderer
+    // The surface's size; 0 by 0 when it has to be configured again.
+    configured: glfw.Size
+    configures: u64
+    // A callback cannot fail, so `close_session` picks this up.
+    failure: Option<wgpu.Error>
+}
+
+/// What the callbacks have to say to the loop. Only ever out of its box for a moment.
+priv struct Inbox { events: Vec<pulse.Event> = [], callbacks: u64 = 0, presented: u64 = 0, refused: u64 = 0 }
+
+/// What became of a `present`.
+@derive(Copy, Eq, Show)
+priv enum Shown {
+    Presented
+    /// Nothing to draw on: the window is minimized or covered.
+    Hidden
+    /// The surface no longer fits the window. The next `present` configures it again.
+    Stale
+    /// Asked for while drawing or updating.
+    Refused
+    /// Now or earlier.
+    Failed
+}
+
+/// A window with a game in it, and the loop's own state.
+priv linear struct Session {
+    link: Link
+    mem: wgpu.Mem
+    window: pulse.Window
+    timer: FrameTimer
+    hidden: bool
+    turns: u64
+    presented: u64
+}
+
+priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G, move textures: pulse.Textures) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
+    let host = try { open_host(c)? } catch {
+        wgpu.Error { stage, message } => fail gpu_error(.{ stage, message })
+        glfw.Error { kind, code } => fail window_error(.{ kind, code })
+    }
+    let link = Link {
+        window: host.window.ptr()
+        host: box_host(move host)?
+        inbox: std.hot.box_new(Inbox {})
+        game: std.hot.box_new(move game)
+        paint: { (game: u64, mut c: pulse.Canvas, screen: Screen) -> bool => paint_boxed<G>(game, mut c, screen) }
+    }
+    let mem = wgpu.Mem.new()
+    let p = mem.alloc<Link>(1)
+    p.write(link)
+    connect(link.window, p.raw())
+    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures), timer: FrameTimer {}, hidden: false, turns: 0, presented: 0 }
+}
+
+/// One trip round the loop. False if it was the last.
+priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut pulse.Window, f32| -> () fails E) -> bool needs { std.Unsafe, pulse.Desktop } fails E {
+    s.turns += 1
+    let link = s.link
+    let pool = glfw.frame_pool_push()
+    defer glfw.frame_pool_pop(pool)
+    // Hidden, the game waits: only try whether it can be seen again.
+    if !s.hidden {
+        update_boxed<G>(mut s, update)?
+        send_textures(mut s)
+        if s.window.quitting { return false }
+        // Not in the update, because this makes GLFW call back.
+        if s.window.wanted_size is .Some(size) { link.window.resize(size.0.to_u32(), size.1.to_u32()) }
+    }
+    let shown = present(link)
+    s.hidden = shown is .Hidden
+    if shown is .Presented { s.presented += 1 }
+    if shown is .Failed { return false }
+    // Everything is in its box here: callbacks may draw.
+    if s.hidden { glfw.Glfw.wait_events_timeout(0.1) } else { glfw.Glfw.poll_events() }
+    !link.window.should_close()
+}
+
+/// Updates the game with the input since the last time.
+priv fn update_boxed<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut pulse.Window, f32| -> () fails E) needs { std.Unsafe, pulse.Desktop } fails E {
+    let events = std.hot.with_box_mut<Inbox, Vec<pulse.Event>>(s.link.inbox) { mut i => std.mem.take(mut i.events) }
+    let dt = s.timer.advance(glfw.Glfw.get_time())
+    let game = std.hot.box_take<G>(s.link.game)
+    errdefer std.hot.box_put(s.link.game, move game)
+    step(mut game, mut s.window, screen_of(s.link.window), dt, events, update)?
+    std.hot.box_put(s.link.game, move game)
+}
+
+/// Has the new, changed and destroyed textures of the last update brought to the graphics device, before anything
+/// draws again: also a callback, which can get at the `Host` but not at the `Window`. A failure waits in the
+/// `Host` for `present`.
+priv fn send_textures(mut s: Session) needs { std.Unsafe, pulse.Desktop } {
+    if s.window.textures.commands.is_empty() { return }
+    let h = std.hot.box_take<Host>(s.link.host)
+    Access.learn_textures<Granted>(mut h.canvas, s.window.textures)
+    try { h.renderer.run_commands(h.gpu, s.window.textures)? } catch {
+        e => { h.failure = .Some(e) }
+    }
+    std.hot.box_put(s.link.host, move h)
+    Access.forget_commands<Granted>(mut s.window)
+}
+
+priv fn screen_of(w: glfw.WindowPtr) -> Screen needs { glfw.Glfw } {
+    let points = w.size()
+    let pixels = w.framebuffer_size()
+    Screen {
+        width: points.width.to_f32(), height: points.height.to_f32()
+        pixel_width: pixels.width, pixel_height: pixels.height
+    }
+}
+
+/// A session without its window.
+priv struct Remains<G> { game: G, stats: pulse.debug.Stats, failure: Option<wgpu.Error> }
+
+priv fn end_session<G: pulse.Game + std.Storable>(move s: Session) -> Remains<G> needs { std.Unsafe, pulse.Desktop } {
+    let Session { link, mem, window, turns, presented, .. } = move s
+    glfw.Glfw.set_window_user_pointer(link.window, 0)
+    wgpu.Mem.free(move mem)
+    let host = std.hot.box_into_inner<Host>(link.host)
+    let inbox = std.hot.box_into_inner<Inbox>(link.inbox)
+    let game = std.hot.box_into_inner<G>(link.game)
+    let stats = pulse.debug.Stats {
+        turns, updates: window.frame, from_loop: presented, from_callbacks: inbox.presented
+        callbacks: inbox.callbacks, refused: inbox.refused, configures: host.configures
+        seconds: glfw.Glfw.get_time(), points: link.window.size(), pixels: link.window.framebuffer_size()
+    }
+    let failure = std.mem.take(mut host.failure)
+    Host.release(move host)
+    Remains { game: move game, stats, failure: move failure }
+}
+
+/// Closes the window, and then fails if drawing had failed.
+priv fn close_session<G: pulse.Game + std.Storable>(move s: Session) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
+    let Remains { game, stats, failure } = end_session<G>(move s)
+    if move failure is .Some(e) { fail gpu_error(e) }
+    (move game, move stats)
+}
+
+/// Closes the window after a failure that matters more than anything it has to say.
+priv fn abandon_session<G: pulse.Game + std.Storable>(move s: Session) needs { std.Unsafe, pulse.Desktop } { let _ = end_session<G>(move s) }
+
+priv fn open_host(c: pulse.Config) -> Host needs { std.Unsafe, pulse.Desktop } fails { wgpu.Error, glfw.Error } {
+    let window = provide { std.mem.Arena } {
+        // C text ends at the first NUL.
+        let title = std.ffi.CStr.from_str(c.title.replace("\0", "")) catch { std.Malformed { .. } => c"" }
+        glfw.Window.open(std.f32.round(c.width).to_i32(), std.f32.round(c.height).to_i32(), title)?
+    }
+    errdefer glfw.Window.close(move window)
+    let instance = wgpu.new_instance()?
+    let surface = surface_for(instance, window.native()?)?
+    let gpu = wgpu.Gpu.open(instance, .Some(surface))?
+    errdefer wgpu.Gpu.release(move gpu)
+    errdefer wgpu.Api.surface_release(surface)
+    // Not the `_SRGB` twin, which would encode our already encoded colours again: this way the window
+    // shows the same bytes as `Headless.picture`.
+    let format = gpu.surface_format(surface, wgpu.TextureFormat.BGRA8_UNORM)?
+    let renderer = Renderer.new(gpu, format)?
+    Host {
+        canvas: Access.new_canvas<Granted>(), window: move window, gpu: move gpu, surface, format, renderer: move renderer
+        configured: glfw.Size { width: 0, height: 0 }, configures: 0, failure: .None
+    }
+}
+
+priv fn Host.release(move h: Host) needs { pulse.Desktop } {
+    let Host { window, gpu, surface, renderer, .. } = move h
+    Renderer.release(move renderer)
+    wgpu.drop_surface(surface)
+    wgpu.Gpu.release(move gpu)
+    glfw.Window.close(move window)
+}
+
+priv fn box_host(move h: Host) -> u64 needs { pulse.Desktop } fails { pulse.Error } {
+    match move std.hot.try_box_new(move h) {
+        .Ok(handle) => handle
+        .Err(back) => {
+            Host.release(move back)
+            fail pulse.Error { kind: .Window, message: "no room for the window's state" }
+        }
+    }
+}
+
+priv fn surface_for(instance: wgpu.Instance, native: glfw.NativeWindow) -> wgpu.Surface needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.Error } {
+    match native {
+        .Metal { layer } => wgpu.surface_from_metal_layer(instance, layer)?
+        .Xlib { display, window } => wgpu.surface_from_xlib_window(instance, display, window)?
+        .Wayland { display, surface } => wgpu.surface_from_wayland_surface(instance, display, surface)?
+        .Win32 { hinstance, hwnd } => wgpu.surface_from_windows_hwnd(instance, hinstance, hwnd)?
+    }
+}
+
+/// Draws the game as it is and shows it, unless it is being drawn or updated already.
+priv fn present(link: Link) -> Shown needs { std.Unsafe, pulse.Desktop } {
+    let .Some(h) = std.hot.try_box_take<Host>(link.host) else { return .Refused }
+    let pool = glfw.frame_pool_push()
+    defer glfw.frame_pool_pop(pool)
+    let shown = if h.failure.is_some() { Shown.Failed } else {
+        try { draw_host(mut h, link)? } catch {
+            e => {
+                h.failure = .Some(e)
+                Shown.Failed
+            }
+        }
+    }
+    std.hot.box_put(link.host, move h)
+    shown
+}
+
+priv fn draw_host(mut h: Host, link: Link) -> Shown needs { std.Unsafe, pulse.Desktop } fails { wgpu.Error } {
+    let screen = screen_of(link.window)
+    let pixels = glfw.Size { width: screen.pixel_width, height: screen.pixel_height }
+    if pixels.width == 0 || pixels.height == 0 { return .Hidden }
+    let paint_game = link.paint
+    if !paint_game(link.game, mut h.canvas, screen) { return .Refused }
+
+    if pixels != h.configured {
+        h.gpu.configure(h.surface, h.format, pixels.width, pixels.height)
+        h.configured = pixels
+        h.configures += 1
+    }
+    let got = wgpu.acquire(h.surface)
+    // Released after presenting, or straight away on the statuses that come without a texture to draw on.
+    defer release_texture(got.texture)
+    if got.status == wgpu.SURFACE_OCCLUDED || got.status == wgpu.SurfaceGetCurrentTextureStatus.TIMEOUT { return .Hidden }
+    if got.status == wgpu.SurfaceGetCurrentTextureStatus.OUTDATED || got.status == wgpu.SurfaceGetCurrentTextureStatus.LOST {
+        h.configured = glfw.Size { width: 0, height: 0 }
+        return .Stale
+    }
+    if got.texture.is_null() { fail wgpu.Error { stage: "acquire", message: "status ${got.status}" } }
+
+    let texture_view = wgpu.texture_view(got.texture)?
+    defer wgpu.Api.texture_view_release(texture_view)
+    h.renderer.render(h.gpu, h.canvas, Target { view: texture_view, width: pixels.width, height: pixels.height })?
+    wgpu.present(h.surface)?
+    if got.status == wgpu.SurfaceGetCurrentTextureStatus.SUCCESS_SUBOPTIMAL { h.configured = glfw.Size { width: 0, height: 0 } }
+    h.gpu.check("frame")?
+    .Presented
+}
+
+priv fn release_texture(t: wgpu.Texture) needs { wgpu.Api } {
+    if !t.is_null() { wgpu.Api.texture_release(t) }
+}
+
+// Callbacks.
+
+/// The C addresses of the callbacks below.
+extern service Callbacks {
+    @c_symbol("blood_pulse_on_key") fn on_key_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, i32, i32, i32, i32) -> ()>
+    @c_symbol("blood_pulse_on_char") fn on_char_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, u32) -> ()>
+    @c_symbol("blood_pulse_on_mouse_button") fn on_mouse_button_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, i32, i32, i32) -> ()>
+    @c_symbol("blood_pulse_on_cursor") fn on_cursor_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, f64, f64) -> ()>
+    @c_symbol("blood_pulse_on_scroll") fn on_scroll_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, f64, f64) -> ()>
+    @c_symbol("blood_pulse_on_focus") fn on_focus_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, i32) -> ()>
+    @c_symbol("blood_pulse_on_framebuffer_size") fn on_framebuffer_size_fn() -> std.ffi.CFn<fn(glfw.WindowPtr, i32, i32) -> ()>
+    @c_symbol("blood_pulse_on_refresh") fn on_refresh_fn() -> std.ffi.CFn<fn(glfw.WindowPtr) -> ()>
+}
+
+/// `link` is the address of a `Link`.
+priv fn connect(w: glfw.WindowPtr, link: u64) needs { glfw.Glfw, Callbacks } {
+    glfw.Glfw.set_window_user_pointer(w, link)
+    let _ = glfw.Glfw.set_key_callback(w, Callbacks.on_key_fn())
+    let _ = glfw.Glfw.set_char_callback(w, Callbacks.on_char_fn())
+    let _ = glfw.Glfw.set_mouse_button_callback(w, Callbacks.on_mouse_button_fn())
+    let _ = glfw.Glfw.set_cursor_pos_callback(w, Callbacks.on_cursor_fn())
+    let _ = glfw.Glfw.set_scroll_callback(w, Callbacks.on_scroll_fn())
+    let _ = glfw.Glfw.set_window_focus_callback(w, Callbacks.on_focus_fn())
+    let _ = glfw.Glfw.set_framebuffer_size_callback(w, Callbacks.on_framebuffer_size_fn())
+    let _ = glfw.Glfw.set_window_refresh_callback(w, Callbacks.on_refresh_fn())
+}
+
+/// `.None` before `connect` and after the loop.
+priv fn link_of(w: glfw.WindowPtr) -> Option<Link> needs { std.Unsafe, glfw.Glfw } {
+    let p = glfw.Glfw.get_window_user_pointer(w)
+    if p == 0 { return .None }
+    .Some(std.ffi.MutPtr.from_raw<Link>(p).read())
+}
+
+/// Keeps an event for the next update.
+priv fn post(w: glfw.WindowPtr, e: pulse.Event) needs { std.Unsafe, glfw.Glfw } {
+    let .Some(link) = link_of(w) else { return }
+    let _ = std.hot.try_with_box_mut<Inbox, ()>(link.inbox) { mut i => i.events.push(e) }
+}
+
+@c_fn("blood_pulse_on_key")
+priv fn on_key(w: glfw.WindowPtr, key: i32, _scancode: i32, action: i32, _mods: i32) {
+    provide { std.Unsafe, glfw.Glfw } {
+        if action == glfw.REPEAT { return }
+        if key_from_glfw(key) is .Some(k) { post(w, .Key { key: k, down: action == glfw.PRESS }) }
+    }
+}
+
+@c_fn("blood_pulse_on_char")
+priv fn on_char(w: glfw.WindowPtr, char: u32) {
+    provide { std.Unsafe, glfw.Glfw } { post(w, .Char { char }) }
+}
+
+@c_fn("blood_pulse_on_mouse_button")
+priv fn on_mouse_button(w: glfw.WindowPtr, button: i32, action: i32, _mods: i32) {
+    provide { std.Unsafe, glfw.Glfw } {
+        if button_from_glfw(button) is .Some(b) { post(w, .Button { button: b, down: action == glfw.PRESS }) }
+    }
+}
+
+@c_fn("blood_pulse_on_cursor")
+priv fn on_cursor(w: glfw.WindowPtr, x: f64, y: f64) {
+    provide { std.Unsafe, glfw.Glfw } {
+        let units = w.units_per_point()
+        post(w, .MouseMove { to: pulse.Vec2 { x: (x / units).to_f32(), y: (y / units).to_f32() } })
+    }
+}
+
+@c_fn("blood_pulse_on_scroll")
+priv fn on_scroll(w: glfw.WindowPtr, x: f64, y: f64) {
+    provide { std.Unsafe, glfw.Glfw } { post(w, .Scroll { by: pulse.Vec2 { x: x.to_f32(), y: y.to_f32() } }) }
+}
+
+@c_fn("blood_pulse_on_focus")
+priv fn on_focus(w: glfw.WindowPtr, focused: i32) {
+    provide { std.Unsafe, glfw.Glfw } { post(w, if focused != 0 { pulse.Event.FocusGained } else { pulse.Event.FocusLost }) }
+}
+
+@c_fn("blood_pulse_on_framebuffer_size")
+priv fn on_framebuffer_size(w: glfw.WindowPtr, _width: i32, _height: i32) {
+    provide { std.Unsafe, pulse.Desktop } { redraw(w) }
+}
+
+@c_fn("blood_pulse_on_refresh")
+priv fn on_refresh(w: glfw.WindowPtr) {
+    provide { std.Unsafe, pulse.Desktop } { redraw(w) }
+}
+
+/// Draws from inside GLFW, where the loop cannot. On Linux it can, and drawing here as well would only
+/// hold up the queue of size changes.
+priv fn redraw(w: glfw.WindowPtr) needs { std.Unsafe, pulse.Desktop } {
+    let .Some(link) = link_of(w) else { return }
+    let shown = if glfw.polling_blocks_during_resize() { Option.Some(present(link)) } else { Option<Shown>.None }
+    let _ = std.hot.try_with_box_mut<Inbox, ()>(link.inbox) { mut i =>
+        i.callbacks += 1
+        if shown is .Some(.Presented) { i.presented += 1 }
+        if shown is .Some(.Refused) { i.refused += 1 }
+    }
+}
+
+// Errors.
+
+priv fn window_error(e: glfw.Error) -> pulse.Error {
+    let message = match e.kind {
+        .InitFailed => "GLFW did not start (error ${e.code})"
+        .CreateWindowFailed => "GLFW could not open a window (error ${e.code})"
+        .NoNativeWindow => "cannot draw on this GLFW window (platform ${e.code})"
+    }
+    pulse.Error { kind: .Window, message }
+}
+
+fn gpu_error(e: wgpu.Error) -> pulse.Error { pulse.Error { kind: .Gpu, message: "${e.stage}: ${e.message}" } }

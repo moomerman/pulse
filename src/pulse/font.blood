@@ -3,9 +3,9 @@ namespace pulse
 
 /// A glyph is so many dots wide, and so many high above and below the baseline. Between two glyphs is a
 /// column without dots.
-const GLYPH_WIDTH: u64 = 5
-const GLYPH_ASCENT: u64 = 7
-const GLYPH_DESCENT: u64 = 2
+priv const GLYPH_WIDTH: u64 = 5
+priv const GLYPH_ASCENT: u64 = 7
+priv const GLYPH_DESCENT: u64 = 2
 
 /// From the space to `~`, in the order of their codes. Each row of dots is a group of five digits, from the
 /// top; the last two are below the baseline.
@@ -113,4 +113,4 @@ priv const UNKNOWN: u64 = 0b11111_10001_10001_10001_10001_10001_11111_00000_0000
 priv fn glyph(char: u32) -> u64 { if char >= 32 && char < 127 { GLYPHS[(char - 32).to_u64()] } else { UNKNOWN } }
 
 /// Row `row` of the glyph of `char`, from the top. The lowest bit is the dot on the right.
-fn glyph_row(char: u32, row: u64) -> u64 { (glyph(char) >> ((GLYPH_ASCENT + GLYPH_DESCENT - 1 - row) * GLYPH_WIDTH)) & 0b11111 }
+priv fn glyph_row(char: u32, row: u64) -> u64 { (glyph(char) >> ((GLYPH_ASCENT + GLYPH_DESCENT - 1 - row) * GLYPH_WIDTH)) & 0b11111 }

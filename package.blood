@@ -3,11 +3,13 @@
 Package {
     name: "pulse"
     version: "0.1.0"
+    // PNG files. In Blood alone, so it works in a browser too.
+    deps: [Dep { name: "image", source: .Blood }]
     ffi: Ffi {
         symbols: [
             "wgpu*",
             "blood_wgpu_*",
-            // callbacks of src/pulse/run.blood
+            // callbacks of src/pulse/internal/run.blood
             "blood_pulse_*",
             // exports of src/web, for the browser build
             "web_*",

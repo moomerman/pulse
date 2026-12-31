@@ -1,0 +1,19 @@
+/// The same program with its files inside, so that it is all there is to give away. src/embedded_assets.blood has them:
+///
+///     python3 -I tools/embed_assets.py examples/sprites/assets sprites.embedded examples/sprites/src/embedded_assets.blood
+///     blood build sprites.embedded.main -o examples/sprites/sprites-embedded
+namespace sprites.embedded
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } { sprites.start(ASSETS) }
+}
+
+/// And for a browser:
+///
+///     blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites-embedded.wasm
+namespace sprites.embedded.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } { sprites.handle(mut call, sprites.embedded.ASSETS) }
+}

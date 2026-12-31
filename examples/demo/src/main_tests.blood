@@ -1,22 +1,22 @@
 namespace demo
 
-priv fn refused(args: [str]) -> bool {
+priv fn refused(args: Vec<str>) -> bool {
     try {
-        let _ = parse_options(args)?
+        cli.parse<Options>(args)?.check()?
         false
     } catch {
-        UsageError { .. } => true
+        cli.Usage { code, .. } => code == 2
     }
 }
 
 test "options" {
-    let plain = parse_options([])?
-    assert plain.frames.is_none() && plain.snapshot.is_none() && plain.width == 800 && plain.height == 600
-    let windowed = parse_options(["--frames", "180"])?
-    assert windowed.frames == .Some(180)
-    let shot = parse_options(["--snapshot", "a.ppm", "--time", "1.5", "--size", "320x200"])?
+    let plain = cli.parse<Options>([])?
+    assert plain.frames.is_none() && plain.snapshot.is_none() && plain.time == 0.0 && plain.size == Size { width: 800, height: 600 }
+    let windowed = cli.parse<Options>(["--frames", "180"])?
+    assert windowed.frames == .Some(180) && !windowed.resize_test
+    let shot = cli.parse<Options>(["--snapshot", "a.ppm", "--time", "1.5", "--size", "320x200"])?
     assert shot.snapshot is .Some(_)
-    assert shot.time == 1.5 && shot.width == 320 && shot.height == 200
+    assert shot.time == 1.5 && shot.size == Size { width: 320, height: 200 }
 }
 
 test "bad options are refused" {

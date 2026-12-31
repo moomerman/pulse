@@ -1,71 +1,17 @@
-/// The pixels of the textures: RGBA, with straight alpha, row after row from the top left.
+/// The textures that are made in code.
 namespace sprites
-
-const SHEET_WIDTH: u32 = 50
-const SHEET_HEIGHT: u32 = 10
-
-/// Five sprites of 8 by 8 side by side, each with a clear pixel all round, or a smooth filter would mix in the
-/// edge of the next one: a bat with its wings up and down, a cat in two steps, and a drop. `W` is white, for
-/// tints to colour, `R` a red eye, `B` blood and `P` where it shines.
-const SHEET: str = r#"
-..................................................
-.W......W.................W.W.......W.W.....B.....
-.WW.WW.WW.....WW..........WWW.......WWW.....BB....
-.WWWWWWWW....WWWW....W....WRW..W....WRW....BBBB...
-..WRWWRW....WRWWRW...W.WWWWWW..W.WWWWWW...BBBBBB..
-...WWWW....WWWWWWWW...WWWWWW....WWWWWW....BPBBBB..
-....WW.....WW.WW.WW...WWWWW.....WWWWW.....BPBBBB..
-...........W......W...W...W......W.W.......BBBB...
-......................W...W......W.W..............
-..................................................
-"#
-
-/// Where a sprite is in the sheet.
-fn cell(i: u32) -> pulse.Rect { pulse.Rect { x: (i * 10 + 1).to_f32(), y: 1.0, w: 8.0, h: 8.0 } }
-
-fn sheet_pixels() -> Vec<u8> {
-    let out: Vec<u8> = []
-    for char in std.bytes.of_str(SHEET) {
-        let pixel: Option<[u8; 4]> = match char {
-            'W' => .Some([255, 255, 255, 255])
-            'R' => .Some([226, 30, 62, 255])
-            'B' => .Some([211, 18, 46, 255])
-            'P' => .Some([255, 150, 160, 255])
-            '.' => .Some([0, 0, 0, 0])
-            _ => .None
-        }
-        if pixel is .Some(p) { out.push_bytes(p) }
-    }
-    out
-}
 
 const GLOW_SIDE: u32 = 64
 
 /// White, opaque in the middle and clear at the edge.
-fn glow_pixels() -> Vec<u8> {
-    let out: Vec<u8> = []
+fn glow_pixels() -> pulse.Pixels {
+    let out = pulse.Pixels.new(GLOW_SIDE, GLOW_SIDE)
     let radius = GLOW_SIDE.to_f32() / 2.0
     for y in 0..GLOW_SIDE {
         for x in 0..GLOW_SIDE {
             let from_center = std.f32.hypot(x.to_f32() + 0.5 - radius, y.to_f32() + 0.5 - radius) / radius
             let light = std.f32.max(0.0, 1.0 - from_center)
-            out.push_bytes([255, 255, 255, (light * light * 255.0).to_u8()])
-        }
-    }
-    out
-}
-
-const TILE_SIDE: u32 = 16
-
-/// A flagstone with a crack in one corner, so that mirrored tiles look different.
-fn tile_pixels() -> Vec<u8> {
-    let out: Vec<u8> = []
-    for y in 0..TILE_SIDE {
-        for x in 0..TILE_SIDE {
-            let seam = x == 0 || y == 0
-            let crack = x + y == 8 && x > 1 && y > 1 || (x == 7 && y > 1 && y < 5)
-            let check = (x / 8 + y / 8) % 2 == 0
-            out.push_bytes(if seam { [42, 28, 48, 255] } else if crack { [226, 176, 92, 255] } else if check { [112, 84, 120, 255] } else { [92, 68, 102, 255] })
+            out.set(x, y, [255, 255, 255, (light * light * 255.0).to_u8()])
         }
     }
     out
@@ -74,8 +20,8 @@ fn tile_pixels() -> Vec<u8> {
 const FIRE_SIDE: u32 = 16
 
 /// Waves of heat at `t` seconds.
-fn fire_pixels(t: f64) -> Vec<u8> {
-    let out: Vec<u8> = []
+fn fire_pixels(t: f64) -> pulse.Pixels {
+    let out = pulse.Pixels.new(FIRE_SIDE, FIRE_SIDE)
     let turn = std.f64.fract(t / 6.0).to_f32() * std.f32.TAU
     for y in 0..FIRE_SIDE {
         for x in 0..FIRE_SIDE {
@@ -83,7 +29,7 @@ fn fire_pixels(t: f64) -> Vec<u8> {
             let v = y.to_f32() / FIRE_SIDE.to_f32()
             let a = std.f32.sin(u * 9.0 + turn) + std.f32.sin(v * 7.0 - 2.0 * turn) + std.f32.sin((u + v) * 6.0 + 3.0 * turn)
             let heat = std.f32.clamp((a + 3.0) / 6.0, 0.0, 1.0)
-            out.push_bytes([(40.0 + 215.0 * heat).to_u8(), (190.0 * heat * heat).to_u8(), (70.0 * (1.0 - heat)).to_u8(), 255])
+            out.set(x, y, [(40.0 + 215.0 * heat).to_u8(), (190.0 * heat * heat).to_u8(), (70.0 * (1.0 - heat)).to_u8(), 255])
         }
     }
     out
