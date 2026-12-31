@@ -43,7 +43,7 @@ struct Player {
     /// The number of the last picture.
     pictures: u64 = 0
     /// A picture from before that is to be sent.
-    wanted: Option<u64> = .None
+    wanted: Option<(u64, pulse.debug.View)> = .None
     /// The game has quit.
     ended: bool = false
     /// Updates to run although it is paused.
@@ -106,7 +106,7 @@ priv fn Player.turn(mut p: Player) needs { std.sys.Fs, std.sys.Process, std.sys.
     }
     p.update()?
     p.sound()?
-    if p.dirty && p.free { p.draw()? } else if p.wanted is .Some(number) { if p.free { p.show(number)? } }
+    if p.dirty && p.free { p.draw()? } else if p.wanted is .Some(w) { if p.free { p.show(w.0, w.1)? } }
     p.save()?
     if std.perf.now_ns() - p.spoke >= wire.ALIVE_NS { p.say(.Alive)? }
 }
@@ -149,7 +149,7 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
             p.dirty = p.dirty || (if p.game is .Some(i) { i.frame() > 0 } else { false })
         }
         .Release => { p.free = true }
-        .Show { number } => { p.wanted = .Some(number) }
+        .Show { number, view } => { p.wanted = .Some((number, view)) }
         .Quit => fail Over {}
     }
 }
@@ -350,26 +350,28 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
 }
 
 /// A picture that it has made before. What the game is now has nothing to do with it.
-priv fn Player.show(mut p: Player, number: u64) needs { wire.Posix, std.Unsafe, std.sys.Stdio, pulse.Offscreen } fails { Over } {
+priv fn Player.show(mut p: Player, number: u64, view: pulse.debug.View) needs { wire.Posix, std.Unsafe, std.sys.Stdio, pulse.Offscreen } fails { Over } {
     p.wanted = .None
-    let past = wire.Past { number, width: 0, height: 0 }
+    let past = wire.Past { number, width: 0, height: 0, view }
+    let study: Option<pulse.debug.Study> = .None
     if p.painter is .Some(painter) {
         // If the device fails, `draw` finds out as well, and deals with it.
-        let made = painter.past_picture(number) catch { e => {
+        let made = painter.past_view(number, view) catch { e => {
             std.sys.Stdio.eprintln("player: $e")
             .None
         } }
-        if made is .Some(pixels) {
+        if made is .Some((pixels, about)) {
             if p.shared is .Some(shared) {
                 if pixels.as_rgba().len() <= shared.len() {
                     shared.write(pixels.as_rgba())
-                    past = wire.Past { number, width: pixels.width(), height: pixels.height() }
+                    past = wire.Past { number, width: pixels.width(), height: pixels.height(), view }
+                    study = about.clone()
                     p.free = false
                 }
             }
         }
     }
-    p.say(.Past(past))?
+    p.say(.Past { past, study })?
 }
 
 /// Now and then, and at once when it is paused.
