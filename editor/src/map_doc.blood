@@ -1,0 +1,277 @@
+/// The map that is chosen in a scene, and what a brush does to it. Its tiles are letters in rows, as in the file.
+namespace editor
+
+/// A place for a tile, counted from the top left corner. It may be outside.
+@derive(Copy, Eq, Show)
+struct MapCell { column: i32, row: i32 }
+
+@derive(Copy, Eq, Show)
+enum MapTool { Brush, Eraser, Fill, Area, Picker }
+
+const MAP_TOOLS: [MapTool; 5] = [.Brush, .Eraser, .Fill, .Area, .Picker]
+
+/// Its name, its key, and what else there is to say.
+fn MapTool.words(t: MapTool) -> (view str, view str, view str) {
+    match t {
+        .Brush => ("Brush", "b", "The right button erases, Alt picks a tile")
+        .Eraser => ("Eraser", "e", "Takes tiles away, so that what is below shows")
+        .Fill => ("Fill", "g", "All of one tile that hangs together")
+        .Area => ("Rectangle", "r", "Drag from corner to corner")
+        .Picker => ("Pick a tile", "i", "Alt does this with every tool")
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum MapEdge { Left, Right, Above, Below }
+
+/// The pointer is down and paints.
+struct MapStroke { before: Placement, tool: MapTool, tile: str, from: MapCell, last: MapCell }
+
+/// So many tiles across or down at most.
+const MOST_TILES: u64 = 512
+
+/// The chosen thing, if it is a map.
+fn SceneDoc.map(d: SceneDoc) -> Option<pulse.SceneMap> {
+    let t = d.chosen()?
+    if t.entry is .Map { map } { .Some(map.clone()) } else { .None }
+}
+
+fn letters_of(row: str) -> Vec<std.text.Char> { [c for c in std.text.chars(row)] }
+
+fn columns_of(m: pulse.SceneMap) -> u64 {
+    let most = 0u64
+    for r in m.rows { most = std.num.max(most, letters_of(r).len()) }
+    most
+}
+
+/// Which place a point of the scene is in. `tile` is how large one of its tiles is, in the pixels of its sprite.
+fn cell_of(m: pulse.SceneMap, tile: Shape, at: pulse.Vec2) -> MapCell {
+    let far = 100000.0f32
+    let x = std.f32.floor((at.x - m.at.x) / (tile.width * m.scale))
+    let y = std.f32.floor((at.y - m.at.y) / (tile.height * m.scale))
+    MapCell { column: std.f32.clamp(x, -far, far).to_i32(), row: std.f32.clamp(y, -far, far).to_i32() }
+}
+
+fn has_cell(m: pulse.SceneMap, at: MapCell) -> bool {
+    at.column >= 0 && at.row >= 0 && at.row.to_i64() < m.rows.len().to_i64() && at.column.to_i64() < columns_of(m).to_i64()
+}
+
+/// The tile there, or `""` where there is none.
+fn tile_in(m: pulse.SceneMap, at: MapCell) -> str {
+    if at.row < 0 || at.column < 0 || at.row.to_u64() >= m.rows.len() { return "" }
+    let row = letters_of(m.rows[at.row.to_u64()])
+    if at.column.to_u64() >= row.len() { return "" }
+    m.key.get(std.text.from_scalar(row[at.column.to_u64()])) catch { _ => "" }
+}
+
+/// The letter for no tile. The key may use a dot or a space for one, and then it is the other.
+priv fn letter_for_none(m: pulse.SceneMap) -> Option<std.text.Char> {
+    if !m.key.contains(".") { return .Some('.') }
+    if !m.key.contains(" ") { return .Some(' ') }
+    .None
+}
+
+/// Some with marks are there for somebody with very many tiles.
+priv const MORE_LETTERS: str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#~+*=%&@$^?!:;,/|_-äöüßàáâãåæçèéêëìíîïñòóôõøùúûýÿÄÖÜÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝ"
+
+/// The letter for a tile, which the key has afterwards: one of its own name, if none of them is taken.
+priv fn letter_for(mut m: pulse.SceneMap, tile: str) -> Option<std.text.Char> {
+    if tile == "" { return letter_for_none(m) }
+    // What shows where there is none needs no letter.
+    if tile == m.base { if letter_for_none(m) is .Some(c) { return .Some(c) } }
+    for (letter, name) in m.key.entries() { if name == tile { if letters_of(letter).len() == 1 { return .Some(letters_of(letter)[0]) } } }
+    let plain = letters_of(MORE_LETTERS)
+    let wanted: Vec<std.text.Char> = []
+    for text in [tile.clone(), tile.upper(), MORE_LETTERS.clone()] { for c in std.text.chars(text) { if (std.slice.any(plain) { x => x == c }) { wanted.push(c) } } }
+    for c in wanted {
+        let letter = std.text.from_scalar(c)
+        if !m.key.contains(letter) {
+            m.key.insert(letter, tile.clone())
+            return .Some(c)
+        }
+    }
+    .None
+}
+
+/// Puts a tile, or none for `""`, in all these places that are inside.
+fn put_tiles(mut m: pulse.SceneMap, places: [MapCell], tile: str) {
+    let columns = columns_of(m)
+    let inside: Vec<MapCell> = [p for p in places if p.row >= 0 && p.column >= 0 && p.row.to_u64() < m.rows.len() && p.column.to_u64() < columns]
+    if inside.is_empty() { return }
+    let .Some(letter) = letter_for(mut m, tile) else { return }
+    let lines: Vec<Option<Vec<std.text.Char>>> = [.None for _ in m.rows]
+    for p in inside {
+        let r = p.row.to_u64()
+        let line = lines[r].take() ?? letters_of(m.rows[r])
+        // A row may be shorter than others.
+        while line.len() <= p.column.to_u64() { line.push(letter_for_none(m) ?? letter) }
+        line[p.column.to_u64()] = letter
+        lines[r] = .Some(move line)
+    }
+    for r in 0..lines.len() { if lines[r] is .Some(line) { m.rows[r] = text_of(line) } }
+}
+
+priv fn text_of(letters: [std.text.Char]) -> str {
+    let out = ""
+    for c in letters { out.push(std.text.from_scalar(c)) }
+    out
+}
+
+/// All places between two, both with them, so that a quick hand leaves no gaps.
+fn cells_between(a: MapCell, b: MapCell) -> Vec<MapCell> {
+    let (dx, dy) = (b.column - a.column, b.row - a.row)
+    let steps = std.num.max(std.num.max(dx, -dx), std.num.max(dy, -dy))
+    if steps == 0 { return [b] }
+    let out: Vec<MapCell> = []
+    for i in 0..steps + 1 {
+        let k = i.to_f32() / steps.to_f32()
+        out.push(MapCell { column: a.column + std.f32.round(dx.to_f32() * k).to_i32(), row: a.row + std.f32.round(dy.to_f32() * k).to_i32() })
+    }
+    out
+}
+
+/// The part of the rectangle from one corner to the other that is inside.
+fn cells_within(m: pulse.SceneMap, a: MapCell, b: MapCell) -> Vec<MapCell> {
+    let (right, below) = (columns_of(m).to_i32() - 1, m.rows.len().to_i32() - 1)
+    let out: Vec<MapCell> = []
+    for row in std.num.max(std.num.min(a.row, b.row), 0)..std.num.min(std.num.max(a.row, b.row), below) + 1 {
+        for column in std.num.max(std.num.min(a.column, b.column), 0)..std.num.min(std.num.max(a.column, b.column), right) + 1 { out.push(MapCell { column, row }) }
+    }
+    out
+}
+
+/// All places with the same tile that hang together with this one.
+fn cells_alike(m: pulse.SceneMap, at: MapCell) -> Vec<MapCell> {
+    if !has_cell(m, at) { return [] }
+    let columns = columns_of(m)
+    // Short rows are filled up, and what the base shows through is like the base.
+    let none = letter_for_none(m)
+    let same: Vec<bool> = []
+    let wanted = shown_in(m, at)
+    for r in m.rows {
+        let line = letters_of(r)
+        for x in 0..columns {
+            let name = if x < line.len() && !(none is .Some(c) && c == line[x]) { m.key.get(std.text.from_scalar(line[x])) catch { _ => "" } } else { "" }
+            same.push((if name == "" { m.base.clone() } else { name }) == wanted)
+        }
+    }
+    let out: Vec<MapCell> = [at]
+    let wide = columns.to_i32()
+    same[(at.row * wide + at.column).to_u64()] = false
+    let k = 0u64
+    while k < out.len() {
+        let p = out[k]
+        k += 1
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+            let (x, y) = (p.column + dx, p.row + dy)
+            if x < 0 || y < 0 || x >= wide || y >= m.rows.len().to_i32() { continue }
+            let i = (y * wide + x).to_u64()
+            if same[i] {
+                same[i] = false
+                out.push(MapCell { column: x, row: y })
+            }
+        }
+    }
+    out
+}
+
+/// What one sees there: the base where there is no tile.
+fn shown_in(m: pulse.SceneMap, at: MapCell) -> str {
+    let tile = tile_in(m, at)
+    if tile == "" && has_cell(m, at) { m.base.clone() } else { tile }
+}
+
+priv fn SceneDoc.set_map(mut d: SceneDoc, move m: pulse.SceneMap) {
+    let .Some(i) = d.now.chosen else { return }
+    let entry = pulse.SceneEntry.Map { map: move m }
+    if d.now.things[i].entry == entry { return }
+    d.now.things[i].entry = move entry
+    d.unsaved = true
+}
+
+/// Begins to paint on the chosen map.
+fn SceneDoc.start_painting(mut d: SceneDoc, tool: MapTool, tile: str, at: MapCell) {
+    d.release()
+    let .Some(m) = d.map() else { return }
+    d.painting = .Some(MapStroke { before: d.now.clone(), tool, tile: tile.clone(), from: at, last: at })
+    if tool == .Fill {
+        put_tiles(mut m, cells_alike(m, at), tile)
+        d.set_map(move m)
+    } else { d.paint_to(at) }
+}
+
+fn SceneDoc.paint_to(mut d: SceneDoc, at: MapCell) {
+    let .Some(s) = d.painting.take() else { return }
+    match s.tool {
+        .Area => {
+            // From how it was, as the rectangle may become smaller again.
+            let chosen = s.before.chosen ?? 0
+            if chosen < s.before.things.len() { if s.before.things[chosen].entry is .Map { map } {
+                let m = map.clone()
+                put_tiles(mut m, cells_within(m, s.from, at), s.tile)
+                d.set_map(move m)
+            } }
+        }
+        .Brush | .Eraser => if d.map() is .Some(m) {
+            put_tiles(mut m, cells_between(s.last, at), if s.tool == .Eraser { "" } else { s.tile })
+            d.set_map(move m)
+        }
+        _ => {}
+    }
+    s.last = at
+    d.painting = .Some(move s)
+}
+
+/// Another size: rows and columns are added or taken away at the bottom and at the right. Returns why not, or `""`.
+fn resize_map(mut m: pulse.SceneMap, columns: u64, rows: u64) -> str {
+    if columns == 0 || rows == 0 || columns > MOST_TILES || rows > MOST_TILES { return "A map has from 1 to $MOST_TILES tiles across and down." }
+    let .Some(none) = letter_for_none(m) else { return "The key of this map has a tile for a dot and for a space, so there is no letter for none." }
+    let out: Vec<str> = []
+    for r in 0..rows {
+        let line = if r < m.rows.len() { letters_of(m.rows[r]) } else { [] }
+        while line.len() > columns { let _ = try line.pop() }
+        while line.len() < columns { line.push(none) }
+        out.push(text_of(line))
+    }
+    m.rows = move out
+    ""
+}
+
+/// Another row or column at that edge. What is there stays where it is in the scene. `tile` is as for `cell_of`.
+fn grow_map(mut m: pulse.SceneMap, edge: MapEdge, tile: pulse.Vec2) -> str {
+    let (columns, rows) = (columns_of(m), m.rows.len())
+    let why = resize_map(mut m, columns + if edge is .Left | .Right { 1 } else { 0 }, rows + if edge is .Above | .Below { 1 } else { 0 })
+    if why != "" { return why }
+    match edge {
+        .Left => {
+            for r in mut m.rows {
+                let line = letters_of(r)
+                if (try line.pop()) is .Ok(last) { let _ = try line.insert(0, last) }
+                r = text_of(line)
+            }
+            m.at.x -= tile.x * m.scale
+        }
+        .Above => {
+            let last = m.rows.pop() ?? ""
+            let _ = try m.rows.insert(0, move last)
+            m.at.y -= tile.y * m.scale
+        }
+        _ => {}
+    }
+    ""
+}
+
+/// Puts a new, empty map above the other maps and below the sprites, and chooses it.
+fn SceneDoc.add_map(mut d: SceneDoc, file: str, at: pulse.Vec2, scale: f32, columns: u64, rows: u64) -> str {
+    d.release()
+    let before = d.now.clone()
+    let m = pulse.SceneMap { name: d.free_name(without_ending(base_name(file))), tiles: file.clone(), at, scale }
+    let why = resize_map(mut m, columns, rows)
+    if why != "" { return why }
+    let place = 0u64
+    while place < d.now.things.len() && d.now.things[place].entry is .Map { .. } { place += 1 }
+    let _ = try d.now.things.insert(place, Thing { entry: .Map { map: move m } })
+    d.now.chosen = .Some(place)
+    d.done(move before)
+    ""
+}

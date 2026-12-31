@@ -3,19 +3,25 @@ namespace editor
 
 /// A side of a sprite to place.
 priv const PLACE_SIDE: f32 = 56.0
+/// A side of a tile to paint with.
+const TILE_SIDE: f32 = 36.0
 
 fn scene_list_id() -> ui.Id { ui.key("root").child("body").child("list").child("scene") }
 fn settings_id() -> ui.Id { ui.key("root").child("body").child("settings") }
 fn palette_id() -> ui.Id { ui.key("root").child("body").child("view").child("placing").child("palette") }
 
 /// Shortcuts. A field that is typed in comes first.
-fn scene_keys(mut v: ui.View<Msg>) {
+fn scene_keys(e: Editor, mut v: ui.View<Msg>) {
     for (key, dx, dy) in [(ui.KeyIn.Left, -1.0f32, 0.0f32), (.Right, 1.0, 0.0), (.Up, 0.0, -1.0), (.Down, 0.0, 1.0)] {
         v.key(key, ui.Mods {}, .Scene(.Change(.Nudge(dx, dy))))
         v.key(key, ui.Mods { shift: true }, .Scene(.Change(.Nudge(8.0 * dx, 8.0 * dy))))
     }
-    v.key(.Delete, ui.Mods {}, .Scene(.Change(.Remove)))
-    v.key(.Backspace, ui.Mods {}, .Scene(.Change(.Remove)))
+    if e.scene() is .Some(d) && d.map() is .Some(_) { for tool in MAP_TOOLS { v.key(.Char { ch: tool.words().1.byte(0).to_u32() }, ui.Mods {}, .Scene(.Paint(.Some(tool)))) } }
+    // With a brush in hand, one means a tile and not the whole map.
+    if e.brush() is .None {
+        v.key(.Delete, ui.Mods {}, .Scene(.Change(.Remove)))
+        v.key(.Backspace, ui.Mods {}, .Scene(.Change(.Remove)))
+    }
     v.key(.Escape, ui.Mods {}, .Scene(.LetGo))
     v.key(.Char { ch: 91 }, ui.Mods {}, .Scene(.Change(.Lower)))
     v.key(.Char { ch: 93 }, ui.Mods {}, .Scene(.Change(.Raise)))
@@ -50,10 +56,18 @@ fn arranged_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if e.brush_corners() is .Some(corners) {
+            v.canvas("brush", size) { mut c, _t =>
+                let k = size.w / e.pad.width
+                let at = [ui.canvas.Pt.new(p.x * k, p.y * k) for p in corners]
+                for i in 0..4u64 { c.line(at[i], at[(i + 1) % 4], ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0x000000, 0.55) }) }
+                for i in 0..4u64 { c.line(at[i], at[(i + 1) % 4], ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xffffff, 1.0) }) }
+            }
+        }
     }
     v.on_input { move ev =>
         match ev.kind {
-            .Down { .. } | .Move | .Up { .. } | .Cancel | .Wheel { .. } => .Send(.ScenePoint(ev))
+            .Down { .. } | .Move | .Leave | .Up { .. } | .Cancel | .Wheel { .. } => .Send(.ScenePoint(ev))
             _ => .Pass
         }
     }
@@ -72,7 +86,7 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "whole", "${std.f32.round(e.arranging.look.x_axis.x * 100.0).to_i32()}%", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.WholeView))
             small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
         }
-        if e.scene() is .Some(d) {
+        if e.tiles_item() is .Some(i) { tile_palette(e, e.items[i], width, mut v) } else if e.scene() is .Some(d) {
             words(mut v, "title", "Click a sprite to place it in the middle", 11.5, ui.FACE_REGULAR, t.subtle)
             v.row("palette", ui.Box { gap: 6.0 }) { mut v =>
                 let room = std.f32.max((width - 2.0 * PAD) / (PLACE_SIDE + 10.0), 1.0).to_u64()
@@ -94,6 +108,53 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// A tool, or the hand that moves the view.
+priv fn map_tool(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, lit: bool, label: str, tool: Option<MapTool>) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.surface }), hover_bg: .Some(if lit { t.accent } else { t.border }), radius: 5.0 })
+    v.row(key, ui.Box { w: fixed_pt(26.0), h: fixed_pt(26.0), align: .Center, justify: .Center, style: back }) { mut v => icon(e, mut v, "icon", which, if lit { 1.0 } else { 0.75 }) }
+    v.on_click(.Scene(.Paint(tool)))
+    v.describe_click_label(label)
+}
+
+/// The tools for the chosen map, and its tiles.
+priv fn tile_palette(e: Editor, item: Item, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let now = e.brush()
+    v.row("paint", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.col("tools", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+            v.row("a", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                map_tool(e, mut v, "hand", .Hold, now is .None, "Move the view, key Esc", .None)
+                map_tool(e, mut v, "brush", .Pencil, now == .Some(.Brush), "Brush, key B", .Some(.Brush))
+                map_tool(e, mut v, "eraser", .Eraser, now == .Some(.Eraser), "Eraser, key E", .Some(.Eraser))
+            }
+            v.row("b", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                map_tool(e, mut v, "fill", .Fill, now == .Some(.Fill), "Fill, key G", .Some(.Fill))
+                map_tool(e, mut v, "area", .Select, now == .Some(.Area), "Rectangle, key R", .Some(.Area))
+                map_tool(e, mut v, "picker", .Picker, now == .Some(.Picker), "Pick a tile, key I", .Some(.Picker))
+            }
+        }
+        let side = TILE_SIDE + 4.0
+        let room = std.f32.max((width - 2.0 * PAD - 98.0) / (side + 4.0), 1.0).to_u64()
+        let tile = e.tile()
+        v.scroll("tiles", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for r in 0..(item.plays.len() + room - 1) / room {
+                v.row_ix(r, ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    for i in r * room..std.num.min((r + 1) * room, item.plays.len()) {
+                        let lit = now is .Some(_) && item.plays[i] == tile
+                        let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34343a, 1.0)), hover_bg: .Some(t.border), radius: 4.0, border_w: 2.0, border: .Some(if lit { t.accent } else { ui.Color.from_rgb(0x34343a, 1.0) }) })
+                        v.row_ix(i, ui.Box { w: fixed_pt(side), h: fixed_pt(side), align: .Center, justify: .Center, style: back }) { mut v =>
+                            v.image("picture", ui.Size { w: TILE_SIDE, h: TILE_SIDE }, if i < e.pictures.tiles.len() { e.pictures.tiles[i] } else { ui.ImageId.none() })
+                        }
+                        v.on_click(.Scene(.Tile(item.plays[i].clone())))
+                        v.describe_click_label("Paint with ${item.plays[i]}")
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What there is to say below the game.
 fn Editor.placing_line(e: Editor) -> (str, Tone) {
     if e.arranging.trouble != "" { return (e.arranging.trouble.clone(), .Bad) }
@@ -102,7 +163,12 @@ fn Editor.placing_line(e: Editor) -> (str, Tone) {
     if e.view_of(d.name) is .None { return ("The game does not show ${d.name} now. The panel on the right has the lines for that.", .Notice) }
     let .Some(t) = d.chosen() else { return ("Click a thing to choose it, and drag to move it. Drag the ground to look elsewhere, the wheel goes closer.", .Plain) }
     let name = t.called()
-    let how = if t.entry is .Map { .. } { "Drag to look elsewhere" } else { "Drag, or arrows for one point and with ⇧ for 8. ⌘D makes another" }
+    if e.brush() is .Some(tool) {
+        let place = if e.arranging.under is .Some(c) && d.map() is .Some(m) && has_cell(m, c) { "   ${c.column}, ${c.row} ${shown_in(m, c)}" } else { "" }
+        let what = if tool is .Eraser | .Picker { "" } else { " with ${e.tile()}" }
+        return ("$name$place.   ${tool.words().0}$what. ${tool.words().2}", .Plain)
+    }
+    let how = if t.entry is .Map { .. } { "Click a tile below to paint with it. Drag to look elsewhere" } else { "Drag, or arrows for one point and with ⇧ for 8. ⌘D makes another" }
     ("$name   x ${short(t.at().x)}   y ${short(t.at().y)}.   $how", .Plain)
 }
 
@@ -183,6 +249,7 @@ fn scene_side(e: Editor, mut v: ui.View<Msg>) {
             head(mut v, "title", base_name(d.name))
             v.text_box("what", if d.now.things.is_empty() { "There is nothing in this scene yet." } else { "${if d.now.things.len() == 1 { "One thing" } else { "${d.now.things.len()} things" }}. Choose one in the game or in the list to see its settings." }, .Fill, .Hug, quiet)
         }
+        if d.chosen() is .None { new_map_part(e, d, mut v) }
         ui.kit.divider_h(mut v, "h9", .Dark)
         v.row("codehead", ui.Box { align: .Center }) { mut v =>
             head(mut v, "title", "In your game")
@@ -191,6 +258,31 @@ fn scene_side(e: Editor, mut v: ui.View<Msg>) {
         }
         code_box(mut v, e.scene_code())
         v.text_box("why", "The game loads this file, and your code can move what is in it.", .Fill, .Hug, quiet)
+    }
+}
+
+/// The sprites that a new map can be made of. Those that are tiles already come first.
+priv fn new_map_part(e: Editor, d: SceneDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let found: Vec<u64> = []
+    for used in [true, false] { for i in 0..e.items.len() {
+        let item = e.items[i]
+        if item.shape is .Some(_) && item.name.starts_with(d.asset_of("")) && item.plays.len() > 0 && d.has_tiles(item.name) == used { found.push(i) }
+    } }
+    if found.is_empty() { return }
+    ui.kit.divider_h(mut v, "h8", .Dark)
+    head(mut v, "maphead", "New map")
+    v.text_box("maphow", "A map is ground, walls and water in rows of tiles. Each animation of a sprite is a tile. Which sprite?", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+    v.col("newmap", ui.Box { gap: 1.0 }) { mut v =>
+        for i in found {
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(t.border), radius: 5.0 }) }) { mut v =>
+                v.image("picture", ui.Size { w: 20.0, h: 20.0 }, item_image(e, .Some(i)))
+                v.text_box("name", without_ending(base_name(e.items[i].name)), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+                words(mut v, "note", if e.items[i].plays.len() == 1 { "1 tile" } else { "${e.items[i].plays.len()} tiles" }, 11.0, ui.FACE_REGULAR, t.subtle)
+            }
+            v.on_click(.Scene(.NewMap(e.items[i].name.clone())))
+            v.describe_click_label("New map of ${e.items[i].name}")
+        }
     }
 }
 
@@ -247,6 +339,28 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
         v.row("tags", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             label(mut v, "Tags")
             setting(mut v, e, "tags", "fruit, slow", .Tags)
+        }
+    }
+    if thing.entry is .Map { map: m } {
+        v.row("tiles", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Tiles")
+            setting(mut v, e, "columns", "Across", .Columns)
+            setting(mut v, e, "rows", "Down", .Rows)
+        }
+        v.row("grow", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Add")
+            scene_button(mut v, "left", "Left", .Grow(.Left))
+            scene_button(mut v, "right", "Right", .Grow(.Right))
+            scene_button(mut v, "above", "Above", .Grow(.Above))
+            scene_button(mut v, "below", "Below", .Grow(.Below))
+        }
+        v.row("base", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Behind")
+            words(mut v, "now", if m.base == "" { "nothing" } else { m.base.clone() }, 12.0, ui.FACE_MEDIUM, t.text)
+            v.space()
+            let tile = e.tile()
+            if tile != "" && tile != m.base { scene_button(mut v, "use", "Show $tile", .Change(.Base(tile))) }
+            if m.base != "" { scene_button(mut v, "clear", "Nothing", .Change(.Base(""))) }
         }
     }
     v.row("order", ui.Box { gap: 6.0, align: .Center }) { mut v =>

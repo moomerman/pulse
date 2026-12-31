@@ -105,6 +105,8 @@ struct Pictures {
     frames: Vec<ui.ImageId> = []
     /// Of the assets in the list, in its order.
     items: Vec<ui.ImageId> = []
+    /// Of the tiles of the map that is chosen.
+    tiles: Vec<ui.ImageId> = []
     /// Of the import: the picture, the sprite, and the sprite among others, with its size in pixels of the display.
     source: ui.ImageId = ui.ImageId.none()
     made: ui.ImageId = ui.ImageId.none()

@@ -412,7 +412,7 @@ test "the cat walks to the mouse" {
 
 A file that is missing, damaged or not in the list is a `pulse.Error`, with the file's name in the message: `cat.png: the PNG file is damaged or cut short`. Every kind of PNG can be read, also interlaced or with 16 bits, of which the upper 8 are kept.
 
-**Where the files are.** `AssetBundle.open` looks for a folder called `assets` beside the program, and if there is none, in the current folder. `open_in(folder, ASSETS)` takes another. To give the game away, put `assets` beside the program.
+**Where the files are.** `AssetBundle.open` looks for a folder called `assets` beside the program, and if there is none, in the current folder. `open_in(folder, ASSETS)` takes another. In a Mac app that is `Contents/Resources`. To give the game away, see [sharing a game](#sharing-a-game).
 
 **In the program itself.** A tool writes the files as Blood source, and then the program is all there is:
 
@@ -886,9 +886,34 @@ blood build bat.web --target wasm32-unknown-unknown --emit cdylib -o bat/web/bat
 python3 -m http.server 8000 --bind 127.0.0.1   # then open http://127.0.0.1:8000/bat/web/
 ```
 
-The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, put `index.html`, `bat.wasm`, the folder `assets` if there is one, and a copy of `host.js` in one folder of any static site, and change the `import`.
+The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, see [below](#sharing-a-game).
 
 `play` fills the page with the game, and shows a message when it quits or cannot run. It takes options for a page that has more on it: `play('bat.wasm', { assets, canvas, title, onQuit, onError })`, described in `pulse/web/host.js`.
+
+### Sharing a game
+
+```sh
+python3 pulse/tools/share_game.py bat            # all that this machine can make; or `bat web`, or `bat mac`
+```
+
+In a project of `tools/new_game.sh` that is `python3 engine/pulse/tools/share_game.py .`. It builds the game with `--release` and puts into `bat/share/`:
+
+| | |
+|---|---|
+| `web/` | The page, the module, `host.js` and the assets, for any host of static files. All addresses are relative, so it can be in a folder of a site |
+| `bat-web.zip` | The same, with `index.html` at the top, as itch.io wants it |
+| `Bat.app` | On a Mac only: the game as an app, with its assets inside |
+| `bat-mac.zip` | The same, to send to somebody |
+
+The page is the game's own `web/index.html`, with its `import` and folder of assets changed, and whatever else is in `web/` goes along. Its `<title>` is the game's name, also of the app, unless there is a `--title`. A square `icon.png` beside `package.blood`, best of 1024 by 1024 pixels, is the icon of both. The app needs a `main`, `bat.main`, and `--id com.example.bat` gives it an identifier of your own.
+
+A browser needs WebGPU, and the site HTTPS. The app is for the kind of Mac that it was made on, Apple silicon or Intel, with macOS 11 or later.
+
+**Apple's check.** macOS opens an app that was downloaded only if Apple has checked it. Otherwise the player has to open it once, and then allow it in System Settings, Privacy & Security, Open Anyway. The check needs a paid Apple developer account, with a "Developer ID Application" certificate in the keychain and a login that `xcrun notarytool store-credentials` has saved:
+
+```sh
+python3 pulse/tools/share_game.py bat mac --sign "Developer ID Application: Your Name (TEAMID)" --notarize PROFILE
+```
 
 ### Random numbers
 
@@ -1085,12 +1110,20 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things, the highest at the top.
 
-A map can be chosen and has a place and a scale, but its rows are still edited as text. A project without a scene gets an empty one from the panel, with the lines that show it.
+**A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
+
+- The brush (B), the eraser (E), fill (G), a rectangle (R) and picking a tile from the map (I) are beside the tiles. The right button erases and Alt picks, whatever the tool. Esc puts the brush down, so that a drag moves the view again; with a brush the middle button does that, and a drag that begins outside the map.
+- The panel on the right has how many tiles the map is across and down, adds a row or column at each edge, and says which tile shows where there is none (`base`).
+- With nothing chosen, the panel makes a new map from a sprite. It is as large as the game's picture, empty, and above the other maps.
+- In the file a tile is a letter, and a new tile gets one that is free, of its own name if possible.
+
+A project without a scene gets an empty one from the panel, with the lines that show it.
 
 What the game's code moves is elsewhere than in the file. The panel says how far, and a drag changes the file by as much as you move it. Whether the game takes that over is up to its code: `examples/village` keeps how far its gardener has gone, and not where that is, so the gardener can be moved while the game goes on.
 
 ```sh
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; click 420 400; wait 20; print"
 ```
 
 ### A project
