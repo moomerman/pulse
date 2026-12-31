@@ -23,7 +23,7 @@ pub fn Canvas.screens(mut c: Canvas, s: Screens) {
         let held = if i + 1 == s.open.len() { s.held } else { Option<HeldThing>.None }
         c.transform(Transform.from_translation(.{ x: 0.0, y: down * k }).scaled(k)) { mut c => for n in 0..x.things.len() {
             let p = x.things[n]
-            if !is_shown(p.thing, s.controls) { continue }
+            if !is_shown(p.thing, s.controls, s.on_web) { continue }
             let is_held = if held is .Some(h) { h.thing == n } else { false }
             draw_thing(mut c, s, p, place_thing(p, s.font, width, height), width, height, chosen == .Some(n), is_held)
         } }

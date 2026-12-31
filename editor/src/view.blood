@@ -20,6 +20,8 @@ enum Msg {
     /// The pointer, or a key, on the graph.
     Graph(ui.InputEvent)
     Canvas(ui.InputEvent), Do(Do), Type(Field, str), CopyCode
+    /// A screen: what a button asks for, the pointer on its picture, and a setting as it is typed.
+    Screen(ScreenDo), ScreenHand(ui.InputEvent), ScreenType(ScreenField, str), ToScreen(u64), CloseScreen(u64)
     /// A sprite from a picture: which one, how, and the end of it.
     /// A sound: what a button asks for, the pointer on its picture and on one like it, a slider, and a time as it is typed.
     Hear(SoundDo), Wave(ui.InputEvent), OverLike(u64, ui.InputEvent), Turn(Knob, f32), HowFar(f32), Time(Span, str)
@@ -78,6 +80,7 @@ struct Editor {
     /// The project's shaders and then Pulse's own, and one that the loop is to make.
     shaders: Vec<ShaderItem> = []
     new_shader: Option<NewShader> = .None
+    screening: Screening = Screening {}
     sharing: Sharing = Sharing {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.
     choosing: bool = false
@@ -197,6 +200,22 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             e.slide_shader(k, x, std.perf.now_ns())
             e.show_settings()
         }
+        .Screen(what) => {
+            let typed = what is .Apply | .Create
+            let named = what is .Plus && e.screening.naming is .None
+            e.do_on_screen(move what)
+            if named { cmds.focus(new_screen_id(e.screen() is .Some(_))) } else if typed && e.screen() is .Some(_) { cmds.focus(screen_id()) }
+        }
+        .ScreenHand(event) => e.point_at_screen(event)
+        .ScreenType(field, text) => e.type_on_screen(field, move text)
+        .ToScreen(i) => {
+            e.go_to_screen(i)
+            cmds.focus(screen_id())
+        }
+        .CloseScreen(i) => {
+            e.close_screen(i)
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
         .Input(event) => e.pad.take(event)
         .Graph(event) => e.point_at_graph(event)
         .Dismiss => {
@@ -299,7 +318,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ChooseSound => { e.choosing_sound = true }
         .SoundPath(path) => { if e.new_sound.take() is .Some(n) { e.new_sound = .Some(NewSound { path, trouble: "", ..n }) } }
         .TakeSoundPath => { if e.new_sound is .Some(n) { if n.path.trim() != "" { e.wanted_picture = .Some(n.path.clone()) } } }
-        .CopyCode => { if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.song() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
+        .CopyCode => { if e.screen() is .Some(_) { e.to_clipboard = .Some(std.text.join(e.screen_code(), "\n")) } else if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.song() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
     }
     move cmds
 }
@@ -319,12 +338,13 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         if e.is_arranging() { scene_keys(e, mut v) }
         if e.sound_front is .Some(_) { sound_keys(mut v) }
         if e.song_front is .Some(_) { song_keys(mut v) }
+        if e.screen() is .Some(_) { screen_keys(mut v) }
         if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }
         toolbar(e, mut v)
         tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
-            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else {
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
@@ -383,12 +403,14 @@ priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
         if e.importing is .Some(i) { tab(e, mut v, e.docs.len() + 1, .Plus, i.file, e.import_front, .ToImport, .Some(.CloseImport)) }
         for i in 0..e.sounds.len() { tab(e, mut v, FIRST_SOUND_TAB + i, if e.sounds[i].is_effect() { .Wave } else { .Speaker }, e.sounds[i].name, e.sound_front == .Some(i), .ToSound(i), .Some(.CloseSound(i))) }
         for i in 0..e.songs.len() { tab(e, mut v, FIRST_SONG_TAB + i, .Notes, e.songs[i].name, e.song_front == .Some(i), .ToSong(i), .Some(.CloseSong(i))) }
+        for i in 0..e.screening.docs.len() { tab(e, mut v, FIRST_SCREEN_TAB + i, .Select, e.screening.docs[i].name, e.screening.front == .Some(i), .ToScreen(i), .Some(.CloseScreen(i))) }
     }
 }
 
 /// Of the game's with 0, and of the sprites' from 1.
 const FIRST_SOUND_TAB: u64 = 1000
 const FIRST_SONG_TAB: u64 = 2000
+const FIRST_SCREEN_TAB: u64 = 3000
 fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
 
 priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool, move open: Msg, move close: Option<Msg>) {
@@ -411,20 +433,26 @@ priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit
 /// What the list on the left calls a file: without its folder, and without the ending if the part of the list says that already.
 fn listed_name(name: str) -> str {
     let short = base_name(name)
-    if (std.slice.any([".sprite", ".scene", ".sound", ".song"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
+    if (std.slice.any([".sprite", ".scene", ".sound", ".song", ".screen"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
 }
 
 priv fn list(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
         if e.is_arranging() { scene_list(e, mut v) }
+        if e.screen() is .Some(d) {
+            part_list(e, d, mut v)
+            screens_part(e, mut v)
+            ui.kit.divider_h(mut v, "below screens", .Dark)
+        }
         v.row("head", ui.Box { h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             words(mut v, "title", "Sprites", 13.0, ui.FACE_SEMIBOLD, t.text)
             v.space()
             small_button(e, mut v, "plus", if e.new_sprite is .Some(_) { .Close } else { .Plus }, "New sprite", .Plus)
         }
         if e.new_sprite is .Some(n) { new_form(n, mut v) }
-        v.scroll("items", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+        // Most of the room is for what is on the screen.
+        v.scroll("items", ui.Box { h: if e.screen() is .Some(_) { fixed_pt(190.0) } else { .Fill }, gap: 1.0 }) { mut v =>
             if e.items.is_empty() { v.text_box("none", "This project has no sprites yet. The plus makes one.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
             for i in 0..e.items.len() {
                 let item = e.items[i]
@@ -439,6 +467,7 @@ priv fn list(e: Editor, mut v: ui.View<Msg>) {
                 v.on_click(.Open(item.name.clone()))
                 v.describe_click_label("Open ${item.name}")
             }
+            if e.screen() is .None { screens_part(e, mut v) }
             scenes_part(e, mut v)
             shader_list(e, mut v)
             sound_list(e, mut v)

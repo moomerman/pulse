@@ -1,0 +1,466 @@
+/// The window while a screen is in front: its picture with a frame around what is chosen, what can be put on it below that, and the settings beside it.
+namespace editor
+
+/// Of the row above the picture.
+const SCREEN_BAR: f32 = 40.0
+
+fn screen_id() -> ui.Id { ui.key("root").child("body").child("screen").child("stage").child("picture") }
+/// The list of screens goes to the top while one of them is in front.
+fn new_screen_id(at_top: bool) -> ui.Id {
+    let list = ui.key("root").child("body").child("list")
+    (if at_top { list } else { list.child("items") }).child("screens").child("name")
+}
+
+/// Shortcuts, the same as for a scene. A field that is typed in comes first.
+fn screen_keys(mut v: ui.View<Msg>) {
+    for (key, dx, dy) in [(ui.KeyIn.Left, -1.0f32, 0.0f32), (.Right, 1.0, 0.0), (.Up, 0.0, -1.0), (.Down, 0.0, 1.0)] {
+        v.key(key, ui.Mods {}, .Screen(.Change(.Nudge(dx, dy))))
+        v.key(key, ui.Mods { shift: true }, .Screen(.Change(.Nudge(8.0 * dx, 8.0 * dy))))
+    }
+    v.key(.Delete, ui.Mods {}, .Screen(.Change(.Remove)))
+    v.key(.Backspace, ui.Mods {}, .Screen(.Change(.Remove)))
+    v.key(.Escape, ui.Mods {}, .Screen(.LetGo))
+    v.key(.Char { ch: 91 }, ui.Mods {}, .Screen(.Change(.Lower)))
+    v.key(.Char { ch: 93 }, ui.Mods {}, .Screen(.Change(.Raise)))
+    let mods = ui.Mods { cmd: true }
+    v.key(.Char { ch: 122 }, mods, .Screen(.Undo))
+    v.key(.Char { ch: 121 }, mods, .Screen(.Redo))
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Screen(.Redo))
+    v.key(.Char { ch: 100 }, mods, .Screen(.Change(.Duplicate)))
+}
+
+fn screen_view(e: Editor, d: ScreenDoc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("screen", ui.Box { h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { h: fixed_pt(SCREEN_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            let k = match e.screening.size { .Window => 0u64, .Phone => 1, .Side => 2 }
+            ui.kit.segments(mut v, "size$k", ["Window", "Phone", "On its side"], k, 250.0, .Dark) { i => .Screen(.Size(SCREEN_SIZES[i])) }
+            let (w, h, _) = e.screen_size()
+            words(mut v, "points", "${short(w)} × ${short(h)}", 11.5, ui.FACE_MONO, t.muted)
+            v.space()
+            small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Screen(.Undo))
+            small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Screen(.Redo))
+        }
+        v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let (width, height, _) = e.screen_size()
+            // The problems take their part from below.
+            let middle = ui.Size { w: shares.middle.w, h: shares.middle.h + shares.strip }
+            screen_picture(e, d, screen_room(middle, width, height), mut v)
+        }
+        screen_strip(e, d, shares.middle.w, mut v)
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge6", .Dark)
+        screen_side(e, d, mut v)
+    }
+}
+
+priv fn screen_picture(e: Editor, d: ScreenDoc, size: ui.Size, mut v: ui.View<Msg>) {
+    let accent = ui.Theme.dark().accent
+    v.stack("picture", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.image("image", size, e.pictures.screen)
+        let .Some(l) = e.screening.layout else { return }
+        let k = size.w / l.width
+        if !d.guides.is_empty() {
+            let guides = d.guides.clone()
+            v.canvas("guides", size) { mut c, _t =>
+                for g in guides {
+                    let at = g.at * k
+                    let (a, b) = if g.down { (ui.canvas.Pt.new(at, 0.0), ui.canvas.Pt.new(at, size.h)) } else { (ui.canvas.Pt.new(0.0, at), ui.canvas.Pt.new(size.w, at)) }
+                    c.line(a, b, ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.from_rgb(0xff5fa2, 0.9) })
+                }
+            }
+        }
+        let .Some(i) = d.now.chosen else { return }
+        if i >= l.spots.len() || !l.spots[i].shown { return }
+        let corners = l.spots[i].area.corners()
+        v.canvas("frame", size) { mut c, _t =>
+            let at = [ui.canvas.Pt.new(p.x * k, p.y * k) for p in corners]
+            // Dark below light, so that it is seen on every ground.
+            for n in 0..4u64 { c.line(at[n], at[(n + 1) % 4], ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0x000000, 0.45) }) }
+            for n in 0..4u64 { c.line(at[n], at[(n + 1) % 4], ui.canvas.StrokeStyle { width: 2.0, ink: accent }) }
+            // On a small thing they would hide it.
+            let r = if at[0].dist(at[3]) < 22.0 || at[0].dist(at[1]) < 22.0 { 2.5f32 } else { 4.0f32 }
+            for p in at {
+                c.line(ui.canvas.Pt.new(p.x - r, p.y), ui.canvas.Pt.new(p.x + r, p.y), ui.canvas.StrokeStyle { width: 2.0 * r, ink: accent })
+                c.line(ui.canvas.Pt.new(p.x - r + 1.5, p.y), ui.canvas.Pt.new(p.x + r - 1.5, p.y), ui.canvas.StrokeStyle { width: 2.0 * r - 3.0, ink: ui.Color.from_rgb(0xffffff, 1.0) })
+            }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { .. } | .Move | .Up { .. } | .Cancel => .Send(.ScreenHand(ev))
+            _ => .Pass
+        }
+    }
+}
+
+const SCREEN_KINDS: [pulse.ScreenThing.Kind; 6] = [.Text, .Button, .Slider, .Switch, .Bar, .Panel]
+
+/// Below the picture: where the chosen thing is, and what can be put on the screen.
+priv fn screen_strip(e: Editor, d: ScreenDoc, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("strip", ui.Box { h: fixed_pt(GRAPH_PART), gap: 5.0, pad: ui.Insets.xy(PAD, 6.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        let (what, tone) = e.screen_words(d)
+        v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { t.muted } else { tone_color(tone) }) }))
+        v.row("kinds", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            words(mut v, "add", "Add", 12.0, ui.FACE_REGULAR, t.subtle)
+            for i in 0..SCREEN_KINDS.len() {
+                v.row_ix(i, ui.Box { w: .Hug }) { mut v => screen_button(mut v, "button", kind_word(SCREEN_KINDS[i]), .Change(.Add(SCREEN_KINDS[i]))) }
+            }
+        }
+        v.row("sprites", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            words(mut v, "or", "or a picture", 12.0, ui.FACE_REGULAR, t.subtle)
+            let side = 30.0f32
+            let room = std.f32.max((width - 2.0 * PAD - 80.0) / (side + 9.0), 1.0).to_u64()
+            let folder = folder_of(d.name)
+            let shown = 0u64
+            for i in 0..e.items.len() {
+                let item = e.items[i]
+                if item.shape is .None || !item.name.starts_with(folder) || shown == room { continue }
+                shown += 1
+                let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34343a, 1.0)), hover_bg: .Some(t.border), radius: 5.0 })
+                v.row_ix(i, ui.Box { w: fixed_pt(side + 4.0), h: fixed_pt(side + 4.0), align: .Center, justify: .Center, style: back }) { mut v =>
+                    v.image("picture", ui.Size { w: side, h: side }, if i < e.pictures.items.len() { e.pictures.items[i] } else { ui.ImageId.none() })
+                }
+                v.on_click(.Screen(.Change(.AddPicture(item.name[folder.len()..item.name.len()].clone()))))
+                v.describe_click_label("Add ${item.name}")
+            }
+        }
+    }
+}
+
+/// What there is to say below the picture.
+fn Editor.screen_words(e: Editor, d: ScreenDoc) -> (str, Tone) {
+    if e.screening.trouble != "" { return (e.screening.trouble.clone(), .Bad) }
+    if d.trouble != "" { return (d.trouble.clone(), .Bad) }
+    let .Some(i) = d.now.chosen else { return ("Click a thing to choose it. Drag it to move it, or a corner to make it larger.", .Plain) }
+    let p = d.now.parts[i]
+    if e.screening.layout is .Some(l) && i < l.spots.len() && !l.spots[i].shown {
+        return (if p.thing.hidden { "${p.called()} is hidden until the game shows it." } else { "${p.called()} is only there ${only_words(p.thing.only)}, and so not in this picture." }, .Notice)
+    }
+    let how = if p.thing.kind == .Panel { "A panel is dragged once it is chosen" } else { "Arrows move it by one point, with ⇧ by 8. ⌥ lets it go anywhere" }
+    ("${p.called()}   x ${short(p.thing.at.x)}   y ${short(p.thing.at.y)}.   $how", .Plain)
+}
+
+const ONLY: [str; 6] = ["", "touch", "keyboard", "pad", "desktop", "web"]
+priv fn only_words(only: str) -> str {
+    match only { "touch" => "for fingers", "keyboard" => "for the keyboard", "pad" => "for a gamepad", "desktop" => "on a desktop", "web" => "in a browser", _ => "" }
+}
+
+/// The things on the screen, the highest first, above the list of sprites.
+fn part_list(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("parts", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Screen", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.text_box("file", d.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) }))
+        }
+        v.scroll("things", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            if d.now.parts.is_empty() { v.text_box("none", "There is nothing on it yet. Add a text or a button from below the picture.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+            for k in 0..d.now.parts.len() {
+                let i = d.now.parts.len() - 1 - k
+                let p = d.now.parts[i]
+                let lit = d.now.chosen == .Some(i)
+                let back = v.style(ui.Style { bg: .Some(if lit { t.accent.with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(if lit { t.accent.with_alpha(0.55) } else { t.border }), radius: 5.0, clip_children: true })
+                v.row_ix(i, ui.Box { h: fixed_pt(25.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                    let there = !(e.screening.layout is .Some(l)) || (e.screening.layout is .Some(l) && i < l.spots.len() && l.spots[i].shown)
+                    v.text_box("name", p.called(), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if there { t.text } else { t.muted }) }))
+                    words(mut v, "note", if p.thing.only != "" { p.thing.only.clone() } else if p.thing.hidden { "hidden" } else { std.text.ascii_lower_str(kind_word(p.thing.kind)) }, 11.0, ui.FACE_REGULAR, t.subtle)
+                }
+                v.on_click(.Screen(.Choose(.Some(i))))
+                v.describe_click_label("Choose $i")
+            }
+        }
+    }
+    ui.kit.divider_h(mut v, "below parts", .Dark)
+}
+
+/// The screens of a project, in the list of what it is made of.
+fn screens_part(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("screens", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Screens", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            small_button(e, mut v, "plus", if e.screening.naming is .Some(_) { .Close } else { .Plus }, "New screen", .Screen(.Plus))
+        }
+        if e.screening.naming is .Some(name) {
+            v.field("name", if e.screening.files.is_empty() { "title" } else { "Name" }, name, field_spec(mut v, .Fill)) { move s => .Screen(.NewName(move s)) }
+            v.on_key(.Enter, ui.Mods {}, .Screen(.Create))
+            v.on_key(.Escape, ui.Mods {}, .Screen(.Plus))
+            ui.kit.button(mut v, "create", "Create", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Screen(.Create))
+            if e.screening.trouble != "" { v.text_box("why", e.screening.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) })) }
+        } else if e.screening.files.is_empty() {
+            v.text_box("none", "A title, a menu or a pause is a screen. This project has none yet.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) }))
+        }
+        for i in 0..e.screening.files.len() {
+            let f = e.screening.files[i]
+            let lit = e.screen() is .Some(d) && d.name == f.name
+            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Select, 0.7) }
+                v.text_box("name", listed_name(f.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if f.problem == "" { t.text } else { tone_color(.Bad) }) }))
+                if f.problem != "" { words(mut v, "note", "broken", 11.0, ui.FACE_REGULAR, t.subtle) }
+            }
+            v.on_click(.Open(f.name.clone()))
+            v.describe_click_label("Open ${f.name}")
+        }
+    }
+}
+
+priv fn screen_field(mut v: ui.View<Msg>, e: Editor, key: str, name: str, field: ScreenField) {
+    v.field(key, name, e.typed_on_screen(field), field_spec(mut v, .Fill)) { move s => .ScreenType(field, move s) }
+    v.on_key(.Enter, ui.Mods {}, .Screen(.Apply))
+}
+
+priv fn screen_button(mut v: ui.View<Msg>, key: str, text: str, move what: ScreenDo) { ui.kit.button(mut v, key, text, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Screen(move what)) }
+
+priv fn screen_check(mut v: ui.View<Msg>, d: ScreenDoc, key: str, text: str, flag: ScreenFlag) {
+    ui.kit.checkbox(mut v, key, text, if d.flag(flag) { .Checked } else { .Unchecked }, .Screen(.Change(.Flip(flag))), .Dark)
+}
+
+/// A row with a word before it.
+priv fn field_row(mut v: ui.View<Msg>, e: Editor, key: str, word: str, fields: [(str, ScreenField)]) {
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, word)
+        for i in 0..fields.len() { screen_field(mut v, e, "f$i", fields[i].0, fields[i].1) }
+    }
+}
+
+/// Some words, of which one is chosen, as many in a row as have room. `shown` is how they are called.
+priv fn choices(mut v: ui.View<Msg>, key: str, word: str, values: [str], shown: [str], now: str, field: ScreenField) {
+    let t = ui.Theme.dark()
+    let lines: Vec<Vec<u64>> = [[]]
+    let used = 0.0f32
+    for i in 0..values.len() {
+        let w = v.measure_text(shown[i], ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 20.0
+        if used + w > SIDE - 24.0 - 70.0 && used > 0.0 {
+            lines.push([])
+            used = 0.0
+        }
+        used += w
+        let last = lines.len() - 1
+        lines[last].push(i)
+    }
+    v.row(key, ui.Box { gap: 6.0 }) { mut v =>
+        label(mut v, word)
+        v.col("lines", ui.Box { gap: 4.0 }) { mut v =>
+            for k in 0..lines.len() { v.row_ix(k, ui.Box { gap: 4.0 }) { mut v =>
+                for i in lines[k] {
+                    let lit = values[i] == now
+                    let back = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.border }), hover_bg: .Some(if lit { t.accent } else { t.subtle.with_alpha(0.5) }), radius: 5.0 })
+                    v.row_ix(i, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v => words(mut v, "name", shown[i], 12.0, ui.FACE_MEDIUM, t.text) }
+                    v.on_click(.Screen(.Change(.Set(field, values[i].clone()))))
+                    v.describe_click_label("$word ${shown[i]}")
+                }
+            } }
+        }
+    }
+}
+
+priv fn color_row(mut v: ui.View<Msg>, e: Editor, key: str, word: str, hint: str, field: ScreenField) {
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, word)
+        if Ink.from_hex(e.typed_on_screen(field)) is .Some(ink) { v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(color_of(ink)), radius: 4.0, border_w: 1.0, border: .Some(ui.Theme.dark().subtle) }) }) }
+        screen_field(mut v, e, "hex", hint, field)
+    }
+}
+
+/// What is chosen, or the screen itself, and all that can be set of it.
+priv fn screen_side(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+        if d.chosen() is .Some(thing) { part_settings(e, d, thing, mut v) } else { whole_screen(e, d, mut v) }
+        let code = e.screen_code()
+        if !code.is_empty() {
+            ui.kit.divider_h(mut v, "h9", .Dark)
+            v.row("codehead", ui.Box { align: .Center }) { mut v =>
+                head(mut v, "title", "In your game")
+                v.space()
+                ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .CopyCode)
+            }
+            code_box(mut v, code)
+        }
+    }
+}
+
+priv fn apply_button(mut v: ui.View<Msg>, e: Editor) {
+    if e.is_typing_on_screen() { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Screen(.Apply)) }
+}
+
+priv fn whole_screen(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    head(mut v, "title", base_name(d.name))
+    v.col("how", ui.Box { gap: 7.0 }) { mut v =>
+        screen_check(mut v, d, "top", "Opens on top of what is there", .OnTop)
+        if d.flag(.OnTop) { screen_check(mut v, d, "goes on", "The game below goes on", .GoesOn) }
+        screen_check(mut v, d, "slides", "Slides in", .Slides)
+        screen_check(mut v, d, "plays", "The game is played here", .Plays)
+    }
+    ui.kit.divider_h(mut v, "h1", .Dark)
+    let folder = folder_of(d.name)
+    let values: Vec<str> = [""]
+    let shown: Vec<str> = ["The game"]
+    for f in e.arranging.files { if folder_of(f) == folder {
+        values.push(base_name(f))
+        shown.push(without_ending(base_name(f)))
+    } }
+    choices(mut v, "scene", "Behind it", values, shown, d.now.head.scene, .Scene)
+    if d.now.head.scene != "" {
+        field_row(mut v, e, "view", "Looks at", [("X", .ViewX), ("Y", .ViewY)])
+        field_row(mut v, e, "zoom", "Closer by", [("1", .Zoom)])
+    }
+    color_row(mut v, e, "shade", "Shade", "none, or #00000080", .Shade)
+    ui.kit.divider_h(mut v, "h2", .Dark)
+    v.text_box("fits", "This much has to fit in every window. In a larger one everything grows, up to so many times.", .Fill, .Hug, quiet)
+    field_row(mut v, e, "area", "Fits", [("Wide", .AreaW), ("High", .AreaH)])
+    field_row(mut v, e, "grow", "Grows to", [("2", .Grow)])
+    apply_button(mut v, e)
+    if !d.now.head.keys.is_empty() {
+        ui.kit.divider_h(mut v, "h3", .Dark)
+        head(mut v, "keyhead", "Keys")
+        v.col("keys", ui.Box { gap: 3.0 }) { mut v =>
+            for i in 0..d.now.head.keys.len() {
+                v.row_ix(i, ui.Box { h: fixed_pt(26.0), gap: 6.0, align: .Center }) { mut v =>
+                    v.text_box("what", keys_line(d.now.head.keys[i]), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.text) }))
+                    small_button(e, mut v, "drop", .Close, "Remove", .Screen(.Change(.DropKeys(i))))
+                }
+            }
+        }
+    }
+}
+
+/// "escape, p, start on a gamepad: opens pause".
+fn keys_line(k: pulse.ScreenKeys) -> str {
+    let names = k.keys.clone()
+    for p in k.pads { names.push("$p on a gamepad") }
+    if k.left { names.push("leaving the window") }
+    let deeds: Vec<str> = []
+    if k.open != "" { deeds.push("opens ${k.open}") }
+    if k.back { deeds.push("goes back") }
+    if k.quit { deeds.push("quits") }
+    if k.say != "" { deeds.push("says ${k.say}") }
+    "${std.text.join(names, ", ")}: ${std.text.join(deeds, ", ")}"
+}
+
+priv fn part_settings(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let kind = thing.kind
+    v.row("top", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        head(mut v, "title", kind_word(kind))
+        v.space()
+        screen_button(mut v, "another", "Another", .Change(.Duplicate))
+        screen_button(mut v, "remove", "Remove", .Change(.Remove))
+    }
+    if kind is .Text | .Button { field_row(mut v, e, "text", "Says", [("Text", .Text)]) }
+    field_row(mut v, e, "name", "Name", [("for your code", .Name)])
+    if kind == .Button {
+        ui.kit.divider_h(mut v, "h1", .Dark)
+        head(mut v, "deed", "When it is pressed")
+        let beside = e.screens_beside(d)
+        let values: Vec<str> = [""]
+        let shown: Vec<str> = ["nothing"]
+        for n in beside { if n != screen_name(d.name) {
+            values.push(n.clone())
+            shown.push(n.clone())
+        } }
+        if thing.open != "" && !values.contains(thing.open) {
+            values.push(thing.open.clone())
+            shown.push("${thing.open} (missing)")
+        }
+        choices(mut v, "open", "Opens", values, shown, thing.open, .Open)
+        v.row("deeds", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "Or")
+            screen_check(mut v, d, "back", "goes back", .Back)
+            screen_check(mut v, d, "quit", "quits", .Quit)
+        }
+        field_row(mut v, e, "say", "Tells you", [("a word, such as restart", .Say)])
+    }
+    if kind is .Slider | .Switch {
+        ui.kit.divider_h(mut v, "h1", .Dark)
+        choices(mut v, "known", "Changes", KNOWN_SETTINGS, ["music", "effects", "ambience", "full screen"], thing.setting, .Setting)
+        field_row(mut v, e, "setting", "or yours", [("the name of a setting", .Setting)])
+    }
+    if kind == .Slider {
+        field_row(mut v, e, "range", "From, to", [("0", .Low), ("1", .High)])
+        field_row(mut v, e, "value", "At first", [("0", .Value)])
+        field_row(mut v, e, "step", "One key", [("0.1", .Step)])
+    }
+    if kind == .Switch { field_row(mut v, e, "value", "At first", [("0 is off, 1 is on", .Value)]) }
+    if kind == .Bar { field_row(mut v, e, "range", "From, to", [("0", .Low), ("1", .High)]); field_row(mut v, e, "value", "Now", [("0", .Value)]) }
+    ui.kit.divider_h(mut v, "h2", .Dark)
+    v.row("hold", ui.Box { gap: 6.0 }) { mut v =>
+        label(mut v, "Holds on")
+        v.col("grid", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+            for r in 0..3u64 { v.row_ix(r, ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                for c in 0..3u64 {
+                    let h = HOLDS[r * 3 + c]
+                    let lit = thing.hold == h
+                    v.row_ix(c, ui.Box { w: fixed_pt(30.0), h: fixed_pt(20.0), style: v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.border }), hover_bg: .Some(if lit { t.accent } else { t.subtle.with_alpha(0.5) }), radius: 3.0 }) }) { mut _v => }
+                    v.on_click(.Screen(.Change(.Hold(h))))
+                    v.describe_click_label("Hold on to ${hold_words(h)}")
+                }
+            } }
+        }
+        v.text_box("where", hold_words(thing.hold), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+    }
+    field_row(mut v, e, "at", "Place", [("X", .X), ("Y", .Y)])
+    if !(kind is .Text | .Picture) { field_row(mut v, e, "area", "Size", [("Wide", .W), ("High", .H)]) }
+    if kind is .Text | .Button { field_row(mut v, e, "size", "Letters", [("28", .Size)]) }
+    if kind == .Text {
+        choices(mut v, "align", "Goes", ["", "left", "center", "right"], ["by itself", "from left", "centred", "to right"], d.field(.Align), .Align)
+        v.row("outline", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "Edge")
+            screen_check(mut v, d, "outline", "Dark, to read it over a picture", .Outline)
+        }
+    }
+    if !(kind is .Slider | .Switch) { color_row(mut v, e, "color", if kind == .Picture { "Tint" } else { "Colour" }, "as in the look", .Color) }
+    if kind == .Bar { color_row(mut v, e, "color to", "to", "the same", .ColorTo) }
+    if kind is .Picture | .Slider | .Bar { sprite_part(e, d, thing, mut v) }
+    ui.kit.divider_h(mut v, "h4", .Dark)
+    choices(mut v, "only", "Only", ONLY, ["everywhere", "touch", "keyboard", "gamepad", "desktop", "browser"], thing.only, .Only)
+    v.col("flags", ui.Box { gap: 7.0 }) { mut v =>
+        if kind is .Button | .Slider | .Switch {
+            screen_check(mut v, d, "first", "Chosen when the screen opens", .First)
+            screen_check(mut v, d, "off", "Cannot be chosen, until the game says so", .Off)
+        }
+        screen_check(mut v, d, "hidden", "Hidden, until the game shows it", .Hidden)
+    }
+    v.row("order", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Order")
+        screen_button(mut v, "raise", "Higher  ]", .Change(.Raise))
+        screen_button(mut v, "lower", "Lower  [", .Change(.Lower))
+    }
+    apply_button(mut v, e)
+}
+
+/// The sprite of a picture, or of what moves along a slider or a bar.
+priv fn sprite_part(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: ui.View<Msg>) {
+    let folder = folder_of(d.name)
+    let values: Vec<str> = if thing.kind == .Picture { [] } else { [""] }
+    let shown: Vec<str> = if thing.kind == .Picture { [] } else { ["none"] }
+    let plays: Vec<str> = []
+    for item in e.items { if item.shape is .Some(_) && folder_of(item.name) == folder {
+        values.push(base_name(item.name))
+        shown.push(without_ending(base_name(item.name)))
+        if base_name(item.name) == thing.sprite { plays = item.plays.clone() }
+    } }
+    choices(mut v, "sprite", "Sprite", values, shown, thing.sprite, .Sprite)
+    if thing.sprite == "" { return }
+    // The first needs no name.
+    if plays.len() > 1 { choices(mut v, "play", "Plays", [if i == 0 { "" } else { plays[i].clone() } for i in 0..plays.len()], plays, thing.play, .Play) }
+    v.row("scale", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Scale")
+        screen_field(mut v, e, "n", "3", .Scale)
+        screen_button(mut v, "draw", "Edit pixels", .Draw)
+    }
+}
+
+fn hold_words(h: pulse.ScreenThing.Hold) -> str {
+    match h {
+        .TopLeft => "the top left corner", .Top => "the top", .TopRight => "the top right corner", .Left => "the left", .Middle => "the middle"
+        .Right => "the right", .BottomLeft => "the bottom left corner", .Bottom => "the bottom", .BottomRight => "the bottom right corner"
+    }
+}

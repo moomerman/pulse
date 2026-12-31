@@ -1,0 +1,723 @@
+/// A screen that is open: what is on it, which of that is chosen, and what has been done. Nothing here reads or writes a file.
+namespace editor
+
+/// One thing on a screen, and what its part of the file has besides that pulse does not know, as `"key": value`.
+@derive(Eq)
+struct ScreenPart { thing: pulse.ScreenThing, others: Vec<str> = [] }
+
+/// Everything that undo brings back.
+@derive(Eq)
+struct ScreenState {
+    /// The file without its things.
+    head: pulse.ScreenFile
+    /// From the lowest to the highest.
+    parts: Vec<ScreenPart>
+    chosen: Option<u64> = .None
+}
+
+struct ScreenDoc {
+    /// Among the assets.
+    name: str
+    now: ScreenState
+    /// Of the whole file, as `ScreenPart.others`.
+    others: Vec<str> = []
+    undo: Vec<ScreenState> = []
+    redo: Vec<ScreenState> = []
+    held: Option<ScreenHeld> = .None
+    /// The lines that what is held keeps to, in the points of the file.
+    guides: Vec<Guide> = []
+    /// Another number whenever it looks different.
+    rev: u64 = 0
+    unsaved: bool = false
+    saves: u64 = 0
+    /// What the file had last, and when that was.
+    written: str = ""
+    stamp: str = ""
+    /// Why it cannot be saved or shown, or what the file has become that is no screen.
+    trouble: str = ""
+}
+
+/// How it was when the pointer took hold of something: where the pointer was, and where the thing.
+struct ScreenHeld { before: ScreenState, from: pulse.Vec2, area: pulse.Rect, grip: ScreenGrip, moved: bool = false }
+
+/// All of a thing, or one of its corners, clockwise from the top left.
+@derive(Copy, Eq, Show)
+enum ScreenGrip { All, Corner(u64) }
+
+/// A line down at `at`, or one across.
+@derive(Copy, Eq, Show)
+struct Guide { down: bool, at: f32 }
+
+priv const FILE_KEYS: [str; 13] = ["scene", "view", "zoom", "shade", "on_top", "plays", "goes_on", "slides", "area", "grow", "look", "keys", "things"]
+priv const THING_KEYS: [str; 28] = [
+    "kind", "name", "hold", "at", "w", "h", "hidden", "only", "text", "size", "color", "outline", "align", "sprite", "play", "scale", "setting", "value", "low", "high", "step", "color_to"
+    "open", "back", "quit", "say", "first", "off"
+]
+
+fn is_screen(name: str) -> bool { name.ends_with(".screen") }
+
+/// What buttons call it: `pause` for `menus/pause.screen`.
+fn screen_name(name: str) -> str { without_ending(base_name(name)) }
+
+fn ScreenDoc.open(name: str, text: str) -> ScreenDoc fails { pulse.Error } {
+    let file = pulse.ScreenFile.parse(std.bytes.of_str(text))?
+    let all = std.json.decode<std.json.Value>(text) catch { _ => std.json.Value.Null }
+    let list = all.get("things") catch { _ => std.json.Value.Null }
+    let parts: Vec<ScreenPart> = []
+    for i in 0..file.things.len() {
+        let others: Vec<str> = []
+        if list is .List { items } { if i < std.buf.len(items) { add_others(mut others, .Some(items[i].clone()), THING_KEYS) } }
+        parts.push(ScreenPart { thing: file.things[i].clone(), others: move others })
+    }
+    let others: Vec<str> = []
+    add_others(mut others, .Some(move all), FILE_KEYS)
+    file.things = []
+    ScreenDoc { name: name.clone(), now: ScreenState { head: move file, parts: move parts }, others: move others, written: text.clone() }
+}
+
+/// As the game would read it.
+fn ScreenDoc.file(d: ScreenDoc) -> pulse.ScreenFile {
+    let f = d.now.head.clone()
+    f.things = [p.thing.clone() for p in d.now.parts]
+    f
+}
+
+/// What goes in the file: a thing on each line, and only what is not as it would be anyway.
+fn ScreenDoc.text(d: ScreenDoc) -> str {
+    let f = d.now.head
+    let usual = pulse.ScreenFile {}
+    let lines: Vec<str> = []
+    if f.scene != "" { lines.push("\"scene\": ${std.json.encode(f.scene)}") }
+    if f.view != usual.view { lines.push("\"view\": ${pair(f.view)}") }
+    if f.zoom != usual.zoom { lines.push("\"zoom\": ${short(f.zoom)}") }
+    if f.on_top { lines.push("\"on_top\": true") }
+    if f.plays { lines.push("\"plays\": true") }
+    if f.goes_on { lines.push("\"goes_on\": true") }
+    if f.slides { lines.push("\"slides\": true") }
+    if f.shade != "" { lines.push("\"shade\": ${std.json.encode(f.shade)}") }
+    if f.area != usual.area { lines.push("\"area\": ${pair(f.area)}") }
+    if f.grow != usual.grow { lines.push("\"grow\": ${short(f.grow)}") }
+    if f.look != "" { lines.push("\"look\": ${std.json.encode(f.look)}") }
+    for o in d.others { lines.push(o.clone()) }
+    if !f.keys.is_empty() { lines.push(if f.keys.len() == 1 { "\"keys\": [${keys_text(f.keys[0])}]" } else { "\"keys\": [\n        ${std.text.join([keys_text(k) for k in f.keys], ",\n        ")}\n    ]" }) }
+    let parts: Vec<str> = ["        ${part_text(p)}" for p in d.now.parts]
+    lines.push(if parts.is_empty() { "\"things\": []" } else { "\"things\": [\n${std.text.join(parts, ",\n")}\n    ]" })
+    "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
+}
+
+priv fn pair(v: pulse.Vec2) -> str { "{ \"x\": ${short(v.x)}, \"y\": ${short(v.y)} }" }
+priv fn name_list(names: [str]) -> str { "[${std.text.join([std.json.encode(n) for n in names], ", ")}]" }
+
+priv fn keys_text(k: pulse.ScreenKeys) -> str {
+    let fields: Vec<str> = []
+    if !k.keys.is_empty() { fields.push("\"keys\": ${name_list(k.keys)}") }
+    if !k.pads.is_empty() { fields.push("\"pads\": ${name_list(k.pads)}") }
+    if k.left { fields.push("\"left\": true") }
+    add_deed(mut fields, k.open, k.back, k.quit, k.say)
+    "{ ${std.text.join(fields, ", ")} }"
+}
+
+priv fn add_deed(mut fields: Vec<str>, open: str, back: bool, quit: bool, say: str) {
+    if open != "" { fields.push("\"open\": ${std.json.encode(open)}") }
+    if back { fields.push("\"back\": true") }
+    if quit { fields.push("\"quit\": true") }
+    if say != "" { fields.push("\"say\": ${std.json.encode(say)}") }
+}
+
+priv fn part_text(p: ScreenPart) -> str {
+    let t = p.thing
+    let usual = pulse.ScreenThing { kind: t.kind }
+    let fields: Vec<str> = ["\"kind\": ${std.json.encode(t.kind)}"]
+    if t.name != "" { fields.push("\"name\": ${std.json.encode(t.name)}") }
+    if t.text != "" { fields.push("\"text\": ${std.json.encode(t.text)}") }
+    if t.setting != "" { fields.push("\"setting\": ${std.json.encode(t.setting)}") }
+    if t.value != usual.value { fields.push("\"value\": ${short(t.value)}") }
+    if t.low != usual.low { fields.push("\"low\": ${short(t.low)}") }
+    if t.high != usual.high { fields.push("\"high\": ${short(t.high)}") }
+    if t.step != usual.step { fields.push("\"step\": ${short(t.step)}") }
+    if t.hold != usual.hold { fields.push("\"hold\": ${std.json.encode(t.hold)}") }
+    if t.at != usual.at { fields.push("\"at\": ${pair(t.at)}") }
+    if t.w != usual.w { fields.push("\"w\": ${short(t.w)}") }
+    if t.h != usual.h { fields.push("\"h\": ${short(t.h)}") }
+    if t.align is .Some(a) { fields.push("\"align\": ${std.json.encode(a)}") }
+    if t.size != usual.size { fields.push("\"size\": ${short(t.size)}") }
+    if t.outline { fields.push("\"outline\": true") }
+    if t.color != "" { fields.push("\"color\": ${std.json.encode(t.color)}") }
+    if t.color_to != "" { fields.push("\"color_to\": ${std.json.encode(t.color_to)}") }
+    if t.sprite != "" { fields.push("\"sprite\": ${std.json.encode(t.sprite)}") }
+    if t.play != "" { fields.push("\"play\": ${std.json.encode(t.play)}") }
+    if t.scale != usual.scale { fields.push("\"scale\": ${short(t.scale)}") }
+    if t.only != "" { fields.push("\"only\": ${std.json.encode(t.only)}") }
+    if t.hidden { fields.push("\"hidden\": true") }
+    if t.off { fields.push("\"off\": true") }
+    if t.first { fields.push("\"first\": true") }
+    add_deed(mut fields, t.open, t.back, t.quit, t.say)
+    for o in p.others { fields.push(o.clone()) }
+    "{ ${std.text.join(fields, ", ")} }"
+}
+
+fn kind_word(k: pulse.ScreenThing.Kind) -> str {
+    match k { .Text => "Text", .Button => "Button", .Slider => "Slider", .Switch => "Switch", .Picture => "Picture", .Panel => "Panel", .Bar => "Bar" }
+}
+
+/// Its name, or what it says, or its sprite, or its kind.
+fn ScreenPart.called(p: ScreenPart) -> str {
+    let t = p.thing
+    if t.name != "" { t.name.clone() } else if t.text != "" { t.text.replace("\n", " ") } else if t.setting != "" { t.setting.clone() } else if t.sprite != "" { without_ending(base_name(t.sprite)) } else { std.text.ascii_lower_str(kind_word(t.kind)) }
+}
+
+fn ScreenDoc.chosen(d: ScreenDoc) -> Option<view pulse.ScreenThing> {
+    let .Some(i) = d.now.chosen else { return .None }
+    if i < d.now.parts.len() { .Some(d.now.parts[i].thing) } else { .None }
+}
+
+fn ScreenDoc.choose(mut d: ScreenDoc, which: Option<u64>) {
+    d.release()
+    d.now.chosen = if which is .Some(i) && i < d.now.parts.len() { .Some(i) } else { .None }
+}
+
+/// The first that is called so.
+fn ScreenDoc.part_called(d: ScreenDoc, name: str) -> Option<u64> {
+    for i in 0..d.now.parts.len() { if d.now.parts[i].called() == name { return .Some(i) } }
+    .None
+}
+
+/// The highest thing at a point of the file, but a panel only if nothing else is there, also below it.
+fn ScreenDoc.find_at(d: ScreenDoc, at: pulse.Vec2, layout: pulse.ScreenLayout) -> Option<u64> {
+    let panel: Option<u64> = .None
+    let i = std.num.min(d.now.parts.len(), layout.spots.len())
+    while i > 0 {
+        i -= 1
+        // A little around small ones, too.
+        let s = layout.spots[i]
+        if !s.shown || !s.area.inset(-2.0).contains(at) { continue }
+        if d.now.parts[i].thing.kind != .Panel { return .Some(i) }
+        if panel is .None { panel = .Some(i) }
+    }
+    panel
+}
+
+/// Takes hold of what is at a point, and chooses it, or of a corner of what is chosen if `reach` is as far as that is. A panel is only chosen, unless
+/// it is that already: whoever wants to drag what is on it would often drag the paper instead. False if there is nothing.
+fn ScreenDoc.press(mut d: ScreenDoc, at: pulse.Vec2, layout: pulse.ScreenLayout, reach: f32) -> bool {
+    d.release()
+    if d.now.chosen is .Some(i) { if i < layout.spots.len() && layout.spots[i].shown {
+        let corners = layout.spots[i].area.corners()
+        for k in 0..4u64 { if corners[k].distance(at) <= reach {
+            d.held = .Some(ScreenHeld { before: d.now.clone(), from: at, area: layout.spots[i].area, grip: .Corner(k) })
+            return true
+        } }
+    } }
+    let before = d.now.chosen
+    d.now.chosen = d.find_at(at, layout)
+    let .Some(i) = d.now.chosen else { return false }
+    if d.now.parts[i].thing.kind == .Panel && before != .Some(i) { return true }
+    d.held = .Some(ScreenHeld { before: d.now.clone(), from: at, area: layout.spots[i].area, grip: .All })
+    true
+}
+
+/// How near something has to come to a line to keep to it, in points of the file.
+priv const NEAR: f32 = 4.0
+
+/// `free` is without the grid of whole points, and without keeping to what is beside it.
+fn ScreenDoc.drag(mut d: ScreenDoc, to: pulse.Vec2, layout: pulse.ScreenLayout, free: bool) {
+    let (from, area, grip, moved) = if d.held is .Some(h) { (h.from, h.area, h.grip, h.moved) } else { return }
+    let .Some(i) = d.now.chosen else { return }
+    let by = to.sub(from)
+    // A click is no drag, however unsteady the hand.
+    if !moved && by.length() * layout.scale < 3.0 { return }
+    if d.held.take() is .Some(h) { d.held = .Some(ScreenHeld { moved: true, ..h }) }
+    d.guides = []
+    let (columns, rows) = d.lines_beside(i, layout)
+    match grip {
+        .All => {
+            let r = pulse.Rect { x: area.x + by.x, y: area.y + by.y, ..area }
+            if !free {
+                r.x += keep_to(columns, [r.x, r.x + r.w / 2.0, r.x + r.w], true, mut d.guides)
+                r.y += keep_to(rows, [r.y, r.y + r.h / 2.0, r.y + r.h], false, mut d.guides)
+            }
+            // By how far it is moved, so that a place with decimals keeps them.
+            let start = if d.held is .Some(h) { h.before.parts[i].thing.at } else { return }
+            let next = start.add(pulse.Vec2 { x: r.x - area.x, y: r.y - area.y })
+            if !free && d.guides.is_empty() { next = pulse.Vec2 { x: std.f32.round(next.x), y: std.f32.round(next.y) } }
+            if d.now.parts[i].thing.at != next {
+                d.now.parts[i].thing.at = next
+                d.changed()
+            }
+        }
+        .Corner(k) => {
+            let across = if k == 1 || k == 2 { 1.0f32 } else { 0.0 }
+            let down = if k >= 2 { 1.0f32 } else { 0.0 }
+            let fixed = pulse.Vec2 { x: area.x + area.w * (1.0 - across), y: area.y + area.h * (1.0 - down) }
+            let corner = pulse.Vec2 { x: area.x + area.w * across + by.x, y: area.y + area.h * down + by.y }
+            if !free {
+                corner.x += keep_to(columns, [corner.x], true, mut d.guides)
+                corner.y += keep_to(rows, [corner.y], false, mut d.guides)
+            }
+            let w = std.f32.max((corner.x - fixed.x) * (2.0 * across - 1.0), 4.0)
+            let h = std.f32.max((corner.y - fixed.y) * (2.0 * down - 1.0), 4.0)
+            d.resize_held(i, fixed, across, down, w, h, layout, free)
+        }
+    }
+}
+
+/// So that the corner opposite to the one that is held stays at `fixed`.
+priv fn ScreenDoc.resize_held(mut d: ScreenDoc, i: u64, fixed: pulse.Vec2, across: f32, down: f32, w: f32, h: f32, layout: pulse.ScreenLayout, free: bool) {
+    let (before, area) = if d.held is .Some(x) { (x.before.parts[i].thing.clone(), x.area) } else { return }
+    let t = d.now.parts[i].thing.clone()
+    let (nw, nh) = (w, h)
+    if t.kind is .Text | .Picture {
+        // These keep their shape.
+        d.guides = []
+        let k = std.f32.max(w / std.f32.max(area.w, 1.0), h / std.f32.max(area.h, 1.0))
+        if t.kind == .Text {
+            t.size = std.f32.max(std.f32.round(before.size * k), 4.0)
+            k = t.size / before.size
+        } else {
+            t.scale = std.f32.max(if free { before.scale * k } else { std.f32.round(before.scale * k * 2.0) / 2.0 }, 0.5)
+            k = t.scale / before.scale
+        }
+        nw = area.w * k
+        nh = area.h * k
+    } else {
+        if !free && d.guides.is_empty() {
+            nw = std.f32.round(w)
+            nh = std.f32.round(h)
+        }
+        t.w = nw
+        t.h = nh
+    }
+    // `at` moves some point of it, which is so far from the edges that it has.
+    let (px, py) = held_part(t)
+    let x = fixed.x - nw * (1.0 - across) + nw * px
+    let y = fixed.y - nh * (1.0 - down) + nh * py
+    let (bx, by) = (area.x + area.w * px, area.y + area.h * py)
+    let at = before.at.add(pulse.Vec2 { x: x - bx, y: y - by })
+    t.at = pulse.Vec2 { x: std.f32.round(at.x * 2.0) / 2.0, y: std.f32.round(at.y * 2.0) / 2.0 }
+    if d.now.parts[i].thing != t {
+        d.now.parts[i].thing = move t
+        d.changed()
+    }
+}
+
+/// Which part of a thing is at `at`, from 0, left or top, to 1.
+priv fn held_part(t: pulse.ScreenThing) -> (f32, f32) {
+    let (x, y) = hold_corner(t.hold)
+    if t.kind == .Text { if t.align is .Some(a) { return (match a { .Left => 0.0, .Center => 0.5, .Right => 1.0 }, y) } }
+    (x, y)
+}
+
+const HOLDS: [pulse.ScreenThing.Hold; 9] = [.TopLeft, .Top, .TopRight, .Left, .Middle, .Right, .BottomLeft, .Bottom, .BottomRight]
+
+/// From 0, left or top, to 1, right or bottom.
+priv fn hold_corner(h: pulse.ScreenThing.Hold) -> (f32, f32) {
+    let k = 0u64
+    while k < HOLDS.len() && HOLDS[k] != h { k += 1 }
+    ((k % 3).to_f32() / 2.0, (k / 3).to_f32() / 2.0)
+}
+
+/// Lines down and across that a thing can keep to: the edges and middles of the others, and the middle of the window.
+priv fn ScreenDoc.lines_beside(d: ScreenDoc, thing: u64, layout: pulse.ScreenLayout) -> (Vec<f32>, Vec<f32>) {
+    let columns: Vec<f32> = [layout.width / 2.0]
+    let rows: Vec<f32> = [layout.height / 2.0]
+    for i in 0..std.num.min(layout.spots.len(), d.now.parts.len()) {
+        let s = layout.spots[i]
+        if i == thing || !s.shown || s.area.w <= 0.0 { continue }
+        for k in [0.0f32, 0.5, 1.0] {
+            columns.push(s.area.x + k * s.area.w)
+            rows.push(s.area.y + k * s.area.h)
+        }
+    }
+    (move columns, move rows)
+}
+
+/// How far to go for the nearest line, which becomes a guide.
+priv fn keep_to(lines: [f32], places: [f32], down: bool, mut guides: Vec<Guide>) -> f32 {
+    let best: Option<(f32, f32)> = .None
+    for l in lines { for p in places {
+        let by = l - p
+        if std.f32.abs(by) <= NEAR && (best is .None || std.f32.abs(by) < std.f32.abs((best ?? (0.0, 0.0)).0)) { best = .Some((by, l)) }
+    } }
+    let .Some((by, at)) = best else { return 0.0 }
+    guides.push(Guide { down, at })
+    by
+}
+
+priv fn ScreenDoc.changed(mut d: ScreenDoc) { d.rev += 1 }
+
+/// The end of a drag. If anything is different now, that is one step to undo.
+fn ScreenDoc.release(mut d: ScreenDoc) {
+    d.guides = []
+    let .Some(h) = d.held.take() else { return }
+    let ScreenHeld { before, .. } = move h
+    d.done(move before)
+}
+
+fn ScreenDoc.give_up(mut d: ScreenDoc) {
+    d.guides = []
+    let .Some(h) = d.held.take() else { return }
+    let ScreenHeld { before, .. } = move h
+    d.now = move before
+    d.changed()
+}
+
+/// Remembers how it was, if it is different now.
+priv fn ScreenDoc.done(mut d: ScreenDoc, move before: ScreenState) {
+    if before.head == d.now.head && before.parts == d.now.parts { return }
+    d.undo.push(move before)
+    if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
+    d.redo.clear()
+    d.unsaved = true
+    d.changed()
+}
+
+fn ScreenDoc.step_back(mut d: ScreenDoc) {
+    d.release()
+    let .Ok(p) = try d.undo.pop() else { return }
+    d.redo.push(std.mem.replace(mut d.now, move p))
+    d.unsaved = true
+    d.changed()
+}
+
+fn ScreenDoc.step_forward(mut d: ScreenDoc) {
+    d.release()
+    let .Ok(p) = try d.redo.pop() else { return }
+    d.undo.push(std.mem.replace(mut d.now, move p))
+    d.unsaved = true
+    d.changed()
+}
+
+/// Another program has written the file. That is one step to undo, too.
+fn ScreenDoc.reload(mut d: ScreenDoc, move newer: ScreenDoc) {
+    d.release()
+    let name = if d.chosen() is .Some(t) { t.name.clone() } else { "" }
+    let chosen = d.now.chosen
+    let ScreenDoc { now, others, written, .. } = move newer
+    now.chosen = if chosen is .Some(i) && i < now.parts.len() && now.parts[i].thing.name == name { chosen } else { .None }
+    d.done(std.mem.replace(mut d.now, move now))
+    d.others = move others
+    d.written = move written
+    d.unsaved = false
+    d.trouble = ""
+    d.changed()
+}
+
+/// A setting that is typed in, or one of several words. Of the chosen thing, or of the screen.
+@derive(Copy, Eq, Show)
+enum ScreenField {
+    Name, Text, X, Y, W, H, Size, Color, ColorTo, Scale, Setting, Value, Low, High, Step, Say, Open, Only, Sprite, Play, Align
+    Scene, ViewX, ViewY, Zoom, Shade, AreaW, AreaH, Grow
+}
+const SCREEN_FIELDS: [ScreenField; 29] = [
+    .Name, .Text, .X, .Y, .W, .H, .Size, .Color, .ColorTo, .Scale, .Setting, .Value, .Low, .High, .Step, .Say, .Open, .Only, .Sprite, .Play, .Align
+    .Scene, .ViewX, .ViewY, .Zoom, .Shade, .AreaW, .AreaH, .Grow
+]
+
+/// What a script calls them, in the same order.
+const SCREEN_WORDS: [str; 29] = [
+    "name", "text", "x", "y", "w", "h", "size", "color", "color-to", "scale", "setting", "value", "low", "high", "step", "say", "open", "only", "sprite", "play", "align"
+    "scene", "view-x", "view-y", "zoom", "shade", "area-w", "area-h", "grow"
+]
+
+fn ScreenField.place(f: ScreenField) -> u64 {
+    for i in 0..SCREEN_FIELDS.len() { if SCREEN_FIELDS[i] == f { return i } }
+    0
+}
+fn ScreenField.is_of_screen(f: ScreenField) -> bool { f.place() >= ScreenField.Scene.place() }
+
+/// Something that is so, or not.
+@derive(Copy, Eq, Show)
+enum ScreenFlag { Hidden, Outline, Back, Quit, First, Off, OnTop, Plays, GoesOn, Slides }
+const SCREEN_FLAGS: [ScreenFlag; 10] = [.Hidden, .Outline, .Back, .Quit, .First, .Off, .OnTop, .Plays, .GoesOn, .Slides]
+
+/// What a field says. `""` if nothing is chosen that has it.
+fn ScreenDoc.field(d: ScreenDoc, f: ScreenField) -> str {
+    let h = d.now.head
+    match f {
+        .Scene => return h.scene.clone()
+        .ViewX => return short(h.view.x)
+        .ViewY => return short(h.view.y)
+        .Zoom => return short(h.zoom)
+        .Shade => return h.shade.clone()
+        .AreaW => return short(h.area.x)
+        .AreaH => return short(h.area.y)
+        .Grow => return short(h.grow)
+        _ => {}
+    }
+    let .Some(t) = d.chosen() else { return "" }
+    match f {
+        .Name => t.name.clone()
+        // It is one line where it is typed.
+        .Text => t.text.replace("\n", "\\n")
+        .X => short(t.at.x), .Y => short(t.at.y), .W => short(t.w), .H => short(t.h)
+        .Size => short(t.size), .Scale => short(t.scale)
+        .Color => t.color.clone(), .ColorTo => t.color_to.clone()
+        .Setting => t.setting.clone()
+        .Value => short(t.value), .Low => short(t.low), .High => short(t.high), .Step => short(t.step)
+        .Say => t.say.clone(), .Open => t.open.clone(), .Only => t.only.clone(), .Sprite => t.sprite.clone(), .Play => t.play.clone()
+        .Align => if t.align is .Some(a) { match a { .Left => "left", .Center => "center", .Right => "right" } } else { "" }
+        _ => ""
+    }
+}
+
+fn ScreenDoc.flag(d: ScreenDoc, f: ScreenFlag) -> bool {
+    let h = d.now.head
+    match f {
+        .OnTop => return h.on_top
+        .Plays => return h.plays
+        .GoesOn => return h.goes_on
+        .Slides => return h.slides
+        _ => {}
+    }
+    let .Some(t) = d.chosen() else { return false }
+    match f { .Hidden => t.hidden, .Outline => t.outline, .Back => t.back, .Quit => t.quit, .First => t.first, .Off => t.off, _ => false }
+}
+
+enum ScreenChange {
+    Set(ScreenField, str), Flip(ScreenFlag), Nudge(f32, f32)
+    /// Holds on to something else, and stays where it is in a window like the one that is shown.
+    Hold(pulse.ScreenThing.Hold)
+    Raise, Lower, Duplicate, Remove
+    /// Another thing in the middle of the window, above all others.
+    Add(pulse.ScreenThing.Kind), AddPicture(str)
+    /// Of the keys of the screen.
+    DropKeys(u64)
+}
+
+/// Changes the chosen thing or the screen, as one step to undo. Returns why not, or `""`.
+fn ScreenDoc.change(mut d: ScreenDoc, what: ScreenChange, layout: Option<pulse.ScreenLayout>) -> str {
+    d.release()
+    let before = d.now.clone()
+    let why = d.make(what, layout)
+    if why != "" { d.now = move before } else { d.done(move before) }
+    why
+}
+
+priv fn ScreenDoc.make(mut d: ScreenDoc, what: ScreenChange, layout: Option<pulse.ScreenLayout>) -> str {
+    match what {
+        .Add(kind) => return d.add(new_thing(kind))
+        .AddPicture(sprite) => return d.add(pulse.ScreenThing { sprite: sprite.clone(), ..new_thing(.Picture) })
+        .DropKeys(i) => {
+            if i < d.now.head.keys.len() { let _ = try d.now.head.keys.remove(i) }
+            return ""
+        }
+        .Set(f, text) => { if f.is_of_screen() { return set_head(mut d.now.head, f, text) } }
+        .Flip(.OnTop) => { d.now.head.on_top = !d.now.head.on_top; return "" }
+        .Flip(.Plays) => { d.now.head.plays = !d.now.head.plays; return "" }
+        .Flip(.GoesOn) => { d.now.head.goes_on = !d.now.head.goes_on; return "" }
+        .Flip(.Slides) => { d.now.head.slides = !d.now.head.slides; return "" }
+        _ => {}
+    }
+    let .Some(i) = d.now.chosen else { return "Nothing is chosen." }
+    let t = d.now.parts[i].thing.clone()
+    match what {
+        .Nudge(x, y) => { t.at = t.at.add(.{ x, y }) }
+        .Hold(hold) => {
+            let spot = if layout is .Some(l) { if i < l.spots.len() { l.spots[i] } else { return "" } } else { return "It cannot be shown now, so where it is cannot be said." }
+            let (width, height) = if layout is .Some(l) { (l.width, l.height) } else { (0.0f32, 0.0f32) }
+            t.hold = hold
+            let (x, y) = hold_corner(hold)
+            let (px, py) = held_part(t)
+            let at_y = if py == 0.0 { spot.area.y } else if py == 0.5 { spot.middle.y } else { spot.area.y + spot.area.h }
+            let at = pulse.Vec2 { x: spot.area.x + spot.area.w * px - width * x, y: at_y - height * y }
+            t.at = pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) }
+        }
+        .Flip(flag) => match flag {
+            .Hidden => { t.hidden = !t.hidden }
+            .Outline => { t.outline = !t.outline }
+            // It goes one way or the other.
+            .Back => {
+                t.back = !t.back
+                if t.back { t.open = "" }
+            }
+            .Quit => { t.quit = !t.quit }
+            .Off => { t.off = !t.off }
+            .First => {
+                t.first = !t.first
+                // There is only one.
+                if t.first { for p in mut d.now.parts { p.thing.first = false } }
+            }
+            _ => {}
+        }
+        .Set(f, text) => {
+            let why = set_field(mut t, f, text)
+            if why != "" { return why }
+            if f == .Name && t.name != "" { for k in 0..d.now.parts.len() { if k != i && d.now.parts[k].thing.name == t.name { return "Another thing on this screen is called ${t.name}." } } }
+        }
+        .Raise | .Lower => {
+            let k = if what is .Raise { i + 1 } else if i > 0 { i - 1 } else { i }
+            if k >= d.now.parts.len() { return "" }
+            let one = d.now.parts[i].clone()
+            d.now.parts[i] = d.now.parts[k].clone()
+            d.now.parts[k] = move one
+            d.now.chosen = .Some(k)
+            return ""
+        }
+        .Remove => {
+            let _ = try d.now.parts.remove(i)
+            d.now.chosen = .None
+            return ""
+        }
+        .Duplicate => {
+            let copy = d.now.parts[i].clone()
+            copy.thing.name = d.free_name(copy.thing.name)
+            copy.thing.first = false
+            // Below it, as in a menu.
+            let down = if layout is .Some(l) && i < l.spots.len() { l.spots[i].area.h } else { t.h }
+            copy.thing.at.y += std.f32.round(down + 12.0) * (if hold_corner(t.hold).1 == 1.0 { -1.0 } else { 1.0 })
+            let _ = try d.now.parts.insert(i + 1, move copy)
+            d.now.chosen = .Some(i + 1)
+            return ""
+        }
+        _ => {}
+    }
+    d.now.parts[i].thing = move t
+    ""
+}
+
+/// As large as such things usually are.
+priv fn new_thing(kind: pulse.ScreenThing.Kind) -> pulse.ScreenThing {
+    let t = pulse.ScreenThing { kind }
+    match kind {
+        .Text => { t.text = "Text" }
+        .Button => { t.name = "button"; t.text = "Button"; t.w = 230.0; t.h = 48.0 }
+        .Slider => { t.name = "slider"; t.setting = "music"; t.value = 0.7; t.w = 190.0; t.h = 34.0 }
+        .Switch => { t.name = "switch"; t.setting = "full screen"; t.w = 56.0; t.h = 26.0 }
+        .Panel => { t.w = 300.0; t.h = 200.0 }
+        .Bar => { t.name = "bar"; t.value = 0.5; t.w = 170.0; t.h = 10.0 }
+        .Picture => {}
+    }
+    t
+}
+
+priv fn ScreenDoc.add(mut d: ScreenDoc, move t: pulse.ScreenThing) -> str {
+    t.name = d.free_name(t.name)
+    // Paper goes below all others.
+    let i = if t.kind == .Panel { 0u64 } else { d.now.parts.len() }
+    // Like the last of its kind.
+    if t.kind != .Panel { for p in d.now.parts { if p.thing.kind == t.kind {
+        t.size = p.thing.size
+        if t.kind != .Bar && t.kind != .Picture && t.kind != .Text {
+            t.w = p.thing.w
+            t.h = p.thing.h
+        }
+        if t.kind == .Slider {
+            t.sprite = p.thing.sprite.clone()
+            t.scale = p.thing.scale
+        }
+        if t.kind == .Text { t.outline = p.thing.outline }
+    } } }
+    let _ = try d.now.parts.insert(i, ScreenPart { thing: move t })
+    d.now.chosen = .Some(i)
+    ""
+}
+
+/// `wanted`, or with a number after it if there is one already.
+priv fn ScreenDoc.free_name(d: ScreenDoc, wanted: str) -> str {
+    if wanted == "" || !(std.slice.any(d.now.parts) { p => p.thing.name == wanted }) { return wanted.clone() }
+    for n in 2..100000u32 { if !(std.slice.any(d.now.parts) { p => p.thing.name == "$wanted $n" }) { return "$wanted $n" } }
+    wanted.clone()
+}
+
+/// `""`, or what is wrong with a colour. `text` becomes one as files have it.
+priv fn to_color(mut text: str) -> str {
+    if text == "" { return "" }
+    if Ink.from_hex(text) is .Some(ink) {
+        text = ink.hex()
+        return ""
+    }
+    "A colour looks like #ff8000."
+}
+
+priv fn set_head(mut h: pulse.ScreenFile, f: ScreenField, text: str) -> str {
+    let text = text.trim().clone()
+    if f == .Scene {
+        h.scene = move text
+        return ""
+    }
+    if f == .Shade {
+        let why = to_color(mut text)
+        h.shade = move text
+        return why
+    }
+    let .Some(x) = number_in(text) else { return "\"$text\" is no number." }
+    match f {
+        .ViewX => { h.view.x = x }
+        .ViewY => { h.view.y = x }
+        .Zoom => { h.zoom = x }
+        .AreaW => { h.area.x = x }
+        .AreaH => { h.area.y = x }
+        .Grow => { h.grow = x }
+        _ => {}
+    }
+    if h.zoom > 0.0 && h.area.x >= 50.0 && h.area.y >= 50.0 && h.grow > 0.0 { "" } else if f is .AreaW | .AreaH { "What has to fit in the window is 50 points or more." } else { "It should be more than 0." }
+}
+
+priv fn set_field(mut t: pulse.ScreenThing, f: ScreenField, text: str) -> str {
+    if f == .Text {
+        t.text = text.replace("\\n", "\n")
+        return ""
+    }
+    let text = text.trim().clone()
+    match f {
+        .Name => { t.name = move text; return "" }
+        .Setting => {
+            t.setting = move text
+            return if t.setting == "" { "It needs the name of a setting to change." } else { "" }
+        }
+        .Say => { t.say = move text; return "" }
+        .Open => {
+            t.open = move text
+            if t.open != "" { t.back = false }
+            return ""
+        }
+        .Only => { t.only = move text; return "" }
+        .Play => { t.play = move text; return "" }
+        .Sprite => {
+            if t.sprite != text { t.play = "" }
+            t.sprite = move text
+            return if t.kind == .Picture && t.sprite == "" { "A picture needs a sprite." } else { "" }
+        }
+        .Align => {
+            t.align = match text { "left" => .Some(.Left), "center" => .Some(.Center), "right" => .Some(.Right), _ => .None }
+            return ""
+        }
+        .Color => {
+            let why = to_color(mut text)
+            t.color = move text
+            return why
+        }
+        .ColorTo => {
+            let why = to_color(mut text)
+            t.color_to = move text
+            return why
+        }
+        _ => {}
+    }
+    let .Some(x) = number_in(text) else { return "\"$text\" is no number." }
+    match f {
+        .X => { t.at.x = x }
+        .Y => { t.at.y = x }
+        .W => { t.w = x }
+        .H => { t.h = x }
+        .Size => { t.size = x }
+        .Scale => { t.scale = x }
+        .Value => { t.value = x }
+        .Low => { t.low = x }
+        .High => { t.high = x }
+        .Step => { t.step = x }
+        _ => {}
+    }
+    if f is .W | .H | .Size | .Scale | .Step && x <= 0.0 { return "It should be more than 0." }
+    if t.kind is .Slider | .Bar && !(t.low < t.high) { return "The least should be less than the most." }
+    ""
+}
+
+/// The screen in a line, for somebody who does not see the window.
+fn ScreenDoc.line(d: ScreenDoc) -> str {
+    let out = "${d.name}: ${d.now.parts.len()} things"
+    if d.chosen() is .Some(t) { out.push(", \"${if d.now.chosen is .Some(i) { d.now.parts[i].called() } else { "" }}\" (${std.text.ascii_lower_str(kind_word(t.kind))}) chosen at ${short(t.at.x)}, ${short(t.at.y)}") }
+    out.push(if d.unsaved { ", not saved" } else { ", saved ${d.saves} times" })
+    if d.trouble != "" { out.push("; ${d.trouble}") }
+    out
+}

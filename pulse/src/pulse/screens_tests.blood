@@ -229,3 +229,33 @@ test "a screen brings along what it names" {
     want_named(mut wanted, AssetBundle.new(), "menus/title.screen", std.bytes.of_str(r#"{ "scene": "hill.scene", "look": "bat.look", "things": [{ "text": "x", "open": "play" }, { "sprite": "bat.sprite", "open": "" }] }"#))
     assert wanted == ["menus/hill.scene", "menus/bat.look", "menus/play.screen", "menus/bat.sprite"]
 }
+
+test "a tool sees where things are, and changes them" {
+    let b = AssetBundle.new()
+    let text = "{ \"area\": { \"x\": 400, \"y\": 300 }, \"things\": [{ \"kind\": \"button\", \"name\": \"go\", \"text\": \"Go\", \"hold\": \"bottom_right\", \"at\": { \"x\": -10, \"y\": -20 }, \"w\": 100, \"h\": 40 }, { \"kind\": \"text\", \"text\": \"By hand\", \"only\": \"touch\" }] }"
+    b.insert("title.screen", std.bytes.of_str(text))
+    let h = Headless.new({ mut a => Menus { screens: a.screens("title.screen")?, said: [], played: 0 } }, .{ assets: b })?
+    h.game.screens.look_at(["title"], Rect { x: 0.0, y: 0.0, w: 800.0, h: 800.0 }, .Touch)
+    let .Some(l) = h.game.screens.layout("title") else { assert false }
+    assert l.scale == 2.0 && l.width == 400.0 && l.height == 400.0
+    assert l.spots[0].area == Rect { x: 290.0, y: 340.0, w: 100.0, h: 40.0 } && l.spots[0].middle == l.spots[0].area.center() && l.spots[1].shown
+    // Where a text in the middle is held.
+    assert (l.spots[1].middle.y - 200.0).abs() < 0.01 && l.spots[1].area.center().y > 200.0
+    h.game.screens.look_at(["title"], Rect { x: 0.0, y: 0.0, w: 800.0, h: 800.0 }, .Keyboard)
+    let .Some(l) = h.game.screens.layout("title") else { assert false }
+    assert !l.spots[1].shown && h.game.screens.layout("pause") is .None
+
+    let f = ScreenFile.parse(std.bytes.of_str(text))?
+    f.things[0].at.x = -50.0
+    f.things.push(ScreenThing { kind: .Slider, setting: "music", w: 90.0, h: 30.0, value: 0.5 })
+    assert h.game.screens.take_file("title", f)? && h.game.screens.setting("music") == 0.5
+    let .Some(l) = h.game.screens.layout("title") else { assert false }
+    assert l.spots.len() == 3 && l.spots[0].area.x == 250.0
+    // Nobody has read that sprite.
+    f.things[2].sprite = "hen.sprite"
+    assert !h.game.screens.take_file("title", f)?
+    f.things[2].sprite = ""
+    f.things[2].setting = ""
+    let why = try h.game.screens.take_file("title", f)
+    assert why is .Err(e) && e.message.contains("which setting")
+}

@@ -134,6 +134,7 @@ fn Editor.words(e: Editor) -> str {
     if e.doc() is .Some(d) { out.push("\n${d.line()}") }
     if e.is_arranging() { out.push("\n${e.scene_line()}") }
     if e.importing is .Some(i) { out.push("\n${i.line()}") }
+    if e.screen() is .Some(_) { out.push("\n${e.screen_line()}") }
     if e.song() is .Some(d) {
         out.push("\n${d.line()}, played ${e.hall.played} times")
         if e.hall.at is .Some(at) { out.push(", now at ${fixed(at, 2)} s") }

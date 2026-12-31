@@ -1,0 +1,248 @@
+/// The part of a turn that screens need: their files, and the picture of the one in front.
+namespace editor
+
+/// Among the assets now. True if anything is different.
+fn look_at_screens(mut l: Library, names: [str]) -> bool needs { std.sys.Fs } {
+    let before = std.mem.replace(mut l.screens, [])
+    let changed = false
+    for name in names {
+        if !is_screen(name) { continue }
+        let stamp = stamp_of(l.path(name))
+        let old: Option<u64> = .None
+        for i in 0..before.len() { if before[i].name == name && before[i].stamp == stamp { old = .Some(i) } }
+        if old is .Some(i) {
+            l.screens.push(before[i].clone())
+            continue
+        }
+        changed = true
+        let item = ScreenItem { name: name.clone(), stamp: move stamp }
+        try { item.file = .Some(pulse.ScreenFile.parse(l.read(name)?)?) } catch { NoDoc { why } => { item.problem = why }, pulse.Error { message, .. } => { item.problem = message } }
+        l.screens.push(move item)
+    }
+    changed || before.len() != l.screens.len()
+}
+
+fn open_screen(l: Library, name: str) -> ScreenDoc needs { std.sys.Fs } fails { NoDoc } {
+    let stamp = stamp_of(l.path(name))
+    let text = std.text.from_utf8_lossy(l.read(name)?)
+    let d = ScreenDoc.open(name, text) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    d.stamp = move stamp
+    d
+}
+
+/// Not in the middle of a drag: the picture here follows by itself, and the game makes itself again for each version.
+fn save_screen(l: Library, mut d: ScreenDoc) needs { std.sys.Fs } {
+    if !d.unsaved || d.held is .Some(_) { return }
+    d.unsaved = false
+    let text = d.text()
+    if text == d.written { return }
+    if !l.write(d.name, std.bytes.of_str(text)) {
+        d.trouble = "cannot write ${d.name}"
+        return
+    }
+    d.trouble = ""
+    d.written = move text
+    d.stamp = stamp_of(l.path(d.name))
+    d.saves += 1
+}
+
+/// Takes in what another program has done to the file.
+fn follow_screen(l: Library, mut d: ScreenDoc) needs { std.sys.Fs } {
+    if d.unsaved || d.held is .Some(_) { return }
+    let stamp = stamp_of(l.path(d.name))
+    if stamp == d.stamp { return }
+    d.stamp = move stamp
+    try {
+        let newer = open_screen(l, d.name)?
+        if newer.written != d.written || d.trouble != "" { d.reload(move newer) }
+    } catch { NoDoc { why } => {
+        d.trouble = why
+        d.rev += 1
+    } }
+}
+
+/// A screen with a heading, and a button that leads back if there is something to go back to.
+fn create_screen(l: Library, typed: str) -> ScreenDoc needs { std.sys.Fs } fails { NoDoc } {
+    let plain = typed.trim().clone()
+    let name = "${plain_path(if is_screen(plain) { without_ending(plain) } else { plain.clone() })?}.screen"
+    if std.sys.Fs.exists(l.path(name)) ?? false { fail NoDoc { why: "There is a $name already." } }
+    let called = screen_name(name)
+    let title = "${std.text.ascii_upper_str(called[0..1].clone())}${called[1..called.len()].clone()}"
+    let is_first = l.screens.is_empty()
+    let head = pulse.ScreenFile { on_top: !is_first, slides: !is_first, shade: if is_first { "" } else { "#00000080" } }
+    let parts: Vec<ScreenPart> = if is_first { [
+        ScreenPart { thing: pulse.ScreenThing { kind: .Text, text: move title, hold: .Top, at: pulse.Vec2 { x: 0.0, y: 90.0 }, size: 80.0, outline: true } }
+        ScreenPart { thing: pulse.ScreenThing { kind: .Button, name: "quit", text: "Quit", at: pulse.Vec2 { x: 0.0, y: 60.0 }, w: 230.0, h: 48.0, only: "desktop", quit: true } }
+    ] } else { [
+        ScreenPart { thing: pulse.ScreenThing { kind: .Panel, w: 340.0, h: 300.0 } }
+        ScreenPart { thing: pulse.ScreenThing { kind: .Text, text: move title, at: pulse.Vec2 { x: 0.0, y: -100.0 }, size: 44.0 } }
+        ScreenPart { thing: pulse.ScreenThing { kind: .Button, name: "done", text: "Done", at: pulse.Vec2 { x: 0.0, y: 100.0 }, w: 210.0, h: 48.0, first: true, back: true } }
+    ] }
+    let d = ScreenDoc { name: move name, now: ScreenState { head: move head, parts: move parts }, unsaved: true }
+    save_screen(l, mut d)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    d
+}
+
+fn Workshop.add_screen(mut w: Workshop, mut e: Editor, move d: ScreenDoc) {
+    e.refused = ""
+    e.screening.docs.push(move d)
+    e.go_to_screen(e.screening.docs.len() - 1)
+}
+
+/// Makes, saves and follows. True if the window has to be drawn again. `looked` if it is time to look at files.
+fn Workshop.turn_screens(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs } {
+    let new = false
+    if looked && !same_screens(e.screening.files, w.library.screens) {
+        e.screening.files = w.library.screens.clone()
+        new = true
+    }
+    if std.mem.replace(mut e.screening.creating, false) {
+        new = true
+        if e.screening.naming is .Some(typed) {
+            let name = typed.clone()
+            try { w.add_screen(mut e, create_screen(w.library, name)?) } catch { NoDoc { why } => { e.screening.trouble = why } }
+        }
+    }
+    for i in 0..e.screening.docs.len() {
+        let before = (e.screening.docs[i].saves, e.screening.docs[i].trouble.clone(), e.screening.docs[i].rev)
+        save_screen(w.library, mut e.screening.docs[i])
+        if looked { follow_screen(w.library, mut e.screening.docs[i]) }
+        if before != (e.screening.docs[i].saves, e.screening.docs[i].trouble.clone(), e.screening.docs[i].rev) { new = true }
+    }
+    if new { e.show_fields() }
+    new
+}
+
+priv fn same_screens(a: [ScreenItem], b: [ScreenItem]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].name != b[i].name || a[i].stamp != b[i].stamp { return false } }
+    true
+}
+
+/// A game that is nothing but its screens.
+priv struct Shown { screens: pulse.Screens }
+impl pulse.Game for Shown {
+    fn draw(s: Shown, mut c: pulse.Canvas) {
+        // Where the game itself would be.
+        c.clear(pulse.Color.hex(0x4c5a58))
+        c.screens(s.screens)
+    }
+}
+
+/// Makes the pictures of screens, in the editor itself.
+struct Easel {
+    painter: Option<pulse.Painter> = .None
+    game: Option<pulse.Headless<Shown>> = .None
+    /// What the game has been made of, and what its picture shows.
+    made: str = ""
+    shown: str = ""
+}
+
+fn Easel.close(move s: Easel) needs { pulse.Offscreen } {
+    let Easel { painter, .. } = move s
+    if move painter is .Some(p) { pulse.Painter.release(move p) }
+}
+
+/// What the picture of a screen is made of: the files of all that are seen with it, for the one in front as it is now.
+struct Scenery { names: Vec<str>, files: Vec<pulse.ScreenFile> }
+
+fn scenery_of(e: Editor, d: ScreenDoc) -> Scenery {
+    let out = Scenery { names: [], files: [] }
+    // All have the look of the first, which is the only one that names it.
+    let look = d.now.head.look.clone()
+    for f in e.screening.files { if look == "" && f.file is .Some(x) && folder_of(f.name) == folder_of(d.name) { look = x.look.clone() } }
+    for name in stack_of(e.screening.files, d.name, d.now.head.on_top) {
+        let file = pulse.ScreenFile {}
+        if name == d.name { file = d.file() } else { for f in e.screening.files { if f.name == name && f.file is .Some(x) { file = x.clone() } } }
+        // That these lead somewhere is of no matter here.
+        for t in mut file.things { t.open = "" }
+        for k in mut file.keys { k.open = "" }
+        file.look = look.clone()
+        out.names.push(name.clone())
+        out.files.push(move file)
+    }
+    out
+}
+
+/// So large that it fits, with the switch above it and the strip below.
+fn screen_room(middle: ui.Size, width: f32, height: f32) -> ui.Size {
+    let k = std.f32.max(std.f32.min((middle.w - 2.0 * PAD) / width, (middle.h - SCREEN_BAR - GRAPH_PART - 2.0 * PAD) / height), 0.0)
+    ui.Size { w: std.f32.max(width * k, 1.0), h: std.f32.max(height * k, 1.0) }
+}
+
+/// The picture of the screen in front, if it is another one now.
+fn Workshop.paint_screen(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { std.sys.Fs, ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    let d = if e.screen() is .Some(d) { d.clone() } else { return }
+    let (width, height, controls) = e.screen_size()
+    let room = screen_room(ui.Size { w: middle.w, h: middle.h }, width, height)
+    // As many pixels as the display has for it.
+    let scale = std.f32.clamp(std.f32.round(room.w * e.scale) / width, 0.05, 4.0)
+    let s = scenery_of(e, d)
+    let made = "$width $height $scale ${std.text.join(s.names, " ")}"
+    for f in s.files {
+        made.push(" ${f.scene} ${f.look}")
+        for t in f.things { if t.sprite != "" { made.push(" ${t.sprite}") } }
+    }
+    for i in e.items { made.push(" ${i.stamp}") }
+    for f in e.screening.files { if f.name != d.name && s.names.contains(f.name) { made.push(" ${f.stamp}") } }
+    for n in s.files { if n.scene != "" { made.push(" ${stamp_of(w.library.path("${folder_of(d.name)}${n.scene}"))}") } }
+    if s.files[0].look != "" { made.push(" ${stamp_of(w.library.path("${folder_of(d.name)}${s.files[0].look}"))}") }
+    let shown = "$made ${d.name} ${d.rev}"
+    for f in e.screening.files { shown.push(" ${f.stamp}") }
+    if w.easel.shown == shown && e.screening.layout is .Some(_) { return }
+    // What has gone wrong with these is said once.
+    if w.easel.shown == shown && e.screening.trouble != "" { return }
+    w.easel.shown = move shown
+    let why = w.easel.make(w.library, folder_of(d.name), s, made, width, height, scale)
+    if why != "" {
+        e.screening.trouble = move why
+        return
+    }
+    let .Some(h) = w.easel.game.take() else { return }
+    h.game.screens.look_at([screen_name(n) for n in s.names], pulse.Rect { x: 0.0, y: 0.0, w: width, h: height }, controls, e.screening.size != .Window)
+    e.screening.layout = h.game.screens.layout(screen_name(d.name))
+    let painter: Option<pulse.Painter> = match move w.easel.painter.take() {
+        .Some(p) => .Some(move p)
+        .None => match move (try pulse.Painter.new()) { .Ok(p) => .Some(move p), .Err(_) => .None }
+    }
+    if move painter is .Some(p) {
+        match try p.picture(h) {
+            .Ok(picture) => { e.pictures.screen = upload(mut window, e.pictures.screen, picture) }
+            .Err(x) => { e.screening.trouble = x.message.clone() }
+        }
+        if move std.mem.replace(mut w.easel.painter, .Some(move p)) is .Some(old) { pulse.Painter.release(move old) }
+    } else { e.screening.trouble = "There is no graphics device to draw it with." }
+    w.easel.game = .Some(move h)
+}
+
+/// Brings the game up to these files. Says why it cannot be.
+fn Easel.make(mut s: Easel, l: Library, folder: str, all: Scenery, made: str, width: f32, height: f32, scale: f32) -> str needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } {
+    let last = all.files.len() - 1
+    if s.made == made { if s.game.take() is .Some(h) {
+        let r = try h.game.screens.take_file(screen_name(all.names[last]), all.files[last])
+        s.game = .Some(move h)
+        match r {
+            .Ok(true) => return ""
+            .Ok(false) => {}
+            .Err(x) => return "${all.names[last]}: ${x.message}"
+        }
+    } }
+    try {
+        let named: Vec<pulse.Asset> = []
+        for f in all.files {
+            let these: Vec<str> = [f.scene.clone(), f.look.clone()]
+            for t in f.things { these.push(t.sprite.clone()) }
+            for n in these { if n != "" && !(std.slice.any(named) { a => a.name == "$folder$n" }) { named.push(.{ name: "$folder$n" }) } }
+        }
+        let assets = pulse.AssetBundle.open_in(l.folder, named)?
+        for i in 0..all.files.len() { assets.insert(all.names[i], std.bytes.of_str(std.json.encode(all.files[i]))) }
+        let first = all.names[0].clone()
+        s.game = .Some(pulse.Headless.new({ mut a => Shown { screens: a.screens(first)? } }, .{ width, height, scale, assets })?)
+        s.made = made.clone()
+        ""
+    } catch { pulse.Error { message, .. } => {
+        s.made = ""
+        message
+    } }
+}

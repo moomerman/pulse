@@ -1,0 +1,197 @@
+namespace editor
+
+priv const PAUSE: str = r##"{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "keys": [{ "keys": ["p"], "pads": ["start"], "back": true }],
+    "things": [
+        { "kind": "panel", "w": 300, "h": 360 },
+        { "kind": "text", "text": "Paused", "at": { "x": 0, "y": -138 }, "size": 46 },
+        { "kind": "button", "name": "go on", "text": "Go on", "at": { "x": 0, "y": -74 }, "w": 250, "h": 48, "first": true, "back": true },
+        { "kind": "button", "name": "leave", "text": "Leave", "at": { "x": 0, "y": 118 }, "w": 250, "h": 48, "open": "title", "say": "end", "mine": 7 }
+    ]
+}
+"##
+
+/// Where these are in a window of 640 by 480, as `pulse` would say: a text without its font is a guess.
+priv fn seen(d: ScreenDoc) -> pulse.ScreenLayout {
+    let spots: Vec<pulse.ScreenSpot> = []
+    for p in d.now.parts {
+        let t = p.thing
+        let (x, y) = hold_place(t.hold)
+        let (w, h) = if t.kind == .Text { (100.0f32, 40.0f32) } else { (t.w, t.h) }
+        let area = pulse.Rect { x: 640.0 * x + t.at.x - w * x, y: 480.0 * y + t.at.y - h * y, w, h }
+        spots.push(pulse.ScreenSpot { area, middle: area.center(), shown: t.only != "touch" && !t.hidden })
+    }
+    pulse.ScreenLayout { scale: 1.0, width: 640.0, height: 480.0, spots: move spots }
+}
+priv fn hold_place(h: pulse.ScreenThing.Hold) -> (f32, f32) {
+    for k in 0..HOLDS.len() { if HOLDS[k] == h { return ((k % 3).to_f32() / 2.0, (k / 3).to_f32() / 2.0) } }
+    (0.5, 0.5)
+}
+
+priv fn pausing() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "farm", pad: Pad { width: 640.0, height: 480.0 }, facts: running() }
+    e.screening.docs = [ScreenDoc.open("pause.screen", PAUSE)?]
+    e.screening.files = [
+        ScreenItem { name: "pause.screen", file: .Some(pulse.ScreenFile.parse(std.bytes.of_str(PAUSE))?) }
+        ScreenItem { name: "play.screen", file: .Some(pulse.ScreenFile.parse(b"{ \"plays\": true, \"keys\": [{ \"open\": \"pause\" }] }")?) }
+        ScreenItem { name: "title.screen", file: .Some(pulse.ScreenFile.parse(b"{ \"things\": [{ \"kind\": \"button\", \"open\": \"help\" }] }")?) }
+        ScreenItem { name: "help.screen", file: .Some(pulse.ScreenFile.parse(b"{ \"on_top\": true, \"things\": [{ \"kind\": \"button\", \"open\": \"more\" }] }")?) }
+    ]
+    e.go_to_screen(0)
+    look(mut e)
+    e
+}
+priv fn look(mut e: Editor) { e.screening.layout = if e.screen() is .Some(d) { .Some(seen(d)) } else { .None } }
+
+/// The pointer at a place on the screen, which is shown at half its size.
+priv fn touch_at(mut e: Editor, move kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods = ui.Mods {}) {
+    look(mut e)
+    e.point_at_screen(ui.InputEvent { kind, x: x / 2.0, y: y / 2.0, rect: ui.Rect.new(100.0, 50.0, 320.0, 240.0), mods, time_ns: 0 })
+}
+priv fn take(mut e: Editor, x: f32, y: f32) { touch_at(mut e, .Down { button: .Left, clicks: 1 }, x, y) }
+priv fn leave_at(mut e: Editor, x: f32, y: f32) { touch_at(mut e, .Up { button: .Left }, x, y) }
+priv fn thing(e: Editor) -> pulse.ScreenThing { if e.screen() is .Some(d) { if d.chosen() is .Some(t) { return t.to_owned() } }; pulse.ScreenThing { kind: .Bar } }
+priv fn choose(mut e: Editor, name: str) {
+    let k: Option<u64> = if e.screen() is .Some(d) { d.part_called(name) } else { .None }
+    e.do_on_screen(.Choose(k))
+}
+priv fn change(mut e: Editor, move what: ScreenChange) -> str {
+    look(mut e)
+    e.do_on_screen(.Change(move what))
+    e.screening.trouble.clone()
+}
+
+test "a screen is written as it was read" {
+    let d = ScreenDoc.open("pause.screen", PAUSE)?
+    assert d.text() == PAUSE && d.file() == pulse.ScreenFile.parse(std.bytes.of_str(PAUSE))?
+}
+
+test "every field comes back from the file" {
+    let all = r##"{ "scene": "a.scene", "view": { "x": 1, "y": 2 }, "zoom": 3, "shade": "#112233", "on_top": true, "plays": true, "goes_on": true, "slides": true, "area": { "x": 100, "y": 90 }, "grow": 4, "look": "a.look",
+        "keys": [{ "keys": ["a"], "pads": ["start"], "left": true, "open": "x", "back": true, "quit": true, "say": "w" }, { "back": true }],
+        "things": [{ "kind": "slider", "name": "n", "hold": "bottom_right", "at": { "x": 1.5, "y": 2 }, "w": 3, "h": 4, "hidden": true, "only": "pad", "text": "two\nlines", "size": 5, "color": "#445566", "outline": true, "align": "right",
+        "sprite": "s.sprite", "play": "p", "scale": 6, "setting": "x", "value": 7, "low": -8, "high": 9, "step": 0.25, "color_to": "#778899", "open": "o", "back": true, "quit": true, "say": "y", "first": true, "off": true }] }"##
+    let d = ScreenDoc.open("a.screen", all)?
+    assert pulse.ScreenFile.parse(std.bytes.of_str(d.text()))? == pulse.ScreenFile.parse(std.bytes.of_str(all))?
+    assert d.others.is_empty() && d.now.parts[0].others.is_empty()
+}
+
+test "a thing is dragged, keeps to what is beside it, and comes back" {
+    let e = pausing()?
+    // The panel is chosen, and not moved by who only wants something on it.
+    take(mut e, 330.0, 280.0)
+    assert thing(e).kind == .Panel
+    leave_at(mut e, 380.0, 280.0)
+    assert thing(e).at == pulse.Vec2.ZERO
+    take(mut e, 320.0, 358.0)
+    assert thing(e).name == "leave" && e.typed_on_screen(.Y) == "118"
+    // A hand that shakes.
+    leave_at(mut e, 321.0, 359.0)
+    assert thing(e).at.y == 118.0 && e.screen() is .Some(d) && !d.unsaved && d.undo.is_empty()
+    take(mut e, 320.0, 358.0)
+    // Its middle keeps to that of the others.
+    touch_at(mut e, .Move, 323.0, 338.0)
+    assert thing(e).at.x == 0.0 && e.screen() is .Some(d) && d.guides.contains(Guide { down: true, at: 320.0 })
+    // With alt nothing holds it.
+    touch_at(mut e, .Move, 323.0, 338.0, ui.Mods { opt: true })
+    assert thing(e).at == pulse.Vec2 { x: 3.0, y: 98.0 }
+    touch_at(mut e, .Move, 400.0, 341.0)
+    leave_at(mut e, 400.0, 341.0)
+    assert thing(e).at == pulse.Vec2 { x: 80.0, y: 101.0 } && e.screen() is .Some(d) && d.unsaved && d.guides.is_empty()
+    e.do_on_screen(.Undo)
+    assert thing(e).at == pulse.Vec2 { x: 0.0, y: 118.0 }
+}
+
+test "a corner makes it larger, and the opposite one stays" {
+    let e = pausing()?
+    choose(mut e, "leave")
+    // From 195, 334 to 445, 382.
+    take(mut e, 445.0, 382.0)
+    leave_at(mut e, 495.0, 412.0)
+    let t = thing(e)
+    assert t.w == 300.0 && t.h == 78.0 && t.at == pulse.Vec2 { x: 25.0, y: 133.0 }
+    // A text gets larger letters.
+    choose(mut e, "Paused")
+    take(mut e, 270.0, 82.0)
+    leave_at(mut e, 170.0, 42.0)
+    assert thing(e).size == 92.0 && thing(e).at == pulse.Vec2 { x: -50.0, y: -158.0 }
+}
+
+test "what it holds on to can change without moving it" {
+    let e = pausing()?
+    choose(mut e, "leave")
+    assert change(mut e, .Hold(.BottomRight)) == ""
+    assert thing(e).at == pulse.Vec2 { x: -195.0, y: -98.0 }
+    assert change(mut e, .Hold(.TopLeft)) == "" && thing(e).at == pulse.Vec2 { x: 195.0, y: 334.0 }
+    choose(mut e, "Paused")
+    assert change(mut e, .Hold(.Left)) == "" && thing(e).at == pulse.Vec2 { x: 270.0, y: -138.0 }
+}
+
+test "what is typed is taken, or refused with a reason" {
+    let e = pausing()?
+    choose(mut e, "leave")
+    e.type_on_screen(.Text, "Go\\nhome")
+    e.type_on_screen(.W, "200")
+    e.do_on_screen(.Apply)
+    assert thing(e).text == "Go\nhome" && thing(e).w == 200.0 && !e.is_typing_on_screen()
+    e.type_on_screen(.H, "-3")
+    e.do_on_screen(.Apply)
+    assert e.screening.trouble.contains("more than 0") && thing(e).h == 48.0
+    // Whoever goes on leaves that behind.
+    choose(mut e, "go on")
+    assert e.screening.trouble == "" && !e.is_typing_on_screen()
+    assert change(mut e, .Set(.Name, "leave")).contains("called leave")
+    assert change(mut e, .Set(.Color, "ff0000")) == "" && thing(e).color == "#ff0000"
+    assert change(mut e, .Set(.Color, "red")).contains("colour")
+    // Only one can be the first.
+    choose(mut e, "leave")
+    assert change(mut e, .Flip(.First)) == "" && e.screen() is .Some(d) && !d.now.parts[2].thing.first && d.now.parts[3].thing.first
+}
+
+test "a button opens a screen or goes back, and not both" {
+    let e = pausing()?
+    choose(mut e, "go on")
+    assert change(mut e, .Set(.Open, "help")) == "" && thing(e).open == "help" && !thing(e).back
+    assert change(mut e, .Flip(.Back)) == "" && thing(e).open == "" && thing(e).back
+}
+
+test "things are added, copied and taken away" {
+    let e = pausing()?
+    assert change(mut e, .Add(.Button)) == "" && thing(e).name == "button" && thing(e).w == 250.0
+    assert change(mut e, .Duplicate) == "" && thing(e).name == "button 2" && thing(e).at.y == 60.0
+    assert change(mut e, .Add(.Panel)) == "" && e.screen() is .Some(d) && d.now.chosen == .Some(0)
+    assert change(mut e, .AddPicture("hen.sprite")) == "" && thing(e).sprite == "hen.sprite"
+    assert change(mut e, .Remove) == "" && e.screen() is .Some(d) && d.now.parts.len() == 7
+    assert change(mut e, .Remove) == "Nothing is chosen."
+    assert change(mut e, .DropKeys(0)) == "" && e.screen() is .Some(d) && d.now.head.keys.is_empty()
+}
+
+test "a screen that is on top is seen over the one that leads to it" {
+    let e = pausing()?
+    assert stack_of(e.screening.files, "pause.screen", true) == ["play.screen", "pause.screen"]
+    assert stack_of(e.screening.files, "more.screen", true) == ["title.screen", "help.screen", "more.screen"]
+    assert stack_of(e.screening.files, "title.screen", false) == ["title.screen"]
+}
+
+test "the editor makes its picture of a screen, and not the game" {
+    provide { std.Unsafe, pulse.Offscreen, std.sys.SystemFs } {
+        let l = Library { folder: "examples/windfall/assets", staging: "/tmp" }
+        let _ = l.look(true)
+        assert l.screens.len() == 5 && (std.slice.all(l.screens) { s => s.problem == "" })
+        let e = Editor { name: "windfall", pad: Pad { width: 960.0, height: 600.0 } }
+        e.items = l.items.clone()
+        e.screening.files = l.screens.clone()
+        // Nothing is written: they come out as they are, in another order at most.
+        for s in l.screens {
+            let d = open_screen(l, s.name)?
+            assert s.file is .Some(f) && pulse.ScreenFile.parse(std.bytes.of_str(d.text()))? == f && d.others.is_empty()
+            let all = scenery_of(e, d)
+            let easel = Easel {}
+            assert easel.make(l, "", all, "made", 960.0, 600.0, 1.0) == ""
+            Easel.close(move easel)
+        }
+    }
+}
