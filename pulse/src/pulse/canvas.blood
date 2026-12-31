@@ -30,6 +30,7 @@ pub struct Canvas {
     priv draws: Vec<internal.Draw>
     /// Whether the next triangle still belongs to the last of `draws`, if it has the same texture and sampler.
     priv open: bool
+    priv timers: Timers
 }
 
 /// What the `transform`, `blend` and `clip` blocks around a call have set.
@@ -45,7 +46,7 @@ priv struct Scope {
 priv fn new_canvas() -> Canvas {
     Canvas {
         screen: internal.Screen.new(1.0, 1.0, 1.0), background: Color.BLACK, scope: Scope {}, generations: []
-        vertices: [], triangles: [], draws: [], open: false
+        vertices: [], triangles: [], draws: [], open: false, timers: Timers { in_draw: true }
     }
 }
 

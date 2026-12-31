@@ -30,6 +30,7 @@ trait Access {
     fn learn_textures(mut c: pulse.Canvas, t: pulse.Textures) -> ()
     /// Makes it black, and as large as `screen`.
     fn begin_picture(mut c: pulse.Canvas, screen: Screen) -> ()
+    fn end_picture(mut c: pulse.Canvas) -> ()
 }
 
 /// Stands for the code of `pulse` that `Access` and `WebAccess` lead to.

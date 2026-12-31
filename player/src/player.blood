@@ -311,12 +311,16 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
     let picture = wire.Picture {
         width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made
         draw_ns: cost.draw_ns, graphics_ns: cost.graphics_ns, draw_calls: cost.draw_calls, triangles: cost.triangles
+        update_allocs: cost.update_allocs, draw_allocs: cost.draw_allocs
     }
+    let parts = [wire.Part {
+        name: x.name.clone(), in_draw: x.in_draw, inside: x.inside, times: x.times, ns: x.ns, allocs: x.allocs, draw_calls: x.draw_calls, triangles: x.triangles
+    } for x in painter.parts()]
     p.gpu_failures = 0
     p.complained = false
     p.dirty = false
     p.free = false
-    p.say(.Picture(picture))?
+    p.say(.Picture { picture, parts })?
 }
 
 /// Now and then, and at once when it is paused.

@@ -104,7 +104,11 @@ fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
     speed_note(mut v, "budget", if now.game() > BUDGET_NS { "That is more than the 16.7 ms of a frame at 60 fps." } else { "of the 16.7 ms that a frame has at 60 fps." })
     titles(mut v, "where", "Where it goes", old)
     let parts = [("Update", UPDATE, now.update, if old is .Some(o) { o.update } else { 0 }), ("Draw", DRAW, now.draw, if old is .Some(o) { o.draw } else { 0 }), ("Graphics", GRAPHICS, now.graphics, if old is .Some(o) { o.graphics } else { 0 })]
-    for (name, color, ns, was) in parts { number_row(mut v, name, .Some(color), name, if old is .Some(_) { ms(was) } else { "" }, ms(ns), if old is .Some(_) { compared(was, ns) } else { .Plain }) }
+    for (name, color, ns, was) in parts {
+        number_row(mut v, name, .Some(color), name, if old is .Some(_) { ms(was) } else { "" }, ms(ns), if old is .Some(_) { compared(was, ns) } else { .Plain })
+        for p in e.speed.now_parts { if p.in_draw && name == "Draw" || !p.in_draw && name == "Update" { part_row(mut v, p, old is .Some(_), time_in(e.speed.before_parts, p.path)) } }
+    }
+    if e.speed.now_parts.is_empty() { speed_note(mut v, "how", "Put w.part(\"bees\") { mut w => … } around a piece of update to see it here, or c.part in draw.") }
     ui.kit.divider_h(mut v, "own", .Dark)
     number_row(mut v, "Editor", .Some(EDITOR), "Editor", if old is .Some(o) { ms(o.editor) } else { "" }, ms(now.editor), .Plain)
     speed_note(mut v, "alone", "Getting the picture into this window. Your game does not pay for it when it runs alone.")
@@ -112,6 +116,7 @@ fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
     titles(mut v, "frame", "In each frame", old)
     number_row(mut v, "calls", .None, "Draw calls", if old is .Some(o) { "${o.draw_calls}" } else { "" }, "${now.draw_calls}", .Plain)
     number_row(mut v, "triangles", .None, "Triangles", if old is .Some(o) { "${o.triangles}" } else { "" }, "${now.triangles}", .Plain)
+    number_row(mut v, "allocs", .None, "Allocations", if old is .Some(o) { "${o.allocs}" } else { "" }, "${now.allocs}", .Plain)
     if e.facts.picture is .Some(p) { number_row(mut v, "size", .None, "Pixels", "", "${p.width} × ${p.height}", .Plain) }
 }
 
@@ -120,6 +125,22 @@ priv fn speed_note(mut v: ui.View<Msg>, key: str, text: str) {
 }
 
 priv const COLUMN: f32 = 80.0
+
+/// A part that the game has named, under what it is in.
+priv fn part_row(mut v: ui.View<Msg>, p: PartTime, compares: bool, was: Option<u64>) {
+    let t = ui.Theme.dark()
+    let level = std.num.min(p.depth, 3)
+    let right = ui.Font.aligned(11.5, ui.FACE_MONO, .Right)
+    v.row(p.path, ui.Box { h: fixed_pt(18.0), align: .Center, pad: ui.Insets { left: 16.0 + 12.0 * level.to_f32() } }) { mut v =>
+        words(mut v, "name", p.title((if compares { 20u64 } else { 28u64 }) - 2 * level.to_u64()), 11.5, ui.FACE_REGULAR, t.muted)
+        v.space()
+        if compares { v.text_box("before", if was is .Some(ns) { small_ms(ns) } else { "new" }, fixed_pt(COLUMN - 7.0), .Hug, v.style(ui.Style { font: right, color: .Some(t.subtle) })) }
+        v.spacer("gap", fixed_pt(7.0), .Hug)
+        v.text_box("now", small_ms(p.ns), fixed_pt(COLUMN - 7.0), .Hug, v.style(ui.Style { font: right, color: .Some(if was is .Some(ns) { tone_color(compared(ns, p.ns)) } else { t.muted }) }))
+    }
+}
+
+priv fn small_ms(ns: u64) -> str { if ns < 5_000 { "<0.01 ms" } else { ms(ns) } }
 
 priv fn titles(mut v: ui.View<Msg>, key: str, name: str, old: Option<Bar>) {
     let small = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(ui.Theme.dark().subtle) })

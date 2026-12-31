@@ -885,6 +885,26 @@ Under the game is a graph with a bar for each of its last frames, a few seconds 
 
 The panel has the usual time of each, a median, beside that of the build before; one that ran for less than half a second is skipped. What has become more than a fifth slower is yellow, what is as much faster green. The graph is also in the corner at the bottom, small, while you draw a sprite. A pause and the loading of a build count as nothing.
 
+**Parts.** To see where the time goes inside `update` and `draw`, give a piece of them a name:
+
+```blood
+fn Hive.update(mut h: Hive, mut w: pulse.Window, dt: f32) {
+    w.part("bees") { mut w => for b in mut h.bees { b.fly(mut w, dt) } }
+}
+
+impl pulse.Game for Hive {
+    fn draw(h: Hive, mut c: pulse.Canvas) {
+        c.part("bees") { mut c => for b in h.bees { c.circle(b.at, 3.0, pulse.Color.WHITE) } }
+    }
+}
+```
+
+The panel lists each under Update or Draw, beside its time in the build before. Runs under one name in one frame add up, and a part in a part is listed under it. The block returns what it likes, and so does `part`. One that runs in fewer than half of the frames says so, `(1 in 10)`, and its time is that of the frames in which it ran. Only the first 64 names count, so do not number them. In a window of its own and in a browser the block just runs, so the names can stay in a finished game.
+
+**Allocations** are the blocks of memory that `update` and `draw` ask for in a frame. A `Vec` that is made anew in each frame is one or more, and one that is kept and cleared is none.
+
+A program of your own gets the same from a `pulse.Painter`, `cost` and `parts`, for a `pulse.Headless` made with `parts: true`.
+
 ### Drawing sprites
 
 A click in the list opens a sprite, and the plus makes a new one, `NAME.sprite` with a clear `NAME.png`. The game goes on meanwhile, small on the right. **Every stroke is saved at once**, and is in the game about a tenth of a second later. Undo goes back 200 steps, fewer in a very large picture, and is gone when the tab is closed. If another program changes the files, the editor takes that in, as one more step to undo.

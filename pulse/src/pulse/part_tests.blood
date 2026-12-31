@@ -1,0 +1,68 @@
+namespace pulse
+
+priv struct Hive { bees: u32 = 0, honey: Vec<str> = [] }
+
+priv fn Hive.update(mut h: Hive, mut w: Window, _dt: f32) {
+    let more = w.part("grow") { mut w =>
+        for _i in 0..3u32 { w.part("bee") { _w => h.bees += 1 } }
+        w.part("store") { _w => h.honey = ["$i" for i in 0..50u32] }
+        h.bees * 2
+    }
+    assert more == h.bees * 2
+    // One name in two places is two parts.
+    w.part("bee") { _w => {} }
+}
+
+impl Game for Hive {
+    fn draw(h: Hive, mut c: Canvas) {
+        c.rect(area(0.0, 0.0, 5.0, 5.0), RED)
+        c.part("comb") { mut c =>
+            for i in 0..h.bees % 7 { c.rect(area(i.to_f32(), 0.0, 5.0, 5.0), RED) }
+            c.part("glow") { mut c => c.blend(.Additive) { mut c => c.rect(area(0.0, 0.0, 5.0, 5.0), RED) } }
+        }
+    }
+}
+
+/// Without what differs from run to run.
+priv fn steady(p: Part) -> Part { Part { ns: 0, allocs: 0, ..p.clone() } }
+
+test "a painter tells what the parts of a game took" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let h = Headless.new({ _ => Hive {} }, .{ width: 20.0, height: 10.0, parts: true })
+        for turn in 1..3u32 {
+            let _ = h.step(Hive.update)
+            let _ = painter.picture(h)?
+            let parts = painter.parts()
+            // Not those of the frames before as well.
+            assert [steady(p) for p in parts] == [
+                Part { name: "grow", in_draw: false, inside: .None, times: 1 }
+                Part { name: "bee", in_draw: false, inside: .Some(0), times: 3 }
+                Part { name: "store", in_draw: false, inside: .Some(0), times: 1 }
+                Part { name: "bee", in_draw: false, inside: .None, times: 1 }
+                Part { name: "comb", in_draw: true, inside: .None, times: 1, draw_calls: 1, triangles: turn * 6 + 2 }
+                Part { name: "glow", in_draw: true, inside: .Some(4), times: 1, draw_calls: 1, triangles: 2 }
+            ]
+            assert parts[0].ns >= parts[1].ns + parts[2].ns && parts[2].allocs > 0 && parts[0].allocs >= parts[2].allocs
+            assert painter.cost().update_allocs >= parts[0].allocs
+        }
+        // The canvas keeps its memory.
+        let _ = painter.picture(h)?
+        assert painter.cost().draw_allocs == 0
+        let quiet = Headless.new({ _ => Hive {} }, .{ width: 20.0, height: 10.0 })
+        let _ = quiet.step(Hive.update)
+        assert quiet.game.bees == 3
+        let _ = painter.picture(quiet)?
+        assert painter.parts().is_empty() && painter.cost().update_allocs == 0
+    }
+}
+
+priv struct Swarm {}
+priv fn Swarm.update(mut _s: Swarm, mut w: Window, _dt: f32) { for i in 0..1000u32 { w.part("bee $i") { mut w => w.part("wing") { _w => {} } } } }
+impl Game for Swarm { fn draw(_s: Swarm, mut _c: Canvas) {} }
+
+test "a game that numbers its parts gets only the first" {
+    let h = Headless.new({ _ => Swarm {} }, .{ parts: true })
+    assert h.run(2, Swarm.update) == 2 && h.window.timers.parts.len() == MOST_PARTS && h.window.timers.inside is .None
+}
