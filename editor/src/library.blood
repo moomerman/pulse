@@ -12,6 +12,8 @@ struct Item {
     /// Why it cannot be opened.
     problem: str = ""
     thumbnail: Option<pulse.Pixels> = .None
+    /// Its first frame, if it is small enough to stand beside others.
+    first: Option<pulse.Pixels> = .None
 }
 
 struct Library {
@@ -26,6 +28,8 @@ struct Library {
 /// How often it looks for what other programs have done.
 priv const LOOK_EVERY_NS: u64 = 400_000_000
 priv const ITEM_SIDE: u32 = 48
+/// Of a sprite that others are compared with.
+priv const COMPARED_SIDE: u32 = 96
 
 fn Library.path(l: Library, name: str) -> str { std.path.join(l.folder, name) }
 
@@ -93,7 +97,9 @@ priv fn Library.read_item(l: Library, name: str, stamp: str) -> Item needs { std
     let d = l.open(name) catch { NoDoc { why } => return Item { name: name.clone(), stamp: stamp.clone(), problem: why } }
     let count = d.art.count()
     let note = if d.plain { "${d.art.width()} × ${d.art.height()}" } else if count == 1 { "1 frame" } else { "$count frames" }
-    Item { name: name.clone(), stamp: stamp.clone(), note, thumbnail: .Some(thumbnail(d.art.pixels(d.art.frame()), ITEM_SIDE)) }
+    let frame = d.art.pixels(d.art.frame())
+    let first: Option<pulse.Pixels> = if !d.plain && std.num.max(frame.width(), frame.height()) <= COMPARED_SIDE { .Some(frame.clone()) } else { .None }
+    Item { name: name.clone(), stamp: stamp.clone(), note, thumbnail: .Some(thumbnail(frame, ITEM_SIDE)), first }
 }
 
 struct NoDoc { why: str }
@@ -192,15 +198,42 @@ fn Library.name_for(l: Library, typed: str) -> str needs { std.sys.Fs } fails { 
 
 /// A new, clear one.
 fn Library.create(l: Library, typed: str, side: u32) -> Doc needs { std.sys.Fs } fails { NoDoc } {
+    l.add(typed, pulse.Pixels.new(side, side), 1, [])?
+}
+
+/// A new one with `count` frames side by side.
+fn Library.add(l: Library, typed: str, move sheet: pulse.Pixels, count: u32, move animations: Vec<pulse.Animation>) -> Doc needs { std.sys.Fs } fails { NoDoc } {
     let name = l.name_for(typed)?
     let image = "${without_ending(name)}.png"
-    let file = pulse.SpriteFile { image: base_name(image) }
-    let d = Doc.open(name, image, pulse.Pixels.new(side, side), .Some(move file), "{}")
+    let file = pulse.SpriteFile { image: base_name(image), animations }
+    if count > 1 {
+        file.width = .Some(sheet.width() / count)
+        file.height = .Some(sheet.height())
+    }
+    let d = Doc.open(name, image, move sheet, .Some(move file), "{}")
     d.unsaved_image = true
     d.unsaved_file = true
     l.save(mut d)
     if d.trouble != "" { fail NoDoc { why: d.trouble } }
     d
+}
+
+/// `wanted`, or with a number after it if there is one already.
+fn Library.free_name(l: Library, wanted: str) -> str needs { std.sys.Fs } {
+    for n in 1..100u32 {
+        let name = if n == 1 { wanted.clone() } else { "${wanted}_$n" }
+        if (try l.name_for(name)) is .Ok(_) { return name }
+    }
+    wanted.clone()
+}
+
+/// The colours that the sprites have, without those that are nearly the same.
+fn Library.inks(l: Library) -> Vec<Ink> {
+    let out: Vec<Ink> = []
+    for i in l.items { if i.first is .Some(p) { for ink in inks_of(p, 16) {
+        if out.len() < 64 && ink.rgba[3] == 255 && (out.is_empty() || difference(out[nearest(out, ink.rgba)].rgba, ink.rgba) > 0.04) { out.push(ink) }
+    } } }
+    out
 }
 
 /// The text of a `.sprite` file: an animation on each line, and what `before` has besides kept as it was.

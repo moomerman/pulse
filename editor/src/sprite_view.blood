@@ -60,7 +60,7 @@ fn sprite_view(e: Editor, d: Doc, shares: Shares, mut v: ui.View<Msg>) {
             }
         }
         ui.kit.divider_h(mut v, "line", .Dark)
-        if d.plain { plain_strip(mut v) } else { strip(e, d, shares.middle.w, mut v) }
+        if d.plain { plain_strip(d, mut v) } else { strip(e, d, shares.middle.w, mut v) }
     }
     if shares.side > 0.0 {
         ui.kit.divider_v(mut v, "edge2", .Dark)
@@ -169,19 +169,21 @@ priv fn outline(mut v: ui.View<Msg>, key: str, a: Area, cell: f32, color: ui.Col
     }
 }
 
-priv fn color_of(c: Ink) -> ui.Color { ui.Color.from_rgb((c.rgba[0].to_u32() << 16) + (c.rgba[1].to_u32() << 8) + c.rgba[2].to_u32(), 1.0) }
+fn color_of(c: Ink) -> ui.Color { ui.Color.from_rgb((c.rgba[0].to_u32() << 16) + (c.rgba[1].to_u32() << 8) + c.rgba[2].to_u32(), 1.0) }
 
 priv fn too_large(d: Doc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     words(mut v, "large", "${d.art.width()} × ${d.art.height()} pixels are too many to draw on here.", 13.0, ui.FACE_REGULAR, t.text)
+    if d.plain { ui.kit.button(mut v, "from", "Make a small sprite from it…", ui.kit.ButtonStyle { size: .Sm }, .Dark, .FromPicture(d.image.clone())) }
     words(mut v, "advice", if d.plain { "If it is a sheet of frames, cut it into them on the right." } else { "A frame can have $MAX_SIDE on a side." }, 12.0, ui.FACE_REGULAR, t.muted)
 }
 
-priv fn plain_strip(mut v: ui.View<Msg>) {
+priv fn plain_strip(d: Doc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.col("frames", ui.Box { h: fixed_pt(STRIP), gap: 6.0, justify: .Center, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
         words(mut v, "what", "This is a picture, and no sprite yet.", 13.0, ui.FACE_REGULAR, t.text)
         words(mut v, "how", "Give the size of a frame on the right to have frames, animations and a point to hold it at.", 12.0, ui.FACE_REGULAR, t.muted)
+        if !d.is_too_large() { ui.kit.button(mut v, "from", "Make a small sprite from it…", ui.kit.ButtonStyle { size: .Sm }, .Dark, .FromPicture(d.image.clone())) }
     }
 }
 
@@ -247,9 +249,9 @@ priv fn frame_box(e: Editor, mut v: ui.View<Msg>, key: str, frame: u32, lit: boo
     }
 }
 
-priv fn head(mut v: ui.View<Msg>, key: str, text: str) { words(mut v, key, text, 12.5, ui.FACE_SEMIBOLD, ui.Theme.dark().text) }
+fn head(mut v: ui.View<Msg>, key: str, text: str) { words(mut v, key, text, 12.5, ui.FACE_SEMIBOLD, ui.Theme.dark().text) }
 
-priv fn label(mut v: ui.View<Msg>, text: str) {
+fn label(mut v: ui.View<Msg>, text: str) {
     v.text_box("label", text, fixed_pt(64.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
 }
 

@@ -4,13 +4,45 @@ namespace editor
 /// So large that it fits in a square of this side, centred, each pixel as sharp as it can be.
 fn thumbnail(p: pulse.Pixels, side: u32) -> pulse.Pixels {
     let out = pulse.Pixels.new(side, side)
-    let longest = std.num.max(p.width(), p.height())
-    // Whole pixels, if there is room for them.
-    let (w, h) = if longest <= side { (p.width() * (side / longest), p.height() * (side / longest)) } else {
-        (std.num.max(p.width() * side / longest, 1), std.num.max(p.height() * side / longest, 1))
-    }
-    let (left, top) = ((side - w) / 2, (side - h) / 2)
+    let a = thumbnail_area(p.width(), p.height(), side)
+    let (left, top, w, h) = (a.x.to_u32(), a.y.to_u32(), a.w.to_u32(), a.h.to_u32())
     for y in 0..h { for x in 0..w { out.set(left + x, top + y, p.at(x * p.width() / w, y * p.height() / h)) } }
+    out
+}
+
+/// Where in the square the picture is.
+fn thumbnail_area(width: u32, height: u32, side: u32) -> Area {
+    let longest = std.num.max(width, height)
+    // Whole pixels, if there is room for them.
+    let (w, h) = if longest <= side { (width * (side / longest), height * (side / longest)) } else {
+        (std.num.max(width * side / longest, 1), std.num.max(height * side / longest, 1))
+    }
+    Area { x: ((side - w) / 2).to_i32(), y: ((side - h) / 2).to_i32(), w: w.to_i32(), h: h.to_i32() }
+}
+
+/// Each pixel `k` by `k`.
+fn enlarged(p: pulse.Pixels, k: u32) -> pulse.Pixels {
+    let out = pulse.Pixels.new(p.width() * k, p.height() * k)
+    for y in 0..out.height() { for x in 0..out.width() { out.set(x, y, p.at(x / k, y / k)) } }
+    out
+}
+
+/// Sprites side by side on one floor, to compare how large they are. The new one is after the first two.
+fn beside(others: [pulse.Pixels], new: pulse.Pixels) -> pulse.Pixels {
+    let gap: u32 = 6
+    let all: Vec<pulse.Pixels> = [p.clone() for p in others]
+    let _ = try all.insert(std.num.min(all.len(), 2), new.clone())
+    let (w, h) = (gap, 0u32)
+    for p in all {
+        w += p.width() + gap
+        h = std.num.max(h, p.height())
+    }
+    let out = pulse.Pixels.new(w, h + 2 * gap)
+    let x = gap
+    for p in all {
+        put(mut out, p, x.to_i32(), (gap + h - p.height()).to_i32(), false)
+        x += p.width() + gap
+    }
     out
 }
 
@@ -73,6 +105,12 @@ struct Pictures {
     frames: Vec<ui.ImageId> = []
     /// Of the assets in the list, in its order.
     items: Vec<ui.ImageId> = []
+    /// Of the import: the picture, the sprite, and the sprite among others, with its size in pixels of the display.
+    source: ui.ImageId = ui.ImageId.none()
+    made: ui.ImageId = ui.ImageId.none()
+    beside: ui.ImageId = ui.ImageId.none()
+    beside_w: u32 = 0
+    beside_h: u32 = 0
 }
 
 /// How many frames have one.
