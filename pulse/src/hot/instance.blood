@@ -36,6 +36,21 @@ pub fn PainterBox.close(move b: PainterBox) needs { pulse.Offscreen } {
     match move std.hot.try_box_into_inner<pulse.Painter>(b.handle) { .Some(painter) => pulse.Painter.release(move painter), .None => {} }
 }
 
+/// `pulse.Painter.scenes`, of the last picture of `Instance.picture`.
+pub fn PainterBox.scenes(b: PainterBox) -> Vec<pulse.SceneView> {
+    let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return [] }
+    let scenes = painter.scenes().to_vec()
+    std.hot.box_put(b.handle, move painter)
+    scenes
+}
+
+/// `pulse.Painter.look`.
+pub fn PainterBox.look(b: PainterBox, view: pulse.Transform) {
+    let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return }
+    painter.look(view)
+    std.hot.box_put(b.handle, move painter)
+}
+
 /// A `pulse.Speaker` in the same way. It opens the sound device when a game wants to be heard.
 pub struct SpeakerBox { priv handle: u64 }
 

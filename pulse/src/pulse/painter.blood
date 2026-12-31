@@ -15,6 +15,9 @@ pub linear struct Painter {
     priv renderer: internal.Renderer
     /// The textures on the device, by slot.
     priv held: Vec<Held>
+    /// Of the last picture.
+    priv scenes: Vec<SceneView>
+    priv view: Transform
 }
 
 /// Which pixels a texture has, without the pixels: see `Kept.digest`. 0 by 0 in an empty slot.
@@ -31,7 +34,7 @@ priv fn open_painter() -> Painter needs { std.Unsafe, Offscreen } fails { wgpu.E
     let gpu = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     errdefer wgpu.Gpu.release(move gpu)
     let renderer = internal.Renderer.new(gpu, wgpu.TextureFormat.RGBA8_UNORM)?
-    Painter { gpu: move gpu, renderer: move renderer, held: [] }
+    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY }
 }
 
 pub fn Painter.release(move p: Painter) needs { Offscreen } {
@@ -42,11 +45,12 @@ pub fn Painter.release(move p: Painter) needs { Offscreen } {
     wgpu.Gpu.release(move gpu)
 }
 
-/// The game as it is now: the same pixels as `Headless.picture`. An `Error` of kind `.Image` says that the game's area
+/// The game as it is now: the same pixels as `Headless.picture`, unless `look` has said something else. An `Error` of kind `.Image` says that the game's area
 /// has no pixels, or a side of more than `MAX_TEXTURE_SIDE`; the painter can go on. After one of kind `.Gpu`, `release` it
 /// and make another.
 pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs { std.Unsafe, Offscreen } fails { Error } {
-    let c = h.draw()
+    let c = draw_from(h, p.view)
+    p.scenes = std.mem.take(mut c.scenes)
     let internal.Screen { pixel_width: width, pixel_height: height, .. } = c.screen
     // wgpu-native ends the program over a size like that.
     if width == 0 || height == 0 || width > MAX_TEXTURE_SIDE || height > MAX_TEXTURE_SIDE {
@@ -57,6 +61,13 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.kept)? } catch { e => fail internal.gpu_error(e) }
     from_multiplied(width, height, move rgba)
 }
+
+/// Moves, enlarges or turns all of the pictures from now on, with whatever the game itself does. An editor can show more of a game
+/// so than the game would. `Transform.IDENTITY` is as the game has it.
+pub fn Painter.look(mut p: Painter, view: Transform) { p.view = view }
+
+/// The scenes that are in the last picture, in the order that they were drawn in.
+pub fn Painter.scenes(p: Painter) -> [SceneView] { p.scenes }
 
 priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Kept]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
     p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?
