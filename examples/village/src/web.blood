@@ -1,0 +1,11 @@
+/// The village in a browser: the one export that pulse's web/host.js needs from it.
+///
+///     blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
+namespace village.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, village.ASSETS, { mut assets, _seed => village.World.new(mut assets)? }, village.World.update) catch { e => call.refuse("$e") }
+    }
+}

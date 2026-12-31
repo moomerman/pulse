@@ -27,6 +27,7 @@ Random numbers come from something in `State`, as `dropped` does here: then a te
 Units are points, with y down, and `Vec2`, `Rect` and `dt` are `f32`. `Window.time` is an `f64`.
 A new file in `assets/` goes in `ASSETS` too, by its name. Only PNG pictures can be drawn. The editor shows a picture as soon as it is saved, and other assets too.
 A picture with frames gets a `.sprite` file beside it: `assets.sprite("cat.sprite")?` in `World.new`, and `c.sprite(g.cat, at, play: "walk", time: g.state.time)` in `draw`. `engine/pulse/src/pulse/sprite.blood` begins with what is in such a file. The user can draw it in the editor, or make it from a photo, which saves every stroke: read these files again before you change them.
+A place with walls, or with many things in it, can be a scene: `assets.scene("cave.scene")?` in `World.new`, `c.scene(g.cave, time: g.state.time)` in `draw`, and `g.cave.slide(box, step)` for whatever must not go through walls. `engine/pulse/src/pulse/scene.blood` begins with what is in such a file, and its tiles are the animations of a `.sprite` file. What moves in it is still in `State`: put it into the scene with `edit` after each update and in `load`.
 Test rules of the game with `pulse.Headless`, as `src/game_tests.blood` does: send keys, run some updates, look at `h.game.state`.
 
 ## What not to do

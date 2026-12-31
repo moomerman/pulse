@@ -298,3 +298,76 @@ test "a bee flies, and lands once" {
     let _ = h.run(20, Hive.update)
     assert pulse.debug.vertices(h.draw())[2] == 0.75 && h.game.bee.duration("land") == 0.2
 }
+
+namespace readme.farm
+
+priv const FARM: str = """
+{
+    "things": [
+        {
+            "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 3, "base": "grass",
+            "key": { "#": "wall", "=": "path" },
+            "rows": [
+                "########",
+                "#..==..#",
+                "#..==..#",
+                "########"
+            ]
+        },
+        { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 100, "y": 90 }, "scale": 3 }
+    ]
+}
+"""
+
+priv const GROUND: str = """
+{
+    "image": "ground.png", "width": 16, "height": 16,
+    "animations": [
+        { "name": "grass", "frames": [0, 0, 1], "mix": true },
+        { "name": "path", "frames": [2] },
+        { "name": "wall", "frames": [3], "solid": true }
+    ]
+}
+"""
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [
+    .{ name: "farm.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "hen.sprite" }, .{ name: "hen.png" }
+]
+
+pub struct Farm { farm: pulse.Scene, time: f64 = 0.0 }
+
+fn Farm.new(mut assets: pulse.Assets) -> Farm fails { pulse.Error } {
+    let farm = assets.scene("farm.scene")?
+    farm.need(["ground", "hen"])?
+    Farm { farm: move farm }
+}
+
+fn Farm.update(mut f: Farm, mut w: pulse.Window, dt: f32) {
+    f.time = w.time()
+    let .Some(hen) = f.farm.get("hen") else { return }
+    let way = pulse.Vec2 { x: if w.keys.any_held([.Right]) { 90.0 } else { 0.0 }, y: 0.0 }
+    // As far as nothing solid is in the way.
+    let step = f.farm.slide(hen.bounds(), way.scale(dt))
+    f.farm.edit("hen") { mut hen => hen.at = hen.at.add(step) }
+}
+
+impl pulse.Game for Farm {
+    fn draw(f: Farm, mut c: pulse.Canvas) { c.scene(f.farm, time: f.time) }
+}
+
+test "a hen walks as far as the wall" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("farm.scene", std.bytes.of_str(FARM))
+    assets.insert("ground.sprite", std.bytes.of_str(GROUND))
+    assets.insert("ground.png", pulse.Pixels.filled(64, 16, [70, 150, 60, 255]).to_png()?)
+    assets.insert("hen.sprite", std.bytes.of_str("{ \"image\": \"hen.png\" }"))
+    assets.insert("hen.png", pulse.Pixels.filled(8, 8, [255, 255, 255, 255]).to_png()?)
+    let h = pulse.Headless.new(Farm.new, .{ dt: 0.1, assets })?
+    h.send(.Key { key: .Right, down: true })
+    let _ = h.run(100, Farm.update)
+    // The wall begins at 7 tiles of 48 points, and the hen is 24 wide.
+    let there = h.game.farm.get("hen") is .Some(hen) && hen.at == pulse.Vec2 { x: 324.0, y: 90.0 }
+    assert there
+    assert h.game.farm.map("ground") is .Some(m) && m.tile(.{ x: 150.0, y: 60.0 }) == "path"
+}
