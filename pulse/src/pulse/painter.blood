@@ -22,6 +22,7 @@ pub linear struct Painter {
     priv canvas: Canvas
     priv cost: Cost
     priv parts: Vec<Part>
+    priv past: Past
 }
 
 /// What a picture took to make.
@@ -52,7 +53,7 @@ priv fn open_painter() -> Painter needs { std.Unsafe, Offscreen } fails { wgpu.E
     let gpu = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     errdefer wgpu.Gpu.release(move gpu)
     let renderer = internal.Renderer.new(gpu, wgpu.TextureFormat.RGBA8_UNORM)?
-    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY, canvas: new_canvas(), cost: Cost {}, parts: [] }
+    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY, canvas: new_canvas(), cost: Cost {}, parts: [], past: new_past() }
 }
 
 pub fn Painter.release(move p: Painter) needs { Offscreen } {
@@ -90,6 +91,7 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     p.parts = h.window.timers.parts.clone()
     let first = p.parts.len().to_u32()
     for part in c.timers.parts { p.parts.push(Part { inside: if part.inside is .Some(i) { .Some(first + i) } else { .None }, ..part.clone() }) }
+    remember(mut p.past, c, p.held, h.kept)
     from_multiplied(width, height, move rgba)
 }
 

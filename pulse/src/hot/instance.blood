@@ -67,6 +67,29 @@ pub fn PainterBox.parts(b: PainterBox) -> Vec<pulse.Part> {
     parts
 }
 
+/// `pulse.Painter.keep`.
+pub fn PainterBox.keep(b: PainterBox, bytes: u64, first: u64) {
+    let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return }
+    painter.keep(bytes, first)
+    std.hot.box_put(b.handle, move painter)
+}
+
+/// `pulse.Painter.number`.
+pub fn PainterBox.number(b: PainterBox) -> u64 {
+    let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return 0 }
+    let number = painter.number()
+    std.hot.box_put(b.handle, move painter)
+    number
+}
+
+/// `pulse.Painter.past_picture`.
+pub fn PainterBox.past_picture(b: PainterBox, number: u64) -> Option<pulse.Pixels> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return .None }
+    let made = try painter.past_picture(number)
+    std.hot.box_put(b.handle, move painter)
+    made?
+}
+
 /// A `pulse.Speaker` in the same way. It opens the sound device when a game wants to be heard.
 pub struct SpeakerBox { priv handle: u64 }
 

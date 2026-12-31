@@ -15,6 +15,8 @@ enum Msg {
     /// One of the list, by its name.
     Open(str)
     Plus, NewName(str), NewSide(u32), Create
+    /// The pointer, or a key, on the graph.
+    Graph(ui.InputEvent)
     Canvas(ui.InputEvent), Do(Do), Type(Field, str), CopyCode
     /// A sprite from a picture: which one, how, and the end of it.
     /// A sound: what a button asks for, the pointer on its picture and on one like it, a slider, and a time as it is typed.
@@ -77,6 +79,8 @@ struct Editor {
     adding: bool = false
     /// For the loop: names to open, whether to make the new sprite, and a text for the clipboard.
     wanted: Vec<str> = []
+    /// For the loop: the number of a frame to show again.
+    to_show: Option<u64> = .None
     creating: bool = false
     to_clipboard: Option<str> = .None
     /// Why the last name could not be opened.
@@ -139,12 +143,13 @@ fn window_size(game: ui.Size, top: f32) -> ui.Size {
 }
 
 fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("stage").child("game") }
+fn graph_id() -> ui.Id { ui.key("root").child("body").child("view").child("strip").child("graph") }
 fn log_id() -> ui.Id { ui.key("root").child("body").child("side").child("log") }
 
 /// Takes in what the session says now. True if the window has to be drawn again.
 fn Editor.look(mut e: Editor, facts: Facts, log: [str]) -> bool {
     let changed = facts.player != e.facts.player || facts.status != e.facts.status || facts.build != e.facts.build
-        || facts.failures != e.facts.failures || facts.loaded != e.facts.loaded || facts.picture != e.facts.picture
+        || facts.failures != e.facts.failures || facts.loaded != e.facts.loaded || facts.picture != e.facts.picture || facts.past != e.facts.past
     let number = if facts.loaded is .Some(l) { l.number } else { 0 }
     if facts.failures > e.facts.failures { e.failed_with = number }
     // A newer build that runs has put an end to it.
@@ -177,6 +182,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ScenePoint(event) => e.point_at_scene(event)
         .Setting(field, text) => e.type_setting(field, move text)
         .Input(event) => e.pad.take(event)
+        .Graph(event) => e.point_at_graph(event)
         .Dismiss => {
             e.seen = e.facts.failures
             if e.shows_game() { cmds.focus(game_id()) }
@@ -294,7 +300,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         v.key(.F { n: 7 }, ui.Mods {}, .Ask(.Step))
         v.key(.F { n: 8 }, ui.Mods {}, .Scene(.Toggle))
         if e.front is .Some(_) { sprite_keys(mut v) }
-        if e.is_arranging() { scene_keys(mut v) }
+        if e.is_arranging() { scene_keys(e, mut v) }
         if e.sound_front is .Some(_) { sound_keys(mut v) }
         if e.song_front is .Some(_) { song_keys(mut v) }
         if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }

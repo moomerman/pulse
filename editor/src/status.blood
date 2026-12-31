@@ -10,11 +10,13 @@ struct Facts {
     failures: u64 = 0
     loaded: Option<supervisor.Loaded> = .None
     picture: Option<wire.Picture> = .None
+    /// A picture from before that is shown instead.
+    past: Option<wire.Past> = .None
 }
 
 fn facts_of(s: supervisor.Session) -> Facts {
     Facts {
-        player: .Ready, status: s.status(), build: s.build().to_owned(), failures: s.failures(), picture: s.picture()
+        player: .Ready, status: s.status(), build: s.build().to_owned(), failures: s.failures(), picture: s.picture(), past: s.past()
         failure: if s.failure() is .Some(f) { .Some(f.to_owned()) } else { .None }
         loaded: if s.loaded() is .Some(l) { .Some(l.to_owned()) } else { .None }
     }
