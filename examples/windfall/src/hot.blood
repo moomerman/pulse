@@ -1,0 +1,14 @@
+/// The game for an editor's player: the one export that it needs. See src/hot/hot.blood of pulse.
+///
+///     blood build windfall.hot.game --release --emit dylib --state-type windfall.Windfall -o windfall.dylib
+namespace windfall.hot
+
+@export("hot_game")
+pub fn game(mut call: pulse.hot.Call) -> bool {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        pulse.hot.handle(mut call, windfall.ASSETS, windfall.Windfall.new, windfall.Windfall.update, windfall.Windfall.save, windfall.Windfall.load) catch {
+            pulse.Error { message, .. } => call.refuse(message)
+            std.json.Bad { field, expected, .. } => call.refuse("the saved state cannot be loaded: ${field ?? "it"} should be $expected")
+        }
+    }
+}

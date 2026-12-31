@@ -227,6 +227,7 @@ test "sprites can be moved, added and taken away" {
         hen.since = 3.0
     } }
     assert where_is(h, "hen") == 35.0
+    assert h.game.yard.sprites()[0].start() == Vec2 { x: 30.0, y: 40.0 }
     let hen = h.game.yard.sprites()[0].clone()
     h.game.yard.add(.{ name: "chick", sprite: hen.sprite.clone(), at: .{ x: 1.0, y: 2.0 } })
     let all = frames_drawn(h).len()

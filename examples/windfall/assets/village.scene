@@ -1,0 +1,73 @@
+{
+    "things": [
+        {
+            "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 3, "base": "grass",
+            "key": { "f": "flowers", "p": "path", "~": "water", "T": "trunk", "H": "fence", "W": "wall", "i": "window", "D": "door", "R": "roof", "S": "stone" },
+            "rows": [
+                "TTTTTTTTTTTTTTTTTTTTTTTTT",
+                "TT.....f...........T..TTT",
+                "T..RRRRRRR....f........TT",
+                "T..RRRRRRR.............fT",
+                "T..WiWWWiW....~~~~~~....T",
+                "T..WWWDWWW...~~~~~~~~...T",
+                "T.f...p......~~~~~~~~~..T",
+                "T.....p......~~~~~~~~~..T",
+                "T.....p.......~~~~~~~...T",
+                "T...f.p..T......pp......T",
+                "T.pppppppppppppppppppp..T",
+                "T.pppppppppppppppppppp..T",
+                "T......pp.....f....pp...T",
+                "T..HHHHpp.HHHHH....pp...T",
+                "T..HfffppfffffH....pp..fT",
+                "T..HffffffffffH.f..ppSSSS",
+                "T..HffffffffffH....pppp.T",
+                "TT.HHHHHHHHHHHH...SSSSSST",
+                "TTTTTTTTTTTTTTTTTTTTTTTTT"
+            ]
+        },
+        { "kind": "sprite", "name": "duck 1", "sprite": "duck.sprite", "at": { "x": 744, "y": 288 }, "scale": 3 },
+        { "kind": "sprite", "name": "duck 2", "sprite": "duck.sprite", "at": { "x": 912, "y": 360 }, "scale": 3, "flip_x": true },
+        { "kind": "sprite", "name": "apple 1", "sprite": "apple.sprite", "at": { "x": 120, "y": 87 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "apple 2", "sprite": "apple.sprite", "at": { "x": 1080, "y": 264 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "apple 3", "sprite": "apple.sprite", "at": { "x": 600, "y": 744 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "apple 4", "sprite": "apple.sprite", "at": { "x": 1080, "y": 792 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "apple 5", "sprite": "apple.sprite", "at": { "x": 72, "y": 700 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "apple 6", "sprite": "apple.sprite", "at": { "x": 540, "y": 150 }, "scale": 3, "tags": ["apple"] },
+        { "kind": "sprite", "name": "apple 7", "sprite": "apple.sprite", "at": { "x": 696, "y": 520 }, "scale": 3, "tags": ["apple", "later"] },
+        { "kind": "sprite", "name": "apple 8", "sprite": "apple.sprite", "at": { "x": 432, "y": 700 }, "scale": 3, "tags": ["apple", "later"] },
+        { "kind": "sprite", "name": "apple 9", "sprite": "apple.sprite", "at": { "x": 1104, "y": 470 }, "scale": 3, "tags": ["apple", "later"] },
+        { "kind": "sprite", "name": "apple 10", "sprite": "apple.sprite", "at": { "x": 264, "y": 620 }, "scale": 3, "tags": ["apple", "later"] },
+        { "kind": "sprite", "name": "apple 11", "sprite": "apple.sprite", "at": { "x": 840, "y": 130 }, "scale": 3, "tags": ["apple", "later"] },
+        { "kind": "sprite", "name": "apple 12", "sprite": "apple.sprite", "at": { "x": 96, "y": 400 }, "scale": 3, "tags": ["apple", "later"] },
+        { "kind": "sprite", "name": "crate", "sprite": "crate.sprite", "at": { "x": 384, "y": 324 }, "scale": 3 },
+        { "kind": "sprite", "name": "goose 1", "sprite": "goose.sprite", "at": { "x": 700, "y": 560 }, "scale": 3, "tags": ["goose"] },
+        { "kind": "sprite", "name": "goose 2", "sprite": "goose.sprite", "at": { "x": 470, "y": 640 }, "scale": 3, "tags": ["goose"] },
+        { "kind": "sprite", "name": "gardener", "sprite": "gardener.sprite", "at": { "x": 312, "y": 360 }, "scale": 3 },
+        { "kind": "sprite", "name": "basket", "sprite": "basket.sprite", "at": { "x": 312, "y": 360 }, "scale": 3 },
+        { "kind": "sound", "name": "pond", "sound": "pond.sound", "at": { "x": 864, "y": 312 }, "near": 190, "far": 520 },
+        {
+            "kind": "map", "name": "crowns", "tiles": "ground.sprite", "scale": 3,
+            "key": { "^": "crown" },
+            "rows": [
+                "^^.................^..^^^",
+                "^......................^^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^........^..............^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^.......................^",
+                "^",
+                "^.......................^",
+                "^^......................^",
+                "^^^^^^^^^^^^^^^^^^^^^^^^^"
+            ]
+        }
+    ]
+}

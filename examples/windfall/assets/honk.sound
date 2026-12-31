@@ -1,0 +1,5 @@
+{
+  "effect": { "tone": "saw", "note": 62, "slide": -4, "rise": 0.01, "hold": 0.11, "fall": 0.1, "wobble": 0.6, "wobble_speed": 28, "low_cut": 500, "high_cut": 2600 },
+  "volume": 0.5,
+  "vary": 1.5
+}
