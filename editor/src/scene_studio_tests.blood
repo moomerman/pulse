@@ -161,6 +161,92 @@ test "the lines for the game load the scene only if it does not yet" {
     assert std.text.join(e.scene_code(), "\n").contains("assets.scene(\"land/meadow.scene\")?") && e.scene_line().contains("does not show it")
 }
 
+/// The letters of a map of the scene.
+priv fn map_rows(e: Editor, thing: u64) -> Vec<str> { if e.scene() is .Some(d) { if d.now.things[thing].entry is .Map { map } { return map.rows.clone() } }; [] }
+
+test "a tile is painted where the pointer is, and Esc puts the brush down" {
+    let e = arranging()?
+    e.do_in_scene(.Choose(.Some(0)))
+    assert e.brush() is .None && e.typed_setting(.Columns) == "6" && e.typed_setting(.Rows) == "3"
+    e.do_in_scene(.Tile("run"))
+    assert e.brush() == .Some(.Brush)
+    // A tile is 32 points in the scene and 64 on the canvas, which begins at 10. The hen in the way does not matter.
+    grab(mut e, 80.0, 70.0)
+    hand(mut e, .Move, 210.0, 70.0)
+    let_go(mut e, 210.0, 70.0)
+    assert map_rows(e, 0) == ["......", ".rrr..", "......"] && chosen_name(e) == "ground"
+    assert e.brush_corners() is .Some(c) && c[0] == pulse.Vec2 { x: 202.0, y: 64.0 } && c[2] == pulse.Vec2 { x: 266.0, y: 128.0 }
+    // The right button erases, Alt picks, and the base counts as a tile.
+    hand(mut e, .Down { button: .Right, clicks: 1 }, 80.0, 70.0)
+    hand(mut e, .Up { button: .Right }, 80.0, 70.0)
+    assert map_rows(e, 0)[1] == "..rr.."
+    e.do_in_scene(.Tile("sit"))
+    assert e.tile() == "sit"
+    hand(mut e, .Down { button: .Left, clicks: 1 }, 150.0, 70.0, ui.Mods { opt: true })
+    hand(mut e, .Up { button: .Left }, 150.0, 70.0, ui.Mods { opt: true })
+    assert e.tile() == "run" && e.brush() == .Some(.Brush)
+    // Outside the map, and with the middle button, the view moves.
+    grab(mut e, 20.0, 250.0)
+    let_go(mut e, 25.0, 250.0)
+    assert e.arranging.look.translation.x == 5.0 && map_rows(e, 0)[2] == "......"
+    e.do_in_scene(.WholeView)
+    // Esc: first the stroke, then the brush, then the map.
+    grab(mut e, 20.0, 10.0)
+    e.do_in_scene(.LetGo)
+    assert map_rows(e, 0)[0] == "......" && e.brush() is .Some(_)
+    e.do_in_scene(.LetGo)
+    assert e.brush() is .None && chosen_name(e) == "ground"
+    e.do_in_scene(.LetGo)
+    assert chosen_name(e) == ""
+    // A tool stays with tiles only.
+    e.do_in_scene(.Choose(.Some(0)))
+    e.do_in_scene(.Paint(.Some(.Fill)))
+    e.do_in_scene(.Tile("run"))
+    assert e.brush() == .Some(.Fill)
+    e.do_in_scene(.Choose(.Some(1)))
+    assert e.brush() is .None
+}
+
+test "a new map is as large as the game's picture, and its size can be typed" {
+    let e = arranging()?
+    e.do_in_scene(.NewMap("land/ground.sprite"))
+    // 400 by 300 points, in tiles of 32.
+    assert chosen_name(e) == "ground 2" && map_rows(e, 1).len() == 10 && map_rows(e, 1)[0].len() == 13 && e.brush() == .Some(.Brush)
+    e.type_setting(.Columns, "20")
+    e.do_in_scene(.Apply)
+    assert map_rows(e, 1)[9].len() == 20 && e.typed_setting(.Columns) == "20"
+    e.type_setting(.Rows, "many")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble != "" && map_rows(e, 1).len() == 10
+    e.do_in_scene(.NewMap("tree.sprite"))
+    assert e.arranging.trouble != "" && chosen_name(e) == "ground 2" && chosen_at(e) == pulse.Vec2.ZERO
+    // Far away it is made where one looks.
+    e.arranging.views[0].transform = pulse.Transform.from_translation(.{ x: -1000.0, y: 0.0 })
+    e.do_in_scene(.NewMap("land/ground.sprite"))
+    assert chosen_at(e) == pulse.Vec2 { x: 992.0, y: 0.0 }
+}
+
+test "the window has the tiles of a map to paint with" {
+    let e = arranging()?
+    let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let new_map = settings_id().child("newmap").index(0)
+    assert scene.rect_of(new_map) is .Some(_)
+    scene.input_with(mut e, .Activate { id: scene_list_id().child("things").index(0) }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let paint = ui.key("root").child("body").child("view").child("placing").child("paint")
+    assert scene.rect_of(new_map) is .None
+    assert scene.rect_of(palette_id()) is .None
+    assert scene.rect_of(settings_id().child("grow")) is .Some(_)
+    scene.input_with(mut e, .Activate { id: paint.child("tiles").index(0).index(1) }, draw, on)
+    assert e.tile() == "run" && e.brush() == .Some(.Brush)
+    scene.input_with(mut e, .Activate { id: paint.child("tools").child("b").child("area") }, draw, on)
+    assert e.brush() == .Some(.Area)
+    scene.input_with(mut e, .Activate { id: settings_id().child("grow").child("below") }, draw, on)
+    assert map_rows(e, 0).len() == 4
+}
+
 test "the window has the scene, its settings and the sprites to place" {
     let e = arranging()?
     let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)

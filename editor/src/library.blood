@@ -20,6 +20,8 @@ struct Item {
     image: str = ""
     shape: Option<Shape> = .None
     plays: Vec<str> = []
+    /// How each of them begins, as far as they are small.
+    tiles: Vec<pulse.Pixels> = []
 }
 
 struct Library {
@@ -126,8 +128,10 @@ priv fn Library.read_item(l: Library, name: str, stamp: str) -> Item needs { std
     let frame = d.art.pixels(d.art.frame())
     let first: Option<pulse.Pixels> = if !d.plain && std.num.max(frame.width(), frame.height()) <= COMPARED_SIDE { .Some(frame.clone()) } else { .None }
     let shape: Option<Shape> = if d.plain { .None } else { .Some(Shape { name: name.clone(), width: d.art.width().to_f32(), height: d.art.height().to_f32(), hold: d.art.hold() }) }
+    let tiles: Vec<pulse.Pixels> = []
+    if !d.plain && std.num.max(d.art.width(), d.art.height()) <= COMPARED_SIDE { for a in d.art.file.animations { if tiles.len() < MOST_THUMBNAILS && !a.frames.is_empty() { tiles.push(d.art.pixels(a.frames[0])) } } }
     Item {
-        name: name.clone(), stamp: stamp.clone(), note, thumbnail: .Some(thumbnail(frame, ITEM_SIDE)), first
+        name: name.clone(), stamp: stamp.clone(), tiles: move tiles, note, thumbnail: .Some(thumbnail(frame, ITEM_SIDE)), first
         image: d.image.clone(), shape, plays: [a.name.clone() for a in d.art.file.animations]
     }
 }

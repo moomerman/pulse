@@ -109,8 +109,12 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   colour RRGGBB, size W H        of the brush, and of the frames of the sprite in front
   arrange                        stops the game to arrange its scene, or lets it go on
   choose NAME, place NAME        a thing of the scene; a sprite to put in it
-  set name|x|y|scale|turn|tint|tags TEXT
+  set name|x|y|scale|turn|tint|tags|columns|rows TEXT
                                  of the chosen thing; the arrow keys, delete, [ and ] and cmd+d work too
+  new-map NAME                   an empty map of the tiles of a sprite
+  tile NAME                      of the chosen map, for the brush; NAME as the sprite calls it
+  paint brush|eraser|fill|rectangle|picker|off
+                                 what the button does on the chosen map
   zoom X                         so many times closer, and 0 for the game's own view
   scroll N                       steps of the wheel, positive away from the user
   leave, return                  another program's window takes over, and gives back
@@ -234,12 +238,18 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "arrange" if n == 1 => out.push(.Scene(.Toggle))
             "choose" if n >= 2 => out.push(.Choose(rest(raw, words[0])))
             "place" if n == 2 => out.push(.Scene(.Place(words[1].clone())))
+            "new-map" if n == 2 => out.push(.Scene(.NewMap(words[1].clone())))
+            "tile" if n >= 2 => out.push(.Scene(.Tile(rest(raw, words[0]))))
+            "paint" if n == 2 => {
+                let k = one_of(["brush", "eraser", "fill", "rectangle", "picker", "off"], words[1])?
+                out.push(.Scene(.Paint(if k < MAP_TOOLS.len() { .Some(MAP_TOOLS[k]) } else { .None })))
+            }
             "zoom" if n == 2 => {
                 let by = number(words[1])?
                 out.push(.Scene(if by > 0.0 { .Zoom(by) } else { .WholeView }))
             }
             "set" if n >= 2 => {
-                let field = SCENE_FIELDS[one_of(["name", "x", "y", "scale", "turn", "tint", "tags"], words[1])?]
+                let field = SCENE_FIELDS[one_of(["name", "x", "y", "scale", "turn", "tint", "tags", "columns", "rows"], words[1])?]
                 out.push(.Set(field, rest(rest(raw, words[0]), words[1])))
                 out.push(.Scene(.Apply))
             }

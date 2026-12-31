@@ -2,9 +2,7 @@
     "things": [
         {
             "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 3, "base": "grass",
-            "key": {
-                "f": "flowers", "p": "path", "~": "water", "T": "trunk", "H": "fence", "W": "wall", "i": "window", "D": "door", "R": "roof", "S": "stone"
-            },
+            "key": { "f": "flowers", "p": "path", "~": "water", "T": "trunk", "H": "fence", "W": "wall", "i": "window", "D": "door", "R": "roof", "S": "stone" },
             "rows": [
                 "TTTTTTTTTTTTTTTTTTTTTTTTT",
                 "TT.....f...........T..TTT",

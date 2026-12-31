@@ -23,6 +23,8 @@ struct SceneDoc {
     redo: Vec<Placement> = []
     /// How it was when something was taken hold of, and where.
     held: Option<Held> = .None
+    /// The same while a map is painted.
+    painting: Option<MapStroke> = .None
     /// Something has happened since it was written. Also in the middle of a drag, so that the game shows that.
     unsaved: bool = false
     /// What the file had last, when that was, and when it was written.
@@ -223,17 +225,32 @@ fn SceneDoc.drag(mut d: SceneDoc, to: pulse.Vec2, free: bool) {
     d.put_at(if free { at } else { pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) } })
 }
 
-/// The end of a drag. If the thing is elsewhere now, that is one step to undo.
+/// The end of a drag or a stroke. If anything is different now, that is one step to undo.
 fn SceneDoc.release(mut d: SceneDoc) {
+    if d.painting.take() is .Some(s) {
+        let MapStroke { before, .. } = move s
+        d.done(move before)
+    }
     let .Some(h) = d.held.take() else { return }
     let Held { before, .. } = move h
     d.done(move before)
 }
 
-/// The thing goes back to where it was taken.
+/// Whether the pointer holds something, or paints.
+fn SceneDoc.is_busy(d: SceneDoc) -> bool { d.held is .Some(_) || d.painting is .Some(_) }
+
+/// The thing goes back to where it was taken, and the map to how it was.
 fn SceneDoc.give_up(mut d: SceneDoc) {
-    let .Some(h) = d.held.take() else { return }
-    let Held { before, .. } = move h
+    let was: Option<Placement> = .None
+    if d.held.take() is .Some(h) {
+        let Held { before, .. } = move h
+        was = .Some(move before)
+    }
+    if d.painting.take() is .Some(s) {
+        let MapStroke { before, .. } = move s
+        was = .Some(move before)
+    }
+    let .Some(before) = move was else { return }
     d.unsaved = d.unsaved || before.things != d.now.things
     d.now = move before
 }
@@ -249,7 +266,7 @@ priv fn SceneDoc.put_at(mut d: SceneDoc, at: pulse.Vec2) {
 }
 
 /// Remembers how it was, if it is different now.
-priv fn SceneDoc.done(mut d: SceneDoc, move before: Placement) {
+fn SceneDoc.done(mut d: SceneDoc, move before: Placement) {
     if before.things == d.now.things { return }
     d.undo.push(move before)
     if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
@@ -301,6 +318,8 @@ enum Arrange {
     Nudge(f32, f32), PlaceAt(pulse.Vec2)
     Rename(str), Scale(f32), Turn(f32), FlipX, FlipY, Play(str), Tint(str), Hide, Tags(Vec<str>)
     Raise, Lower, Duplicate, Remove
+    /// Of a map: so many tiles across and down, one more at an edge (a tile is so large), and what shows where there is none.
+    Tiles(u64, u64), Grow(MapEdge, pulse.Vec2), Base(str)
 }
 
 /// Changes the chosen thing, as one step to undo. Returns why not, or `""`.
@@ -344,6 +363,20 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
             let _ = try d.now.things.insert(i + 1, move copy)
             d.now.chosen = .Some(i + 1)
         }
+        .Tiles(_, _) | .Grow(_, _) | .Base(_) => {
+            let .Some(m) = d.map() else { return "Only a map has that." }
+            let why = match what {
+                .Tiles(columns, rows) => resize_map(mut m, columns, rows)
+                .Grow(edge, tile) => grow_map(mut m, edge, tile)
+                .Base(tile) => {
+                    m.base = tile.clone()
+                    ""
+                }
+                _ => ""
+            }
+            if why != "" { return why }
+            d.now.things[i].entry = .Map { map: move m }
+        }
         _ => {
             let s = if d.now.things[i].entry is .Sprite { sprite } { sprite.clone() } else { return "A map does not have that." }
             match what {
@@ -373,7 +406,7 @@ priv fn SceneDoc.swap(mut d: SceneDoc, i: u64, k: u64) {
 priv fn SceneDoc.is_free(d: SceneDoc, name: str) -> bool { !(std.slice.any(d.now.things) { t => t.name() == name }) }
 
 /// `wanted`, or with a number after it if there is one already. The number that it ends in makes way: `apple 3` for another `apple 1`.
-priv fn SceneDoc.free_name(d: SceneDoc, wanted: str) -> str {
+fn SceneDoc.free_name(d: SceneDoc, wanted: str) -> str {
     if wanted == "" { return "" }
     if d.is_free(wanted) { return wanted.clone() }
     let end = wanted.len()
