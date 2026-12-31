@@ -1,0 +1,16 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "area": { "x": 400, "y": 440 },
+    "grow": 1.4,
+    "keys": [{ "keys": ["p"], "pads": ["start"], "back": true }],
+    "things": [
+        { "kind": "panel", "w": 300, "h": 370 },
+        { "kind": "text", "text": "Paused", "at": { "x": 0, "y": -138 }, "size": 46 },
+        { "kind": "button", "name": "go on", "text": "Go on", "at": { "x": 0, "y": -74 }, "w": 250, "h": 48, "first": true, "back": true },
+        { "kind": "button", "name": "restart", "text": "Start the day again", "at": { "x": 0, "y": -10 }, "w": 250, "h": 48, "size": 25, "open": "play", "say": "begin" },
+        { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 54 }, "w": 250, "h": 48, "open": "settings" },
+        { "kind": "button", "name": "leave", "text": "Leave", "at": { "x": 0, "y": 118 }, "w": 250, "h": 48, "open": "title" }
+    ]
+}

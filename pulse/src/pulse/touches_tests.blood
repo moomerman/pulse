@@ -1,6 +1,6 @@
 namespace pulse
 
-priv fn touched() -> Window { new_window(0.0, true, new_textures(), new_sounds()) }
+priv fn touched() -> Window { new_window(0.0, true, new_textures(), new_sounds(), Kept.new()) }
 priv const LEFT: Rect = Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }
 
 test "a finger comes down, moves, and is there once more when it is lifted" {

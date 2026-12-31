@@ -87,15 +87,15 @@ test "a painter keeps its device and textures, and uploads only what has changed
         defer Painter.release(move painter)
         let h = Headless.new(Shelf.new, .{ width: 60.0, height: 40.0 })
         assert h.step(Shelf.update)
-        assert [c.op for c in changes(painter.held, [], h.kept).commands].len() == 8
+        assert [c.op for c in changes(painter.held, [], h.stored).commands].len() == 8
         let first = painter.picture(h)?
         let (device, texture) = handles(painter)
         for _ in 0..200u32 {
-            assert changes(painter.held, [], h.kept).commands.is_empty()
+            assert changes(painter.held, [], h.stored).commands.is_empty()
             assert painter.picture(h)? == first
         }
         assert h.step(Shelf.update)
-        let t = changes(painter.held, [], h.kept)
+        let t = changes(painter.held, [], h.stored)
         assert t.commands == [internal.TextureCommand { op: internal.TextureCommand.WRITE, slot: 2, width: 4, height: 4 }] && t.bytes.len() == 64
         assert painter.picture(h)? != first
         assert handles(painter) == (device, texture) && painter.gpu.error_count() == 0

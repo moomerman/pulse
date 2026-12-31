@@ -26,14 +26,14 @@ impl pulse.Game for Probe { fn draw(_g: Probe, mut c: pulse.Canvas) { c.clear(pu
 
 /// One trip round the loop, as if the window had been visible in the last one. It may not be: the windows
 /// of tests that run at the same time can cover each other.
-priv fn turn_seen(mut s: Session) -> bool needs { std.Unsafe, pulse.Desktop } {
+priv fn turn_seen(mut s: Session) -> bool needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } {
     s.hidden = false
     turn<Probe>(mut s, Probe.update)
 }
 
 priv fn opened(c: pulse.Config) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
-    let (game, textures, sounds) = make(c.assets, { _ => Probe {} })
-    open_session(c, move game, move textures, move sounds)?
+    let (game, textures, sounds, kept) = make(c.assets, pulse.Kept.new(), { _ => Probe {} })
+    open_session(c, move game, move textures, move sounds, move kept)?
 }
 
 /// Events waiting, callbacks so far, and how many of those were refused.
@@ -41,7 +41,7 @@ priv fn inbox(link: Link) -> (u64, u64, u64) { std.hot.with_box<Inbox, (u64, u64
 priv fn game_of(link: Link) -> Probe { std.hot.with_box<Probe, Probe>(link.game) { g => g } }
 
 test "run ends when the game quits, and a resize draws from a callback" {
-    provide { std.Unsafe, pulse.Desktop } {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
         let done = pulse.debug.run(pulse.Config { width: 320.0, height: 240.0, max_frames: .Some(200) }, { _ => Probe {} }, resize_and_quit)?
         let s = done.stats
         assert done.game.updates == 10 && s.updates == 10
@@ -52,14 +52,14 @@ test "run ends when the game quits, and a resize draws from a callback" {
 }
 
 test "a run ends after `max_frames`, even if the window is never seen" {
-    provide { std.Unsafe, pulse.Desktop } {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
         let done = pulse.debug.run(pulse.Config { width: 320.0, height: 240.0, max_frames: .Some(4) }, { _ => Probe {} }, Probe.update)?
         assert done.stats.turns == 4 && done.stats.updates >= 1 && done.stats.updates <= 4
     }
 }
 
 test "an update may use services; if it fails, the window closes and run fails with its error" {
-    provide { std.Unsafe, pulse.Desktop, std.sys.Clock.Fixed } {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
         let at = try {
             // In the first update, which does not wait for the window to be visible.
             let _ = pulse.run(pulse.Config { width: 320.0, height: 240.0 }, { _ => Probe {} }) { mut g, mut w, dt =>
@@ -78,7 +78,7 @@ test "an update may use services; if it fails, the window closes and run fails w
 }
 
 test "GLFW's callbacks reach the game" {
-    provide { std.Unsafe, pulse.Desktop } {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
         let s = opened(pulse.Config { width: 320.0, height: 240.0 })?
         let link = s.link
         // The mouse of whoever runs the tests may be over the window: their events come first, ours last.
@@ -96,7 +96,7 @@ test "GLFW's callbacks reach the game" {
 }
 
 test "a redraw from a callback takes no input and no time" {
-    provide { std.Unsafe, pulse.Desktop } {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
         let s = opened(pulse.Config { width: 320.0, height: 240.0 })?
         let link = s.link
         assert turn_seen(mut s)
@@ -123,7 +123,7 @@ test "a redraw from a callback takes no input and no time" {
 }
 
 test "a callback during an update or while drawing does nothing, and its input is kept" {
-    provide { std.Unsafe, pulse.Desktop } {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
         let s = opened(pulse.Config { width: 320.0, height: 240.0 })?
         let link = s.link
         assert turn_seen(mut s)
@@ -147,5 +147,23 @@ test "a callback during an update or while drawing does nothing, and its input i
         assert turn_seen(mut s)
         let (game, _) = close_session<Probe>(move s)?
         assert game.width == 400.0 && game.taps == 1
+    }
+}
+
+/// Fills the screen in its third update, and is a window again some time later.
+priv fn fill_and_leave(mut p: Probe, mut w: pulse.Window, dt: f32) {
+    p.update(mut w, dt)
+    if p.updates == 3 { w.set_full_screen(true) }
+    if p.updates == 10 && w.is_full_screen() { p.taps = w.width().to_u64() }
+    if p.updates == 11 { w.set_full_screen(false) }
+    if p.updates == 20 && !w.is_full_screen() { w.quit() }
+}
+
+test "a window fills the screen, and is as large as before after that" {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
+        // On a Mac the whole display would change under whoever is working there.
+        if !(std.os.target() is .Linux) { return }
+        let done = pulse.debug.run(pulse.Config { width: 320.0, height: 240.0, max_frames: .Some(400) }, { _ => Probe {} }, fill_and_leave)?
+        assert done.game.updates == 20 && done.game.taps > 320 && done.stats.points == glfw.Size { width: 320, height: 240 }
     }
 }

@@ -178,6 +178,6 @@ test "with other settings a shader is no change that a running game can take" {
 
 test "a missing shader is told, and which ones there are" {
     let files = AssetBundle.new()
-    let a = Assets { textures: new_textures(), sounds: new_sounds(), bundle: files }
+    let a = Assets { textures: new_textures(), sounds: new_sounds(), bundle: files, kept: Kept.new() }
     assert (match try a.shader("frost") { .Ok(_) => "", .Err(e) => e.message.clone() }).ends_with("outline, flash, sway, dissolve, shine, ghost, wobble, water")
 }

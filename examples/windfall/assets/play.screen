@@ -1,0 +1,16 @@
+{
+    "plays": true,
+    "area": { "x": 500, "y": 380 },
+    "grow": 1.25,
+    "keys": [{ "keys": ["escape", "p"], "pads": ["start"], "left": true, "open": "pause" }],
+    "things": [
+        { "kind": "panel", "hold": "top_left", "at": { "x": 18, "y": 18 }, "w": 226, "h": 42 },
+        { "kind": "picture", "name": "basket", "hold": "top_left", "at": { "x": 26, "y": 21 }, "sprite": "basket.sprite", "play": "0" },
+        { "kind": "text", "name": "carried", "text": "0", "hold": "top_left", "at": { "x": 74, "y": 28 } },
+        { "kind": "picture", "hold": "top_left", "at": { "x": 104, "y": 22 }, "sprite": "apple.sprite" },
+        { "kind": "text", "name": "home", "text": "0 of 12", "hold": "top_left", "at": { "x": 138, "y": 28 } },
+        { "kind": "panel", "hold": "top_right", "at": { "x": -18, "y": 18 }, "w": 204, "h": 42 },
+        { "kind": "bar", "name": "sun", "hold": "top_right", "at": { "x": -36, "y": 33 }, "w": 168, "h": 9, "color": "#ffcd3c", "color_to": "#3a346e", "sprite": "sun.sprite" },
+        { "kind": "button", "name": "pause", "text": "II", "hold": "top_right", "at": { "x": -18, "y": 74 }, "w": 44, "h": 44, "size": 24, "only": "touch", "open": "pause" }
+    ]
+}

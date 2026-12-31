@@ -17,14 +17,14 @@
 namespace pulse.internal
 
 /// `pulse.run`, counting what happens, which `pulse.debug` tells.
-fn run_counted<G: pulse.Game + std.Storable>(config: pulse.Config, new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> () fails E) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop } fails { pulse.Error, E } {
-    let (game, textures, sounds) = make(config.assets, new)?
-    let s = open_session(config, move game, move textures, move sounds)?
+fn run_counted<G: pulse.Game + std.Storable>(config: pulse.Config, new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> () fails E) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails { pulse.Error, E } {
+    let (game, textures, sounds, kept) = make(config.assets, read_kept(config.keeps), new)?
+    let s = open_session(config, move game, move textures, move sounds, move kept)?
     close_session<G>(loop_session<G>(move s, config.max_frames, update)?)?
 }
 
 /// Goes round the loop until it ends, and gives the session back. Closes it if `update` fails.
-priv fn loop_session<G: pulse.Game + std.Storable>(move s: Session, max_frames: Option<u64>, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Session needs { std.Unsafe, pulse.Desktop } fails E {
+priv fn loop_session<G: pulse.Game + std.Storable>(move s: Session, max_frames: Option<u64>, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Session needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails E {
     errdefer abandon_session<G>(move s)
     while true {
         if max_frames is .Some(n) { if s.turns >= n { break } }
@@ -87,9 +87,12 @@ priv linear struct Session {
     hidden: bool
     turns: u64
     presented: u64
+    /// Where it was before it filled the screen.
+    placement: glfw.Placement
+    keeper: Keeper
 }
 
-priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
+priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds, move kept: pulse.Kept) -> Session needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
     let host = try { open_host(c)? } catch {
         wgpu.Error { stage, message } => fail gpu_error(.{ stage, message })
         glfw.Error { kind, code } => fail window_error(.{ kind, code })
@@ -105,11 +108,11 @@ priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G
     let p = mem.alloc<Link>(1)
     p.write(link)
     connect(link.window, p.raw())
-    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures, move sounds), speaker: AudioDevice.new(), timer: FrameTimer {}, pads: PadReader {}, hidden: false, turns: 0, presented: 0 }
+    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures, move sounds, move kept), speaker: AudioDevice.new(), timer: FrameTimer {}, pads: PadReader {}, hidden: false, turns: 0, presented: 0, placement: glfw.Placement {}, keeper: Keeper { name: c.keeps.clone() } }
 }
 
 /// One trip round the loop. False if it was the last.
-priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut pulse.Window, f32| -> () fails E) -> bool needs { std.Unsafe, pulse.Desktop } fails E {
+priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut pulse.Window, f32| -> () fails E) -> bool needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails E {
     s.turns += 1
     let link = s.link
     let pool = glfw.frame_pool_push()
@@ -123,7 +126,10 @@ priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut p
         if s.window.quitting { return false }
         // Not in the update, because this makes GLFW call back.
         if s.window.wanted_size is .Some(size) { link.window.resize(size.0.to_u32(), size.1.to_u32()) }
+        if s.window.wanted_full_screen is .Some(on) { fill_screen(mut s, on) }
+        if Access.take_kept<Granted>(mut s.window) is .Some(text) { s.keeper.take(text, glfw.Glfw.get_time()) }
     }
+    s.keeper.save(glfw.Glfw.get_time())
     let shown = present(link)
     s.hidden = shown is .Hidden
     // The game stands still then, and so does its time.
@@ -133,6 +139,14 @@ priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut p
     // Everything is in its box here: callbacks may draw.
     if s.hidden { glfw.Glfw.wait_events_timeout(0.1) } else { glfw.Glfw.poll_events() }
     !link.window.should_close()
+}
+
+priv fn fill_screen(mut s: Session, on: bool) needs { std.Unsafe, pulse.Desktop } {
+    let window = s.link.window
+    if on {
+        if window.fill_screen() is .Some(before) { s.placement = before }
+    } else if glfw.Glfw.get_window_monitor(window) is .Some(_) { window.leave_screen(s.placement) }
+    post(window, .FullScreen { on: glfw.Glfw.get_window_monitor(window) is .Some(_) })
 }
 
 /// Updates the game with the input since the last time.
@@ -192,8 +206,11 @@ priv fn screen_of(w: glfw.WindowPtr) -> Screen needs { glfw.Glfw } {
 /// A session without its window.
 priv struct Remains<G> { game: G, stats: pulse.debug.Stats, failure: Option<wgpu.Error> }
 
-priv fn end_session<G: pulse.Game + std.Storable>(move s: Session) -> Remains<G> needs { std.Unsafe, pulse.Desktop } {
-    let Session { link, mem, window, speaker, turns, presented, .. } = move s
+priv fn end_session<G: pulse.Game + std.Storable>(move s: Session) -> Remains<G> needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } {
+    let Session { link, mem, window, speaker, turns, presented, keeper, .. } = move s
+    // The last update of a game that quits is not followed by a turn.
+    if Access.take_kept<Granted>(mut window) is .Some(text) { keeper.take(text, 0.0) }
+    keeper.save(std.f64.INFINITY)
     AudioDevice.release(move speaker)
     glfw.Glfw.set_window_user_pointer(link.window, 0)
     wgpu.Mem.free(move mem)
@@ -211,14 +228,14 @@ priv fn end_session<G: pulse.Game + std.Storable>(move s: Session) -> Remains<G>
 }
 
 /// Closes the window, and then fails if drawing had failed.
-priv fn close_session<G: pulse.Game + std.Storable>(move s: Session) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop } fails { pulse.Error } {
+priv fn close_session<G: pulse.Game + std.Storable>(move s: Session) -> (G, pulse.debug.Stats) needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails { pulse.Error } {
     let Remains { game, stats, failure } = end_session<G>(move s)
     if move failure is .Some(e) { fail gpu_error(e) }
     (move game, move stats)
 }
 
 /// Closes the window after a failure that matters more than anything it has to say.
-priv fn abandon_session<G: pulse.Game + std.Storable>(move s: Session) needs { std.Unsafe, pulse.Desktop } { let _ = end_session<G>(move s) }
+priv fn abandon_session<G: pulse.Game + std.Storable>(move s: Session) needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } { let _ = end_session<G>(move s) }
 
 priv fn open_host(c: pulse.Config) -> Host needs { std.Unsafe, pulse.Desktop } fails { wgpu.Error, glfw.Error } {
     let window = provide { std.mem.Arena } {

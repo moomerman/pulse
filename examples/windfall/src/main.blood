@@ -3,7 +3,7 @@ namespace windfall
 
 /// Carry every apple home before dark
 @derive(cli.Command)
-@cli.Command(name: "windfall", after_help: "Arrow keys or WASD walk, P pauses, Escape quits.")
+@cli.Command(name: "windfall", after_help: "Arrow keys or WASD walk, P and Escape pause.")
 pub struct Options {
     /// Close the window after so many frames
     @cli.Command(value_name: "N")
@@ -15,7 +15,7 @@ pub fn main() -> u8 {
         cli.run<Options> { o =>
             try {
                 let assets = pulse.AssetBundle.open(ASSETS)?
-                let _ = pulse.run(.{ title: "Windfall", width: 960.0, height: 600.0, max_frames: o.frames, assets }, Windfall.new, Windfall.update)?
+                let _ = pulse.run(.{ title: "Windfall", width: 960.0, height: 600.0, max_frames: o.frames, keeps: "windfall", assets }, Windfall.new, Windfall.update)?
                 0
             } catch { e => {
                 std.sys.Stdio.eprintln("windfall: $e")

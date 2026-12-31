@@ -14,7 +14,7 @@ priv fn opened() -> pulse.Headless<Windfall> needs { std.sys.Fs } fails { pulse.
 /// A day that has begun.
 priv fn begun() -> pulse.Headless<Windfall> needs { std.sys.Fs } fails { pulse.Error } {
     let h = opened()?
-    h.tap(.Space)
+    h.game.screens.press("play")
     let _ = h.run(2, Windfall.update)
     h
 }
@@ -79,28 +79,59 @@ test "the wind brings all the apples down before the day is over" {
 test "a day ends in the dark, and another one can begin" {
     provide { std.sys.Host } {
         let h = begun()?
+        for i in 0..7u64 { h.game.state.day.apples[i].is_at = .Crate }
         h.game.state.day.left = 0.1
         let _ = h.run(6, Windfall.update)
-        assert h.game.state.phase == .Done && h.game.state.day.stars() == 0
+        assert h.game.screens.top() == "done" && h.game.state.day.stars() == 1 && !h.game.screens.is_playing()
+        let .Some(brought) = h.game.screens.get("brought") else { return }
+        assert brought.text == "7 of 12" && h.kept().number("best") == .Some(7.0)
+        // Again is chosen already.
         h.tap(.Space)
         let _ = h.run(2, Windfall.update)
-        assert h.game.state.phase == .Playing && h.game.state.day.left > DAY - 1.0
+        assert h.game.screens.top() == "play" && h.game.state.day.left > DAY - 1.0 && h.game.state.day.home() == 0
     }
 }
 
-test "nothing moves in a pause, and Escape leaves from there" {
+test "nothing moves in a pause, which goes to the settings and back, and to the title" {
     provide { std.sys.Host } {
         let h = begun()?
         h.tap(.P)
         let _ = h.run(2, Windfall.update)
-        assert h.game.state.phase == .Paused
-        let before = h.game.save()
+        assert h.game.screens.top() == "pause" && h.game.screens.is_open("play")
+        let before = h.game.state.clone()
         h.send(.Key { key: .Right, down: true })
         let _ = h.run(20, Windfall.update)
-        assert h.game.save() == before
+        assert h.game.state == before
+        h.game.screens.press("settings")
+        let _ = h.step(Windfall.update)
+        assert h.game.screens.top() == "settings"
+        h.game.screens.press("gentle geese")
+        let _ = h.step(Windfall.update)
+        h.tap(.Escape)
+        let _ = h.step(Windfall.update)
+        assert h.game.screens.top() == "pause" && h.game.screens.is_on("gentle geese")
         h.tap(.Escape)
         let _ = h.run(2, Windfall.update)
-        assert h.game.state.phase == .Title
+        assert h.game.screens.is_playing() && h.game.state.day.gentle
+        h.tap(.Escape)
+        let _ = h.step(Windfall.update)
+        h.game.screens.press("leave")
+        let _ = h.step(Windfall.update)
+        assert h.game.screens.top() == "title" && !h.game.screens.is_open("play")
+    }
+}
+
+test "the best day and the settings are there again next time" {
+    provide { std.sys.Host } {
+        let assets = files()?
+        let kept = pulse.Kept.new()
+        kept.set_number("best", 11.0)
+        kept.set_number("setting music", 0.25)
+        let h = pulse.Headless.new(Windfall.new, .{ assets, kept })?
+        let _ = h.step(Windfall.update)
+        assert h.game.state.best == 11 && h.game.screens.setting("music") == 0.25 && h.game.screens.setting("effects") == 1.0
+        let .Some(best) = h.game.screens.get("best") else { return }
+        assert best.text == "Best day: 11 apples"
     }
 }
 
@@ -111,7 +142,7 @@ test "what is saved is all there is to it" {
         let _ = h.run(100, Windfall.update)
         let again = opened()?
         again.game.load(h.game.save())?
-        assert again.game.state == h.game.state
+        assert again.game.save() == h.game.save()
         assert pulse.debug.vertices(again.draw()) == pulse.debug.vertices(h.draw())
     }
 }

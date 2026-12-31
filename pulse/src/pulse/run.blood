@@ -9,13 +9,16 @@ pub struct Config {
     /// Quits after so many frames, for a run that nobody watches. A frame in which the window is hidden counts
     /// too, although it has no update and takes a tenth of a second, so that such a run always ends.
     pub max_frames: Option<u64> = .None
+    /// The name of the folder for what the game keeps from one time to the next (`Window.kept`), beside those of other programs of this
+    /// user. Without it nothing is kept.
+    pub keeps: str = ""
     /// The files that the game is made with: `pulse.AssetBundle.open(ASSETS)?`.
     pub assets: AssetBundle = AssetBundle.new()
 }
 
 /// Everything that drawing offscreen needs besides `std.Unsafe`, and all that a `Speaker` needs.
 pub layer Offscreen = { glfw.Cocoa, wgpu.Api, wgpu.CMem, internal.Uploads, internal.Audio }
-/// Everything that `run` needs besides `std.Unsafe`, and that `AssetBundle.open` needs besides `std.sys.Fs`.
+/// Everything that `run` needs besides `std.Unsafe` and what `std.sys.Host` has, and that `AssetBundle.open` needs besides `std.sys.Fs`.
 pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu.Api, wgpu.CMem, internal.Uploads, internal.Callbacks, internal.Audio, std.os.Libc }
 
 /// Makes a game with `new`, opens a window and runs the game in it until it quits or the user closes the window.
@@ -27,7 +30,7 @@ pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu
 /// `update` is a function or a closure, called once before the first `Game.draw` and then before each
 /// picture that the loop draws. `dt` is the time in seconds since the last one: 0 in the first, and never
 /// more than `MAX_DT`. While the window is hidden or minimized there are no updates.
-pub fn run<G: Game + std.Storable>(config: Config, new: |mut Assets| -> G fails E, update: |mut G, mut Window, f32| -> () fails E) -> G needs { std.Unsafe, Desktop } fails { Error, E } {
+pub fn run<G: Game + std.Storable>(config: Config, new: |mut Assets| -> G fails E, update: |mut G, mut Window, f32| -> () fails E) -> G needs { std.Unsafe, Desktop, std.sys.Fs, std.sys.Env } fails { Error, E } {
     let (played, _) = internal.run_counted(config, new, update)?
     played
 }

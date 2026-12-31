@@ -24,7 +24,7 @@ const CREATE = 0, WRITE = 1, DESTROY = 2, SHADER = 3
 /// `SoundCommand.op` in audio.blood. `CREATE` is 0 there, too.
 const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
 /// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
-const CALL_BYTES = 104, SETUP_BYTES = 92, INFO_FIELDS = 13, DRAW_FIELDS = 11, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
+const CALL_BYTES = 112, SETUP_BYTES = 92, INFO_FIELDS = 15, DRAW_FIELDS = 11, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
 /// Of `PadReading` in pad_reader.blood, and the most that are passed on.
 const PAD_FIELDS = 8, PADS = 16
 /// `phase` of `web_touch` in web.blood.
@@ -41,6 +41,8 @@ class GameModule {
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {})
       .catch((error) => { throw new Error(`${url}: ${error.message}`) })
     const game = new GameModule(url, instance.exports)
+    // Two games on one site have different modules.
+    game.storageKey = `pulse ${new URL(url, location.href).pathname}`
     await game.loadAssets(assets)
     game.open(start, seed)
     return game
@@ -72,6 +74,7 @@ class GameModule {
   async loadAssets(folder) {
     this.call(LOAD, 0)
     const loading = this.page()
+    this.remember(loading)
     const nameOf = (i) => this.text((ptr, bytes) => this.exports.web_asset_name(loading, i, ptr, bytes))
     for (let first = 0; ;) {
       const names = []
@@ -92,6 +95,28 @@ class GameModule {
       })
       first += names.length
     }
+  }
+
+  /// Gives the game what `keep` has kept.
+  remember(loading) {
+    let text = ''
+    try {
+      text = localStorage.getItem(this.storageKey) ?? ''
+    } catch {}
+    const bytes = new TextEncoder().encode(text)
+    const room = Math.max(bytes.length, 1)
+    const ptr = this.alloc(room)
+    this.bytes(ptr, bytes.length).set(bytes)
+    this.check(this.exports.web_remember(loading, ptr, bytes.length), 'web_remember')
+    this.exports.blood_free(ptr, room)
+  }
+
+  /// Without cookies, or in a private window, there may be nowhere to keep it.
+  keep() {
+    const text = this.text((ptr, bytes) => this.exports.web_kept(this.handle, ptr, bytes))
+    try {
+      localStorage.setItem(this.storageKey, text)
+    } catch {}
   }
 
   open(start, seed) {
@@ -231,11 +256,12 @@ class GameModule {
     this.call(DRAW, 0, area)
     // `Call.picture`, a `FrameInfo` in web.blood.
     const info = this.callPtr + 52
-    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit, settingFloats] =
+    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit, settingFloats, keptBytes, fullScreen] =
       new Uint32Array(this.exports.memory.buffer, info, INFO_FIELDS)
     const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 28, 4)
     if (commandCount > 0) this.textures(commandCount, textureBytes, runCommands)
     if (soundCount > 0) this.sounds(soundCount, soundBytes, playSounds)
+    if (keptBytes > 0) this.keep()
 
     this.reserve(this.vertices, vertexFloats * 4)
     this.reserve(this.triangles, triangleCount * 12)
@@ -245,6 +271,7 @@ class GameModule {
       this.draws.ptr, drawCount, this.settings.ptr, settingFloats, this.uniform.ptr, this.uniform.bytes / 4), 'web_copy')
     return {
       quit: quit !== 0,
+      fullScreen,
       clear: { r, g, b, a },
       vertices: this.bytes(this.vertices.ptr, vertexFloats * 4),
       indices: this.bytes(this.triangles.ptr, triangleCount * 12),
@@ -737,6 +764,8 @@ function forwardInput(canvas, game, signal, onInput) {
   // Another tab: not every browser also sends `blur`.
   listen(document, 'visibilitychange', () => focus(!document.hidden && document.hasFocus()))
 
+  listen(document, 'fullscreenchange', () => exports.web_full_screen(handle, document.fullscreenElement === canvas ? 1 : 0))
+
   const move = (event) => {
     const { left, top } = canvas.getBoundingClientRect()
     exports.web_mouse_move(handle, event.clientX - left, event.clientY - top)
@@ -776,6 +805,15 @@ function forwardInput(canvas, game, signal, onInput) {
     event.preventDefault()
     exports.web_scroll(handle, -event.deltaX / step[event.deltaMode], -event.deltaY / step[event.deltaMode])
   }, { passive: false })
+}
+
+/// Fills the whole screen with the game, or stops that. The browser may refuse, and then the game hears that nothing has changed.
+async function fillScreen(canvas, on) {
+  try {
+    if (on) await canvas.requestFullscreen()
+    else if (document.fullscreenElement) await document.exitFullscreen()
+  } catch {}
+  document.dispatchEvent(new Event('fullscreenchange'))
 }
 
 /// Seconds from `?t=`, or null to run the clock.
@@ -877,6 +915,7 @@ async function start(canvas, wasmUrl, assets, onQuit, onError) {
     const draw = () => {
       const picture = game.draw(area, (commands, bytes) => renderer.runCommands(commands, bytes), (view, bytes) => speaker?.runCommands(view, bytes))
       renderer.render(picture)
+      if (picture.fullScreen !== 0) fillScreen(canvas, picture.fullScreen === 1)
       return picture.quit
     }
     const frame = (now) => {
