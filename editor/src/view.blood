@@ -14,6 +14,8 @@ struct Editor {
     pad: Pad
     /// The game's picture, as the window knows it.
     image: ui.ImageId = ui.ImageId.external(GAME)
+    /// Room above the toolbar, from `title_bar`.
+    top: f32 = 0.0
     asked: Vec<Ask> = []
     /// The last lines that the game has printed, and a number that is another one whenever they are.
     log: Vec<str> = []
@@ -26,6 +28,8 @@ struct Editor {
 }
 
 priv const TOOLBAR: f32 = 44.0
+/// Of a window on macOS. `ui` draws under it, and the buttons to close, hide and enlarge the window are on top.
+priv const TITLE_BAR: f32 = 28.0
 priv const SIDE: f32 = 320.0
 priv const PAD: f32 = 12.0
 priv const GAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
@@ -52,9 +56,12 @@ fn share(window: ui.Size, game: ui.Size, has_problems: bool) -> Shares {
     Shares { side, problems, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
 }
 
+/// What the system's title bar covers of the editor, at the top.
+fn title_bar(offscreen: bool) -> f32 { if std.os.target() is .MacOs && !offscreen { TITLE_BAR } else { 0.0 } }
+
 /// So large that the game is shown as large as it is, if that is not too large for a laptop.
-fn window_size(game: ui.Size) -> ui.Size {
-    ui.Size { w: std.f32.clamp(game.w + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + TOOLBAR + 2.0 * PAD, 560.0, 860.0) }
+fn window_size(game: ui.Size, top: f32) -> ui.Size {
+    ui.Size { w: std.f32.clamp(game.w + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + 2.0 * PAD, 560.0, 860.0) }
 }
 
 fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("game") }
@@ -101,12 +108,13 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let problems = e.facts.problems(e.seen)
     let window = v.vp()
-    let shares = share(window, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty())
+    let shares = share(ui.Size { w: window.w, h: window.h - e.top }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty())
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
         v.key(.F { n: 5 }, ui.Mods {}, .Ask(.Reload))
         v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
         v.key(.F { n: 6 }, ui.Mods {}, .Ask(.PlayPause))
         v.key(.F { n: 7 }, ui.Mods {}, .Ask(.Step))
+        if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }
         toolbar(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             v.col("view", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
