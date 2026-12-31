@@ -1070,12 +1070,20 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things, the highest at the top.
 
-A map can be chosen and has a place and a scale, but its rows are still edited as text. A project without a scene gets an empty one from the panel, with the lines that show it.
+**A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
+
+- The brush (B), the eraser (E), fill (G), a rectangle (R) and picking a tile from the map (I) are beside the tiles. The right button erases and Alt picks, whatever the tool. Esc puts the brush down, so that a drag moves the view again; with a brush the middle button does that, and a drag that begins outside the map.
+- The panel on the right has how many tiles the map is across and down, adds a row or column at each edge, and says which tile shows where there is none (`base`).
+- With nothing chosen, the panel makes a new map from a sprite. It is as large as the game's picture, empty, and above the other maps.
+- In the file a tile is a letter, and a new tile gets one that is free, of its own name if possible.
+
+A project without a scene gets an empty one from the panel, with the lines that show it.
 
 What the game's code moves is elsewhere than in the file. The panel says how far, and a drag changes the file by as much as you move it. Whether the game takes that over is up to its code: `examples/village` keeps how far its gardener has gone, and not where that is, so the gardener can be moved while the game goes on.
 
 ```sh
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; click 420 400; wait 20; print"
 ```
 
 ### A project
