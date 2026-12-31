@@ -9,6 +9,7 @@ pub const RELEASE: i32 = 0
 pub const PRESS: i32 = 1
 pub const REPEAT: i32 = 2
 
+priv const FOCUSED: i32 = 0x00020001
 priv const RESIZABLE: i32 = 0x00020003
 priv const CLIENT_API: i32 = 0x00022001
 priv const NO_API: i32 = 0
@@ -29,6 +30,7 @@ pub extern service Glfw {
     fn window_hint(hint: i32, value: i32) = "glfwWindowHint"
     fn create_window(width: i32, height: i32, title: std.ffi.CStr, monitor: Option<MonitorPtr>, share: Option<WindowPtr>) -> Option<WindowPtr> = "glfwCreateWindow"
     fn destroy_window(w: WindowPtr) = "glfwDestroyWindow"
+    fn get_window_attrib(w: WindowPtr, attrib: i32) -> i32 = "glfwGetWindowAttrib"
     fn window_should_close(w: WindowPtr) -> i32 = "glfwWindowShouldClose"
     fn poll_events() = "glfwPollEvents"
     fn get_framebuffer_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetFramebufferSize"
@@ -52,6 +54,8 @@ pub extern service Glfw {
     /// Called with a position in window coordinates.
     fn set_cursor_pos_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, f64, f64) -> ()>) -> u64 = "glfwSetCursorPosCallback"
     fn set_scroll_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, f64, f64) -> ()>) -> u64 = "glfwSetScrollCallback"
+    /// Called with 1 when the window gets the keyboard, and 0 when another does.
+    fn set_window_focus_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, i32) -> ()>) -> u64 = "glfwSetWindowFocusCallback"
     /// Called with width and height in pixels.
     fn set_framebuffer_size_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, i32, i32) -> ()>) -> u64 = "glfwSetFramebufferSizeCallback"
     fn set_window_refresh_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr) -> ()>) -> u64 = "glfwSetWindowRefreshCallback"
@@ -59,7 +63,7 @@ pub extern service Glfw {
 
 /// `code` is the `glfwGetError` value (0 when GLFW recorded none).
 @derive(Copy, Eq, Show)
-pub enum GlfwError {
+pub enum Error {
     InitFailed { code: i32 }
     CreateWindowFailed { code: i32 }
     /// GLFW gave no handle to draw on, or runs on a platform we cannot draw on.
@@ -72,8 +76,8 @@ pub struct Size { width: u32, height: u32 }
 /// Must be consumed by `Window.close`, which also terminates GLFW: one window per process.
 pub linear struct Window { priv ptr: WindowPtr }
 
-pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs { Glfw } fails { GlfwError } {
-    if Glfw.init() != TRUE { fail GlfwError.InitFailed { code: Glfw.get_error(.None) } }
+pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs { Glfw } fails { Error } {
+    if Glfw.init() != TRUE { fail Error.InitFailed { code: Glfw.get_error(.None) } }
     Glfw.window_hint(CLIENT_API, NO_API)
     Glfw.window_hint(RESIZABLE, TRUE)
     // `width` and `height` are points: on Windows and X11, multiply them by the monitor's scale.
@@ -83,23 +87,22 @@ pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs
         .None => {
             let code = Glfw.get_error(.None)
             Glfw.terminate()
-            fail GlfwError.CreateWindowFailed { code }
+            fail Error.CreateWindowFailed { code }
         }
     }
 }
 
-pub fn Window.should_close(w: Window) -> bool needs { Glfw } { Glfw.window_should_close(w.ptr) != FALSE }
-/// Seconds since `Window.open`.
-pub fn Window.time(_w: Window) -> f64 needs { Glfw } { Glfw.get_time() }
+pub fn WindowPtr.should_close(w: WindowPtr) -> bool needs { Glfw } { Glfw.window_should_close(w) != FALSE }
+pub fn WindowPtr.is_focused(w: WindowPtr) -> bool needs { Glfw } { Glfw.get_window_attrib(w, FOCUSED) != FALSE }
 /// For calls that cannot borrow the window, such as those made while it is stored elsewhere. Valid
 /// until `Window.close`.
 pub fn Window.ptr(w: Window) -> WindowPtr { w.ptr }
 
 /// Size in pixels (not points); 0x0 while minimized.
-pub fn Window.framebuffer_size(w: Window) -> Size needs { Glfw } {
+pub fn WindowPtr.framebuffer_size(w: WindowPtr) -> Size needs { Glfw } {
     let width: i32 = 0
     let height: i32 = 0
-    Glfw.get_framebuffer_size(w.ptr, mut width, mut height)
+    Glfw.get_framebuffer_size(w, mut width, mut height)
     Size { width: width.to_u32(), height: height.to_u32() }
 }
 
@@ -114,11 +117,11 @@ pub fn WindowPtr.units_per_point(w: WindowPtr) -> f64 needs { Glfw } {
 }
 
 /// Content size in points (logical units); `framebuffer_size` is this times the display's scale.
-pub fn Window.size(w: Window) -> Size needs { Glfw } {
+pub fn WindowPtr.size(w: WindowPtr) -> Size needs { Glfw } {
     let width: i32 = 0
     let height: i32 = 0
-    Glfw.get_window_size(w.ptr, mut width, mut height)
-    let units = w.ptr.units_per_point()
+    Glfw.get_window_size(w, mut width, mut height)
+    let units = w.units_per_point()
     Size { width: (width.to_f64() / units + 0.5).to_u32(), height: (height.to_f64() / units + 0.5).to_u32() }
 }
 

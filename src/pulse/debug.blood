@@ -1,0 +1,33 @@
+/// For testing `pulse` itself, the systems it runs on, and what a game draws. A game that runs does not need this.
+namespace pulse.debug
+
+@derive(Eq, Show)
+pub struct Stats {
+    /// Trips round the loop. One with the window hidden does not update the game.
+    turns: u64 = 0
+    updates: u64 = 0
+    /// Pictures shown, by who asked for them.
+    from_loop: u64 = 0
+    from_callbacks: u64 = 0
+    /// Times GLFW reported a new size or damage.
+    callbacks: u64 = 0
+    /// Callbacks that came during an update or while drawing, and so did not draw.
+    refused: u64 = 0
+    /// Times the surface was fitted to the window.
+    configures: u64 = 0
+    /// At the end.
+    seconds: f64 = 0.0
+    points: glfw.Size = glfw.Size { width: 0, height: 0 }
+    pixels: glfw.Size = glfw.Size { width: 0, height: 0 }
+}
+
+pub struct Report<G> { game: G, stats: Stats }
+
+/// The triangles' corners in a canvas, six numbers each, to compare two pictures without a GPU.
+pub fn vertices(c: pulse.Canvas) -> [f32] { c.vertices }
+
+/// `pulse.run`, with a count of what happened.
+pub fn run<G: pulse.Game + std.Storable>(config: pulse.Config, move game: G, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Report<G> needs { std.Unsafe, pulse.Desktop } fails { pulse.Error, E } {
+    let (played, stats) = pulse.run_counted(config, move game, update)?
+    Report { game: move played, stats }
+}

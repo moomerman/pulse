@@ -1,4 +1,4 @@
-namespace draw2d
+namespace pulse
 
 const W: u32 = 64
 const H: u32 = 48
@@ -6,7 +6,7 @@ const H: u32 = 48
 const RED: Color = Color { r: 1.0, g: 0.0, b: 0.0 }
 const GREEN: Color = Color { r: 0.0, g: 1.0, b: 0.0 }
 const BLUE: Color = Color { r: 0.0, g: 0.0, b: 1.0 }
-const BLACK: Color = Color { r: 0.0, g: 0.0, b: 0.0 }
+const BLACK: Color = Color.BLACK
 
 /// Draws `c` into a `scale` times W by H texture.
 priv fn pixels(c: Canvas, scale: u32) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
@@ -23,15 +23,20 @@ priv fn px(rgba: [u8], width: u32, x: u64, y: u64) -> (u8, u8, u8, u8) {
 }
 
 priv fn blank() -> Canvas {
-    let c = Canvas.new()
-    c.begin(W.to_f32(), H.to_f32(), BLACK)
+    let c = new_canvas()
+    c.screen = Screen { width: W.to_f32(), height: H.to_f32() }
     c
+}
+
+/// Where the vertices are.
+priv fn points(c: Canvas) -> Vec<Vec2> {
+    [Vec2 { x: c.vertices[i * FLOATS_PER_VERTEX], y: c.vertices[i * FLOATS_PER_VERTEX + 1] } for i in 0..c.vertices.len() / FLOATS_PER_VERTEX]
 }
 
 test "an empty canvas is just the clear colour" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
-        let c = Canvas.new()
-        c.begin(W.to_f32(), H.to_f32(), Color.hex(0x336699))
+        let c = blank()
+        c.clear(Color.hex(0x336699))
         let p = pixels(c, 1)?
         assert p.len() == 64 * 48 * 4
         assert px(p, W, 0, 0) == (0x33, 0x66, 0x99, 255)
@@ -42,7 +47,7 @@ test "an empty canvas is just the clear colour" {
 test "a rect covers exactly its pixels, from the top left, y down" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
         let c = blank()
-        c.rect(4.0, 2.0, 10.0, 6.0, Color.hex(0xff8040))
+        c.rect(.{ x: 4.0, y: 2.0, w: 10.0, h: 6.0 }, Color.hex(0xff8040))
         let p = pixels(c, 1)?
         let inside: (u8, u8, u8, u8) = (0xff, 0x80, 0x40, 255)
         let outside: (u8, u8, u8, u8) = (0, 0, 0, 255)
@@ -60,8 +65,8 @@ test "a rect covers exactly its pixels, from the top left, y down" {
 test "alpha blends over what was drawn before" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
         let c = blank()
-        c.rect(0.0, 0.0, 40.0, 40.0, RED)
-        c.rect(20.0, 0.0, 40.0, 40.0, BLUE.with_alpha(0.5))
+        c.rect(.{ x: 0.0, y: 0.0, w: 40.0, h: 40.0 }, RED)
+        c.rect(.{ x: 20.0, y: 0.0, w: 40.0, h: 40.0 }, BLUE.with_alpha(0.5))
         let p = pixels(c, 1)?
         assert px(p, W, 10, 10) == (255, 0, 0, 255)
         let (r, g, b, a) = px(p, W, 30, 10)
@@ -74,7 +79,7 @@ test "alpha blends over what was drawn before" {
 test "points stretch to a target with more pixels" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
         let c = blank()
-        c.rect(4.0, 2.0, 10.0, 6.0, GREEN)
+        c.rect(.{ x: 4.0, y: 2.0, w: 10.0, h: 6.0 }, GREEN)
         let p = pixels(c, 2)?
         assert px(p, W * 2, 8, 4) == (0, 255, 0, 255)
         assert px(p, W * 2, 27, 15) == (0, 255, 0, 255)
@@ -87,11 +92,11 @@ test "triangle, circle, line and rotated rect land where they should" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
         let c = blank()
         // Right angle at the top left.
-        c.triangle(Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 16.0, y: 0.0 }, Vec2 { x: 0.0, y: 16.0 }, RED)
-        c.circle(Vec2 { x: 32.0, y: 12.0 }, 8.0, GREEN)
-        c.line(Vec2 { x: 4.0, y: 30.0 }, Vec2 { x: 24.0, y: 30.0 }, 4.0, BLUE)
+        c.triangle(.{ x: 0.0, y: 0.0 }, .{ x: 16.0, y: 0.0 }, .{ x: 0.0, y: 16.0 }, RED)
+        c.circle(.{ x: 32.0, y: 12.0 }, 8.0, GREEN)
+        c.line(.{ x: 4.0, y: 30.0 }, .{ x: 24.0, y: 30.0 }, 4.0, BLUE)
         // 20 by 4, a quarter turn: 4 wide and 20 high.
-        c.rotated_rect(Vec2 { x: 50.0, y: 30.0 }, 20.0, 4.0, std.f32.HALF_PI, RED)
+        c.rotated_rect(Rect.from_center(.{ x: 50.0, y: 30.0 }, 20.0, 4.0), std.f32.HALF_PI, RED)
         let p = pixels(c, 1)?
         let black: (u8, u8, u8, u8) = (0, 0, 0, 255)
         assert px(p, W, 2, 2) == (255, 0, 0, 255)
@@ -112,7 +117,7 @@ test "triangle, circle, line and rotated rect land where they should" {
 test "rotation is clockwise on screen" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
         let c = blank()
-        c.rotated_rect(Vec2 { x: 32.0, y: 24.0 }, 40.0, 4.0, std.f32.PI / 4.0, RED)
+        c.rotated_rect(Rect.from_center(.{ x: 32.0, y: 24.0 }, 40.0, 4.0), std.f32.PI / 4.0, RED)
         let p = pixels(c, 1)?
         assert px(p, W, 42, 34) == (255, 0, 0, 255)
         assert px(p, W, 42, 14) == (0, 0, 0, 255)
@@ -122,7 +127,7 @@ test "rotation is clockwise on screen" {
 test "a gradient runs from top to bottom" {
     provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
         let c = blank()
-        c.gradient_rect(0.0, 0.0, 64.0, 48.0, BLACK, RED)
+        c.gradient_rect(c.bounds(), BLACK, RED)
         let p = pixels(c, 1)?
         let (top, _, _, _) = px(p, W, 30, 1)
         let (middle, _, _, _) = px(p, W, 30, 24)
@@ -138,18 +143,18 @@ test "one renderer copes with growing batches and changing target sizes" {
         let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
         defer Renderer.release(move r)
         let c = blank()
-        c.rect(0.0, 0.0, 8.0, 8.0, RED)
+        c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, RED)
         assert px(r.render_offscreen(g, c, W, H)?, W, 4, 4) == (255, 0, 0, 255)
 
         // More than 65536 vertices: past the first buffers, and past what u16 indices could reach.
-        c.begin(W.to_f32(), H.to_f32(), BLACK)
-        for _ in 0..20_000u32 { c.rect(0.0, 0.0, 8.0, 8.0, RED) }
-        c.rect(20.0, 0.0, 8.0, 8.0, GREEN)
-        assert c.vertex_count() == 80_004
+        c.clear(BLACK)
+        for _ in 0..20_000u32 { c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, RED) }
+        c.rect(.{ x: 20.0, y: 0.0, w: 8.0, h: 8.0 }, GREEN)
+        assert c.vertices.len() == 80_004 * FLOATS_PER_VERTEX
         assert px(r.render_offscreen(g, c, 128, 96)?, 128, 50, 4) == (0, 255, 0, 255)
 
-        c.begin(W.to_f32(), H.to_f32(), BLACK)
-        c.rect(0.0, 0.0, 8.0, 8.0, BLUE)
+        c.clear(BLACK)
+        c.rect(.{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }, BLUE)
         let p = r.render_offscreen(g, c, W, H)?
         assert px(p, W, 4, 4) == (0, 0, 255, 255)
         assert px(p, W, 24, 4) == (0, 0, 0, 255)
@@ -158,5 +163,20 @@ test "one renderer copes with growing batches and changing target sizes" {
 }
 
 test "ppm has a header and drops alpha" {
-    assert ppm([1, 2, 3, 255, 4, 5, 6, 255], 2, 1) == b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06".to_vec()
+    let p = Picture { width: 2, height: 1, rgba: [1, 2, 3, 255, 4, 5, 6, 255] }
+    assert p.to_ppm() == b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06".to_vec()
+}
+
+test "rects know their centre and what is in them" {
+    let r = Rect.from_center(.{ x: 10.0, y: 20.0 }, 4.0, 6.0)
+    assert r == Rect { x: 8.0, y: 17.0, w: 4.0, h: 6.0 } && r.center() == Vec2 { x: 10.0, y: 20.0 }
+    assert r.contains(.{ x: 8.0, y: 17.0 }) && r.contains(.{ x: 11.9, y: 22.9 })
+    assert !r.contains(.{ x: 12.0, y: 20.0 }) && !r.contains(.{ x: 10.0, y: 23.0 }) && !r.contains(.{ x: 7.9, y: 20.0 })
+}
+
+test "clear forgets what was drawn before it" {
+    let c = blank()
+    c.rect(c.bounds(), RED)
+    c.clear(BLUE)
+    assert c.background == BLUE && c.vertices.is_empty() && c.indices.is_empty()
 }

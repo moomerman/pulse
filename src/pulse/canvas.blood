@@ -1,0 +1,138 @@
+/// `Canvas` collects shapes as triangles on the CPU. A `Renderer` (renderer.blood) or a browser page
+/// (web/host.js) then draws them.
+namespace pulse
+
+/// x, y, r, g, b, a
+priv const FLOATS_PER_VERTEX: u64 = 6
+
+/// What `Game.draw` draws on. It starts out black, and shapes land on top of earlier ones.
+///
+/// Coordinates are points: 0, 0 is the top left, y points down, and `width` by `height` fills the window
+/// however many pixels that has. In a `with_transform` block they are what the transform makes of them. Every
+/// call takes the shape first and its colour last, and options after that.
+pub struct Canvas {
+    priv screen: Screen
+    priv background: Color
+    /// Of the `with_transform` blocks around the call. `.None` outside them, where points stay exactly as they are.
+    priv transform: Option<Transform>
+    priv vertices: Vec<f32>
+    priv indices: Vec<u32>
+}
+
+fn new_canvas() -> Canvas {
+    Canvas { screen: Screen { width: 1.0, height: 1.0 }, background: Color.BLACK, transform: .None, vertices: [], indices: [] }
+}
+
+priv fn Canvas.vertex_count(c: Canvas) -> u64 { c.vertices.len() / FLOATS_PER_VERTEX }
+
+/// Size in points, whatever the transform.
+pub fn Canvas.width(c: Canvas) -> f32 { c.screen.width }
+pub fn Canvas.height(c: Canvas) -> f32 { c.screen.height }
+/// Pixels per point: 2 on most Macs.
+pub fn Canvas.scale(c: Canvas) -> f32 { c.screen.scale }
+/// All of it.
+pub fn Canvas.bounds(c: Canvas) -> Rect { c.screen.bounds() }
+
+/// Draws what `body` draws moved, turned and stretched by `t`, on top of the transforms of the blocks around it.
+///
+///     c.with_transform(pulse.Transform.from_translation(ship).rotated(heading)) { mut c =>
+///         c.rect(.{ x: -10.0, y: -4.0, w: 20.0, h: 8.0 }, STEEL)
+///     }
+///
+/// The picture is stretched as a whole, so lines get thicker and text larger. If `t` stretches the axes
+/// differently, circles become ellipses, and a line is thicker one way than the other.
+pub fn Canvas.with_transform(mut c: Canvas, t: Transform, body: |mut Canvas| -> () fails E) fails E {
+    let before = c.transform
+    let after = if before is .Some(outer) { outer.mul(t) } else { t }
+    c.transform = if after == Transform.IDENTITY { .None } else { .Some(after) }
+    defer { c.transform = before }
+    body(mut c)?
+}
+
+/// Appends a vertex and returns its index. Everything drawn goes through here, and is transformed here.
+priv fn vertex(mut c: Canvas, point: Vec2, color: Color) -> u32 {
+    let p = if c.transform is .Some(t) { t.transform_point(point) } else { point }
+    let i = c.vertex_count().to_u32()
+    c.vertices.push(p.x)
+    c.vertices.push(p.y)
+    c.vertices.push(color.r)
+    c.vertices.push(color.g)
+    c.vertices.push(color.b)
+    c.vertices.push(color.a)
+    i
+}
+
+priv fn face(mut c: Canvas, i: u32, j: u32, k: u32) {
+    c.indices.push(i)
+    c.indices.push(j)
+    c.indices.push(k)
+}
+
+/// Fills everything, over anything drawn so far. In a `with_transform` block, the rest of the block is drawn
+/// without a transform.
+pub fn Canvas.clear(mut c: Canvas, color: Color) {
+    c.transform = .None
+    c.background = color
+    c.vertices.clear()
+    c.indices.clear()
+}
+
+pub fn Canvas.rect(mut c: Canvas, r: Rect, color: Color) { c.gradient_rect(r, color, color) }
+
+/// Fades from `top` to `bottom`.
+pub fn Canvas.gradient_rect(mut c: Canvas, r: Rect, top: Color, bottom: Color) {
+    c.gradient_quad(.{ x: r.x, y: r.y }, .{ x: r.x + r.w, y: r.y }, .{ x: r.x + r.w, y: r.y + r.h }, .{ x: r.x, y: r.y + r.h }, top, bottom)
+}
+
+/// Turned about its centre by `radians`, clockwise on screen.
+pub fn Canvas.rotated_rect(mut c: Canvas, r: Rect, radians: f32, color: Color) {
+    let center = r.center()
+    let (sin, cos) = std.f32.sin_cos(radians)
+    // Half extents along the turned axes.
+    let u = Vec2 { x: cos * r.w / 2.0, y: sin * r.w / 2.0 }
+    let v = Vec2 { x: -sin * r.h / 2.0, y: cos * r.h / 2.0 }
+    c.quad(center.sub(u).sub(v), center.add(u).sub(v), center.add(u).add(v), center.sub(u).add(v), color)
+}
+
+pub fn Canvas.circle(mut c: Canvas, center: Vec2, radius: f32, color: Color) {
+    if radius <= 0.0 { return }
+    // Enough segments to look round at 2 pixels per point, once stretched.
+    let stretch = if c.transform is .Some(t) { t.max_stretch() } else { 1.0 }
+    let segments = std.f32.clamp(std.f32.sqrt(radius * stretch) * 8.0, 12.0, 256.0).to_u32()
+    let hub = vertex(mut c, center, color)
+    for i in 0..segments {
+        let (sin, cos) = std.f32.sin_cos(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let _ = vertex(mut c, Vec2 { x: center.x + cos * radius, y: center.y + sin * radius }, color)
+        face(mut c, hub, hub + 1 + i, hub + 1 + (i + 1) % segments)
+    }
+}
+
+/// A straight segment with square ends. Draws nothing when `p == q`.
+pub fn Canvas.line(mut c: Canvas, p: Vec2, q: Vec2, thickness: f32, color: Color) {
+    let d = q.sub(p)
+    let length = std.f32.hypot(d.x, d.y)
+    if length == 0.0 { return }
+    // Half the thickness, across the line.
+    let n = Vec2 { x: -d.y / length * thickness / 2.0, y: d.x / length * thickness / 2.0 }
+    c.quad(p.add(n), q.add(n), q.sub(n), p.sub(n), color)
+}
+
+pub fn Canvas.triangle(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, color: Color) {
+    let i = vertex(mut c, p, color)
+    let j = vertex(mut c, q, color)
+    let k = vertex(mut c, r, color)
+    face(mut c, i, j, k)
+}
+
+/// Convex, with its corners in order around the edge.
+pub fn Canvas.quad(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, s: Vec2, color: Color) { c.gradient_quad(p, q, r, s, color, color) }
+
+/// Fades from `start`, the colour of the edge from `p` to `q`, to `end`, that of the edge from `r` to `s`.
+pub fn Canvas.gradient_quad(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, s: Vec2, start: Color, end: Color) {
+    let i = vertex(mut c, p, start)
+    let j = vertex(mut c, q, start)
+    let k = vertex(mut c, r, end)
+    let l = vertex(mut c, s, end)
+    face(mut c, i, j, k)
+    face(mut c, i, k, l)
+}

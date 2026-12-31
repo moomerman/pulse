@@ -3,14 +3,13 @@
 Package {
     name: "pulse"
     version: "0.1.0"
-    entry: "app.main"
     ffi: Ffi {
         symbols: [
             "wgpu*",
             "blood_wgpu_*",
-            // callbacks of src/pulse/window.blood
+            // callbacks of src/pulse/run.blood
             "blood_pulse_*",
-            // exports for the browser build, in src/web and src/app/web.blood
+            // exports of src/web, for the browser build
             "web_*",
             "glfw*",
             // libc, for wgpu.Mem and the callbacks

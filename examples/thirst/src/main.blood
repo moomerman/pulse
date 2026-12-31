@@ -1,0 +1,86 @@
+/// The program: the game in a window. See `USAGE`.
+namespace thirst
+
+const USAGE: str = r#"usage: thirst [--seed N] [--frames N]
+       thirst --shots DIR [--seed N]
+
+  --seed N     the same drops in the same places every time
+  --frames N   close the window after N frames
+  --shots DIR  play by itself without a window, and save pictures and the keys pressed
+
+Arrow keys or WASD steer, Space or P pauses, Escape quits.
+"#
+
+const WIDTH: u32 = 800
+const HEIGHT: u32 = 600
+
+@derive(Show)
+pub struct UsageError { message: str }
+
+pub struct Options { seed: Option<u64> = .None, frames: Option<u64> = .None, shots: Option<str> = .None, help: bool = false }
+
+pub fn parse_options(args: [str]) -> Options fails { UsageError } {
+    let o = Options {}
+    loop (i: u64 = 0) {
+        if i >= args.len() { break }
+        let flag: view str = args[i]
+        if flag == "--help" || flag == "-h" {
+            o.help = true
+            continue(i + 1)
+        }
+        if flag != "--seed" && flag != "--frames" && flag != "--shots" { fail UsageError { message: "unknown argument $flag" } }
+        if i + 1 >= args.len() { fail UsageError { message: "$flag needs a value" } }
+        let value: view str = args[i + 1]
+        if flag == "--shots" {
+            o.shots = .Some(value.to_owned())
+        } else {
+            let n = std.num.parse_u64(value) catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail UsageError { message: "$flag needs a whole number, not $value" }
+            }
+            if flag == "--seed" { o.seed = .Some(n) } else { o.frames = .Some(n) }
+        }
+        continue(i + 2)
+    }
+    o
+}
+
+fn windowed(o: Options) needs { std.sys.Random, std.Unsafe, pulse.Desktop } fails { pulse.Error, std.os.Errno } {
+    let seed = o.seed ?? std.rand.below(std.u64.MAX)?
+    let config = pulse.Config { title: "Thirst", width: WIDTH, height: HEIGHT, max_frames: o.frames }
+    let _ = pulse.run(config, Thirst.new(seed), Thirst.update)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { std.Unsafe, pulse.Desktop } {
+            try {
+                let o = parse_options(std.os.args())?
+                if o.help {
+                    std.sys.Stdio.write_out(USAGE)?
+                } else if o.shots is .Some(dir) {
+                    save_shots(dir, o.seed ?? SHOT_SEED)?
+                } else {
+                    windowed(o)?
+                }
+                0
+            } catch {
+                UsageError { message } => {
+                    std.sys.Stdio.eprintln("thirst: $message\n$USAGE")
+                    2
+                }
+                pulse.Error.Window { message } | pulse.Error.Gpu { message } => {
+                    std.sys.Stdio.eprintln("thirst: $message")
+                    1
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("thirst: cannot write $path")
+                    1
+                }
+                std.os.Errno { .. } => {
+                    std.sys.Stdio.eprintln("thirst: no random numbers from the system; try --seed")
+                    1
+                }
+            }
+        }
+    }
+}

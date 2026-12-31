@@ -1,5 +1,5 @@
-/// Input as a game asks for it, once per frame: what is held, what changed since the last frame. It is
-/// fed with `Event`s, which come from GLFW's callbacks, a browser page, or a test.
+/// Input as `update` asks for it: what is held, and what changed since the last update. It is fed with
+/// `Event`s, which come from GLFW's callbacks, a browser page, or a test.
 namespace pulse
 
 /// Positions are points from the top left of the window.
@@ -8,23 +8,28 @@ pub enum Event {
     /// Not sent again while a held key repeats.
     Key { key: Key, down: bool }
     Button { button: MouseButton, down: bool }
-    MouseMove { to: draw2d.Vec2 }
+    MouseMove { to: Vec2 }
     /// In wheel steps; y is positive away from the user.
-    Scroll { by: draw2d.Vec2 }
+    Scroll { by: Vec2 }
     /// A Unicode code point typed, after layout, Shift and dead keys.
     Char { char: u32 }
-    /// Nothing more will be heard of the keys and buttons that are down, so they count as released.
+    /// The user went to another window. Nothing more will be heard of the keys and buttons that are down, so
+    /// they count as released.
     FocusLost
+    FocusGained
 }
 
-/// A key or button. One pressed and released between two frames is held for one frame and goes up in
-/// the next, so a quick tap is never missed by `is_held`.
+/// A key or button. One pressed and released between two updates is held for one update and goes up
+/// in the next, so a quick tap is never missed by `is_held`.
 @derive(Copy)
 priv struct Switch { held: bool = false, went_down: bool = false, went_up: bool = false, up_next: bool = false }
 
-priv fn Switch.begin_frame(mut s: Switch) {
+priv fn Switch.begin(mut s: Switch) {
     s = Switch { held: s.held && !s.up_next, went_up: s.up_next }
 }
+
+/// Whether the key itself is down. After a tap it is up, although `held` lasts for the rest of the update.
+priv fn Switch.is_down(s: Switch) -> bool { s.held && !s.up_next }
 
 priv fn Switch.set(mut s: Switch, down: bool) {
     if down {
@@ -39,48 +44,87 @@ priv fn Switch.set(mut s: Switch, down: bool) {
     }
 }
 
-pub struct Input {
-    // Indexed by `Key.code` and `MouseButton.code`. An array's length has to be written out.
-    priv keys: [Switch; 348]
-    priv buttons: [Switch; 5]
-    priv mouse: Option<draw2d.Vec2>
-    priv moved: draw2d.Vec2
-    priv scrolled: draw2d.Vec2
+/// The keyboard. `Window.keys` in an update.
+pub struct Keys {
+    // Indexed by `Key.code`. An array's length has to be written out.
+    priv switches: [Switch; 348]
+    priv presses: Vec<Key>
     priv text: str
 }
 
-priv const ORIGIN: draw2d.Vec2 = draw2d.Vec2 { x: 0.0, y: 0.0 }
-
-pub fn Input.new() -> Input {
-    Input { keys: [Switch {}; 348], buttons: [Switch {}; 5], mouse: .None, moved: ORIGIN, scrolled: ORIGIN, text: "" }
+/// The mouse and its buttons. `Window.mouse` in an update.
+@derive(Copy)
+pub struct Mouse {
+    // Indexed by `MouseButton.code`.
+    priv switches: [Switch; 5]
+    priv position: Option<Vec2>
+    priv delta: Vec2
+    priv scroll: Vec2
 }
 
-/// Forgets what happened in the last frame, then takes in what happened since, in order.
-pub fn Input.begin_frame(mut i: Input, events: [Event]) {
-    for s in mut i.keys { s.begin_frame() }
-    for s in mut i.buttons { s.begin_frame() }
-    i.moved = ORIGIN
-    i.scrolled = ORIGIN
-    i.text.clear()
-    for e in events { i.apply(e) }
+priv fn new_keys() -> Keys { Keys { switches: [Switch {}; 348], presses: [], text: "" } }
+priv fn new_mouse() -> Mouse { Mouse { switches: [Switch {}; 5], position: .None, delta: Vec2.ZERO, scroll: Vec2.ZERO } }
+
+/// Pressed since the last update. Not repeated while held.
+pub fn Keys.pressed(k: Keys, key: Key) -> bool { k.switches[key.code().to_u64()].went_down }
+/// Let go since the last update.
+pub fn Keys.released(k: Keys, key: Key) -> bool { k.switches[key.code().to_u64()].went_up }
+pub fn Keys.is_held(k: Keys, key: Key) -> bool { k.switches[key.code().to_u64()].held }
+/// Whether any of `keys` was pressed since the last update, for an action with more than one key:
+/// `w.keys.any_pressed([.Up, .W])`.
+pub fn Keys.any_pressed(k: Keys, keys: [Key]) -> bool { std.slice.any(keys) { key => k.pressed(key) } }
+pub fn Keys.any_held(k: Keys, keys: [Key]) -> bool { std.slice.any(keys) { key => k.is_held(key) } }
+/// The keys pressed since the last update, first to last. One pressed twice is there twice.
+pub fn Keys.presses(k: Keys) -> [Key] { k.presses }
+/// What was typed since the last update.
+pub fn Keys.text(k: Keys) -> view str { k.text }
+
+/// Pressed since the last update.
+pub fn Mouse.pressed(m: Mouse, button: MouseButton) -> bool { m.switches[button.code().to_u64()].went_down }
+/// Let go since the last update.
+pub fn Mouse.released(m: Mouse, button: MouseButton) -> bool { m.switches[button.code().to_u64()].went_up }
+pub fn Mouse.is_held(m: Mouse, button: MouseButton) -> bool { m.switches[button.code().to_u64()].held }
+/// In points; the top left corner until the mouse first moves.
+pub fn Mouse.position(m: Mouse) -> Vec2 { m.position ?? Vec2.ZERO }
+/// Movement since the last update.
+pub fn Mouse.delta(m: Mouse) -> Vec2 { m.delta }
+/// Wheel steps since the last update; trackpads give fractions. y is positive away from the user.
+pub fn Mouse.scroll(m: Mouse) -> Vec2 { m.scroll }
+
+/// Forgets what happened before the last update, then takes in what has happened since, in order.
+priv fn take_events(mut w: Window, events: [Event]) {
+    for s in mut w.keys.switches { s.begin() }
+    for s in mut w.mouse.switches { s.begin() }
+    w.keys.presses.clear()
+    w.keys.text.clear()
+    w.mouse.delta = Vec2.ZERO
+    w.mouse.scroll = Vec2.ZERO
+    w.lost_focus = false
+    for e in events { take_event(mut w, e) }
 }
 
-priv fn Input.apply(mut i: Input, e: Event) {
+priv fn take_event(mut w: Window, e: Event) {
     match e {
-        .Key { key, down } => i.keys[key.code().to_u64()].set(down)
-        .Button { button, down } => i.buttons[button.code().to_u64()].set(down)
+        .Key { key, down } => {
+            let i = key.code().to_u64()
+            if down && !w.keys.switches[i].is_down() { w.keys.presses.push(key) }
+            w.keys.switches[i].set(down)
+        }
+        .Button { button, down } => w.mouse.switches[button.code().to_u64()].set(down)
         .MouseMove { to } => {
             // The first position is not a movement.
-            let from = i.mouse ?? to
-            i.moved = draw2d.Vec2 { x: i.moved.x + to.x - from.x, y: i.moved.y + to.y - from.y }
-            i.mouse = .Some(to)
+            w.mouse.delta = w.mouse.delta.add(to.sub(w.mouse.position ?? to))
+            w.mouse.position = .Some(to)
         }
-        .Scroll { by } => { i.scrolled = draw2d.Vec2 { x: i.scrolled.x + by.x, y: i.scrolled.y + by.y } }
-        .Char { char } => { if is_text(char) { std.text.push_char(mut i.text, std.text.Char(char)) } }
+        .Scroll { by } => { w.mouse.scroll = w.mouse.scroll.add(by) }
+        .Char { char } => { if is_text(char) { std.text.push_char(mut w.keys.text, std.text.Char(char)) } }
         .FocusLost => {
-            for s in mut i.keys { s.set(false) }
-            for s in mut i.buttons { s.set(false) }
+            for s in mut w.keys.switches { s.set(false) }
+            for s in mut w.mouse.switches { s.set(false) }
+            w.lost_focus = w.lost_focus || w.focused
+            w.focused = false
         }
+        .FocusGained => { w.focused = true }
     }
 }
 
@@ -89,22 +133,3 @@ priv fn Input.apply(mut i: Input, e: Event) {
 priv fn is_text(char: u32) -> bool {
     !(char < 0x20 || (char >= 0x7f && char < 0xa0) || (char >= 0xd800 && char <= 0xf8ff) || char > 0x10ffff)
 }
-
-/// Pressed since the last frame. Not repeated while held.
-pub fn Input.key_went_down(i: Input, k: Key) -> bool { i.keys[k.code().to_u64()].went_down }
-/// Released since the last frame.
-pub fn Input.key_went_up(i: Input, k: Key) -> bool { i.keys[k.code().to_u64()].went_up }
-pub fn Input.key_is_held(i: Input, k: Key) -> bool { i.keys[k.code().to_u64()].held }
-
-pub fn Input.mouse_button_went_down(i: Input, b: MouseButton) -> bool { i.buttons[b.code().to_u64()].went_down }
-pub fn Input.mouse_button_went_up(i: Input, b: MouseButton) -> bool { i.buttons[b.code().to_u64()].went_up }
-pub fn Input.mouse_button_is_held(i: Input, b: MouseButton) -> bool { i.buttons[b.code().to_u64()].held }
-
-/// In points; the top left corner until the mouse first moves.
-pub fn Input.mouse_position(i: Input) -> draw2d.Vec2 { i.mouse ?? ORIGIN }
-/// Movement since the last frame.
-pub fn Input.mouse_delta(i: Input) -> draw2d.Vec2 { i.moved }
-/// Wheel steps since the last frame; trackpads give fractions. y is positive away from the user.
-pub fn Input.scroll_delta(i: Input) -> draw2d.Vec2 { i.scrolled }
-/// What was typed since the last frame.
-pub fn Input.text(i: Input) -> view str { i.text }

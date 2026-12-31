@@ -1,0 +1,242 @@
+/// Thirst: a starved vampire wyrm hunts drops of blood on the floor of a crypt.
+///
+/// Each drop it swallows travels down its body as a lump, and makes it longer once it reaches the tail. The
+/// walls are cracked and it is day outside, so touching one burns the wyrm to ash. Biting itself is no better.
+///
+/// This file has the rules, draw.blood the pictures. The game depends only on its seed and on what `update`
+/// is given, so a run can be repeated.
+namespace thirst
+
+const COLUMNS: i32 = 22
+const ROWS: i32 = 14
+const START_LENGTH: u64 = 4
+/// Seconds that the wyrm takes to cross a cell: at first, and at its fastest.
+const SLOWEST: f32 = 0.17
+const FASTEST: f32 = 0.075
+/// Turns remembered ahead of the wyrm.
+const MAX_TURNS: u64 = 2
+/// Cells that a swallowed drop moves down the body while the wyrm crosses one.
+const GULP_SPEED: u64 = 2
+
+/// A square of the floor; 0, 0 is the top left.
+@derive(Copy, Eq, Show)
+pub struct Cell { x: i32, y: i32 }
+
+fn Cell.in_crypt(c: Cell) -> bool { c.x >= 0 && c.x < COLUMNS && c.y >= 0 && c.y < ROWS }
+
+@derive(Copy, Eq, Show)
+pub enum Heading { Up, Down, Left, Right }
+
+fn Heading.opposite(h: Heading) -> Heading {
+    match h { .Up => .Down, .Down => .Up, .Left => .Right, .Right => .Left }
+}
+
+fn Cell.next(c: Cell, h: Heading) -> Cell {
+    match h {
+        .Up => Cell { y: c.y - 1, ..c }
+        .Down => Cell { y: c.y + 1, ..c }
+        .Left => Cell { x: c.x - 1, ..c }
+        .Right => Cell { x: c.x + 1, ..c }
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Ending {
+    /// Touched the wall.
+    Burned
+    /// Ran into itself.
+    Bitten
+    /// Filled the crypt.
+    Sated
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Asleep, Hunting, Paused, Over { ending: Ending } }
+
+/// A speck of blood or ash in the air. Cells, and cells a second.
+@derive(Copy)
+struct Speck { at: pulse.Vec2, speed: pulse.Vec2, age: f32, life: f32, size: f32, ash: bool }
+
+pub struct Thirst {
+    phase: Phase = .Asleep
+    /// The head first.
+    body: Vec<Cell>
+    /// The cell that the end of the tail is leaving.
+    wake: Cell
+    heading: Heading = .Right
+    turns: Vec<Heading> = []
+    drop: Cell
+    /// Where swallowed drops are, in cells from the head; the oldest first.
+    gulps: Vec<u64> = []
+    score: u64 = 0
+    /// Of the runs since the program started.
+    best: u64 = 0
+    /// Seconds since the wyrm set off for the cell that `body` has its head in.
+    since_step: f32 = SLOWEST
+    /// Runs while anything on screen moves, so not in a pause.
+    time: f64 = 0.0
+    since_meal: f32 = 100.0
+    since_end: f32 = 0.0
+    specks: Vec<Speck> = []
+    rng: std.rand.Rng
+}
+
+/// The same seed and input give the same game.
+pub fn Thirst.new(seed: u64) -> Thirst { asleep(std.rand.seeded(seed)) }
+
+fn asleep(rng: std.rand.Rng) -> Thirst {
+    let head = Cell { x: COLUMNS / 2 - 1, y: ROWS / 2 }
+    Thirst {
+        body: [Cell { x: head.x - i.to_i32(), y: head.y } for i in 0..START_LENGTH]
+        wake: Cell { x: head.x - START_LENGTH.to_i32(), y: head.y }
+        drop: Cell { x: COLUMNS / 2 + 4, y: ROWS / 2 }
+        rng: rng.clone()
+    }
+}
+
+pub fn Thirst.update(mut g: Thirst, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    let toggle = w.keys.any_pressed([.Space, .P])
+    match g.phase {
+        .Asleep => {
+            g.time += dt.to_f64()
+            let steered = std.slice.any(w.keys.presses()) { key => heading_of(key).is_some() }
+            if steered || w.keys.any_pressed([.Space, .Enter]) {
+                g.phase = .Hunting
+                g.steer(w.keys)
+            }
+        }
+        .Hunting => {
+            if toggle || w.lost_focus() {
+                g.phase = .Paused
+                return
+            }
+            g.steer(w.keys)
+            g.hunt(dt)
+        }
+        .Paused => { if toggle { g.phase = .Hunting } }
+        .Over { .. } => {
+            g.time += dt.to_f64()
+            g.since_end += dt
+            g.move_specks(dt)
+            if w.keys.any_pressed([.Space, .Enter, .R]) { g.restart() }
+        }
+    }
+}
+
+fn Thirst.restart(mut g: Thirst) {
+    let fresh = asleep(g.rng)
+    g = Thirst { best: g.best, time: g.time, phase: .Hunting, ..fresh }
+}
+
+fn heading_of(key: pulse.Key) -> Option<Heading> {
+    match key {
+        .Up | .W => .Some(.Up)
+        .Down | .S => .Some(.Down)
+        .Left | .A => .Some(.Left)
+        .Right | .D => .Some(.Right)
+        _ => .None
+    }
+}
+
+/// Remembers the turns pressed since the last update.
+fn Thirst.steer(mut g: Thirst, keys: pulse.Keys) {
+    for key in keys.presses() { if heading_of(key) is .Some(to) { g.turn(to) } }
+}
+
+/// Does nothing if the wyrm cannot turn that way after the turns it already has to make.
+fn Thirst.turn(mut g: Thirst, to: Heading) {
+    let from = if g.turns.is_empty() { g.heading } else { g.turns[g.turns.len() - 1] }
+    if to == from || to == from.opposite() || g.turns.len() >= MAX_TURNS { return }
+    g.turns.push(to)
+}
+
+/// Seconds to cross a cell: shorter with every drop.
+fn Thirst.step_time(g: Thirst) -> f32 { std.f32.max(FASTEST, SLOWEST - 0.003 * g.score.to_f32()) }
+
+fn Thirst.hunt(mut g: Thirst, dt: f32) {
+    g.time += dt.to_f64()
+    g.since_meal += dt
+    g.move_specks(dt)
+    g.since_step += dt
+    while g.phase == .Hunting && g.since_step >= g.step_time() {
+        g.since_step -= g.step_time()
+        g.step()
+    }
+}
+
+/// The head has arrived in its cell: feeds on what is there, and sets off for the next cell.
+fn Thirst.step(mut g: Thirst) {
+    if g.body[0] == g.drop {
+        g.feed()
+        if g.phase != .Hunting { return }
+    }
+    if !g.turns.is_empty() {
+        g.heading = g.turns[0]
+        let _ = g.turns.try_remove(0)
+    }
+    let next = g.body[0].next(g.heading)
+    let length = g.body.len()
+    let grows = !g.gulps.is_empty() && g.gulps[0] + GULP_SPEED >= length
+    // The tail moves out of the way, unless it grows.
+    let solid = if grows { length } else { length - 1 }
+    if !next.in_crypt() { return g.end(.Burned) }
+    for i in 0..solid { if g.body[i] == next { return g.end(.Bitten) } }
+
+    for at in mut g.gulps { at += GULP_SPEED }
+    g.wake = g.body[length - 1]
+    if grows { let _ = g.gulps.try_remove(0) } else { g.body.truncate(length - 1) }
+    g.body.insert(0, next) ?? ()
+}
+
+fn Thirst.feed(mut g: Thirst) {
+    g.score += 1
+    g.best = std.num.max(g.best, g.score)
+    g.gulps.push(0)
+    g.since_meal = 0.0
+    g.splash(14, false)
+    if free_cell(g.body, mut g.rng) is .Some(cell) { g.drop = cell } else { g.end(.Sated) }
+}
+
+/// Any cell that the wyrm is not in, each as likely as the others.
+fn free_cell(body: Vec<Cell>, mut rng: std.rand.Rng) -> Option<Cell> {
+    let cells = [Cell { x: i % COLUMNS, y: i / COLUMNS } for i in 0..COLUMNS * ROWS]
+    let free = [cell for cell in cells if !body.contains(cell)]
+    if free.is_empty() { .None } else { .Some(free[rng.below(free.len())]) }
+}
+
+fn Thirst.end(mut g: Thirst, ending: Ending) {
+    g.phase = .Over { ending }
+    g.since_end = 0.0
+    // The wyrm stays where it got to.
+    g.since_step = g.step_time()
+    g.splash(26, ending == .Burned)
+}
+
+/// Throws specks out of the head.
+fn Thirst.splash(mut g: Thirst, count: u32, ash: bool) {
+    let head = g.body[0]
+    for _ in 0..count {
+        let (sin, cos) = std.f32.sin_cos(g.rng.range_f32(0.0, std.f32.TAU))
+        let speed = g.rng.range_f32(1.0, 5.5)
+        g.specks.push(Speck {
+            at: head.center().add(.{ x: cos * 0.4, y: sin * 0.4 })
+            speed: .{ x: cos * speed, y: sin * speed }
+            age: 0.0
+            life: g.rng.range_f32(0.35, 0.8) * (if ash { 2.5 } else { 1.0 })
+            size: g.rng.range_f32(0.05, 0.15)
+            ash
+        })
+    }
+}
+
+fn Thirst.move_specks(mut g: Thirst, dt: f32) {
+    for s in mut g.specks {
+        s.age += dt
+        s.at = s.at.add(s.speed.scale(dt))
+        s.speed = s.speed.scale(std.f32.exp(-3.0 * dt))
+        // Blood falls, ash rises.
+        s.speed.y += (if s.ash { -1.5 } else { 7.0 }) * dt
+    }
+    g.specks.retain { s => s.age < s.life }
+}

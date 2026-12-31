@@ -1,88 +1,193 @@
-namespace web
+namespace pulse.web
+
+/// Draws its clock and its seed, and a disc while the left button is held. Space stops the clock.
+@derive(Copy)
+priv struct Sketch { seed: u64, time: f64 = 0.0, stopped: bool = false, cursor: Option<pulse.Vec2> = .None, unfocused: u64 = 0 }
+
+priv fn Sketch.new(seed: u64) -> Sketch { Sketch { seed } }
+
+priv fn Sketch.update(mut s: Sketch, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    if w.keys.pressed(.Space) { s.stopped = !s.stopped }
+    if w.frame() == 0 { s.time = w.time() } else if !s.stopped { s.time += dt.to_f64() }
+    s.cursor = if w.mouse.is_held(.Left) { .Some(w.mouse.position()) } else { .None }
+    if !w.is_focused() { s.unfocused += 1 }
+}
+
+impl pulse.Game for Sketch {
+    fn draw(s: Sketch, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x141a33))
+        c.rect(.{ x: s.time.to_f32(), y: s.seed.to_f32(), w: 40.0, h: 30.0 }, pulse.Color.WHITE)
+        if s.cursor is .Some(at) { c.circle(at, 14.0, pulse.Color.WHITE) }
+    }
+}
+
+/// What a game's `web_game` does.
+priv fn web_game(mut call: Call) -> bool needs { Browser } { handle(mut call, Sketch.new, Sketch.update) }
+
+priv fn opened(start: f64, seed: u64) -> Call needs { Browser } {
+    let call = Call { time: start, seed, width: 800.0, height: 600.0, scale: 2.0 }
+    assert web_game(mut call) && call.page != 0
+    call
+}
+
+priv fn run(mut call: Call, op: Op) -> bool needs { Browser } {
+    call.op = op
+    web_game(mut call)
+}
+
+/// What host.js does for an animation frame.
+priv fn frame(mut call: Call, now: f64) -> bool needs { Browser } {
+    call.time = now
+    run(mut call, .Update) && run(mut call, .Draw)
+}
 
 /// A native run of the same game at one time.
-priv fn native(t: f64) -> pulse.Headless<app.Demo> {
-    let h = pulse.Headless.new(app.Demo.new(), pulse.HeadlessConfig { start: t })
-    let _ = h.step()
+priv fn native(t: f64, seed: u64) -> pulse.Headless<Sketch> {
+    let h = pulse.Headless.new(Sketch.new(seed), .{ start: t })
+    let _ = h.step(Sketch.update)
     h
 }
 
-test "a frame is the native canvas, value for value" {
-    let page = open()
-    assert page != 0
-    let previous: Vec<f32> = []
-    for t in [0.0f64, 1.5, 3600.25] {
-        let h = native(t)
-        let c = h.frame.canvas
-        let f = FrameInfo {}
-        assert frame(page, t, 800.0, 600.0, 2.0, mut f)
-        assert f.vertex_floats.to_u64() == c.vertices.len() && f.vertex_floats > 0
-        assert f.index_count.to_u64() == c.indices.len() && f.index_count > 0
-        assert draw2d.Color { r: f.clear_r, g: f.clear_g, b: f.clear_b, a: f.clear_a } == c.clear
-        assert f.quit == 0
+test "a picture is the native canvas, value for value" {
+    provide { Browser } {
+        let previous: Vec<f32> = []
+        for (t, seed) in [(0.0f64, 3u64), (1.5, 3), (1.5, 4), (3600.25, 3)] {
+            let call = opened(t, seed)
+            let c = native(t, seed).draw()
+            // The page's clock may start anywhere.
+            assert frame(mut call, 77.0)
+            let f = call.picture
+            assert f.vertex_floats.to_u64() == c.vertices.len() && f.vertex_floats > 0
+            assert f.index_count.to_u64() == c.indices.len() && f.index_count > 0
+            assert pulse.Color { r: f.clear_r, g: f.clear_g, b: f.clear_b, a: f.clear_a } == c.background
+            assert f.quit == 0
 
-        let vertices = [0.0f32 for _ in 0..f.vertex_floats]
-        let indices = [0u32 for _ in 0..f.index_count]
-        let uniform: [f32; 4] = [9.0, 9.0, 9.0, 9.0]
-        assert copy_frame(page, mut vertices, mut indices, mut uniform)
-        assert vertices == c.vertices
-        assert indices == c.indices
-        assert uniform == [800.0, 600.0, 0.0, 0.0]
-        assert vertices != previous
-        previous = vertices
+            let vertices = [0.0f32 for _ in 0..f.vertex_floats]
+            let indices = [0u32 for _ in 0..f.index_count]
+            let uniform: [f32; 4] = [9.0, 9.0, 9.0, 9.0]
+            assert copy_picture(call.page, mut vertices, mut indices, mut uniform) == 1
+            assert vertices == c.vertices
+            assert indices == c.indices
+            assert uniform == [800.0, 600.0, 0.0, 0.0]
+            assert vertices != previous
+            previous = vertices
+            assert run(mut call, .Close)
+        }
     }
-    assert close(page)
 }
 
-test "the page's input reaches the game in its next frame" {
-    let page = open()
-    let f = FrameInfo {}
-    assert frame(page, 1.0, 800.0, 600.0, 1.0, mut f)
-    let plain = f.vertex_floats
-    assert mouse_move(page, 100.0, 80.0) && mouse_button(page, 0, true)
-    assert frame(page, 1.0, 800.0, 600.0, 1.0, mut f)
-    assert f.vertex_floats > plain
-    assert blur(page)
-    assert frame(page, 1.0, 800.0, 600.0, 1.0, mut f)
-    assert f.vertex_floats == plain && f.quit == 0
-    assert char(page, 0x61) && scroll(page, 0.0, 1.0)
-    assert !key(page, b"NoSuchKey", true) && !key(page, b"\xff", true) && !mouse_button(page, 9, true)
-    assert key(page, b"Escape", true)
-    assert frame(page, 1.0, 800.0, 600.0, 1.0, mut f)
-    assert f.quit == 1
-    assert !frame(page, 1.0, 800.0, 600.0, 1.0, mut f)
-    assert close(page)
-    assert !key(page, b"Escape", true) && !blur(page)
+/// The game as it is.
+priv fn game_of(page: u64) -> Sketch {
+    let game = std.hot.with_box<Page, u64>(page) { p => p.game }
+    std.hot.with_box<Sketch, Sketch>(game) { s => s }
+}
+
+test "drawing again takes no time and no input, and a long gap is cut short" {
+    provide { Browser } {
+        let call = opened(0.0, 0)
+        let page = call.page
+        // Nothing to draw before the first update.
+        assert !run(mut call, .Draw)
+        assert frame(mut call, 5.0) && frame(mut call, 5.0625)
+        assert game_of(page).time == 0.0625
+        assert key(page, b"Space", 1) == 1
+        for _ in 0..3u32 { assert run(mut call, .Draw) }
+        assert game_of(page).time == 0.0625
+        assert key(page, b"Space", 0) == 1 && key(page, b"Space", 1) == 1 && key(page, b"Space", 0) == 1
+        // A minute in another tab. The key stops the clock in this update.
+        assert frame(mut call, 65.0)
+        assert game_of(page).time == 0.0625 && game_of(page).stopped
+        assert key(page, b"Space", 1) == 1
+        assert frame(mut call, 125.0)
+        assert game_of(page).time == 0.0625 + 0.1f32.to_f64()
+        assert run(mut call, .Close)
+    }
+}
+
+test "the page's input reaches the game in its next update" {
+    provide { Browser } {
+        let call = opened(1.0, 0)
+        let page = call.page
+        assert frame(mut call, 0.0)
+        let plain = call.picture.vertex_floats
+        assert mouse_move(page, 100.0, 80.0) == 1 && mouse_button(page, 0, 1) == 1
+        assert run(mut call, .Draw) && call.picture.vertex_floats == plain
+        assert frame(mut call, 0.0)
+        assert call.picture.vertex_floats > plain && game_of(page).unfocused == 0
+        assert focus(page, 0) == 1
+        assert frame(mut call, 0.0)
+        assert call.picture.vertex_floats == plain && call.picture.quit == 0 && game_of(page).unfocused == 1
+        assert focus(page, 1) == 1
+        assert frame(mut call, 0.0)
+        assert game_of(page).unfocused == 1
+        assert char(page, 0x61) == 1 && scroll(page, 0.0, 1.0) == 1
+        assert key(page, b"NoSuchKey", 1) == 0 && key(page, b"\xff", 1) == 0 && mouse_button(page, 9, 1) == 0
+        assert key(page, b"Escape", 1) == 1
+        assert frame(mut call, 0.0)
+        assert call.picture.quit == 1
+        assert !run(mut call, .Update)
+        assert run(mut call, .Close)
+        assert key(page, b"Escape", 1) == 0 && focus(page, 0) == 0
+    }
+}
+
+test "a page may open without the keyboard" {
+    provide { Browser } {
+        let call = Call { focused: 0 }
+        assert web_game(mut call) && frame(mut call, 0.0)
+        assert game_of(call.page).unfocused == 1
+        assert run(mut call, .Close)
+    }
 }
 
 test "closed handles and wrong lengths are refused" {
-    let page = open()
-    let f = FrameInfo {}
-    assert frame(page, 0.0, 800.0, 600.0, 1.0, mut f)
-    let short: [f32; 3] = [7.0, 7.0, 7.0]
-    let index: [u32; 1] = [7]
-    let uniform: [f32; 4] = [7.0, 7.0, 7.0, 7.0]
-    assert !copy_frame(page, mut short, mut index, mut uniform)
-    assert short == [7.0, 7.0, 7.0]
-    assert close(page)
-    assert !close(page)
-    assert !frame(page, 0.0, 800.0, 600.0, 1.0, mut f)
-    assert !frame(0, 0.0, 800.0, 600.0, 1.0, mut f)
+    provide { Browser } {
+        let call = opened(0.0, 0)
+        assert frame(mut call, 0.0)
+        let short: [f32; 3] = [7.0, 7.0, 7.0]
+        let index: [u32; 1] = [7]
+        let uniform: [f32; 4] = [7.0, 7.0, 7.0, 7.0]
+        assert copy_picture(call.page, mut short, mut index, mut uniform) == 0
+        assert short == [7.0, 7.0, 7.0]
+        assert run(mut call, .Close)
+        for page in [call.page, 0] {
+            call.page = page
+            for op in [Op.Update, Op.Draw, Op.Close] { assert !run(mut call, op) }
+        }
+    }
 }
 
 test "setup describes the shared shader and vertex layout" {
     let s = Setup {}
     setup(mut s)
     let text = [0u8 for _ in 0..s.shader_bytes]
-    assert shader(mut text)
-    assert text == std.bytes.of_str(draw2d.WGSL)
-    assert s.vertex_stride.to_u64() == draw2d.FLOATS_PER_VERTEX * 4
+    assert shader(mut text) == 1
+    assert text == std.bytes.of_str(pulse.WGSL)
+    assert s.vertex_stride == 24
     assert s.samples == 4 && s.uniform_bytes == 16
     let short: [u8; 2] = [0, 0]
-    assert !shader(mut short)
+    assert shader(mut short) == 0
 }
 
 test "structs have the sizes host.js reads" {
     assert std.mem.size_of<Setup>() == 24
     assert std.mem.size_of<FrameInfo>() == 28
+    // `picture` at 44, after 4 four-byte fields, 3 of eight bytes, and `focused`.
+    assert std.mem.size_of<Call>() == 72
+}
+
+/// Any function that takes a service.
+priv fn update_with_random(mut s: Sketch, mut w: pulse.Window, dt: f32) needs { std.sys.Random } {
+    assert (std.rand.below(1) ?? 9u64) == 0
+    s.update(mut w, dt)
+}
+
+test "an update may use services that its export provides" {
+    provide { Browser, std.sys.Random.Fixed } {
+        let call = opened(0.0, 0)
+        call.op = .Update
+        assert handle(mut call, Sketch.new, update_with_random)
+        assert run(mut call, .Close)
+    }
 }

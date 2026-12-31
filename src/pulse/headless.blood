@@ -1,72 +1,102 @@
-/// Runs a game without a window, for tests and for writing pictures. Time moves only with `step`, so a
-/// run is the same every time.
+/// Runs a game without a window, for tests and for making pictures. Time moves only with `step`, so a run
+/// is the same every time.
 namespace pulse
 
-const SIXTIETH: f64 = 1.0 / 60.0
+priv const SIXTIETH: f64 = 1.0 / 60.0
+
+pub struct Headless<G> {
+    /// Open to look at or change between updates.
+    pub game: G
+    priv config: Headless.Config
+    priv window: Window
+    priv events: Vec<Event>
+}
 
 @derive(Copy, Eq, Show)
-pub struct HeadlessConfig {
+pub struct Headless.Config {
     /// In points.
     width: u32 = 800
     height: u32 = 600
     /// Pixels per point.
     scale: u32 = 1
-    /// `Frame.time` of the first frame, and how much each later one adds.
+    /// `Window.time` in the first update.
     start: f64 = 0.0
+    /// For every update but the first, whose `dt` is 0. Not limited to `MAX_DT`.
     dt: f64 = SIXTIETH
 }
 
-pub struct Headless<G> {
-    /// Open to look at or change between steps.
-    pub game: G
-    priv config: HeadlessConfig
-    priv frame: Frame
-    priv events: Vec<Event>
+pub fn Headless.new<G: Game>(move game: G, config: Headless.Config) -> Headless<G> {
+    Headless { game: move game, config, window: new_window(config.start, true), events: [] }
 }
 
-pub fn Headless.new<G: Game>(move game: G, config: HeadlessConfig) -> Headless<G> {
-    Headless { game: move game, config, frame: new_frame(), events: [] }
+/// Queues input for the next update.
+pub fn Headless.send<G>(mut h: Headless<G>, e: Event) { h.events.push(e) }
+
+/// Queues a key pressed and let go at once, which is held for one update. For a key that stays down, `send`
+/// an `Event.Key`.
+pub fn Headless.tap<G>(mut h: Headless<G>, key: Key) {
+    h.send(.Key { key, down: true })
+    h.send(.Key { key, down: false })
 }
 
-/// Queues input for the next step.
-pub fn Headless.inject<G>(mut h: Headless<G>, e: Event) { h.events.push(e) }
-
-/// Runs one frame. False, running nothing, once the game has quit.
-pub fn Headless.step<G: Game>(mut h: Headless<G>) -> bool {
-    if h.frame.quitting { return false }
-    let c = h.config
-    let view = Viewport { width: c.width.to_f32(), height: c.height.to_f32(), scale: c.scale.to_f32() }
-    play(mut h.game, mut h.frame, view, c.start + h.frame.count.to_f64() * c.dt, h.events)
-    h.events.clear()
-    if h.frame.wanted_size is .Some(size) {
+/// Runs one update. False, running nothing, once the game has quit. If `update` fails, the update does
+/// not count.
+pub fn Headless.step<G: Game>(mut h: Headless<G>, update: |mut G, mut Window, f32| -> () fails E) -> bool fails E {
+    if h.window.quitting { return false }
+    let events = std.mem.take(mut h.events)
+    step(mut h.game, mut h.window, h.screen(), if h.window.frame == 0 { 0.0 } else { h.config.dt }, events, update)?
+    if h.window.wanted_size is .Some(size) {
         h.config.width = size.0
         h.config.height = size.1
     }
     true
 }
 
-/// Up to `n` frames; returns how many ran before the game quit.
-pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64) -> u64 {
-    for i in 0..n { if !h.step() { return i } }
+/// Up to `n` updates; returns how many ran before the game quit.
+pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64, update: |mut G, mut Window, f32| -> () fails E) -> u64 fails E {
+    for i in 0..n { if !h.step(update)? { return i } }
     n
 }
 
-/// Frames run so far.
-pub fn Headless.count<G>(h: Headless<G>) -> u64 { h.frame.count }
+/// Updates run so far.
+pub fn Headless.frame<G>(h: Headless<G>) -> u64 { h.window.frame }
+
+priv fn Headless.screen<G>(h: Headless<G>) -> Screen {
+    Screen { width: h.config.width.to_f32(), height: h.config.height.to_f32(), scale: h.config.scale.to_f32() }
+}
+
+/// Draws the game as it is now, for `picture` or to check that it can be drawn. Needs no GPU.
+pub fn Headless.draw<G: Game>(h: Headless<G>) -> Canvas {
+    let c = new_canvas()
+    paint(h.game, mut c, h.screen())
+    c
+}
+
+/// The game as a window would show it now. Unlike the rest, this needs a GPU.
+pub fn Headless.picture<G: Game>(h: Headless<G>) -> Picture needs { std.Unsafe, Offscreen } fails { Error } {
+    let width = h.config.width * h.config.scale
+    let height = h.config.height * h.config.scale
+    let rgba = try { render_once(h.draw(), width, height)? } catch {
+        wgpu.GpuError { stage, message } => fail gpu_error(wgpu.GpuError { stage, message })
+    }
+    Picture { width, height, rgba: move rgba }
+}
+
+priv fn render_once(c: Canvas, width: u32, height: u32) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.GpuError } {
+    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+    defer wgpu.Gpu.release(move g)
+    let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+    defer Renderer.release(move r)
+    r.render_offscreen(g, c, width, height)?
+}
 
 /// Tightly packed RGBA8 rows, top first.
 pub struct Picture { width: u32, height: u32, rgba: Vec<u8> }
 
-/// A binary PPM file.
-pub fn Picture.ppm(p: Picture) -> Vec<u8> { draw2d.ppm(p.rgba, p.width, p.height) }
-
-/// The last frame as a window would show it. Needs a GPU, which `step` does not.
-pub fn Headless.picture<G>(h: Headless<G>) -> Picture needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
-    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
-    defer wgpu.Gpu.release(move g)
-    let r = draw2d.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
-    defer draw2d.Renderer.release(move r)
-    let width = (h.frame.view.width * h.frame.view.scale).to_u32()
-    let height = (h.frame.view.height * h.frame.view.scale).to_u32()
-    Picture { width, height, rgba: r.render_offscreen(g, h.frame.canvas, width, height)? }
+/// A binary PPM (P6) file. It has no alpha.
+pub fn Picture.to_ppm(p: Picture) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(p.width.to_u64() * p.height.to_u64() * 3 + 32)
+    out.push_str("P6\n${p.width} ${p.height}\n255\n")
+    for i in 0..(p.rgba.len() / 4) { out.push_bytes(p.rgba[i * 4..i * 4 + 3]) }
+    out.into_vec()
 }

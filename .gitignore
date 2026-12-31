@@ -6,10 +6,11 @@
 *.exp
 *.o
 *.obj
-/pulse
+# the examples, built natively and for a browser (see README.md)
+/examples/demo/demo
+/examples/thirst/thirst
+/examples/*/web/*.wasm
 # wgpu-native and GLFW; fetch with tools/fetch_native.sh
 /vendor/
 # rendered snapshots
 *.ppm
-# the browser build (see README.md)
-/web/*.wasm

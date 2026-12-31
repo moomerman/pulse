@@ -1,0 +1,203 @@
+namespace pulse
+
+priv fn near(a: Vec2, b: Vec2) -> bool { a.distance(b) < 0.001 }
+
+/// Every kind of shape, and text.
+priv fn draw_everything(mut c: Canvas) {
+    c.rect(.{ x: -0.0, y: 0.1, w: 3.3, h: 7.7 }, RED)
+    c.gradient_rect(.{ x: 5.0, y: 2.0, w: 10.0, h: 6.0 }, RED, BLUE)
+    c.rotated_rect(.{ x: 5.0, y: 2.0, w: 10.0, h: 6.0 }, 0.3, GREEN)
+    c.circle(.{ x: 20.3, y: 11.7 }, 9.1, BLUE)
+    c.line(.{ x: 1.0, y: 2.0 }, .{ x: 30.1, y: 40.7 }, 1.7, GREEN)
+    c.triangle(.{ x: 1.0, y: 2.0 }, .{ x: 30.1, y: 40.7 }, .{ x: 5.5, y: 6.6 }, RED)
+    c.text("Ag\n?", .{ x: 3.3, y: 4.4 }, 13.0, RED)
+}
+
+priv fn bits(c: Canvas) -> Vec<u32> { [std.f32.to_bits(x) for x in c.vertices] }
+
+test "steps of a transform happen inside what is there already" {
+    let t = Transform.from_translation(.{ x: 10.0, y: 20.0 }).rotated(std.f32.HALF_PI).scaled(2.0)
+    assert near(t.transform_point(Vec2.ZERO), .{ x: 10.0, y: 20.0 })
+    // A quarter turn clockwise takes right to down.
+    assert near(t.transform_point(.{ x: 3.0, y: 0.0 }), .{ x: 10.0, y: 26.0 })
+    assert near(t.translated(.{ x: 3.0, y: 0.0 }).transform_point(Vec2.ZERO), .{ x: 10.0, y: 26.0 })
+    assert Transform.IDENTITY.stretched(2.0, -3.0).transform_point(.{ x: 1.0, y: 1.0 }) == Vec2 { x: 2.0, y: -3.0 }
+}
+
+test "mul puts one transform inside another" {
+    let outer = Transform.from_translation(.{ x: 5.0, y: 6.0 }).stretched(2.0, 3.0)
+    let inner = Transform.from_translation(.{ x: 1.0, y: 1.0 }).rotated(0.7)
+    let p = Vec2 { x: 4.0, y: -2.0 }
+    assert near(outer.mul(inner).transform_point(p), outer.transform_point(inner.transform_point(p)))
+    assert Transform.IDENTITY.mul(inner) == inner && inner.mul(Transform.IDENTITY) == inner
+}
+
+test "try_inverse leads back" {
+    let t = Transform.from_translation(.{ x: 5.0, y: 6.0 }).rotated(0.7).stretched(2.0, 3.0)
+    let .Some(back) = t.try_inverse() else { fail std.NotFound {} }
+    let p = Vec2 { x: 4.0, y: -2.0 }
+    assert near(back.transform_point(t.transform_point(p)), p)
+    assert Transform.IDENTITY.scaled(0.0).try_inverse().is_none()
+}
+
+test "fit centres and does not distort" {
+    let view = Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
+    let wide = Transform.fit(view, .{ x: 0.0, y: 0.0, w: 2000.0, h: 1200.0 })
+    assert near(wide.transform_point(Vec2.ZERO), .{ x: 200.0, y: 0.0 })
+    assert near(wide.transform_point(.{ x: 800.0, y: 600.0 }), .{ x: 1800.0, y: 1200.0 })
+    let tall = Transform.fit(view, .{ x: 10.0, y: 0.0, w: 400.0, h: 1000.0 })
+    assert near(tall.transform_point(Vec2.ZERO), .{ x: 10.0, y: 350.0 })
+    // The corner of the content need not be 0, 0.
+    let moved = Transform.fit(.{ x: -1.0, y: -2.0, w: 2.0, h: 2.0 }, .{ x: 0.0, y: 0.0, w: 10.0, h: 10.0 })
+    assert near(moved.transform_point(.{ x: -1.0, y: -2.0 }), Vec2.ZERO)
+    assert Transform.fit(view, view) == Transform.IDENTITY
+}
+
+test "the identity changes no bit, nested or not" {
+    let plain = blank()
+    draw_everything(mut plain)
+    let c = blank()
+    c.with_transform(Transform.IDENTITY) { mut c => draw_everything(mut c) }
+    assert bits(c) == bits(plain) && c.indices == plain.indices
+    c.clear(BLACK)
+    // There and back.
+    c.with_transform(Transform.IDENTITY.scaled(2.0)) { mut c =>
+        c.with_transform(Transform.IDENTITY.scaled(0.5)) { mut c => draw_everything(mut c) }
+    }
+    assert bits(c) == bits(plain)
+    // Outside a block, and after one.
+    c.clear(BLACK)
+    c.with_transform(Transform.IDENTITY.scaled(2.0)) { _ => {} }
+    draw_everything(mut c)
+    assert bits(c) == bits(plain)
+}
+
+test "nested blocks compose, and each ends with what was before it" {
+    let c = blank()
+    let r = Rect { x: 1.0, y: 1.0, w: 1.0, h: 1.0 }
+    c.with_transform(Transform.from_translation(.{ x: 10.0, y: 0.0 })) { mut c =>
+        c.with_transform(Transform.IDENTITY.scaled(2.0)) { mut c =>
+            c.rect(r, RED)
+            if c.width() > 0.0 { return }
+            c.rect(r, RED)
+        }
+        c.rect(r, RED)
+    }
+    c.rect(r, RED)
+    let p = points(c)
+    assert p.len() == 12
+    assert p[0] == Vec2 { x: 12.0, y: 2.0 } && p[4] == Vec2 { x: 11.0, y: 1.0 } && p[8] == Vec2 { x: 1.0, y: 1.0 }
+}
+
+@derive(Copy, Show) priv struct Torn { at: u64 }
+
+test "a block that fails ends too" {
+    let c = blank()
+    let failed = try {
+        c.with_transform(Transform.IDENTITY.scaled(2.0)) { mut c =>
+            c.rect(c.bounds(), RED)
+            fail Torn { at: 1 }
+        }?
+        false
+    } catch { Torn { .. } => true }
+    assert failed && c.transform.is_none()
+}
+
+test "clear drops the transform for the rest of the block" {
+    let c = blank()
+    c.with_transform(Transform.from_translation(.{ x: 10.0, y: 0.0 })) { mut c =>
+        c.with_transform(Transform.IDENTITY.scaled(2.0)) { mut c =>
+            c.rect(c.bounds(), RED)
+            c.clear(BLUE)
+            c.rect(.{ x: 3.0, y: 4.0, w: 1.0, h: 1.0 }, RED)
+            assert c.vertices[0] == 3.0 && c.vertices[1] == 4.0
+        }
+        c.rect(.{ x: 3.0, y: 4.0, w: 1.0, h: 1.0 }, RED)
+        assert c.vertices[4 * FLOATS_PER_VERTEX] == 13.0
+    }
+    assert c.transform.is_none()
+}
+
+test "shapes are turned and scaled whole" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        let black: (u8, u8, u8, u8) = (0, 0, 0, 255)
+        // 5 by 1 at twice the size and a quarter turn: 2 wide and 10 high, from 20, 10 down and to the left.
+        c.with_transform(Transform.from_translation(.{ x: 20.0, y: 10.0 }).rotated(std.f32.HALF_PI).scaled(2.0)) { mut c =>
+            c.rect(.{ x: 0.0, y: 0.0, w: 5.0, h: 1.0 }, RED)
+        }
+        // The radius and the thickness grow.
+        c.with_transform(Transform.from_translation(.{ x: 40.0, y: 12.0 }).scaled(4.0)) { mut c =>
+            c.circle(Vec2.ZERO, 2.0, GREEN)
+            c.line(.{ x: -2.0, y: 5.0 }, .{ x: 2.0, y: 5.0 }, 1.0, BLUE)
+        }
+        let p = pixels(c, 1)?
+        assert px(p, W, 18, 10) == (255, 0, 0, 255) && px(p, W, 19, 19) == (255, 0, 0, 255)
+        assert px(p, W, 20, 12) == black && px(p, W, 17, 12) == black && px(p, W, 19, 20) == black && px(p, W, 19, 9) == black
+        assert px(p, W, 33, 12) == (0, 255, 0, 255) && px(p, W, 40, 18) == (0, 255, 0, 255) && px(p, W, 33, 5) == black
+        assert px(p, W, 32, 30) == (0, 0, 255, 255) && px(p, W, 47, 33) == (0, 0, 255, 255)
+        assert px(p, W, 40, 29) == black && px(p, W, 40, 34) == black && px(p, W, 31, 32) == black
+    }
+}
+
+test "stretching makes ellipses, and lines thicker one way" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.with_transform(Transform.IDENTITY.stretched(3.0, 1.0)) { mut c =>
+            c.circle(.{ x: 10.0, y: 10.0 }, 6.0, RED)
+            c.line(.{ x: 2.0, y: 20.0 }, .{ x: 2.0, y: 40.0 }, 2.0, GREEN)
+            c.line(.{ x: 8.0, y: 30.0 }, .{ x: 18.0, y: 30.0 }, 2.0, BLUE)
+        }
+        let p = pixels(c, 1)?
+        assert px(p, W, 14, 10) == (255, 0, 0, 255) && px(p, W, 46, 10) == (255, 0, 0, 255)
+        assert px(p, W, 30, 3) == (0, 0, 0, 255) && px(p, W, 30, 5) == (255, 0, 0, 255)
+        assert px(p, W, 3, 30) == (0, 255, 0, 255) && px(p, W, 8, 30) == (0, 255, 0, 255) && px(p, W, 9, 30) == (0, 0, 0, 255)
+        assert px(p, W, 40, 29) == (0, 0, 255, 255) && px(p, W, 40, 28) == (0, 0, 0, 255)
+    }
+}
+
+test "a circle gets the segments of its size on the canvas" {
+    let plain = blank()
+    plain.circle(Vec2.ZERO, 100.0, RED)
+    let c = blank()
+    c.with_transform(Transform.IDENTITY.rotated(1.0).stretched(100.0, 7.0)) { mut c => c.circle(Vec2.ZERO, 1.0, RED) }
+    // Rounding of the square root may cost one.
+    assert points(c).len() + 1 >= points(plain).len() && points(plain).len() > 80
+}
+
+test "vector helpers" {
+    let right = Vec2 { x: 1.0, y: 0.0 }
+    let down = Vec2 { x: 0.0, y: 1.0 }
+    assert near(Vec2.from_angle(std.f32.HALF_PI), down) && right.perp() == down
+    assert near(right.rotated(std.f32.HALF_PI), down) && near(down.rotated(-std.f32.HALF_PI), right)
+    assert std.f32.abs(Vec2.from_angle(2.0).angle() - 2.0) < 0.001 && Vec2.ZERO.angle() == 0.0
+    let v = Vec2 { x: 3.0, y: -4.0 }
+    assert v.length() == 5.0 && v.distance(Vec2.ZERO) == 5.0 && v.dot(.{ x: 2.0, y: 1.0 }) == 2.0
+    assert near(v.normalize_or_zero(), .{ x: 0.6, y: -0.8 }) && Vec2.ZERO.normalize_or_zero() == Vec2.ZERO
+    assert right.lerp(v, 0.0) == right && right.lerp(v, 1.0) == v && right.lerp(v, 0.5) == Vec2 { x: 2.0, y: -2.0 }
+}
+
+test "rect helpers" {
+    let r = Rect { x: 1.0, y: 2.0, w: 10.0, h: 6.0 }
+    assert r.inset(1.0) == Rect { x: 2.0, y: 3.0, w: 8.0, h: 4.0 } && r.inset(1.0).inset(-1.0) == r
+    assert r.translated(.{ x: 1.0, y: -2.0 }) == Rect { x: 2.0, y: 0.0, w: 10.0, h: 6.0 }
+    assert r.intersects(.{ x: 10.0, y: 7.0, w: 5.0, h: 5.0 }) && !r.intersects(.{ x: 11.0, y: 2.0, w: 5.0, h: 5.0 })
+    assert r.corners() == [Vec2 { x: 1.0, y: 2.0 }, Vec2 { x: 11.0, y: 2.0 }, Vec2 { x: 11.0, y: 8.0 }, Vec2 { x: 1.0, y: 8.0 }]
+}
+
+const RUST: Color = Color.hex(0xb7410e)
+
+test "colours mix as a gradient does, and can be constants" {
+    assert RUST == Color.hex(0xb7410e)
+    assert RED.mix(BLUE, 0.0) == RED && RED.mix(BLUE, 1.0) == BLUE
+    assert RED.mix(BLUE.with_alpha(0.0), 0.5) == Color { r: 0.5, g: 0.0, b: 0.5, a: 0.5 }
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.gradient_rect(c.bounds(), RED, GREEN)
+        let p = pixels(c, 1)?
+        // The middle of row 12.
+        let (r, g, _, _) = px(p, W, 30, 12)
+        let want = RED.mix(GREEN, 12.5 / 48.0)
+        assert std.f32.abs(r.to_f32() - want.r * 255.0) < 1.5 && std.f32.abs(g.to_f32() - want.g * 255.0) < 1.5
+    }
+}

@@ -1,0 +1,9 @@
+/// The demo of `pulse`: an animated scene that uses every kind of shape.
+Package {
+    name: "demo"
+    version: "0.1.0"
+    entry: "demo.main"
+    // The export in src/web.blood. `std.Unsafe`, which `pulse.run` needs, takes an `ffi` too, if only an empty one.
+    ffi: Ffi { symbols: ["web_*"] }
+    deps: [Dep { name: "pulse", source: .Path { path: "../.." }, allow_ffi: true }]
+}

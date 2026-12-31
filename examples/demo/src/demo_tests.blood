@@ -1,0 +1,54 @@
+namespace demo
+
+const FROZEN: pulse.Headless.Config = pulse.Headless.Config { width: 200, height: 150, start: 1.5, dt: 0.0 }
+
+priv fn vertices(h: pulse.Headless<Demo>) -> u64 { pulse.debug.vertices(h.draw()).len() }
+
+test "Space stops the scene's clock and starts it again where it was" {
+    let h = pulse.Headless.new(Demo.new(), .{ dt: 1.0 })
+    let _ = h.run(3, Demo.update)
+    assert h.game.time == 2.0
+    h.tap(.Space)
+    let _ = h.run(5, Demo.update)
+    // Paused at 3, and now at 7.
+    assert h.game.time == 3.0
+    h.tap(.Space)
+    let _ = h.run(3, Demo.update)
+    // Resumed at 8, and now at 10.
+    assert h.game.time == 5.0
+}
+
+test "the cursor shows only while the left button is held" {
+    let h = pulse.Headless.new(Demo.new(), FROZEN)
+    let _ = h.step(Demo.update)
+    let plain = vertices(h)
+    h.send(.MouseMove { to: .{ x: 50.0, y: 40.0 } })
+    let _ = h.step(Demo.update)
+    assert vertices(h) == plain
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(Demo.update)
+    assert vertices(h) > plain
+    h.send(.Button { button: .Left, down: false })
+    let _ = h.step(Demo.update)
+    assert vertices(h) == plain
+}
+
+test "Escape quits" {
+    let h = pulse.Headless.new(Demo.new(), FROZEN)
+    h.tap(.Escape)
+    assert h.run(5, Demo.update) == 1
+}
+
+test "the browser's export shows the same picture" {
+    let h = pulse.Headless.new(Demo.new(), .{ start: 1.5 })
+    let _ = h.step(Demo.update)
+    let call = pulse.web.Call { time: 1.5, width: 800.0, height: 600.0 }
+    assert demo.web.game(mut call)
+    for op in [pulse.web.Op.Update, pulse.web.Op.Draw] {
+        call.op = op
+        assert demo.web.game(mut call)
+    }
+    assert call.picture.vertex_floats.to_u64() == vertices(h)
+    call.op = .Close
+    assert demo.web.game(mut call)
+}

@@ -2,7 +2,7 @@
 namespace pulse
 
 /// A place on the keyboard, named after what a US layout prints there: `.A` is left of `.S` on every
-/// layout. For what was typed, use `Frame.text`. The numeric keypad is not covered.
+/// layout. For what was typed, use `Keys.text`. The numeric keypad is not covered.
 @derive(Copy, Eq, Show)
 pub enum Key {
     A, B, C, D, E, F, G, H, I, J, K, L, M,
@@ -17,7 +17,7 @@ pub enum Key {
 }
 
 /// GLFW's number for the key, at most 347.
-pub fn Key.code(k: Key) -> u32 {
+fn Key.code(k: Key) -> u32 {
     match k {
         .A => 65, .B => 66, .C => 67, .D => 68, .E => 69, .F => 70,
         .G => 71, .H => 72, .I => 73, .J => 74, .K => 75, .L => 76,
@@ -37,7 +37,7 @@ pub fn Key.code(k: Key) -> u32 {
 }
 
 /// `.None` for a key that `Key` does not cover.
-pub fn Key.from_code(code: i32) -> Option<Key> {
+fn Key.from_glfw(code: i32) -> Option<Key> {
     match code {
         65 => .Some(.A), 66 => .Some(.B), 67 => .Some(.C), 68 => .Some(.D),
         69 => .Some(.E), 70 => .Some(.F), 71 => .Some(.G), 72 => .Some(.H),
@@ -65,7 +65,7 @@ pub fn Key.from_code(code: i32) -> Option<Key> {
 }
 
 /// From a DOM `KeyboardEvent.code`.
-pub fn Key.from_dom(code: str) -> Option<Key> {
+fn Key.from_dom(code: str) -> Option<Key> {
     match code {
         "KeyA" => .Some(.A), "KeyB" => .Some(.B), "KeyC" => .Some(.C),
         "KeyD" => .Some(.D), "KeyE" => .Some(.E), "KeyF" => .Some(.F),
@@ -103,16 +103,16 @@ pub fn Key.from_dom(code: str) -> Option<Key> {
 pub enum MouseButton { Left, Right, Middle, Back, Forward }
 
 /// GLFW's number for the button, at most 4.
-pub fn MouseButton.code(b: MouseButton) -> u32 {
+fn MouseButton.code(b: MouseButton) -> u32 {
     match b { .Left => 0, .Right => 1, .Middle => 2, .Back => 3, .Forward => 4 }
 }
 
 /// `.None` for a button past the fifth.
-pub fn MouseButton.from_code(code: i32) -> Option<MouseButton> {
+fn MouseButton.from_glfw(code: i32) -> Option<MouseButton> {
     match code { 0 => .Some(.Left), 1 => .Some(.Right), 2 => .Some(.Middle), 3 => .Some(.Back), 4 => .Some(.Forward), _ => .None }
 }
 
 /// From a DOM `MouseEvent.button`, which has right and middle the other way round.
-pub fn MouseButton.from_dom(button: i32) -> Option<MouseButton> {
-    match button { 1 => .Some(.Middle), 2 => .Some(.Right), _ => MouseButton.from_code(button) }
+fn MouseButton.from_dom(button: i32) -> Option<MouseButton> {
+    match button { 1 => .Some(.Middle), 2 => .Some(.Right), _ => MouseButton.from_glfw(button) }
 }

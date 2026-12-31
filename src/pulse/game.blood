@@ -1,0 +1,127 @@
+/// A small 2D game library. A game is a value, with one function that moves it on and one that draws it:
+///
+///     fn Pong.update(mut p: Pong, mut w: pulse.Window, dt: f32) { p.x += 300.0 * dt }
+///     impl pulse.Game for Pong { fn draw(p: Pong, mut c: pulse.Canvas) { c.circle(.{ x: p.x, y: 80.0 }, 8.0, SAND) } }
+///     let pong = pulse.run(pulse.Config {}, Pong {}, Pong.update)?
+///
+/// The library owns the loop, and runs the game in a window (`run`), without one (`Headless`), or in a
+/// browser page (src/web).
+///
+/// `update` is an argument: it is only ever called from the loop, so like any callback parameter it may
+/// use whatever services and failures its caller has. `draw` is a trait function: a window callback, which
+/// is C and knows only the game's type, has to find it (see run.blood). Blood allows a trait function no
+/// `needs`, so the compiler makes sure that drawing only reads the game.
+namespace pulse
+
+pub trait Game {
+    /// Draws the game as it is. This may run any number of times between two updates, for instance while
+    /// the user drags an edge of the window, but not before the first update.
+    fn draw(g: Self, mut c: Canvas) -> ()
+}
+
+/// What `update` sees of the outside, and what it can ask of it.
+pub struct Window {
+    pub keys: Keys
+    pub mouse: Mouse
+    priv screen: Screen
+    priv time: f64
+    priv frame: u64
+    priv focused: bool
+    priv lost_focus: bool
+    priv quitting: bool
+    priv wanted_size: Option<(u32, u32)>
+}
+
+/// Before the first update. `start` is what `Window.time` will be in it.
+fn new_window(start: f64, focused: bool) -> Window {
+    Window {
+        keys: new_keys(), mouse: new_mouse(), screen: Screen { width: 1.0, height: 1.0 }
+        time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None
+    }
+}
+
+/// Size in points: coordinates run from 0, 0 at the top left to this.
+pub fn Window.width(w: Window) -> f32 { w.screen.width }
+pub fn Window.height(w: Window) -> f32 { w.screen.height }
+/// All of it, as `Canvas.bounds` will be.
+pub fn Window.bounds(w: Window) -> Rect { w.screen.bounds() }
+/// Pixels per point: 2 on most Macs.
+pub fn Window.scale(w: Window) -> f32 { w.screen.scale }
+
+/// Seconds played: the sum of every `dt` so far, this one included. It stands still while the window is
+/// hidden.
+pub fn Window.time(w: Window) -> f64 { w.time }
+/// Updates before this one.
+pub fn Window.frame(w: Window) -> u64 { w.frame }
+
+/// Whether the keyboard is the game's, rather than another window's.
+pub fn Window.is_focused(w: Window) -> bool { w.focused }
+/// Whether the user went to another window since the last update, for a game that then pauses itself. Also
+/// true if they have come back already.
+pub fn Window.lost_focus(w: Window) -> bool { w.lost_focus }
+
+/// Makes this update the last.
+pub fn Window.quit(mut w: Window) { w.quitting = true }
+/// Asks for a new size in points, for after this update. A browser page ignores it.
+pub fn Window.resize(mut w: Window, width: u32, height: u32) { w.wanted_size = .Some((width, height)) }
+
+/// The longest `dt` that a window or page passes to `update`, in seconds. A window that was hidden, or a
+/// frame that took longer, does not make the game jump: it loses that time instead.
+pub const MAX_DT: f64 = 0.1
+
+/// Turns readings of a real clock, in seconds from any start, into `dt`s.
+@derive(Copy)
+struct Clock { last: Option<f64> = .None }
+
+/// Seconds since the last reading, from 0 to `MAX_DT`; 0 for the first.
+fn Clock.advance(mut c: Clock, now: f64) -> f64 {
+    let dt = now - (c.last ?? now)
+    c.last = .Some(now)
+    std.f64.clamp(dt, 0.0, MAX_DT)
+}
+
+/// One update. `events` are those since the last one.
+fn step<G>(mut game: G, mut w: Window, screen: Screen, dt: f64, events: [Event], update: |mut G, mut Window, f32| -> () fails E) fails E {
+    w.screen = screen
+    w.time += dt
+    w.wanted_size = .None
+    take_events(mut w, events)
+    update(mut game, mut w, dt.to_f32())?
+    w.frame += 1
+}
+
+/// One picture. The canvas forgets the last one, but keeps its memory.
+priv fn paint<G: Game>(game: G, mut c: Canvas, screen: Screen) {
+    c.screen = screen
+    c.clear(Color.BLACK)
+    Game.draw<G>(game, mut c)
+}
+
+/// `paint`, for a game in a box of `std.hot`. False if it is not there, because it is being updated.
+fn paint_boxed<G: Game + std.Storable>(handle: u64, mut c: Canvas, screen: Screen) -> bool {
+    // Taken out and put back: a closure given to `try_with_box` could not write to `c`.
+    let .Some(game) = std.hot.try_box_take<G>(handle) else { return false }
+    paint(game, mut c, screen)
+    std.hot.box_put(handle, move game)
+    true
+}
+
+/// Why a window could not be opened or a picture not be made.
+@derive(Eq, Show)
+pub enum Error {
+    /// No display, or none that we can draw on.
+    Window { message: str }
+    /// No usable graphics device, or it failed.
+    Gpu { message: str }
+}
+
+priv fn glfw_error(e: glfw.Error) -> Error {
+    let message = match e {
+        .InitFailed { code } => "GLFW did not start (error $code)"
+        .CreateWindowFailed { code } => "GLFW could not open a window (error $code)"
+        .NoNativeWindow { platform } => "cannot draw on this GLFW window (platform $platform)"
+    }
+    Error.Window { message }
+}
+
+priv fn gpu_error(e: wgpu.GpuError) -> Error { Error.Gpu { message: "${e.stage}: ${e.message}" } }

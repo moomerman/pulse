@@ -1,0 +1,66 @@
+namespace pulse
+
+/// Moves, turns and stretches what is drawn under it: see `Canvas.with_transform`. It takes a point `x`, `y`
+/// to `x_axis * x + y_axis * y + translation`.
+///
+/// It is built from the outside in. Every step happens inside what is there already, so this puts 0, 0 at
+/// `boat`, turns about that point, and makes a unit 20 points long:
+///
+///     pulse.Transform.from_translation(boat).rotated(heading).scaled(20.0)
+@derive(Copy, Eq, Show)
+pub struct Transform { x_axis: Vec2, y_axis: Vec2, translation: Vec2 }
+
+pub const Transform.IDENTITY: Transform = Transform { x_axis: Vec2 { x: 1.0, y: 0.0 }, y_axis: Vec2 { x: 0.0, y: 1.0 }, translation: Vec2.ZERO }
+
+pub fn Transform.from_translation(to: Vec2) -> Transform { Transform { translation: to, ..Transform.IDENTITY } }
+
+/// Shows all of `content` in the middle of `area`, as large as fits without distorting it. With `c.bounds()`
+/// as the area, a game can draw in units of its own on a canvas of any size.
+pub fn Transform.fit(content: Rect, area: Rect) -> Transform {
+    let by = std.f32.min(area.w / content.w, area.h / content.h)
+    Transform.from_translation(area.center()).scaled(by).translated(content.center().scale(-1.0))
+}
+
+pub fn Transform.translated(t: Transform, by: Vec2) -> Transform { Transform { translation: t.transform_point(by), ..t } }
+
+/// Clockwise on screen.
+pub fn Transform.rotated(t: Transform, radians: f32) -> Transform {
+    let (sin, cos) = std.f32.sin_cos(radians)
+    t.mul(.{ x_axis: .{ x: cos, y: sin }, y_axis: .{ x: -sin, y: cos }, translation: Vec2.ZERO })
+}
+
+pub fn Transform.scaled(t: Transform, by: f32) -> Transform { t.stretched(by, by) }
+
+/// Differently along each axis. A negative number mirrors.
+pub fn Transform.stretched(t: Transform, x: f32, y: f32) -> Transform { Transform { x_axis: t.x_axis.scale(x), y_axis: t.y_axis.scale(y), ..t } }
+
+/// `inner` first and then `outer`, like a block of `outer` with one of `inner` in it.
+pub fn Transform.mul(outer: Transform, inner: Transform) -> Transform {
+    Transform { x_axis: outer.turn(inner.x_axis), y_axis: outer.turn(inner.y_axis), translation: outer.transform_point(inner.translation) }
+}
+
+pub fn Transform.transform_point(t: Transform, p: Vec2) -> Vec2 { t.turn(p).add(t.translation) }
+
+/// The way back, for instance from the mouse to the units of the game. `.None` if everything ends up on a
+/// line or a point, as in a window without a size.
+pub fn Transform.try_inverse(t: Transform) -> Option<Transform> {
+    let det = t.x_axis.x * t.y_axis.y - t.x_axis.y * t.y_axis.x
+    if det == 0.0 || !std.f32.is_finite(1.0 / det) { return .None }
+    let back = Transform {
+        x_axis: .{ x: t.y_axis.y / det, y: -t.x_axis.y / det }
+        y_axis: .{ x: -t.y_axis.x / det, y: t.x_axis.x / det }
+        translation: Vec2.ZERO
+    }
+    .Some(back.translated(t.translation.scale(-1.0)))
+}
+
+/// `transform_point` for a direction.
+priv fn Transform.turn(t: Transform, v: Vec2) -> Vec2 { t.x_axis.scale(v.x).add(t.y_axis.scale(v.y)) }
+
+/// How much longer it makes the line that it stretches most. Exactly 1 for the identity.
+fn Transform.max_stretch(t: Transform) -> f32 {
+    // The larger singular value.
+    let x = t.x_axis
+    let y = t.y_axis
+    std.f32.hypot((x.x + y.y) / 2.0, (x.y - y.x) / 2.0) + std.f32.hypot((x.x - y.y) / 2.0, (x.y + y.x) / 2.0)
+}

@@ -3,59 +3,117 @@ namespace pulse
 /// Writes down what it is given.
 priv struct Log { times: Vec<f64> = [], dts: Vec<f32> = [], widths: Vec<f32> = [], taps: u64 = 0, quit_at: u64 = 1000 }
 
+priv fn Log.update(mut g: Log, mut w: Window, dt: f32) {
+    assert w.frame() == g.times.len()
+    g.times.push(w.time())
+    g.dts.push(dt)
+    g.widths.push(w.width())
+    if w.keys.pressed(.Space) { g.taps += 1 }
+    if w.keys.pressed(.R) { w.resize(320, 200) }
+    if w.frame() == g.quit_at { w.quit() }
+}
+
 impl Game for Log {
-    fn frame(mut g: Log, mut f: Frame, dt: f32) {
-        assert f.count() == g.times.len() && dt == f.dt()
-        g.times.push(f.time())
-        g.dts.push(dt)
-        g.widths.push(f.width())
-        if f.key_went_down(.Space) { g.taps += 1 }
-        if f.key_went_down(.R) { f.resize(320, 200) }
-        if f.count() == g.quit_at { f.quit() }
-        f.clear(draw2d.Color.hex(0x336699))
-        f.rect(0.0, 0.0, 10.0, 10.0, draw2d.Color.hex(0xff8040))
+    fn draw(g: Log, mut c: Canvas) {
+        c.clear(Color.hex(0x336699))
+        c.rect(.{ x: g.taps.to_f32(), y: 0.0, w: 10.0, h: 10.0 }, Color.hex(0xff8040))
     }
 }
 
-test "time moves by exactly dt a step, and the first dt is 0" {
-    let h = Headless.new(Log {}, HeadlessConfig { start: 1.5, dt: 0.25 })
-    assert h.run(4) == 4
+test "time moves by exactly dt an update, and the first dt is 0" {
+    let h = Headless.new(Log {}, .{ start: 1.5, dt: 0.25 })
+    assert h.run(4, Log.update) == 4
     assert h.game.times == [1.5, 1.75, 2.0, 2.25]
     assert h.game.dts == [0.0, 0.25, 0.25, 0.25]
 }
 
-test "injected events reach the next step only" {
-    let h = Headless.new(Log {}, HeadlessConfig {})
-    let _ = h.step()
-    h.inject(.Key { key: .Space, down: true })
+test "events reach the next update only" {
+    let h = Headless.new(Log {}, .{})
+    let _ = h.step(Log.update)
+    h.tap(.Space)
     assert h.game.taps == 0
-    let _ = h.run(3)
+    let _ = h.run(3, Log.update)
     assert h.game.taps == 1
-    h.inject(.Key { key: .Space, down: false })
-    h.inject(.Key { key: .Space, down: true })
-    let _ = h.run(3)
+    h.tap(.Space)
+    let _ = h.run(3, Log.update)
     assert h.game.taps == 2
 }
 
-test "quit makes the current frame the last" {
-    let h = Headless.new(Log { quit_at: 2 }, HeadlessConfig {})
-    assert h.run(10) == 3
-    assert !h.step()
-    assert h.count() == 3 && h.game.times.len() == 3
+test "a tap is a press, one update held, and a release" {
+    let h = Headless.new(Log {}, .{})
+    h.tap(.A)
+    h.tap(.B)
+    let _ = h.step(Log.update)
+    assert h.window.keys.presses() == [Key.A, Key.B] && h.window.keys.is_held(.A)
+    let _ = h.step(Log.update)
+    assert !h.window.keys.any_held([.A, .B]) && h.window.keys.released(.A) && h.window.keys.presses().is_empty()
 }
 
-test "a resize happens after the frame that asks for it" {
-    let h = Headless.new(Log {}, HeadlessConfig {})
-    h.inject(.Key { key: .R, down: true })
-    let _ = h.run(3)
+test "drawing changes nothing, and takes no time or input" {
+    let h = Headless.new(Log {}, .{ dt: 0.25 })
+    let _ = h.run(2, Log.update)
+    h.send(.Key { key: .Space, down: true })
+    let first = h.draw()
+    for _ in 0..5u32 {
+        let again = h.draw()
+        assert again.vertices == first.vertices && again.indices == first.indices && again.background == first.background
+    }
+    assert h.frame() == 2 && h.game.taps == 0
+    let _ = h.step(Log.update)
+    assert h.game.taps == 1 && h.game.times == [0.0, 0.25, 0.5]
+    assert h.draw().vertices != first.vertices
+}
+
+test "quit makes the current update the last" {
+    let h = Headless.new(Log { quit_at: 2 }, .{})
+    assert h.run(10, Log.update) == 3
+    assert !h.step(Log.update)
+    assert h.frame() == 3 && h.game.times.len() == 3
+}
+
+test "a resize happens after the update that asks for it" {
+    let h = Headless.new(Log {}, .{})
+    h.send(.Key { key: .R, down: true })
+    let _ = h.run(3, Log.update)
     assert h.game.widths == [800.0, 320.0, 320.0]
+    assert h.draw().width() == 320.0 && h.draw().height() == 200.0
+}
+
+test "a clock never goes back, and does not jump" {
+    let c = Clock {}
+    assert c.advance(100.0) == 0.0
+    assert c.advance(100.03125) == 0.03125
+    // Hidden for a minute.
+    assert c.advance(160.0) == MAX_DT
+    assert c.advance(160.0625) == 0.0625
+    assert c.advance(159.0) == 0.0
+    assert c.advance(159.0625) == 0.0625
+}
+
+@derive(Copy, Show) priv struct Jammed { at: u64 }
+
+/// Uses a service, and fails on the third update.
+priv fn update_from_clock(mut g: Log, mut w: Window, _dt: f32) needs { std.sys.Clock } fails { Jammed } {
+    if w.frame() == 2 { fail Jammed { at: w.frame() } }
+    g.times.push(std.sys.Clock.now().to_f64())
+}
+
+test "an update may use services, and may fail" {
+    provide { std.sys.Clock.Fixed } {
+        let h = Headless.new(Log {}, .{})
+        assert h.run(2, update_from_clock)? == 2
+        assert h.game.times == [0.0, 0.0]
+        let failed = try {
+            let _ = h.step(update_from_clock)?
+            false
+        } catch { Jammed { at } => at == 2 }
+        assert failed && h.frame() == 2
+    }
 }
 
 test "a picture has scale times as many pixels" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
-        let h = Headless.new(Log {}, HeadlessConfig { width: 64, height: 48, scale: 2 })
-        let _ = h.step()
-        let p = h.picture()?
+    provide { std.Unsafe, Offscreen } {
+        let p = Headless.new(Log {}, .{ width: 64, height: 48, scale: 2 }).picture()?
         assert p.width == 128 && p.height == 96
         assert p.rgba[4 * (128 * 19 + 19)..4 * (128 * 19 + 19) + 3] == [0xff, 0x80, 0x40]
         assert p.rgba[4 * (128 * 19 + 20)..4 * (128 * 19 + 20) + 3] == [0x33, 0x66, 0x99]

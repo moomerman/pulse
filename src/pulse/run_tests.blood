@@ -1,0 +1,144 @@
+namespace pulse
+
+// These open a window, so they need a display: on a headless Linux machine run them under `xvfb-run`.
+
+@derive(Copy)
+priv struct Probe { updates: u64 = 0, taps: u64 = 0, played: f64 = 0.0, mouse: Vec2 = Vec2.ZERO, width: f32 = 0.0, losses: u64 = 0 }
+
+priv fn Probe.update(mut g: Probe, mut w: Window, dt: f32) {
+    g.updates += 1
+    g.played += dt.to_f64()
+    g.width = w.width()
+    g.mouse = w.mouse.position()
+    if w.keys.pressed(.Space) { g.taps += 1 }
+    if w.lost_focus() { g.losses += 1 }
+}
+
+priv fn resize_and_quit(mut g: Probe, mut w: Window, dt: f32) {
+    g.update(mut w, dt)
+    if w.frame() == 2 { w.resize(400, 300) }
+    if w.frame() == 9 { w.quit() }
+}
+
+impl Game for Probe { fn draw(_g: Probe, mut c: Canvas) { c.clear(Color.hex(0x336699)) } }
+
+/// One trip round the loop, as if the window had been visible in the last one. It may not be: the windows
+/// of tests that run at the same time can cover each other.
+priv fn turn_seen(mut s: Session) -> bool needs { std.Unsafe, Desktop } {
+    s.hidden = false
+    turn<Probe>(mut s, Probe.update)
+}
+
+/// Events waiting, callbacks so far, and how many of those were refused.
+priv fn inbox(link: Link) -> (u64, u64, u64) { std.hot.with_box<Inbox, (u64, u64, u64)>(link.inbox) { i => (i.events.len(), i.callbacks, i.refused) } }
+priv fn game_of(link: Link) -> Probe { std.hot.with_box<Probe, Probe>(link.game) { g => g } }
+
+test "run ends when the game quits, and a resize draws from a callback" {
+    provide { std.Unsafe, Desktop } {
+        let done = debug.run(Config { width: 320, height: 240, max_frames: .Some(200) }, Probe {}, resize_and_quit)?
+        let s = done.stats
+        assert done.game.updates == 10 && s.updates == 10
+        assert done.game.width == 400.0 && s.points == glfw.Size { width: 400, height: 300 }
+        assert s.refused == 0 && s.configures >= 2 && s.callbacks >= 1
+        assert (s.from_callbacks > 0) == glfw.polling_blocks_during_resize()
+    }
+}
+
+test "a run ends after `max_frames`, even if the window is never seen" {
+    provide { std.Unsafe, Desktop } {
+        let done = debug.run(Config { width: 320, height: 240, max_frames: .Some(4) }, Probe {}, Probe.update)?
+        assert done.stats.turns == 4 && done.stats.updates >= 1 && done.stats.updates <= 4
+    }
+}
+
+test "an update may use services; if it fails, the window closes and run fails with its error" {
+    provide { std.Unsafe, Desktop, std.sys.Clock.Fixed } {
+        let at = try {
+            // In the first update, which does not wait for the window to be visible.
+            let _ = run(Config { width: 320, height: 240 }, Probe {}) { mut g, mut w, dt =>
+                g.update(mut w, dt)
+                fail Jammed { at: g.updates + std.sys.Clock.now() }
+            }?
+            0u64
+        } catch {
+            Jammed { at } => at
+            Error.Window { .. } | Error.Gpu { .. } => 100
+        }
+        assert at == 1
+        // What GLFW says when it is not running.
+        assert glfw.Glfw.get_platform() == 0
+    }
+}
+
+test "GLFW's callbacks reach the game" {
+    provide { std.Unsafe, Desktop } {
+        let s = open_session(Config { width: 320, height: 240 }, Probe {})?
+        let link = s.link
+        // The mouse of whoever runs the tests may be over the window: their events come first, ours last.
+        assert turn_seen(mut s)
+        on_key(link.window, 32, 0, glfw.PRESS, 0)
+        on_key(link.window, 32, 0, glfw.REPEAT, 0)
+        on_cursor(link.window, 0.0, 0.0)
+        on_focus(link.window, 1)
+        on_focus(link.window, 0)
+        assert game_of(link).losses == 0
+        assert turn_seen(mut s)
+        let (game, _) = close_session<Probe>(move s)?
+        assert game.taps == 1 && game.mouse == Vec2.ZERO && game.losses == 1
+    }
+}
+
+test "a redraw from a callback takes no input and no time" {
+    provide { std.Unsafe, Desktop } {
+        let s = open_session(Config { width: 320, height: 240 }, Probe {})?
+        let link = s.link
+        assert turn_seen(mut s)
+        let before = game_of(link)
+        let time = s.window.time()
+        on_key(link.window, 32, 0, glfw.PRESS, 0)
+        on_key(link.window, 32, 0, glfw.RELEASE, 0)
+        let (waiting, callbacks, _) = inbox(link)
+        for _ in 0..3u32 { on_refresh(link.window) }
+        let (still_waiting, callbacks_after, refused) = inbox(link)
+        assert callbacks_after == callbacks + 3 && refused == 0 && still_waiting == waiting && waiting >= 2
+        let after = game_of(link)
+        assert after.updates == before.updates && after.taps == 0 && after.played == before.played
+        assert s.window.time() == time
+
+        // The tap is still there for the next update, once.
+        assert turn_seen(mut s) && turn_seen(mut s)
+        let played = s.window.time()
+        let (game, _) = close_session<Probe>(move s)?
+        assert game.taps == 1
+        // What the game was told adds up to the time, to within f32.
+        assert std.f64.abs(game.played - played) < 1.0e-6
+    }
+}
+
+test "a callback during an update or while drawing does nothing, and its input is kept" {
+    provide { std.Unsafe, Desktop } {
+        let s = open_session(Config { width: 320, height: 240 }, Probe {})?
+        let link = s.link
+        assert turn_seen(mut s)
+        // What the loop does for as long as an update lasts.
+        let game = std.hot.box_take<Probe>(link.game)
+        on_refresh(link.window)
+        assert present(link) is .Refused
+        std.hot.box_put(link.game, move game)
+
+        // What `present` does for as long as it draws.
+        let host = std.hot.box_take<Host>(link.host)
+        on_refresh(link.window)
+        link.window.resize(400, 300)
+        on_key(link.window, 32, 0, glfw.PRESS, 0)
+        assert present(link) is .Refused
+        std.hot.box_put(link.host, move host)
+        let (_, _, refused) = inbox(link)
+        if glfw.polling_blocks_during_resize() { assert refused >= 3 }
+
+        // Nothing is stuck: the next turn runs, at the new size and with the key.
+        assert turn_seen(mut s)
+        let (game, _) = close_session<Probe>(move s)?
+        assert game.width == 400.0 && game.taps == 1
+    }
+}

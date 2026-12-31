@@ -1,0 +1,108 @@
+// The examples of README.md, without `main` and in another namespace. Otherwise keep the two the same.
+namespace readme
+
+@derive(Copy)
+pub struct Bat {
+    x: f32 = 400.0
+    ball: pulse.Vec2 = pulse.Vec2 { x: 400.0, y: 100.0 }
+    speed: pulse.Vec2 = pulse.Vec2 { x: 180.0, y: 240.0 }
+}
+
+fn Bat.paddle(b: Bat, height: f32) -> pulse.Rect { pulse.Rect.from_center(.{ x: b.x, y: height - 40.0 }, 120.0, 16.0) }
+
+/// Moves the game on by `dt` seconds.
+fn Bat.update(mut b: Bat, mut w: pulse.Window, dt: f32) {
+    if w.keys.pressed(.Escape) { w.quit() }
+    if w.keys.is_held(.Left) { b.x -= 400.0 * dt }
+    if w.keys.is_held(.Right) { b.x += 400.0 * dt }
+    if w.mouse.is_held(.Left) { b.x = w.mouse.position().x }
+
+    b.ball = b.ball.add(b.speed.scale(dt))
+    if b.ball.x < 0.0 { b.speed.x = 180.0 }
+    if b.ball.x > w.width() { b.speed.x = -180.0 }
+    if b.ball.y < 0.0 { b.speed.y = 240.0 }
+    if b.paddle(w.height()).contains(b.ball) { b.speed.y = -240.0 }
+    if b.ball.y > w.height() { b.ball = pulse.Vec2 { x: 400.0, y: 100.0 } }
+}
+
+impl pulse.Game for Bat {
+    /// Draws it as it is.
+    fn draw(b: Bat, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x141a33))
+        c.rect(b.paddle(c.height()), pulse.Color.hex(0xffc857))
+        c.circle(b.ball, 8.0, pulse.Color.WHITE)
+    }
+}
+
+test "holding Right moves the bat" {
+    let h = pulse.Headless.new(Bat {}, .{ width: 800, height: 600 })
+    h.send(.Key { key: .Right, down: true })
+    assert h.run(60, Bat.update) == 60
+    assert h.game.x > 790.0
+}
+
+test "Escape quits" {
+    let h = pulse.Headless.new(Bat {}, .{})
+    h.tap(.Escape)
+    assert h.run(5, Bat.update) == 1
+}
+
+test "a picture" {
+    provide { std.Unsafe, pulse.Offscreen } {
+        let h = pulse.Headless.new(Bat {}, .{ width: 800, height: 600 })
+        let picture = h.picture()?
+        assert picture.width == 800
+    }
+}
+
+// What the game's `web_game` does. As an export it would need a namespace that a module is built from.
+priv fn game(mut call: pulse.web.Call) -> bool needs { pulse.web.Browser } { pulse.web.handle(mut call, { _seed => readme.Bat {} }, readme.Bat.update) }
+
+test "the browser's half" {
+    provide { pulse.web.Browser } {
+        let call = pulse.web.Call {}
+        assert game(mut call)
+        call.op = .Close
+        assert game(mut call)
+    }
+}
+
+const ROOM: pulse.Rect = pulse.Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 }
+
+fn draw_room(mut c: pulse.Canvas, ship: pulse.Vec2, heading: f32, score: u32) {
+    c.clear(pulse.Color.BLACK)
+    c.with_transform(pulse.Transform.fit(ROOM, c.bounds())) { mut c =>
+        c.rect(ROOM, pulse.Color.hex(0x141a33))
+        // In here 0, 0 is the middle of the ship, and x points ahead.
+        c.with_transform(pulse.Transform.from_translation(ship).rotated(heading)) { mut c =>
+            c.triangle(.{ x: 20.0, y: 0.0 }, .{ x: -12.0, y: 12.0 }, .{ x: -12.0, y: -12.0 }, pulse.Color.WHITE)
+        }
+        c.text("$score", .{ x: 780.0, y: 20.0 }, 40.0, pulse.Color.hex(0xffc857), align: .Right)
+    }
+}
+
+/// Where the mouse is in the room, for `update`.
+fn aim(w: pulse.Window) -> Option<pulse.Vec2> {
+    let back = pulse.Transform.fit(ROOM, w.bounds()).try_inverse()?
+    .Some(back.transform_point(w.mouse.position()))
+}
+
+@derive(Copy)
+priv struct Room { aimed: Option<pulse.Vec2> = .None }
+
+fn Room.update(mut r: Room, mut w: pulse.Window, _dt: f32) { r.aimed = aim(w) }
+
+impl pulse.Game for Room {
+    fn draw(_r: Room, mut c: pulse.Canvas) {
+        draw_room(mut c, .{ x: 400.0, y: 300.0 }, 1.0, 12)
+        c.text("GAME OVER\nPress Space", c.bounds().center(), 40.0, pulse.Color.WHITE, align: .Center, vertical: .Middle)
+    }
+}
+
+test "a room in the middle of a wide window" {
+    let h = pulse.Headless.new(Room {}, .{ width: 1000, height: 300 })
+    h.send(.MouseMove { to: .{ x: 500.0, y: 0.0 } })
+    let _ = h.step(Room.update)
+    assert h.game.aimed == .Some(.{ x: 400.0, y: 0.0 })
+    let _ = h.draw()
+}

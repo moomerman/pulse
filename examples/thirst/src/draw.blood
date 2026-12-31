@@ -1,0 +1,299 @@
+/// The pictures. Everything but the background is drawn in cells: 0, 0 is the top left of the floor.
+namespace thirst
+
+const NIGHT: pulse.Color = pulse.Color.hex(0x07040a)
+const WINE: pulse.Color = pulse.Color.hex(0x1c0710)
+const STONE: pulse.Color = pulse.Color.hex(0x230a13)
+const TILE: pulse.Color = pulse.Color.hex(0x290c17)
+const DAYLIGHT: pulse.Color = pulse.Color.hex(0xffc46b)
+const BLOOD: pulse.Color = pulse.Color.hex(0xd3122e)
+const DEEP_BLOOD: pulse.Color = pulse.Color.hex(0x6d0718)
+const BONE: pulse.Color = pulse.Color.hex(0xe6d5c6)
+const FLESH: pulse.Color = pulse.Color.hex(0xc9a99c)
+const SHADE: pulse.Color = pulse.Color.hex(0x12040a)
+const ASH: pulse.Color = pulse.Color.hex(0x57504f)
+
+const FLOOR: pulse.Rect = pulse.Rect { x: 0.0, y: 0.0, w: COLUMNS.to_f32(), h: ROWS.to_f32() }
+/// What is always in the picture: the floor, a margin, and room above it for the score.
+const VIEW: pulse.Rect = pulse.Rect { x: -1.0, y: -2.8, w: COLUMNS.to_f32() + 2.0, h: ROWS.to_f32() + 4.0 }
+
+fn Cell.center(c: Cell) -> pulse.Vec2 { pulse.Vec2 { x: c.x.to_f32() + 0.5, y: c.y.to_f32() + 0.5 } }
+
+/// Two quick beats and a rest, from 0 to 1.
+fn heartbeat(time: f64) -> f32 {
+    let t = std.f64.fract(time / 1.1).to_f32()
+    bump(t - 0.12, 0.0035) + 0.6 * bump(t - 0.36, 0.0035)
+}
+
+/// 1 where `x` is 0, and falling to nothing on both sides.
+fn bump(x: f32, width: f32) -> f32 { std.f32.exp(-x * x / width) }
+
+impl pulse.Game for Thirst {
+    fn draw(g: Thirst, mut c: pulse.Canvas) {
+        c.gradient_rect(c.bounds(), NIGHT, WINE)
+        c.with_transform(pulse.Transform.fit(VIEW, c.bounds())) { mut c => g.draw_cells(mut c) }
+    }
+}
+
+fn Thirst.draw_cells(g: Thirst, mut c: pulse.Canvas) {
+    draw_crypt(mut c, g.time)
+    let flash = std.f32.max(0.0, 1.0 - g.since_meal / 0.25)
+    if flash > 0.0 { c.rect(FLOOR, BLOOD.with_alpha(0.16 * flash)) }
+    g.draw_drop(mut c)
+    g.draw_wyrm(mut c)
+    g.draw_specks(mut c)
+    g.draw_score(mut c)
+    match g.phase {
+        .Asleep => g.draw_title(mut c)
+        .Hunting => {}
+        .Paused => draw_notice(mut c, "PAUSED", "SPACE TO GO ON", 1.0)
+        .Over { ending } => {
+            let words = match ending { .Burned => "BURNED BY DAYLIGHT", .Bitten => "BIT ITSELF", .Sated => "SATED AT LAST" }
+            draw_notice(mut c, words, "SPACE TO RISE AGAIN", std.f32.smoothstep(0.5, 1.1, g.since_end))
+        }
+    }
+}
+
+/// The floor, and the day shining in all round it.
+fn draw_crypt(mut c: pulse.Canvas, time: f64) {
+    let shimmer = 0.05 * std.f32.sin(std.f64.fract(time / 5.0).to_f32() * std.f32.TAU)
+    glow(mut c, FLOOR, 0.95, DAYLIGHT.with_alpha(0.42 + shimmer))
+    c.rect(FLOOR.inset(-0.09), DAYLIGHT)
+    c.rect(FLOOR, STONE)
+    for y in 0..ROWS {
+        for x in 0..COLUMNS { if (x + y) % 2 == 1 { c.rect(.{ x: x.to_f32(), y: y.to_f32(), w: 1.0, h: 1.0 }, TILE) } }
+    }
+}
+
+/// A frame that fades out over `reach`.
+fn glow(mut c: pulse.Canvas, r: pulse.Rect, reach: f32, color: pulse.Color) {
+    let inner = r.corners()
+    let outer = r.inset(-reach).corners()
+    for i in 0..4u64 {
+        let j = (i + 1) % 4
+        c.gradient_quad(inner[i], inner[j], outer[j], outer[i], color, color.with_alpha(0.0))
+    }
+}
+
+fn ring(mut c: pulse.Canvas, center: pulse.Vec2, radius: f32, thickness: f32, color: pulse.Color) {
+    let segments: u32 = 48
+    let outer = radius + thickness
+    for i in 0..segments {
+        let a = pulse.Vec2.from_angle(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let b = pulse.Vec2.from_angle((i + 1).to_f32() / segments.to_f32() * std.f32.TAU)
+        c.quad(center.add(a.scale(radius)), center.add(b.scale(radius)), center.add(b.scale(outer)), center.add(a.scale(outer)), color)
+    }
+}
+
+/// A round soft light, brightest in the middle.
+fn halo(mut c: pulse.Canvas, center: pulse.Vec2, radius: f32, color: pulse.Color) {
+    for i in 1..=6u32 { c.circle(center, radius * i.to_f32() / 6.0, color.with_alpha(color.a / 6.0)) }
+}
+
+/// A drop of blood with its point up. `r` is the radius of its round part.
+fn blood_drop(mut c: pulse.Canvas, center: pulse.Vec2, r: f32, color: pulse.Color) {
+    c.circle(center, r, color)
+    // The sides touch the circle where they meet it.
+    c.triangle(.{ x: center.x, y: center.y - 2.0 * r }, .{ x: center.x + 0.866 * r, y: center.y - 0.5 * r },
+        .{ x: center.x - 0.866 * r, y: center.y - 0.5 * r }, color)
+}
+
+fn Thirst.draw_drop(g: Thirst, mut c: pulse.Canvas) {
+    if g.phase == (.Over { ending: .Sated }) { return }
+    let at = g.drop.center().add(.{ x: 0.0, y: 0.1 })
+    // A new drop swells into place.
+    let born = std.f32.smoothstep(0.0, 0.3, g.since_meal)
+    let beat = heartbeat(g.time)
+    let r = (0.27 + 0.05 * beat) * born
+    halo(mut c, at, (1.0 + 0.3 * beat) * born, BLOOD.with_alpha(0.35))
+    blood_drop(mut c, at, r + 0.05, SHADE)
+    blood_drop(mut c, at, r, BLOOD)
+    c.circle(at.add(.{ x: -0.35 * r, y: -0.05 * r }), r * 0.25, pulse.Color.hex(0xff8f93))
+}
+
+/// The line through the middle of the wyrm, from its head to the end of its tail. All but the ends are
+/// middles of cells.
+fn Thirst.spine(g: Thirst) -> Vec<pulse.Vec2> {
+    let t = g.progress()
+    let last = g.body.len() - 1
+    let points = [cell.center() for cell in g.body]
+    points[0] = g.body[1].center().lerp(points[0], t)
+    points.push(g.wake.center().lerp(points[last], t))
+    points
+}
+
+/// How far the wyrm has got into the cell of its head, from 0 to 1.
+fn Thirst.progress(g: Thirst) -> f32 { std.f32.clamp(g.since_step / g.step_time(), 0.0, 1.0) }
+
+/// The point `along` cells behind the head, with corners cut.
+fn on_spine(spine: Vec<pulse.Vec2>, t: f32, along: f32) -> pulse.Vec2 {
+    let before = on_sharp_spine(spine, t, along - 0.35)
+    let after = on_sharp_spine(spine, t, along + 0.35)
+    on_sharp_spine(spine, t, along).lerp(before.lerp(after, 0.5), 0.5)
+}
+
+/// The first piece of the spine is `t` long, and the others 1.
+fn on_sharp_spine(spine: Vec<pulse.Vec2>, t: f32, along: f32) -> pulse.Vec2 {
+    let a = std.f32.max(along, 0.0)
+    if a < t { return spine[0].lerp(spine[1], a / t) }
+    let i = std.num.min((a - t).to_u64() + 1, spine.len() - 2)
+    spine[i].lerp(spine[i + 1], std.f32.min(a - t + 1.0 - i.to_f32(), 1.0))
+}
+
+fn Thirst.draw_wyrm(g: Thirst, mut c: pulse.Canvas) {
+    let t = g.progress()
+    let spine = g.spine()
+    let length = (g.body.len() - 1).to_f32()
+    // Fire eats a burning wyrm from its head.
+    let burnt = if g.phase == (.Over { ending: .Burned }) { g.since_end * (length + 3.0) / 0.9 } else { -1.0 }
+    // Fed, it is less pale.
+    let skin = FLESH.mix(pulse.Color.hex(0xb5605c), std.f32.min(g.score.to_f32() / 40.0, 1.0))
+    let count = (length * 10.0).to_u64()
+    // An outline first, then the body over it; each from the tail, so that every ring lies on the one behind.
+    for layer in 0..2u32 {
+        for back in 0..=count {
+            let tenths = count - back
+            let along = tenths.to_f32() / 10.0
+            let at = on_spine(spine, t, along)
+            let gulp = g.gulp_at(along, t)
+            let r = 0.36 * std.f32.smoothstep(-1.5, 3.5, length - along) + 0.12 * gulp
+            if layer == 0 {
+                c.circle(at, r + 0.07, SHADE)
+                continue
+            }
+            // A dark line between segments.
+            let color = (if tenths % 10 >= 8 { skin.mix(DEEP_BLOOD, 0.45) } else { skin }).mix(BLOOD, 0.85 * gulp)
+            c.circle(at, r, color.mix(ASH, std.f32.clamp(burnt - along, 0.0, 1.0)))
+        }
+    }
+    let at = on_spine(spine, t, 0.0)
+    let ahead = at.sub(on_spine(spine, t, 0.5))
+    let hungry = std.f32.smoothstep(3.0, 1.0, at.distance(g.drop.center()))
+    c.with_transform(pulse.Transform.from_translation(at).rotated(ahead.angle())) { mut c =>
+        draw_head(mut c, hungry, g.phase is .Over { .. }, std.f32.clamp(burnt, 0.0, 1.0))
+    }
+}
+
+/// How much of a lump there is `along` cells behind the head, from 0 to 1.
+fn Thirst.gulp_at(g: Thirst, along: f32, t: f32) -> f32 {
+    let most: f32 = 0.0
+    for at in g.gulps {
+        let d = along - (at.to_f32() - GULP_SPEED.to_f32() * (1.0 - t))
+        most = std.f32.max(most, bump(d, 0.5))
+    }
+    most
+}
+
+/// A pale head around 0, 0, looking to the right: bat ears, two eyes, and fangs that show when `hungry`.
+fn draw_head(mut c: pulse.Canvas, hungry: f32, dead: bool, burnt: f32) {
+    let bone = BONE.mix(ASH, burnt)
+    // Ears.
+    for side in [-1.0f32, 1.0] {
+        c.triangle(.{ x: 0.26, y: side * 0.30 }, .{ x: -0.36, y: side * 0.30 }, .{ x: -0.40, y: side * 1.04 }, SHADE)
+        c.triangle(.{ x: 0.17, y: side * 0.30 }, .{ x: -0.28, y: side * 0.30 }, .{ x: -0.34, y: side * 0.92 }, bone)
+        c.triangle(.{ x: 0.06, y: side * 0.36 }, .{ x: -0.21, y: side * 0.38 }, .{ x: -0.29, y: side * 0.78 }, pulse.Color.hex(0x8c2f3c).mix(ASH, burnt))
+    }
+    c.circle(pulse.Vec2.ZERO, 0.51, SHADE)
+    c.circle(pulse.Vec2.ZERO, 0.44, bone)
+    // The mouth opens at the front, with a fang on each side.
+    let gape = 0.12 + 0.07 * hungry
+    c.circle(.{ x: 0.40, y: 0.0 }, gape + 0.10, SHADE)
+    c.circle(.{ x: 0.40, y: 0.0 }, gape + 0.03, DEEP_BLOOD.mix(SHADE, burnt))
+    for side in [-1.0f32, 1.0] {
+        let y = side * (gape + 0.01)
+        c.triangle(.{ x: 0.30, y: y - 0.09 }, .{ x: 0.30, y: y + 0.09 }, .{ x: 0.62 + 0.08 * hungry, y: y * 0.8 }, pulse.Color.WHITE)
+    }
+    for side in [-1.0f32, 1.0] {
+        let eye = pulse.Vec2 { x: -0.03, y: side * 0.21 }
+        if dead {
+            let ends = pulse.Rect.from_center(eye, 0.18, 0.18).corners()
+            c.line(ends[0], ends[2], 0.054, SHADE)
+            c.line(ends[1], ends[3], 0.054, SHADE)
+        } else {
+            c.circle(eye, 0.13, SHADE)
+            c.circle(eye, 0.10, pulse.Color.hex(0xff2038))
+            c.circle(eye.add(.{ x: 0.04, y: 0.0 }), 0.04, pulse.Color.hex(0xffd9c0))
+        }
+    }
+}
+
+fn Thirst.draw_specks(g: Thirst, mut c: pulse.Canvas) {
+    if g.score > 0 && g.since_meal < 0.35 {
+        let u = g.since_meal / 0.35
+        ring(mut c, g.body[0].center(), 0.5 + 1.3 * u, 0.12 * (1.0 - u), BLOOD.with_alpha(0.8 * (1.0 - u)))
+    }
+    for s in g.specks {
+        let left = 1.0 - s.age / s.life
+        let color = if s.ash { ASH.mix(DAYLIGHT, left * left) } else { BLOOD }
+        c.circle(s.at, s.size * (0.4 + 0.6 * left), color.with_alpha(std.f32.min(1.0, left * 2.0)))
+    }
+}
+
+/// The score at the top left, and the best one at the top right.
+fn Thirst.draw_score(g: Thirst, mut c: pulse.Canvas) {
+    let baseline: f32 = -1.1
+    let kick = std.f32.max(0.0, 1.0 - g.since_meal / 0.25)
+    blood_drop(mut c, .{ x: 0.4, y: baseline - 0.36 }, 0.29 + 0.1 * kick, BLOOD)
+    c.text("${g.score}", .{ x: 1.15, y: baseline }, 1.5, BONE.mix(pulse.Color.hex(0xff5a66), kick), vertical: .Baseline)
+    if g.best > 0 { c.text("BEST ${g.best}", .{ x: FLOOR.w, y: baseline }, 0.9, pulse.Color.hex(0x9b6a68), align: .Right, vertical: .Baseline) }
+}
+
+fn Thirst.draw_title(g: Thirst, mut c: pulse.Canvas) {
+    let middle = FLOOR.center().x
+    // In dots of the letters.
+    c.with_transform(pulse.Transform.from_translation(.{ x: middle, y: 1.6 }).scaled(0.45)) { mut c => draw_name(mut c, g.time) }
+    arrow_keys(mut c, .{ x: middle, y: 10.2 })
+    let blink = 0.7 + 0.3 * std.f32.cos(std.f64.fract(g.time / 1.6).to_f32() * std.f32.TAU)
+    c.text("PRESS AN ARROW TO WAKE", .{ x: middle, y: 12.5 }, 0.9, BONE.with_alpha(blink), align: .Center)
+}
+
+/// The name of the game below 0, 0, in letters 7 high.
+fn draw_name(mut c: pulse.Canvas, time: f64) {
+    c.text("THIRST", .{ x: 0.35, y: 0.35 }, 10.0, SHADE, align: .Center)
+    c.text("THIRST", pulse.Vec2.ZERO, 10.0, BLOOD, align: .Center)
+    // Blood runs from the feet of some letters: where, how far, and how fast.
+    for (x, reach, seconds) in [(-15.0f32, 1.7f32, 4.1f64), (-11.0, 0.8, 5.3), (-3.0, 1.2, 6.1), (1.0, 0.7, 4.7), (5.0, 1.5, 5.6), (15.0, 1.9, 4.9)] {
+        let u = std.f64.fract(time / seconds + (x.to_f64() + 17.0) * 0.37).to_f32()
+        let end = 7.0 + reach * (0.6 + 0.9 * std.f32.smoothstep(0.0, 0.7, u))
+        c.line(.{ x, y: 6.9 }, .{ x, y: end }, 0.44, BLOOD)
+        c.circle(.{ x, y: end }, 0.32, BLOOD)
+        // Then a drop falls.
+        if u > 0.7 {
+            let fall = (u - 0.7) / 0.3
+            blood_drop(mut c, .{ x, y: end + fall * fall * 3.5 }, 0.26, BLOOD.with_alpha(1.0 - fall))
+        }
+    }
+}
+
+/// Four keys in their usual places; `at` is the middle of the lower three.
+fn arrow_keys(mut c: pulse.Canvas, at: pulse.Vec2) {
+    for (x, y, turns) in [(0.0f32, -1.05f32, 0.0f32), (1.05, 0.0, 1.0), (0.0, 0.0, 2.0), (-1.05, 0.0, 3.0)] {
+        let key = pulse.Transform.from_translation(at.add(.{ x, y })).rotated(turns * std.f32.HALF_PI)
+        c.with_transform(key) { mut c =>
+            rounded_rect(mut c, pulse.Rect.from_center(.{ x: 0.0, y: 0.0 }, 0.94, 0.94), 0.2, pulse.Color.hex(0x8a4a50))
+            rounded_rect(mut c, pulse.Rect.from_center(.{ x: 0.0, y: 0.0 }, 0.84, 0.84), 0.16, pulse.Color.hex(0x3a121d))
+            c.triangle(.{ x: 0.0, y: -0.22 }, .{ x: 0.19, y: 0.11 }, .{ x: -0.19, y: 0.11 }, BONE)
+        }
+    }
+}
+
+/// Of one opaque colour: its parts overlap.
+fn rounded_rect(mut c: pulse.Canvas, r: pulse.Rect, radius: f32, color: pulse.Color) {
+    c.rect(.{ x: r.x + radius, w: r.w - 2.0 * radius, ..r }, color)
+    c.rect(.{ y: r.y + radius, h: r.h - 2.0 * radius, ..r }, color)
+    for p in r.inset(radius).corners() { c.circle(p, radius, color) }
+}
+
+/// Two lines of text on a dark band. `shown` goes from 0 to 1.
+fn draw_notice(mut c: pulse.Canvas, title: str, hint: str, shown: f32) {
+    if shown <= 0.0 { return }
+    c.rect(FLOOR, NIGHT.with_alpha(0.45 * shown))
+    let middle = FLOOR.center()
+    let band = pulse.Rect.from_center(middle, FLOOR.w, 4.4)
+    c.rect(band, NIGHT.with_alpha(0.75 * shown))
+    let line = BLOOD.with_alpha(shown)
+    c.rect(.{ h: 0.06, ..band }, line)
+    c.rect(.{ y: band.y + band.h - 0.06, h: 0.06, ..band }, line)
+    c.text(title, middle.add(.{ x: 0.0, y: -1.3 }), 1.8, BONE.with_alpha(shown), align: .Center)
+    c.text(hint, middle.add(.{ x: 0.0, y: 0.75 }), 0.9, pulse.Color.hex(0xc98a86).with_alpha(shown), align: .Center)
+}

@@ -1,0 +1,118 @@
+/// Plays the game without a window or a player, and saves pictures of it. The keys it presses go into a file, so
+/// that the same run can be repeated in a browser.
+namespace thirst
+
+/// Exact in binary, so that a page fed the same times has the same clock.
+const SHOT_DT: f64 = 1.0 / 64.0
+/// Any will do, but another one gives other pictures.
+const SHOT_SEED: u64 = 0x3fee000000000000
+
+struct Recorder { h: pulse.Headless<Thirst>, dir: str, keys: str }
+
+/// Presses and lets go of a key for the next update.
+fn Recorder.tap(mut r: Recorder, key: pulse.Key, code: str) {
+    r.h.tap(key)
+    r.keys.push("${r.h.frame()} $code\n")
+}
+
+fn Recorder.step(mut r: Recorder) { let _ = r.h.step(Thirst.update) }
+
+fn Recorder.shoot(mut r: Recorder, name: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    std.sys.Fs.write(std.path.join(r.dir, "$name.ppm"), r.h.picture()?.to_ppm())?
+    r.keys.push("${r.h.frame()} =$name\n")
+}
+
+fn Recorder.steer(mut r: Recorder, to: Heading) {
+    match to {
+        .Up => r.tap(.Up, "ArrowUp"), .Down => r.tap(.Down, "ArrowDown")
+        .Left => r.tap(.Left, "ArrowLeft"), .Right => r.tap(.Right, "ArrowRight")
+    }
+}
+
+/// Hunts until `done`, steering whenever the wyrm has entered a cell.
+fn Recorder.hunt_until(mut r: Recorder, done: |Thirst| -> bool) {
+    let steered: u64 = 0
+    while r.h.game.phase == .Hunting && !done(r.h.game) {
+        let cell = r.h.game.body[0]
+        let to = best_turn(r.h.game)
+        if to != r.h.game.heading { r.steer(to) }
+        while r.h.game.phase == .Hunting && r.h.game.body[0] == cell && !done(r.h.game) { r.step() }
+        steered += 1
+        if steered > 5000 { return }
+    }
+}
+
+/// The way to the drop, or else to the most room.
+fn best_turn(g: Thirst) -> Heading {
+    let to_drop = distances(g, g.drop)
+    let best = g.heading
+    let least: u64 = std.u64.MAX
+    for h in [Heading.Up, Heading.Down, Heading.Left, Heading.Right] {
+        let next = g.body[0].next(h)
+        if h == g.heading.opposite() || !next.in_crypt() || g.body.contains(next) { continue }
+        let far = to_drop[index(next)] ?? 100000 - distances(g, next).count { d => d.is_some() }
+        if far < least {
+            least = far
+            best = h
+        }
+    }
+    best
+}
+
+fn index(c: Cell) -> u64 { (c.y * COLUMNS + c.x).to_u64() }
+
+/// Steps from `start` to each cell, round the wyrm.
+fn distances(g: Thirst, start: Cell) -> Vec<Option<u64>> {
+    let found: Vec<Option<u64>> = Vec.filled((COLUMNS * ROWS).to_u64(), .None)
+    let queue: Vec<Cell> = [start]
+    found[index(start)] = .Some(0)
+    let i: u64 = 0
+    while i < queue.len() {
+        let cell = queue[i]
+        let d = found[index(cell)] ?? 0
+        for h in [Heading.Up, Heading.Down, Heading.Left, Heading.Right] {
+            let next = cell.next(h)
+            if !next.in_crypt() || found[index(next)].is_some() || g.body.contains(next) { continue }
+            found[index(next)] = .Some(d + 1)
+            queue.push(next)
+        }
+        i += 1
+    }
+    found
+}
+
+fn save_shots(dir: str, seed: u64) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    let r = Recorder { h: pulse.Headless.new(Thirst.new(seed), .{ dt: SHOT_DT }), dir: dir.clone(), keys: "" }
+    for _ in 0..60u32 { r.step() }
+    r.shoot("1_start")?
+    r.tap(.Space, "Space")
+    r.step()
+    r.hunt_until { g => g.score == 4 && g.since_meal > 0.1 }
+    r.shoot("2_feeding")?
+    r.hunt_until { g => g.score >= 18 && g.since_meal > 0.5 && g.body.len() >= 20 && g.body[0].x != g.body[4].x && g.body[0].y != g.body[4].y }
+    r.shoot("3_long")?
+    r.tap(.P, "KeyP")
+    r.step()
+    r.shoot("4_paused")?
+    r.tap(.P, "KeyP")
+    r.step()
+    r.hunt_until { g => g.score >= 24 && g.since_meal > 0.3 }
+    // Straight on, into a wall.
+    while r.h.game.phase == .Hunting { r.step() }
+    for _ in 0..20u32 { r.step() }
+    r.shoot("5_dying")?
+    for _ in 0..60u32 { r.step() }
+    r.shoot("6_over")?
+    r.tap(.Space, "Space")
+    r.step()
+    r.hunt_until { g => g.score >= 7 && g.gulps.is_empty() && g.body[0].x > 5 && g.body[0].x < 16 && g.body[0].y > 4 && g.body[0].y < 10 }
+    // Round in a circle.
+    while r.h.game.phase == .Hunting {
+        let to = match r.h.game.heading { .Up => Heading.Right, .Right => Heading.Down, .Down => Heading.Left, .Left => Heading.Up }
+        if r.h.game.turns.is_empty() { r.steer(to) }
+        r.step()
+    }
+    for _ in 0..80u32 { r.step() }
+    r.shoot("7_bitten")?
+    std.sys.Fs.write(std.path.join(dir, "keys.txt"), std.bytes.of_str(r.keys))?
+}

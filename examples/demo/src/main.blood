@@ -1,10 +1,10 @@
 /// The program: a window showing the demo, or one frame of it written to a file. See `USAGE`.
-namespace app
+namespace demo
 
-const USAGE: str = r#"usage: wgpu [--frames N]
-       wgpu --snapshot PATH [--time SECONDS] [--size WxH]
+const USAGE: str = r#"usage: demo [--frames N]
+       demo --snapshot PATH [--time SECONDS] [--size WxH]
 
-  --frames N       close the window after N trips round the loop
+  --frames N       close the window after N frames
   --snapshot PATH  write one frame as a binary PPM without opening a window
   --time SECONDS   the scene time of the snapshot (default 0)
   --size WxH       the size of the snapshot in pixels (default 800x600)
@@ -27,7 +27,7 @@ pub struct Options {
     height: u32 = HEIGHT
     help: bool = false
     // Undocumented: changes the window's size every 30 frames, which exercises reconfiguring and, on
-    // macOS and Windows, drawing from callbacks.
+    // macOS and Windows, drawing from callbacks. Counts both at the end.
     resize_test: bool = false
 }
 
@@ -80,17 +80,21 @@ fn whole(flag: str, text: str) -> u64 fails { UsageError } {
 }
 
 /// Renders the demo at `o.time` offscreen, one pixel per point.
-fn snapshot(o: Options, path: str) needs { std.sys.Fs, std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError, std.sys.IoError } {
-    let h = pulse.Headless.new(Demo.new(), pulse.HeadlessConfig { width: o.width, height: o.height, start: o.time })
-    let _ = h.step()
-    std.sys.Fs.write(path, h.picture()?.ppm())?
+fn snapshot(o: Options, path: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    let h = pulse.Headless.new(Demo.new(), .{ width: o.width, height: o.height, start: o.time })
+    let _ = h.step(Demo.update)
+    std.sys.Fs.write(path, h.picture()?.to_ppm())?
 }
 
-fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, pulse.Desktop } fails { wgpu.GpuError, glfw.GlfwError, std.sys.IoError } {
-    let config = pulse.Config { title: "pulse", width: WIDTH, height: HEIGHT, max_turns: o.frames }
-    let done = pulse.run(config, Demo { resize_test: o.resize_test })?
+fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, pulse.Desktop } fails { pulse.Error, std.sys.IoError } {
+    let config = pulse.Config { title: "pulse demo", width: WIDTH, height: HEIGHT, max_frames: o.frames }
+    if !o.resize_test {
+        let _ = pulse.run(config, Demo.new(), Demo.update)?
+        return
+    }
+    let done = pulse.debug.run(config, Demo { resize_test: true }, Demo.update)?
     let s = done.stats
-    std.sys.Stdio.write_out("${s.from_loop + s.from_callbacks} frames in ${s.seconds} s: ${s.from_loop} from ${s.turns} turns of the loop, ${s.from_callbacks} from ${s.callbacks} callbacks, ${s.refused} refused; ${s.configures} configure(s), last ${s.points.width}x${s.points.height} points = ${s.pixels.width}x${s.pixels.height} pixels\n")?
+    std.sys.Stdio.write_out("${s.updates} updates in ${s.turns} turns of the loop and ${s.seconds} s; ${s.from_loop + s.from_callbacks} pictures: ${s.from_loop} from the loop, ${s.from_callbacks} from ${s.callbacks} callbacks, ${s.refused} refused; ${s.configures} configure(s), last ${s.points.width}x${s.points.height} points = ${s.pixels.width}x${s.pixels.height} pixels\n")?
 }
 
 pub fn main() -> u8 {
@@ -108,27 +112,15 @@ pub fn main() -> u8 {
                 0
             } catch {
                 UsageError { message } => {
-                    std.sys.Stdio.eprintln("wgpu: $message\n$USAGE")
+                    std.sys.Stdio.eprintln("demo: $message\n$USAGE")
                     2
                 }
-                wgpu.GpuError { stage, message } => {
-                    std.sys.Stdio.eprintln("wgpu: $stage: $message")
+                pulse.Error.Window { message } | pulse.Error.Gpu { message } => {
+                    std.sys.Stdio.eprintln("demo: $message")
                     1
                 }
                 std.sys.IoError { path, .. } => {
-                    std.sys.Stdio.eprintln("wgpu: cannot write $path")
-                    1
-                }
-                glfw.GlfwError.InitFailed { code } => {
-                    std.sys.Stdio.eprintln("wgpu: GLFW did not start (error $code)")
-                    1
-                }
-                glfw.GlfwError.CreateWindowFailed { code } => {
-                    std.sys.Stdio.eprintln("wgpu: GLFW could not open a window (error $code)")
-                    1
-                }
-                glfw.GlfwError.NoNativeWindow { platform } => {
-                    std.sys.Stdio.eprintln("wgpu: cannot draw on this GLFW window (platform $platform)")
+                    std.sys.Stdio.eprintln("demo: cannot write $path")
                     1
                 }
             }

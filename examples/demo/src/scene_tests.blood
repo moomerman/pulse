@@ -1,19 +1,17 @@
-namespace scene
+namespace demo.scene
 
 const W: u32 = 400
 
-@derive(Copy) struct Still {}
-impl pulse.Game for Still { fn frame(mut _s: Still, mut f: pulse.Frame, _dt: f32) { draw(mut f, f.time()) } }
+@derive(Copy) struct Still { t: f64 }
+impl pulse.Game for Still { fn draw(s: Still, mut c: pulse.Canvas) { draw(mut c, s.t) } }
 
-priv fn picture(t: f64) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
-    let h = pulse.Headless.new(Still {}, pulse.HeadlessConfig { width: W, height: 300, start: t })
-    let _ = h.step()
-    let p = h.picture()?
+priv fn picture(t: f64) -> Vec<u8> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let p = pulse.Headless.new(Still { t }, .{ width: W, height: 300 }).picture()?
     move p.rgba
 }
 
 test "a time always gives the same picture, and another time a different one" {
-    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+    provide { std.Unsafe, pulse.Offscreen } {
         let first = picture(0.0)?
         assert first != picture(1.5)?
         assert picture(0.0)? == first

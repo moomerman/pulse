@@ -1,4 +1,4 @@
-namespace app
+namespace demo
 
 priv fn refused(args: [str]) -> bool {
     try {

@@ -1,0 +1,11 @@
+/// Thirst: a small game made with `pulse`, as a package of its own.
+Package {
+    name: "thirst"
+    version: "0.1.0"
+    entry: "thirst.main"
+    ffi: Ffi {
+        // The export in src/web.blood. `std.Unsafe`, which `pulse.run` needs, takes an `ffi` too, if only an empty one.
+        symbols: ["web_*"]
+    }
+    deps: [Dep { name: "pulse", source: .Path { path: "../.." }, allow_ffi: true }]
+}

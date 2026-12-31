@@ -1,0 +1,341 @@
+namespace thirst
+
+/// An update crosses at most one cell, so tests can count cells.
+const TICK: pulse.Headless.Config = pulse.Headless.Config { width: 800, height: 600, dt: 0.01 }
+
+/// A game that has begun, with the drop out of the way in a corner.
+priv fn hunting(seed: u64) -> pulse.Headless<Thirst> {
+    let h = pulse.Headless.new(Thirst.new(seed), TICK)
+    h.tap(.Space)
+    // The first wakes it, and in the second it sets off.
+    let _ = h.run(2, Thirst.update)
+    h.game.drop = Cell { x: 0, y: 0 }
+    h
+}
+
+/// Runs until the wyrm has set off for `n` more cells, or died.
+priv fn cross(mut h: pulse.Headless<Thirst>, n: u64) {
+    for _ in 0..n {
+        let from = h.game.body[0]
+        let updates: u64 = 0
+        while h.game.phase == .Hunting && h.game.body[0] == from {
+            let _ = h.step(Thirst.update)
+            updates += 1
+            assert updates < 100
+        }
+    }
+}
+
+/// Everything about a game, in words.
+priv fn state(g: Thirst) -> str {
+    let body = std.text.join([std.text.show(cell) for cell in g.body], " ")
+    let specks = std.text.join([std.text.show(s.at) for s in g.specks], " ")
+    "${g.phase} $body ${g.wake} ${g.heading} ${g.turns.len()} ${g.drop} ${g.gulps.len()} ${g.score} ${g.best} ${g.since_step} ${g.time} ${g.since_meal} ${g.since_end} $specks ${g.rng}"
+}
+
+test "nothing moves until a key is pressed" {
+    let h = pulse.Headless.new(Thirst.new(1), TICK)
+    let _ = h.run(300, Thirst.update)
+    assert h.game.phase == .Asleep
+    let start = h.game.body[0]
+    h.tap(.Up)
+    let _ = h.run(2, Thirst.update)
+    // The key that wakes the wyrm also steers it.
+    assert h.game.phase == .Hunting
+    assert h.game.body[0] == start.next(.Up)
+}
+
+test "arrows and WASD steer" {
+    for (up, left, down) in [(pulse.Key.Up, pulse.Key.Left, pulse.Key.Down), (pulse.Key.W, pulse.Key.A, pulse.Key.S)] {
+        let h = hunting(1)
+        let at = h.game.body[0]
+        h.tap(up)
+        cross(mut h, 1)
+        h.tap(left)
+        cross(mut h, 1)
+        h.tap(down)
+        cross(mut h, 1)
+        assert h.game.body[0] == at.next(.Up).next(.Left).next(.Down)
+        assert h.game.body[3] == at
+    }
+}
+
+test "the wyrm cannot turn back on itself" {
+    let h = hunting(1)
+    let at = h.game.body[0]
+    h.tap(.Left)
+    cross(mut h, 2)
+    assert h.game.phase == .Hunting && h.game.heading == .Right
+    assert h.game.body[0] == at.next(.Right).next(.Right)
+    // Nor by way of a turn that it has yet to make.
+    h.tap(.Up)
+    let _ = h.step(Thirst.update)
+    h.tap(.Down)
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Up]
+}
+
+test "two quick turns are both made, and a third is dropped" {
+    let h = hunting(1)
+    let at = h.game.body[0]
+    h.tap(.Up)
+    let _ = h.step(Thirst.update)
+    h.tap(.Left)
+    let _ = h.step(Thirst.update)
+    h.tap(.Down)
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Up, Heading.Left]
+    cross(mut h, 3)
+    assert h.game.body[0] == at.next(.Up).next(.Left).next(.Left)
+}
+
+test "two turns within one update are made in the order pressed" {
+    let h = hunting(1)
+    h.tap(.Up)
+    h.tap(.Left)
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Up, Heading.Left]
+    cross(mut h, 1)
+    assert h.game.heading == .Up
+    h.game.turns.clear()
+    h.tap(.Left)
+    h.tap(.S)
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Left, Heading.Down]
+    h.game.turns.clear()
+    // Going up, down is impossible before left, as it would be in an update of its own.
+    h.tap(.Down)
+    h.tap(.Left)
+    let _ = h.step(Thirst.update)
+    assert h.game.turns == [Heading.Left]
+}
+
+test "a drop scores at once, and lengthens the wyrm when it reaches the tail" {
+    let h = hunting(1)
+    h.game.drop = h.game.body[0].next(.Right).next(.Right)
+    cross(mut h, 2)
+    assert h.game.score == 0 && h.game.body[0] == h.game.drop
+    cross(mut h, 1)
+    assert h.game.score == 1 && h.game.best == 1 && h.game.gulps == [GULP_SPEED]
+    assert h.game.body.len() == START_LENGTH
+    assert !h.game.specks.is_empty()
+    h.game.drop = Cell { x: 0, y: 0 }
+    cross(mut h, 1)
+    assert h.game.body.len() == START_LENGTH + 1 && h.game.gulps.is_empty()
+    cross(mut h, 2)
+    assert h.game.body.len() == START_LENGTH + 1
+}
+
+test "the wyrm speeds up, but not for ever" {
+    let g = Thirst.new(1)
+    assert g.step_time() == SLOWEST
+    g.score = 10
+    assert g.step_time() < SLOWEST && g.step_time() > FASTEST
+    g.score = 500
+    assert g.step_time() == FASTEST
+}
+
+test "daylight burns it" {
+    let h = hunting(1)
+    let last = Cell { x: COLUMNS - 1, y: h.game.body[0].y }
+    while h.game.body[0] != last { cross(mut h, 1) }
+    assert h.game.phase == .Hunting
+    cross(mut h, 1)
+    assert h.game.phase == (.Over { ending: .Burned })
+    assert h.game.body[0] == last && h.game.body.len() == START_LENGTH
+    // Drawn where it died, not a cell back.
+    assert h.game.progress() == 1.0
+}
+
+test "it can bite itself, but not the cell its tail is leaving" {
+    for (length, phase) in [(4u64, Phase.Hunting), (5, Phase.Over { ending: .Bitten })] {
+        let h = hunting(1)
+        while h.game.body.len() < length { h.game.body.push(h.game.body[h.game.body.len() - 1].next(.Left)) }
+        for key in [pulse.Key.Up, pulse.Key.Left, pulse.Key.Down, pulse.Key.Right] {
+            h.tap(key)
+            cross(mut h, 1)
+        }
+        assert h.game.phase == phase
+        assert h.game.body.len() == length
+    }
+}
+
+test "drops never appear on the wyrm, and can appear everywhere else" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let all = (COLUMNS * ROWS).to_u64()
+    // All but the last three cells.
+    let body = [Cell { x: i.to_i32() % COLUMNS, y: i.to_i32() / COLUMNS } for i in 0..all - 3]
+    let seen: Vec<Cell> = []
+    for _ in 0..200u32 {
+        let .Some(cell) = free_cell(body, mut rng) else { fail std.NotFound {} }
+        assert cell.in_crypt() && !body.contains(cell)
+        if !seen.contains(cell) { seen.push(cell) }
+    }
+    assert seen.len() == 3
+    for i in all - 3..all { body.push(Cell { x: i.to_i32() % COLUMNS, y: i.to_i32() / COLUMNS }) }
+    assert free_cell(body, mut rng).is_none()
+}
+
+test "in a whole run, too" (seed: u64) {
+    let r = Recorder { h: hunting(seed), dir: "", keys: "" }
+    let score: u64 = 0
+    while r.h.game.phase == .Hunting && score < 40 {
+        r.hunt_until { g => g.score > score }
+        score = r.h.game.score
+        // The head has set off again by now, and that may be to the new drop.
+        for i in 1..r.h.game.body.len() { assert r.h.game.body[i] != r.h.game.drop }
+        assert r.h.game.drop.in_crypt()
+        for i in 0..r.h.game.body.len() { for j in 0..i { assert r.h.game.body[i] != r.h.game.body[j] } }
+    }
+    assert score > 10
+}
+
+test "the last free cell ends the game" {
+    let h = hunting(1)
+    // A path through every cell, row by row, there and back.
+    let path = [Cell { x: if i / COLUMNS % 2 == 0 { i % COLUMNS } else { COLUMNS - 1 - i % COLUMNS }, y: i / COLUMNS } for i in 0..COLUMNS * ROWS]
+    h.game.body = path.clone()
+    h.game.drop = path[0]
+    h.game.since_step = SLOWEST
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == (.Over { ending: .Sated }) && h.game.score == 1
+    let _ = h.draw()
+}
+
+test "a pause freezes everything" {
+    let h = hunting(3)
+    h.game.drop = h.game.body[0]
+    let _ = h.run(20, Thirst.update)
+    assert !h.game.specks.is_empty()
+    for key in [pulse.Key.P, pulse.Key.Space] {
+        h.tap(key)
+        let _ = h.step(Thirst.update)
+        assert h.game.phase == .Paused
+        let before = state(h.game)
+        h.tap(.Up)
+        let _ = h.run(200, Thirst.update)
+        assert state(h.game) == before
+        h.tap(key)
+        let _ = h.step(Thirst.update)
+        assert h.game.phase == .Hunting
+        // Keys pressed in the pause are forgotten.
+        assert h.game.turns.is_empty()
+    }
+}
+
+test "the hunt pauses when the player goes to another window, and waits for them" {
+    let h = hunting(1)
+    h.send(.FocusLost)
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == .Paused
+    h.send(.FocusGained)
+    let _ = h.run(50, Thirst.update)
+    assert h.game.phase == .Paused
+    h.tap(.Space)
+    let _ = h.run(50, Thirst.update)
+    assert h.game.phase == .Hunting
+    // Gone and back before the next update: still a pause.
+    h.send(.FocusLost)
+    h.send(.FocusGained)
+    let _ = h.step(Thirst.update)
+    assert h.game.phase == .Paused
+    // Nothing to pause.
+    let asleep = pulse.Headless.new(Thirst.new(1), TICK)
+    asleep.send(.FocusLost)
+    let _ = asleep.run(5, Thirst.update)
+    assert asleep.game.phase == .Asleep
+}
+
+test "any steering key wakes the wyrm, even one that cannot turn it" {
+    for key in [pulse.Key.Left, pulse.Key.D, pulse.Key.Enter] {
+        let h = pulse.Headless.new(Thirst.new(1), TICK)
+        h.tap(key)
+        let _ = h.step(Thirst.update)
+        assert h.game.phase == .Hunting && h.game.turns.is_empty()
+    }
+}
+
+test "the browser's export plays the same game from the same seed" {
+    let h = pulse.Headless.new(Thirst.new(7), .{ width: 640, height: 480, start: 2.0 })
+    let _ = h.step(Thirst.update)
+    let call = pulse.web.Call { seed: 7, time: 2.0, width: 640.0, height: 480.0 }
+    assert thirst.web.game(mut call)
+    call.op = .Update
+    assert thirst.web.game(mut call)
+    call.op = .Draw
+    assert thirst.web.game(mut call)
+    assert call.picture.vertex_floats.to_u64() == pulse.debug.vertices(h.draw()).len()
+    call.op = .Close
+    assert thirst.web.game(mut call)
+}
+
+test "a new run starts afresh, and keeps the best score" {
+    let h = hunting(1)
+    h.game.drop = h.game.body[0]
+    cross(mut h, 1)
+    while h.game.phase == .Hunting { cross(mut h, 1) }
+    // Arrows do not start one, since the player may still be steering.
+    h.tap(.Up)
+    let _ = h.run(100, Thirst.update)
+    assert h.game.phase is .Over { .. }
+    h.tap(.Space)
+    let _ = h.step(Thirst.update)
+    let g = h.game
+    assert g.phase == .Hunting && g.score == 0 && g.best == 1
+    assert g.body == Thirst.new(1).body && g.heading == .Right
+    assert g.turns.is_empty() && g.gulps.is_empty() && g.specks.is_empty()
+}
+
+/// Plays by itself for `n` updates.
+priv fn play(seed: u64) -> str {
+    let r = Recorder { h: pulse.Headless.new(Thirst.new(seed), TICK), dir: "", keys: "" }
+    let _ = r.h.run(5, Thirst.update)
+    r.tap(.Space, "Space")
+    r.step()
+    r.hunt_until { g => g.score == 6 }
+    state(r.h.game)
+}
+
+test "the same seed and input give the same game" {
+    assert play(7) == play(7)
+    assert play(7) != play(8)
+}
+
+test "drawing changes nothing, in any phase and size" {
+    let h = pulse.Headless.new(Thirst.new(1), TICK)
+    for key in [pulse.Key.F1, pulse.Key.Space, pulse.Key.P, pulse.Key.P] {
+        h.tap(key)
+        let _ = h.run(30, Thirst.update)
+        let before = state(h.game)
+        let first = h.draw()
+        assert pulse.debug.vertices(h.draw()) == pulse.debug.vertices(first)
+        assert state(h.game) == before
+    }
+    for (width, height) in [(1u32, 1u32), (300, 900), (2000, 200)] {
+        let small = pulse.Headless.new(Thirst.new(1), .{ width, height })
+        let _ = small.step(Thirst.update)
+        let _ = small.draw()
+    }
+}
+
+test "Escape quits, in any phase" {
+    for key in [pulse.Key.F1, pulse.Key.Space] {
+        let h = pulse.Headless.new(Thirst.new(1), TICK)
+        h.tap(key)
+        let _ = h.step(Thirst.update)
+        h.tap(.Escape)
+        assert h.run(5, Thirst.update) == 1
+    }
+}
+
+test "options" {
+    let o = parse_options(["--seed", "7", "--frames", "60"])?
+    assert o.seed == .Some(7) && o.frames == .Some(60) && o.shots.is_none()
+    for args in [["--nope", ""], ["--seed", "x"], ["--frames", "-1"]] {
+        let refused = try {
+            let _ = parse_options(args)?
+            false
+        } catch { UsageError { .. } => true }
+        assert refused
+    }
+}

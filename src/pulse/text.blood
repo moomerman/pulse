@@ -1,0 +1,139 @@
+/// Text. All sizes follow from one, that of the font as in CSS: capitals are 0.7 of it high. The built-in font
+/// is drawn with 10 dots to the size, so its dots are whole pixels when the size is a multiple of 10 pixels.
+///
+/// There is one font so far. Another would be a field of `TextOptions`, which leaves the calls as they are:
+/// a `Copy` handle, since `draw` can load nothing, and one that `text_bounds` can measure with, in `update` too.
+namespace pulse
+
+/// Where lines go sideways from the point that they are drawn at.
+@derive(Copy, Eq, Show)
+pub enum Align {
+    /// They start there.
+    Left
+    Center
+    /// They end there.
+    Right
+}
+
+/// What is level with the point that text is drawn at.
+@derive(Copy, Eq, Show)
+pub enum VerticalAlign {
+    /// The top of the capitals of the first line.
+    Top
+    /// Halfway from there to the baseline of the last line, so that capitals and digits look centred.
+    Middle
+    /// The line that the letters of the first line stand on. It lines up texts of different sizes.
+    Baseline
+    /// The lowest that letters like g reach, in the last line.
+    Bottom
+}
+
+@derive(Copy, Eq, Show)
+pub struct TextOptions {
+    align: Align = .Left
+    vertical: VerticalAlign = .Top
+    /// Added between letters, as a fraction of the size.
+    letter_spacing: f32 = 0.0
+    /// From one baseline to the next, as a fraction of the size.
+    line_height: f32 = 1.2
+}
+
+priv const DOTS_PER_SIZE: f32 = 10.0
+
+/// Writes `text` at `at`: to the right of it and below it, unless the options say otherwise. A `\n` starts a
+/// new line. The built-in font has printable ASCII, and draws a box for any other character.
+///
+///     c.text("GAME OVER", c.bounds().center(), 40.0, BONE, align: .Center, vertical: .Middle)
+///
+/// If the font's dots are whole pixels large and upright, each line moves by up to half a pixel to fill them.
+pub fn Canvas.text(mut c: Canvas, text: str, at: Vec2, size: f32, color: Color, options: TextOptions = .{}) {
+    if !(size > 0.0) { return }
+    let dot = size / DOTS_PER_SIZE
+    let advance = size * options.letter_spacing + (GLYPH_WIDTH + 1).to_f32() * dot
+    let lines = std.text.split_views(text, "\n")
+    let top = text_top(at.y, lines.len(), size, options)
+    for i in 0..lines.len() {
+        let left = line_left(at.x, line_width(lines[i], size, options), options)
+        let pen = snap(c, .{ x: left, y: top + i.to_f32() * options.line_height * size }, dot)
+        for char in lines[i].chars() {
+            draw_glyph(mut c, char, pen, dot, color)
+            pen.x += advance
+        }
+    }
+}
+
+/// The area that `Canvas.text` fills with the same arguments: as wide as the longest line, and from the top of
+/// the capitals in the first to the lowest that letters reach in the last. Needs no canvas, so it can also be
+/// used in `update`.
+pub fn text_bounds(text: str, at: Vec2, size: f32, options: TextOptions = .{}) -> Rect {
+    let widest: f32 = 0.0
+    let lines = std.text.split_views(text, "\n")
+    for line in lines { widest = std.f32.max(widest, line_width(line, size, options)) }
+    Rect {
+        x: line_left(at.x, widest, options), y: text_top(at.y, lines.len(), size, options)
+        w: widest, h: last_baseline(lines.len(), size, options) + descent(size)
+    }
+}
+
+priv fn ascent(size: f32) -> f32 { GLYPH_ASCENT.to_f32() / DOTS_PER_SIZE * size }
+priv fn descent(size: f32) -> f32 { GLYPH_DESCENT.to_f32() / DOTS_PER_SIZE * size }
+
+/// Down from the top of the text.
+priv fn last_baseline(lines: u64, size: f32, o: TextOptions) -> f32 { (lines - 1).to_f32() * o.line_height * size + ascent(size) }
+
+priv fn text_top(y: f32, lines: u64, size: f32, o: TextOptions) -> f32 {
+    match o.vertical {
+        .Top => y
+        .Middle => y - last_baseline(lines, size, o) / 2.0
+        .Baseline => y - ascent(size)
+        .Bottom => y - last_baseline(lines, size, o) - descent(size)
+    }
+}
+
+priv fn line_width(line: str, size: f32, o: TextOptions) -> f32 {
+    let n: u64 = 0
+    for _ in line.chars() { n += 1 }
+    if n == 0 { return 0.0 }
+    ((n * (GLYPH_WIDTH + 1) - 1).to_f32() / DOTS_PER_SIZE + (n - 1).to_f32() * o.letter_spacing) * size
+}
+
+priv fn line_left(x: f32, width: f32, o: TextOptions) -> f32 {
+    match o.align { .Left => x, .Center => x - width / 2.0, .Right => x - width }
+}
+
+/// One quad for each run of dots in a row. `at` is the top left of the glyph.
+priv fn draw_glyph(mut c: Canvas, char: u32, at: Vec2, dot: f32, color: Color) {
+    for row in 0..GLYPH_ASCENT + GLYPH_DESCENT {
+        let dots = glyph_row(char, row)
+        // The same sums for the bottom of a row as for the top of the next, so that there is no gap.
+        let top = at.y + row.to_f32() * dot
+        let bottom = at.y + (row + 1).to_f32() * dot
+        let start: u64 = 0
+        while start < GLYPH_WIDTH {
+            let end = start
+            while end < GLYPH_WIDTH && (dots >> (GLYPH_WIDTH - 1 - end)) & 1 == 1 { end += 1 }
+            if end > start {
+                let left = at.x + start.to_f32() * dot
+                let right = at.x + end.to_f32() * dot
+                c.quad(.{ x: left, y: top }, .{ x: right, y: top }, .{ x: right, y: bottom }, .{ x: left, y: bottom }, color)
+            }
+            start = end + 1
+        }
+    }
+}
+
+/// `p`, or if squares of `dot` are whole pixels, the nearest place where they fill them exactly.
+priv fn snap(c: Canvas, p: Vec2, dot: f32) -> Vec2 {
+    let t = c.transform ?? Transform.IDENTITY
+    if t.x_axis.y != 0.0 || t.y_axis.x != 0.0 { return p }
+    let pixels = c.screen.scale
+    let x = t.x_axis.x * pixels
+    let y = t.y_axis.y * pixels
+    if !is_whole(dot * x) || !is_whole(dot * y) { return p }
+    Vec2 { x: snap_axis(p.x, x, t.translation.x * pixels), y: snap_axis(p.y, y, t.translation.y * pixels) }
+}
+
+/// Rounds `p` where `p * by + from` is a pixel.
+priv fn snap_axis(p: f32, by: f32, from: f32) -> f32 { (std.f32.round(p * by + from) - from) / by }
+
+priv fn is_whole(x: f32) -> bool { std.f32.abs(x) > 0.5 && std.f32.abs(x - std.f32.round(x)) < 0.001 }

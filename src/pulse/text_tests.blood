@@ -1,0 +1,132 @@
+namespace pulse
+
+/// The smallest area with all vertices.
+priv fn extent(c: Canvas) -> Rect {
+    let least = Vec2 { x: std.f32.INFINITY, y: std.f32.INFINITY }
+    let most = Vec2 { x: -std.f32.INFINITY, y: -std.f32.INFINITY }
+    for p in points(c) {
+        least = Vec2 { x: std.f32.min(least.x, p.x), y: std.f32.min(least.y, p.y) }
+        most = Vec2 { x: std.f32.max(most.x, p.x), y: std.f32.max(most.y, p.y) }
+    }
+    Rect { x: least.x, y: least.y, w: most.x - least.x, h: most.y - least.y }
+}
+
+priv fn close(a: Rect, b: Rect) -> bool {
+    std.f32.abs(a.x - b.x) < 0.001 && std.f32.abs(a.y - b.y) < 0.001 && std.f32.abs(a.w - b.w) < 0.001 && std.f32.abs(a.h - b.h) < 0.001
+}
+
+const AT: Vec2 = Vec2 { x: 30.0, y: 20.0 }
+
+test "text covers its bounds, however it is aligned" {
+    for align in [Align.Left, Align.Center, Align.Right] {
+        for vertical in [VerticalAlign.Top, VerticalAlign.Middle, VerticalAlign.Baseline, VerticalAlign.Bottom] {
+            // 13 is not a whole number of dots, so nothing snaps.
+            for (size, letter_spacing) in [(20.0f32, 0.0f32), (13.0, 0.25)] {
+                let o = TextOptions { align, vertical, letter_spacing, line_height: 1.5 }
+                let c = blank()
+                // From the top row and the left column to the lowest row and the right column.
+                c.text("HI\nHELLO\npH", AT, size, RED, o)
+                let b = text_bounds("HI\nHELLO\npH", AT, size, o)
+                assert std.f32.abs(b.w - (2.9 + 4.0 * letter_spacing) * size) < 0.001
+                let drawn = extent(c)
+                if size == 13.0 { assert close(drawn, b) } else { assert drawn.w == b.w && drawn.h == b.h && std.f32.abs(drawn.x - b.x) <= 0.5 && std.f32.abs(drawn.y - b.y) <= 0.5 }
+            }
+        }
+    }
+}
+
+test "bounds sit where the options say" {
+    let b = text_bounds("AB", AT, 10.0)
+    assert close(b, .{ x: 30.0, y: 20.0, w: 11.0, h: 9.0 })
+    assert close(text_bounds("AB", AT, 10.0, align: .Right, vertical: .Bottom), .{ x: 19.0, y: 11.0, w: 11.0, h: 9.0 })
+    // The capitals are centred, not what hangs below them.
+    assert close(text_bounds("AB", AT, 10.0, align: .Center, vertical: .Middle), .{ x: 24.5, y: 16.5, w: 11.0, h: 9.0 })
+    assert close(text_bounds("AB", AT, 10.0, vertical: .Baseline), .{ x: 30.0, y: 13.0, w: 11.0, h: 9.0 })
+    assert close(text_bounds("A\nB\n", AT, 10.0), .{ x: 30.0, y: 20.0, w: 5.0, h: 33.0 })
+    assert text_bounds("", AT, 10.0).w == 0.0
+}
+
+test "each line is aligned by itself" {
+    let c = blank()
+    c.text("H\nHHH", AT, 20.0, RED, align: .Right)
+    let narrow = blank()
+    narrow.text("H", AT, 20.0, RED, align: .Right)
+    assert extent(narrow).x == 20.0 && extent(c).x == -4.0
+    assert c.vertices[0..narrow.vertices.len()] == narrow.vertices.view_of()
+}
+
+test "text lands on its pixels" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.text("T", .{ x: 10.0, y: 5.0 }, 20.0, RED)
+        let p = pixels(c, 1)?
+        assert px(p, W, 10, 5) == (255, 0, 0, 255) && px(p, W, 19, 6) == (255, 0, 0, 255)
+        assert px(p, W, 14, 18) == (255, 0, 0, 255) && px(p, W, 15, 18) == (255, 0, 0, 255)
+        assert px(p, W, 13, 18) == (0, 0, 0, 255) && px(p, W, 14, 19) == (0, 0, 0, 255) && px(p, W, 20, 5) == (0, 0, 0, 255)
+    }
+}
+
+test "dots of whole pixels are sharp, also centred and scaled" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        for (units, scale) in [(1.0f32, 1u32), (2.0, 1), (0.5, 2)] {
+            let c = blank()
+            c.screen = Screen { width: W.to_f32(), height: H.to_f32(), scale: scale.to_f32() }
+            c.with_transform(Transform.from_translation(.{ x: 31.3, y: 20.4 }).scaled(units)) { mut c =>
+                c.text("Hi", Vec2.ZERO, 10.0, RED, align: .Center, vertical: .Middle)
+            }
+            let p = pixels(c, scale)?
+            let red: u64 = 0
+            for i in 0..(W * H * scale * scale).to_u64() {
+                let (r, _, _, _) = px(p, W * scale, i % (W * scale).to_u64(), i / (W * scale).to_u64())
+                assert r == 0 || r == 255
+                if r == 255 { red += 1 }
+            }
+            assert red > 0
+        }
+    }
+}
+
+test "letters keep their size when they are not whole pixels" {
+    let c = blank()
+    c.text("H", .{ x: 10.3, y: 5.3 }, 13.0, RED)
+    assert close(extent(c), .{ x: 10.3, y: 5.3, w: 6.5, h: 9.1 })
+}
+
+test "text follows a transform" {
+    let c = blank()
+    c.with_transform(Transform.from_translation(AT).rotated(std.f32.HALF_PI).scaled(2.0)) { mut c => c.text("HH", Vec2.ZERO, 10.0, RED) }
+    // 11 by 7, twice as large, going down from `AT`.
+    assert close(extent(c), .{ x: 16.0, y: 20.0, w: 14.0, h: 22.0 })
+}
+
+test "every printable character has a glyph of its own, and any other is one box" {
+    let seen: Vec<Vec<u64>> = []
+    for char in 32..128u32 {
+        let rows = [glyph_row(char, row) for row in 0..GLYPH_ASCENT + GLYPH_DESCENT]
+        assert !seen.contains(rows)
+        seen.push(rows)
+    }
+    let box = blank()
+    box.text("\x7f", AT, 20.0, RED)
+    // Two bytes, one character.
+    for text in ["é", "\t"] {
+        let c = blank()
+        c.text(text, AT, 20.0, RED)
+        assert c.vertices == box.vertices && text_bounds(text, AT, 20.0) == text_bounds("A", AT, 20.0)
+    }
+}
+
+test "nothing to write draws nothing" {
+    let c = blank()
+    c.text("", AT, 20.0, RED)
+    c.text("  \n ", AT, 20.0, RED)
+    c.text("A", AT, 0.0, RED)
+    c.text("A", AT, -5.0, RED)
+    assert c.vertices.is_empty()
+}
+
+test "a run of dots is one quad" {
+    let c = blank()
+    c.text("T", AT, 20.0, RED)
+    assert points(c).len() == 7 * 4
+}

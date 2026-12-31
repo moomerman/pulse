@@ -11,12 +11,12 @@ test "a window opens at the size asked for, with a handle to draw on" {
             .Wayland { display, surface } => { assert std.os.target() is .Linux && display != 0 && surface != 0 }
             .Win32 { hinstance, hwnd } => { assert std.os.target() is .Windows && hinstance != 0 && hwnd != 0 }
         }
-        assert win.size() == Size { width: 320, height: 240 }
+        assert win.ptr().size() == Size { width: 320, height: 240 }
         let x: f32 = 0.0
         let y: f32 = 0.0
         Glfw.get_window_content_scale(win.ptr, mut x, mut y)
-        assert win.framebuffer_size().width.to_f64() == 320.0 * x.to_f64()
+        assert win.ptr().framebuffer_size().width.to_f64() == 320.0 * x.to_f64()
         Glfw.poll_events()
-        assert !win.should_close()
+        assert !win.ptr().should_close()
     }
 }

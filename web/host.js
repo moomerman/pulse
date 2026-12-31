@@ -1,35 +1,78 @@
-// Runs a pulse game (src/web/web.blood) in a page: passes on the page's input, asks for a frame per
-// animation frame, and draws it with the browser's WebGPU.
+// Runs a pulse game in a page: passes on the page's input, updates the game once per animation frame, and
+// draws it with the browser's WebGPU. A game's page needs only this:
 //
-// Everything about the picture comes from the module: shader, vertex layout, triangles, uniform
-// contents, clear colour. This file owns the canvas, the GPU objects and the clock.
+//     <!doctype html>
+//     <html lang="en">
+//     <meta charset="utf-8">
+//     <meta name="viewport" content="width=device-width, initial-scale=1">
+//     <title>Bat</title>
+//     <link rel="icon" href="data:,">
+//     <script type="module">
+//       import { play } from '../../pulse/web/host.js'
+//       play('bat.wasm')
+//     </script>
+//
+// Everything about the picture comes from the module (src/web/web.blood): shader, vertex layout, triangles,
+// uniform contents, clear colour. This file owns the canvas, the GPU objects and the clock.
+
+/// `Op` in web.blood.
+const OPEN = 0, UPDATE = 1, DRAW = 2, CLOSE = 3
 
 /// The module and its memory. After an exception the instance must not be used again.
 class GameModule {
-  static async load(url) {
+  /// `start` is the game's time in its first update, in seconds. `seed` is a BigInt.
+  static async load(url, start, seed) {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`${url}: HTTP ${response.status}. Has it been built?`)
     // Not instantiateStreaming, which insists on the server sending application/wasm.
     const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {})
-    return new GameModule(instance.exports)
+      .catch((error) => { throw new Error(`${url}: ${error.message}`) })
+    return new GameModule(url, instance.exports, start, seed)
   }
 
-  constructor(exports) {
+  constructor(url, exports, start, seed) {
+    this.url = url
     this.exports = exports
     exports.__wasm_call_ctors?.()
-    this.frameOut = this.alloc(28)
+    this.callPtr = this.alloc(72)
     this.keyCode = this.alloc(32)
     this.uniform = null
     this.vertices = { ptr: 0, bytes: 0 }
     this.indices = { ptr: 0, bytes: 0 }
-    this.handle = exports.web_open()
-    if (this.handle === 0n) throw new Error('scene.wasm: web_open failed')
+    // `Call` in web.blood. `call` writes the fields before `page`, and `time`; `web_game` writes `page`.
+    this.bytes(this.callPtr, 72).fill(0)
+    const view = this.callView()
+    view.setBigUint64(24, seed, true)
+    view.setUint32(40, document.hasFocus() ? 1 : 0, true)
+    this.call(OPEN, start, 0, 0, 1)
+    this.handle = this.callView().getBigUint64(16, true)
   }
 
   alloc(bytes) {
     const ptr = this.exports.blood_alloc(bytes, 16) >>> 0
-    if (ptr === 0) throw new Error('scene.wasm: out of memory')
+    this.check(ptr !== 0, 'blood_alloc')
     return ptr
+  }
+
+  check(ok, name) {
+    if (!ok) throw new Error(`${this.url}: ${name} failed`)
+  }
+
+  /// Good only until the next call into the module, like `bytes`.
+  callView() {
+    return new DataView(this.exports.memory.buffer, this.callPtr, 72)
+  }
+
+  /// Calls the one export that the game itself has, for what depends on the game's type. `time` is in seconds.
+  /// The area is in points (CSS pixels) with `scale` pixels each.
+  call(op, time, width, height, scale) {
+    const view = this.callView()
+    view.setUint32(0, op, true)
+    view.setFloat32(4, width, true)
+    view.setFloat32(8, height, true)
+    view.setFloat32(12, scale, true)
+    view.setFloat64(32, time, true)
+    this.check(this.exports.web_game(this.callPtr), 'web_game')
   }
 
   /// A view of module memory. Good only until the next call into the module, which may grow memory.
@@ -46,7 +89,7 @@ class GameModule {
     this.exports.blood_free(ptr, 24)
 
     const text = this.alloc(shaderBytes)
-    if (!this.exports.web_shader(text, shaderBytes)) throw new Error('scene.wasm: web_shader failed')
+    this.check(this.exports.web_shader(text, shaderBytes), 'web_shader')
     const shader = new TextDecoder().decode(this.bytes(text, shaderBytes))
     this.exports.blood_free(text, shaderBytes)
 
@@ -69,21 +112,27 @@ class GameModule {
     return read === code.length && this.exports.web_key(this.handle, this.keyCode, written, down) !== 0
   }
 
-  /// Runs the game for one frame at `time` seconds, on an area in points (CSS pixels) with `scale` pixels
-  /// each. The arrays are views: see `bytes`.
-  frame(time, width, height, scale) {
-    if (!this.exports.web_frame(this.handle, time, width, height, scale, this.frameOut)) {
-      throw new Error('scene.wasm: web_frame failed')
-    }
-    // `FrameInfo` in web.blood.
-    const [vertexFloats, indexCount] = new Uint32Array(this.exports.memory.buffer, this.frameOut, 2)
-    const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, this.frameOut + 8, 4)
-    const [quit] = new Uint32Array(this.exports.memory.buffer, this.frameOut + 24, 1)
+  /// Moves the game on to `now`, in seconds from any start.
+  update(now, width, height, scale) {
+    this.call(UPDATE, now, width, height, scale)
+  }
+
+  close() {
+    this.call(CLOSE, 0, 0, 0, 1)
+  }
+
+  /// Draws the game as it is, which does not change it. The arrays are views: see `bytes`.
+  draw(width, height, scale) {
+    this.call(DRAW, 0, width, height, scale)
+    // `Call.picture`, a `FrameInfo` in web.blood.
+    const info = this.callPtr + 44
+    const [vertexFloats, indexCount] = new Uint32Array(this.exports.memory.buffer, info, 2)
+    const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 8, 4)
+    const [quit] = new Uint32Array(this.exports.memory.buffer, info + 24, 1)
     this.reserve(this.vertices, vertexFloats * 4)
     this.reserve(this.indices, indexCount * 4)
-    const copied = this.exports.web_copy(this.handle, this.vertices.ptr, vertexFloats,
-      this.indices.ptr, indexCount, this.uniform.ptr, this.uniform.bytes / 4)
-    if (!copied) throw new Error('scene.wasm: web_copy failed')
+    this.check(this.exports.web_copy(this.handle, this.vertices.ptr, vertexFloats,
+      this.indices.ptr, indexCount, this.uniform.ptr, this.uniform.bytes / 4), 'web_copy')
     return {
       quit: quit !== 0,
       clear: { r, g, b, a },
@@ -95,7 +144,7 @@ class GameModule {
   }
 }
 
-/// The browser's counterpart of src/draw2d/renderer.blood.
+/// The browser's counterpart of src/pulse/renderer.blood.
 class Renderer {
   constructor(device, context, format, setup) {
     this.device = device
@@ -109,9 +158,9 @@ class Renderer {
     // sRGB colours are stored unchanged.
     context.configure({ device, format, alphaMode: 'opaque' })
 
-    const module = device.createShaderModule({ label: 'draw2d', code: setup.shader })
+    const module = device.createShaderModule({ label: 'pulse', code: setup.shader })
     this.pipeline = device.createRenderPipeline({
-      label: 'draw2d',
+      label: 'pulse',
       layout: 'auto',
       vertex: {
         module,
@@ -140,7 +189,7 @@ class Renderer {
       multisample: { count: setup.samples },
     })
     this.uniform = device.createBuffer({
-      label: 'draw2d screen',
+      label: 'pulse screen',
       size: setup.uniformBytes,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
@@ -163,7 +212,7 @@ class Renderer {
     if (this.msaa?.width !== target.width || this.msaa?.height !== target.height) {
       this.msaa?.destroy()
       this.msaa = this.device.createTexture({
-        label: 'draw2d msaa',
+        label: 'pulse msaa',
         size: [target.width, target.height],
         format: this.format,
         sampleCount: this.samples,
@@ -171,8 +220,8 @@ class Renderer {
       })
     }
     const queue = this.device.queue
-    this.vertices = this.fit(this.vertices, frame.vertices.byteLength, GPUBufferUsage.VERTEX, 'draw2d vertices')
-    this.indices = this.fit(this.indices, frame.indices.byteLength, GPUBufferUsage.INDEX, 'draw2d indices')
+    this.vertices = this.fit(this.vertices, frame.vertices.byteLength, GPUBufferUsage.VERTEX, 'pulse vertices')
+    this.indices = this.fit(this.indices, frame.indices.byteLength, GPUBufferUsage.INDEX, 'pulse indices')
     queue.writeBuffer(this.uniform, 0, frame.uniform)
     queue.writeBuffer(this.vertices, 0, frame.vertices)
     queue.writeBuffer(this.indices, 0, frame.indices)
@@ -228,9 +277,11 @@ function trackSize(canvas, maxSide, onResize) {
 }
 
 /// Passes the page's keyboard, mouse and wheel to the game until `signal` aborts, and calls `onInput` after
-/// each. The game sees them in its next frame.
+/// each. The game sees them in its next update.
 function forwardInput(canvas, game, signal, onInput) {
   const { exports, handle } = game
+  // The `code`s of the keys that are down.
+  const down = new Set()
   const listen = (target, type, handler, options) =>
     target.addEventListener(type, (event) => { handler(event); onInput() }, { signal, ...options })
 
@@ -238,17 +289,31 @@ function forwardInput(canvas, game, signal, onInput) {
     const shortcut = event.ctrlKey || event.metaKey || event.altKey
     // These would scroll the page.
     if (!shortcut && /^(Space|Arrow.*)$/.test(event.code)) event.preventDefault()
-    if (!event.repeat) game.key(event.code, 1)
+    if (!event.repeat) {
+      down.add(event.code)
+      game.key(event.code, 1)
+    }
     // A `key` of one character is text; others are names such as "Enter".
     const [char, ...rest] = event.key
     if (rest.length === 0 && !event.ctrlKey && !event.metaKey) exports.web_char(handle, char.codePointAt(0))
   })
   listen(window, 'keyup', (event) => {
-    game.key(event.code, 0)
     // macOS does not report keys released while Command is down.
-    if (event.key === 'Meta') exports.web_blur(handle)
+    const released = event.key === 'Meta' ? [...down, event.code] : [event.code]
+    for (const code of released) {
+      down.delete(code)
+      game.key(code, 0)
+    }
   })
-  listen(window, 'blur', () => exports.web_blur(handle))
+  // The game lets go of everything itself when it loses the focus.
+  const focus = (focused) => {
+    if (!focused) down.clear()
+    exports.web_focus(handle, focused ? 1 : 0)
+  }
+  listen(window, 'blur', () => focus(false))
+  listen(window, 'focus', () => focus(true))
+  // Another tab: not every browser also sends `blur`.
+  listen(document, 'visibilitychange', () => focus(!document.hidden && document.hasFocus()))
 
   const move = (event) => {
     const { left, top } = canvas.getBoundingClientRect()
@@ -274,17 +339,51 @@ function forwardInput(canvas, game, signal, onInput) {
 }
 
 /// Seconds from `?t=`, or null to run the clock.
-function frozenTime() {
-  const text = new URLSearchParams(location.search).get('t')
+function frozenTime(query) {
+  const text = query.get('t')
   if (text === null) return null
   const t = Number(text)
   if (text.trim() === '' || !(t >= 0 && t < 1e9)) throw new Error(`?t= needs a number of seconds, not "${text}"`)
   return t
 }
 
-/// Runs the game in `canvas`. One of these is called at most once: `onQuit()` when the game quits, leaving
-/// its last frame on the canvas, or `onError(message)` when it cannot go on.
-export async function start(canvas, wasmUrl, onQuit, onError) {
+/// What the game gets its random numbers from: `?seed=`, or another number every time. A BigInt of 64 bits.
+function chooseSeed(query) {
+  const text = query.get('seed')
+  if (text === null) return crypto.getRandomValues(new BigUint64Array(1))[0]
+  if (!/^\d{1,20}$/.test(text) || BigInt(text) >= 2n ** 64n) throw new Error(`?seed= needs a whole number below 2^64, not "${text}"`)
+  return BigInt(text)
+}
+
+/// Runs the game in `wasmUrl`, which is relative to the page, and says so on the page when it quits or cannot
+/// go on. Every option may be left out:
+/// - `canvas`: an element of the page. Otherwise the game fills the page with one of its own.
+/// - `title`: the game's name, for the tab, messages and screen readers. Otherwise the page's `<title>`.
+/// - `onQuit()`, `onError(message)`: called at most once, instead of showing a message.
+export function play(wasmUrl, { canvas, title = document.title || 'The game', onQuit, onError } = {}) {
+  document.title = title
+  if (!canvas) {
+    canvas = document.createElement('canvas')
+    canvas.style.cssText = 'display: block; width: 100vw; height: 100vh'
+    canvas.setAttribute('aria-label', title)
+    document.body.style.cssText += 'margin: 0; overflow: hidden; background: black'
+    document.body.append(canvas)
+  }
+  const show = (text) => {
+    const message = document.createElement('p')
+    message.id = 'message'
+    message.setAttribute('role', 'alert')
+    message.style.cssText = 'position: fixed; inset: 0; margin: 0; display: grid; place-content: center; padding: 2rem; ' +
+      'color: white; background: #000c; font: 1rem/1.5 system-ui, sans-serif; text-align: center'
+    message.textContent = text
+    document.body.append(message)
+  }
+  return start(canvas, wasmUrl, onQuit ?? (() => show(`${title} has quit. Reload to start again.`)), onError ?? show)
+}
+
+/// What `play` does with the canvas it has. One of these is called at most once: `onQuit()` when the game
+/// quits, leaving its last frame on the canvas, or `onError(message)` when it cannot go on.
+async function start(canvas, wasmUrl, onQuit, onError) {
   let running = true
   const input = new AbortController()
   const stop = (error) => {
@@ -292,10 +391,13 @@ export async function start(canvas, wasmUrl, onQuit, onError) {
     running = false
     input.abort()
     console.error(error)
-    onError(error?.message ?? String(error))
+    // A trap says only "unreachable".
+    onError(error instanceof WebAssembly.RuntimeError ? `${wasmUrl} crashed: ${error.message}` : error?.message ?? String(error))
   }
   try {
-    const frozen = frozenTime()
+    const query = new URLSearchParams(location.search)
+    const frozen = frozenTime(query)
+    const seed = chooseSeed(query)
     if (!navigator.gpu) {
       throw new Error(isSecureContext
         ? 'This browser does not support WebGPU, or has it turned off.'
@@ -307,24 +409,29 @@ export async function start(canvas, wasmUrl, onQuit, onError) {
     device.lost.then(({ message }) => stop(new Error(`The graphics device was lost. Reload to try again. ${message}`)))
     device.addEventListener('uncapturederror', ({ error }) => stop(error))
 
-    const game = await GameModule.load(wasmUrl)
+    const game = await GameModule.load(wasmUrl, frozen ?? 0, seed)
     const context = canvas.getContext('webgpu')
     const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), game.setup())
 
-    let began = null
     let requested = false
-    const draw = (now) => {
+    let updated = false
+    /// Draws the game as it is. Returns whether it has quit.
+    const draw = () => {
+      const picture = game.draw(size.width, size.height, canvas.width / size.width)
+      renderer.render(picture)
+      return picture.quit
+    }
+    const frame = (now) => {
       requested = false
       if (!running) return
-      began ??= now
       try {
         if (size.width > 0 && size.height > 0) {
-          const frame = game.frame(frozen ?? (now - began) / 1000, size.width, size.height, canvas.width / size.width)
-          renderer.render(frame)
-          if (frame.quit) {
+          game.update(frozen === null ? now / 1000 : 0, size.width, size.height, canvas.width / size.width)
+          updated = true
+          if (draw()) {
             running = false
             input.abort()
-            game.exports.web_close(game.handle)
+            game.close()
             onQuit()
             return
           }
@@ -338,10 +445,20 @@ export async function start(canvas, wasmUrl, onQuit, onError) {
     const schedule = () => {
       if (requested || !running) return
       requested = true
-      requestAnimationFrame(draw)
+      requestAnimationFrame(frame)
     }
-    // The first report comes at once, and starts the loop.
-    const size = trackSize(canvas, device.limits.maxTextureDimension2D, schedule)
+    // A new size empties the canvas, so it is drawn again at once, without an update. The first report
+    // comes before there is anything to draw, and starts the loop.
+    const size = trackSize(canvas, device.limits.maxTextureDimension2D, () => {
+      if (!running) return
+      try {
+        if (updated && size.width > 0 && size.height > 0) draw()
+      } catch (error) {
+        stop(error)
+        return
+      }
+      schedule()
+    })
     // Input asks for a frame too, for when the time is frozen.
     forwardInput(canvas, game, input.signal, schedule)
   } catch (error) {
