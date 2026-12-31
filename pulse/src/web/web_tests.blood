@@ -386,6 +386,19 @@ test "the page is told which files to fetch, and hands them in" {
     }
 }
 
+test "a file that names others has the page fetch them, too" {
+    provide { Browser } {
+        let loading = open_loading([.{ name: "far/yard.scene" }, .{ name: "far/ground.sprite" }])
+        let scene = r#"{ "things": [{ "sprite": "hen.sprite", "name": "sprite" }, { "tiles": "ground.sprite" }] }"#
+        assert Browser.asset(loading, 0, std.bytes.of_str(scene)) == 1
+        assert text_of({ mut out => Browser.asset_name(loading, 2, mut out) }) == "far/hen.sprite"
+        assert Browser.asset(loading, 2, b"{ \"image\": \"hen.png\" }") == 1
+        assert text_of({ mut out => Browser.asset_name(loading, 3, mut out) }) == "far/hen.png"
+        assert text_of({ mut out => Browser.asset_name(loading, 4, mut out) }) == ""
+        let _ = std.hot.try_box_drop<Loading>(loading)
+    }
+}
+
 test "a page that cannot make its game is told why" {
     provide { Browser } {
         for (file, reason) in [(Option.Some("GIF89a"), "a sheet/ö.png: not a PNG file"), (Option.None, "a sheet/ö.png: not in the game's list of assets")] {

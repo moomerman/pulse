@@ -94,6 +94,7 @@ test "the browser's export and the player's show the same picture" {
         let i = pulse.hot.Instance.open(.{ width: 400.0, height: 300.0, folder: FOLDER }, .None) { mut call => village.hot.game(mut call) }?
         let _ = i.step(0.0) { mut call => village.hot.game(mut call) }?
         assert i.picture(painter) { mut call => village.hot.game(mut call) }? == h.picture()?
+        assert [s.file.clone() for s in painter.scenes()] == ["village.scene"]
         i.close() { mut call => village.hot.game(mut call) }
         painter.close()
     }

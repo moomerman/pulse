@@ -87,7 +87,7 @@ priv fn time_line(e: Editor, d: SoundDoc) -> str {
 }
 
 /// With the minutes, if there are any.
-priv fn clock(x: f64, digits: u64) -> str {
+fn clock(x: f64, digits: u64) -> str {
     if x < 60.0 { return "${fixed(x, digits)} s" }
     let rest = x - (x / 60.0).to_u64().to_f64() * 60.0
     "${(x / 60.0).to_u64()}:${if rest < 10.0 { "0" } else { "" }}${fixed(rest, digits)}"
@@ -329,16 +329,16 @@ fn sound_list(e: Editor, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             words(mut v, "title", "Sounds", 13.0, ui.FACE_SEMIBOLD, t.text)
             v.space()
-            small_button(e, mut v, "plus", if e.new_sound is .Some(_) { .Close } else { .Plus }, "New sound", .PlusSound)
+            small_button(e, mut v, "plus", if e.new_sound is .Some(_) { .Close } else { .Plus }, "New sound or song", .PlusSound)
         }
         if e.new_sound is .Some(n) { new_sound_form(n, mut v) }
         if e.sound_items.is_empty() { v.text_box("none", "This project has no sounds yet. The plus makes one.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
         for i in 0..e.sound_items.len() {
             let item = e.sound_items[i]
-            let lit = e.sound() is .Some(d) && d.name == item.name
+            let lit = e.sound() is .Some(d) && d.name == item.name || e.song() is .Some(s) && s.name == item.name
             let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
             v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", if item.made { .Wave } else { .Speaker }, 0.7) }
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", if is_song(item.name) { .Notes } else if item.made { .Wave } else { .Speaker }, 0.7) }
                 v.text_box("name", base_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
                 words(mut v, "note", if item.problem == "" { item.note } else { "broken" }, 11.0, ui.FACE_REGULAR, t.subtle)
             }
@@ -356,6 +356,7 @@ priv fn new_sound_form(n: NewSound, mut v: ui.View<Msg>) {
         v.on_key(.Enter, ui.Mods {}, .CreateSound)
         v.on_key(.Escape, ui.Mods {}, .PlusSound)
         ui.kit.button(mut v, "create", "Make an effect", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .CreateSound)
+        ui.kit.button(mut v, "song", "Write a song", ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, .CreateSong)
         ui.kit.divider_h(mut v, "or", .Dark)
         words(mut v, "from", "Or from a recording", 12.0, ui.FACE_REGULAR, t.muted)
         ui.kit.button(mut v, "choose", "Choose a file…", ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, .ChooseSound)

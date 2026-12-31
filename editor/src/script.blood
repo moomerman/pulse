@@ -18,6 +18,13 @@ enum Action {
     Setting(Setting)
     AddImport
     NewSound(str)
+    NewSong(str)
+    Song(SongDo)
+    /// Goes to a step and a track of the pattern in front, both from 0.
+    Step(u64, u64)
+    /// The tempo of the song in front, or the steps of its pattern.
+    Tempo(str)
+    Steps(str)
     Hear(SoundDo)
     /// A slider of the sound in front, and what it is to say.
     Turn(Knob, f64)
@@ -41,6 +48,10 @@ enum Action {
     /// From now on, writes what the window hears.
     Trace
     Panel(Panel)
+    Scene(SceneDo)
+    /// A thing of the scene, by its name.
+    Choose(str)
+    Set(SceneField, str)
     Quit
 }
 
@@ -71,6 +82,14 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   open NAME, game                the tab of a sprite, a picture or a sound, such as bee.sprite, and of the game
   new NAME [N]                   a new sprite of N by N pixels, 16 without N
   effect NAME                    a new sound that is made
+  song NAME                      a new song, and in the one that is in front:
+  at STEP TRACK                  from 0; notes are written with their keys, such as "tap z"
+  tempo N, steps N               of the song, and of its pattern
+  pattern N|new|copy|repeat|remove|sooner|later|alone|all
+                                 goes to one of the order, from 0, or changes it; alone and all are what is played
+  instrument N|menu|track|drum|sustain|remove|lead|bass|bell|pad|pluck|flute|kick|snare|hat
+                                 chooses one, opens the list, gives the chosen one a track, changes it, or adds another one
+  mute N                         a track, from 0
   listen, silence, loop          plays the sound in front or stops it, ends all of it, and lets it go round or not
   start pickup|jump|laser|hit|explosion|power-up|blip|step|surprise
                                  begins the effect in front anew
@@ -86,6 +105,11 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   outline on|off, trim on|off
   add                            to the project
   colour RRGGBB, size W H        of the brush, and of the frames of the sprite in front
+  arrange                        stops the game to arrange its scene, or lets it go on
+  choose NAME, place NAME        a thing of the scene; a sprite to put in it
+  set name|x|y|scale|turn|tint|tags TEXT
+                                 of the chosen thing; the arrow keys, delete, [ and ] and cmd+d work too
+  zoom X                         so many times closer, and 0 for the game's own view
   scroll N                       steps of the wheel, positive away from the user
   leave, return                  another program's window takes over, and gives back
   resize W H                     the window
@@ -131,6 +155,30 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 out.push(.Do(.Ink(ink)))
             }
             "effect" if n == 2 => out.push(.NewSound(words[1].clone()))
+            "song" if n == 2 => out.push(.NewSong(words[1].clone()))
+            "at" if n == 3 => out.push(.Step(count(words[1])?, count(words[2])?))
+            "tempo" if n == 2 => out.push(.Tempo(words[1].clone()))
+            "steps" if n == 2 => out.push(.Steps(words[1].clone()))
+            "pattern" if n == 2 => out.push(.Song(match words[1] {
+                "new" => .AddPattern
+                "copy" => .CopyPattern
+                "repeat" => .RepeatPattern
+                "remove" => .RemovePattern
+                "sooner" => .MovePattern(false)
+                "later" => .MovePattern(true)
+                "alone" => .Only(true)
+                "all" => .Only(false)
+                _ => .Go(count(words[1])?)
+            }))
+            "instrument" if n == 2 => out.push(.Song(match words[1] {
+                "menu" => .Adding
+                "remove" => .RemoveInstrument
+                "track" => .AddTrack
+                "drum" => .Drum
+                "sustain" => .Sustain
+                _ => if words[1].byte(0) >= '0' && words[1].byte(0) <= '9' { .Choose(count(words[1])?) } else { .AddTimbre(one_of([t.lower() for t in TIMBRES], words[1])?) }
+            }))
+            "mute" if n == 2 => out.push(.Song(.Mute(count(words[1])?)))
             "listen" if n == 1 => out.push(.Hear(.PlayOrStop))
             "silence" if n == 1 => out.push(.Hear(.Silence))
             "loop" if n == 1 => out.push(.Hear(.Loop))
@@ -179,6 +227,18 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             }
             "press" if n == 1 || words[n - 1] == "right" => out.push(.Button { down: true, right: n == 2 })
             "release" if n == 1 || words[n - 1] == "right" => out.push(.Button { down: false, right: n == 2 })
+            "arrange" if n == 1 => out.push(.Scene(.Toggle))
+            "choose" if n >= 2 => out.push(.Choose(rest(raw, words[0])))
+            "place" if n == 2 => out.push(.Scene(.Place(words[1].clone())))
+            "zoom" if n == 2 => {
+                let by = number(words[1])?
+                out.push(.Scene(if by > 0.0 { .Zoom(by) } else { .WholeView }))
+            }
+            "set" if n >= 2 => {
+                let field = SCENE_FIELDS[one_of(["name", "x", "y", "scale", "turn", "tint", "tags"], words[1])?]
+                out.push(.Set(field, rest(rest(raw, words[0]), words[1])))
+                out.push(.Scene(.Apply))
+            }
             "scroll" if n == 2 => out.push(.Scroll(number(words[1])?))
             "leave" if n == 1 => out.push(.Window { focused: false })
             "return" if n == 1 => out.push(.Window { focused: true })
@@ -194,6 +254,9 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
     }
     out
 }
+
+/// What follows a word, as it is written.
+priv fn rest(text: str, word: str) -> str { text.trim()[word.len()..text.trim().len()].trim().clone() }
 
 priv fn one_of(names: Vec<str>, name: str) -> u64 fails { BadScript } {
     for i in 0..names.len() { if names[i] == name { return i } }

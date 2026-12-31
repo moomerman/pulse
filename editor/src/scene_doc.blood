@@ -1,0 +1,396 @@
+/// A scene that is open: what is placed in it, which of that is chosen, and what has been done. Nothing here reads or writes a file.
+namespace editor
+
+/// One thing in a scene, and what its part of the file has besides that pulse does not know, as `"key": value`.
+@derive(Eq)
+struct Thing { entry: pulse.SceneEntry, others: Vec<str> = [] }
+
+/// Everything that undo brings back.
+@derive(Eq)
+struct Placement {
+    /// From the lowest to the highest.
+    things: Vec<Thing>
+    chosen: Option<u64> = .None
+}
+
+struct SceneDoc {
+    /// Among the assets.
+    name: str
+    now: Placement
+    /// Of the whole file, as `Thing.others`.
+    others: Vec<str> = []
+    undo: Vec<Placement> = []
+    redo: Vec<Placement> = []
+    /// How it was when something was taken hold of, and where.
+    held: Option<Held> = .None
+    /// Something has happened since it was written. Also in the middle of a drag, so that the game shows that.
+    unsaved: bool = false
+    /// What the file had last, when that was, and when it was written.
+    written: str = ""
+    stamp: str = ""
+    saved: u64 = 0
+    /// Why it cannot be saved, or what the file has become that is no scene.
+    trouble: str = ""
+}
+struct Held { before: Placement, from: pulse.Vec2, at: pulse.Vec2 }
+
+/// What the scene needs to know of a `.sprite` file: how large it is, and where it is held, in its pixels.
+@derive(Eq)
+struct Shape { name: str, width: f32, height: f32, hold: pulse.Vec2 }
+
+priv const MOST_STEPS: u64 = 200
+
+fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
+    let file = pulse.SceneFile.parse(std.bytes.of_str(text))?
+    let all = std.json.decode<std.json.Value>(text) catch { _ => std.json.Value.Null }
+    let parts: Vec<std.json.Value> = []
+    let list = all.get("things") catch { _ => std.json.Value.Null }
+    if list is .List { items } { for i in 0..std.buf.len(items) { parts.push(items[i].clone()) } }
+    let things: Vec<Thing> = []
+    for i in 0..file.things.len() {
+        let others: Vec<str> = []
+        if i < parts.len() {
+            match file.things[i] {
+                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "tags"])
+                .Map { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "tiles", "at", "scale", "base", "key", "rows"])
+            }
+        }
+        things.push(Thing { entry: file.things[i].clone(), others: move others })
+    }
+    let others: Vec<str> = []
+    add_others(mut others, .Some(move all), ["things"])
+    SceneDoc { name: name.clone(), now: Placement { things: move things }, others: move others, written: text.clone() }
+}
+
+/// What goes in the file: a sprite on each line, and the rows of a map below each other.
+fn SceneDoc.text(d: SceneDoc) -> str {
+    let parts: Vec<str> = [thing_text(t) for t in d.now.things]
+    let lines: Vec<str> = [if parts.is_empty() { "\"things\": []" } else { "\"things\": [\n${std.text.join(parts, ",\n")}\n    ]" }]
+    for o in d.others { lines.push(o.clone()) }
+    "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
+}
+
+priv fn thing_text(t: Thing) -> str {
+    match t.entry {
+        .Sprite { sprite: s } => {
+            let fields = first_fields("sprite", s.name, "sprite", s.sprite, s.at, s.scale)
+            if s.turn != 0.0 { fields.push("\"turn\": ${short(s.turn)}") }
+            if s.flip_x { fields.push("\"flip_x\": true") }
+            if s.flip_y { fields.push("\"flip_y\": true") }
+            if s.play != "" { fields.push("\"play\": ${std.json.encode(s.play)}") }
+            if s.tint != "#ffffff" { fields.push("\"tint\": ${std.json.encode(s.tint)}") }
+            if s.hidden { fields.push("\"hidden\": true") }
+            if !s.tags.is_empty() { fields.push("\"tags\": [${std.text.join([std.json.encode(x) for x in s.tags], ", ")}]") }
+            for o in t.others { fields.push(o.clone()) }
+            "        { ${std.text.join(fields, ", ")} }"
+        }
+        .Map { map: m } => {
+            let fields = first_fields("map", m.name, "tiles", m.tiles, m.at, m.scale)
+            if m.base != "" { fields.push("\"base\": ${std.json.encode(m.base)}") }
+            for o in t.others { fields.push(o.clone()) }
+            let key: Vec<str> = []
+            for (letter, tile) in m.key.entries() { key.push("${std.json.encode(letter)}: ${std.json.encode(tile)}") }
+            let rows: Vec<str> = ["                ${std.json.encode(r)}" for r in m.rows]
+            let list = if rows.is_empty() { "[]" } else { "[\n${std.text.join(rows, ",\n")}\n            ]" }
+            "        {\n            ${std.text.join(fields, ", ")},\n            \"key\": { ${std.text.join(key, ", ")} },\n            \"rows\": $list\n        }"
+        }
+    }
+}
+
+priv fn first_fields(kind: str, name: str, of_what: str, file: str, at: pulse.Vec2, scale: f32) -> Vec<str> {
+    let fields: Vec<str> = ["\"kind\": \"$kind\""]
+    if name != "" { fields.push("\"name\": ${std.json.encode(name)}") }
+    fields.push("\"$of_what\": ${std.json.encode(file)}")
+    if at != pulse.Vec2.ZERO { fields.push("\"at\": { \"x\": ${short(at.x)}, \"y\": ${short(at.y)} }") }
+    if scale != 1.0 { fields.push("\"scale\": ${short(scale)}") }
+    fields
+}
+
+/// A number with two decimals at most: nobody places a thing more finely.
+fn short(x: f32) -> str { number_text(std.f64.round(x.to_f64() * 100.0) / 100.0) }
+
+fn Thing.name(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.name, .Map { map } => map.name } }
+fn Thing.at(t: Thing) -> pulse.Vec2 { match t.entry { .Sprite { sprite } => sprite.at, .Map { map } => map.at } }
+/// The `.sprite` file, as the scene names it.
+fn Thing.file(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.sprite, .Map { map } => map.tiles } }
+
+/// Its name, or that of its sprite.
+fn Thing.called(t: Thing) -> str {
+    let name = t.name().to_owned()
+    if name != "" { return name }
+    let file = t.file().to_owned()
+    without_ending(base_name(file))
+}
+
+fn SceneDoc.chosen(d: SceneDoc) -> Option<view Thing> {
+    let .Some(i) = d.now.chosen else { return .None }
+    if i < d.now.things.len() { .Some(d.now.things[i]) } else { .None }
+}
+
+/// The corners of a thing in the scene, clockwise from what is its top left before it is turned. `.None` without its sprite.
+fn corners_of(t: Thing, shapes: [Shape]) -> Option<[pulse.Vec2; 4]> {
+    let k = 0u64
+    while k < shapes.len() && shapes[k].name != t.file() { k += 1 }
+    if k == shapes.len() { return .None }
+    match t.entry {
+        .Sprite { sprite: s } => {
+            let x = if s.flip_x { shapes[k].width - shapes[k].hold.x } else { shapes[k].hold.x }
+            let y = if s.flip_y { shapes[k].height - shapes[k].hold.y } else { shapes[k].hold.y }
+            let area = pulse.Rect { x: -x * s.scale, y: -y * s.scale, w: shapes[k].width * s.scale, h: shapes[k].height * s.scale }
+            let corners = area.corners()
+            for c in mut corners { c = c.rotated(s.turn * std.f32.PI / 180.0).add(s.at) }
+            .Some(corners)
+        }
+        .Map { map: m } => {
+            let longest = 0u64
+            for r in m.rows {
+                let n = 0u64
+                for _ in std.text.chars(r) { n += 1 }
+                longest = std.num.max(longest, n)
+            }
+            .Some(pulse.Rect { x: m.at.x, y: m.at.y, w: longest.to_f32() * shapes[k].width * m.scale, h: m.rows.len().to_f32() * shapes[k].height * m.scale }.corners())
+        }
+    }
+}
+
+/// The highest sprite at a point, or else the highest map there. A sprite is easy to hit then, also below the crowns of trees.
+/// `moved` is what the game has moved: that is hit where it is shown.
+fn SceneDoc.find_at(d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = []) -> Option<u64> {
+    let map: Option<u64> = .None
+    let i = d.now.things.len()
+    while i > 0 {
+        i -= 1
+        let is_map = d.now.things[i].entry is .Map { .. }
+        if is_map && map is .Some(_) { continue }
+        if corners_of(d.now.things[i], shapes) is .Some(c) { if is_within(c, at.sub(moved_by(moved, i))) && (!is_map || d.has_tile_at(i, at, shapes)) {
+            if !is_map { return .Some(i) }
+            map = .Some(i)
+        } }
+    }
+    map
+}
+
+/// Whether a map has a tile there. One that is above others may be empty for the most part.
+priv fn SceneDoc.has_tile_at(d: SceneDoc, thing: u64, at: pulse.Vec2, shapes: [Shape]) -> bool {
+    if d.now.things[thing].entry is .Map { map: m } {
+        if m.base != "" { return true }
+        for s in shapes { if s.name == m.tiles {
+            let x = ((at.x - m.at.x) / (s.width * m.scale)).to_u64()
+            let y = ((at.y - m.at.y) / (s.height * m.scale)).to_u64()
+            if y >= m.rows.len() { return false }
+            let k = 0u64
+            for c in std.text.chars(m.rows[y]) {
+                if k == x { return c != ' ' && c != '.' || m.key.contains(std.text.from_scalar(c)) }
+                k += 1
+            }
+        } }
+    }
+    false
+}
+
+/// How far the game has moved a thing from where the file has it.
+fn moved_by(moved: [pulse.MovedSprite], thing: u64) -> pulse.Vec2 {
+    for m in moved { if m.thing.to_u64() == thing { return m.by } }
+    pulse.Vec2.ZERO
+}
+
+/// In a rectangle that may be turned.
+priv fn is_within(corners: [pulse.Vec2; 4], at: pulse.Vec2) -> bool {
+    let p = at.sub(corners[0])
+    let u = corners[1].sub(corners[0])
+    let v = corners[3].sub(corners[0])
+    let x = p.dot(u)
+    let y = p.dot(v)
+    x >= 0.0 && x < u.dot(u) && y >= 0.0 && y < v.dot(v)
+}
+
+fn SceneDoc.choose(mut d: SceneDoc, which: Option<u64>) {
+    d.now.chosen = if which is .Some(i) { if i < d.now.things.len() { .Some(i) } else { .None } } else { .None }
+}
+
+/// Takes hold of what is at a point, and chooses it. A map is only chosen: whoever wants to drag a sprite would often drag the
+/// ground instead. Its place is in its settings.
+fn SceneDoc.press(mut d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = []) {
+    d.release()
+    d.choose(d.find_at(at, shapes, moved))
+    let start = if d.chosen() is .Some(t) { if t.entry is .Sprite { .. } { t.at() } else { return } } else { return }
+    d.held = .Some(Held { before: d.now.clone(), from: at, at: start })
+}
+
+/// `free` is without the grid of whole points.
+fn SceneDoc.drag(mut d: SceneDoc, to: pulse.Vec2, free: bool) {
+    let at = if d.held is .Some(h) { h.at.add(to.sub(h.from)) } else { return }
+    d.put_at(if free { at } else { pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) } })
+}
+
+/// The end of a drag. If the thing is elsewhere now, that is one step to undo.
+fn SceneDoc.release(mut d: SceneDoc) {
+    let .Some(h) = d.held.take() else { return }
+    let Held { before, .. } = move h
+    d.done(move before)
+}
+
+/// The thing goes back to where it was taken.
+fn SceneDoc.give_up(mut d: SceneDoc) {
+    let .Some(h) = d.held.take() else { return }
+    let Held { before, .. } = move h
+    d.unsaved = d.unsaved || before.things != d.now.things
+    d.now = move before
+}
+
+priv fn SceneDoc.put_at(mut d: SceneDoc, at: pulse.Vec2) {
+    let .Some(i) = d.now.chosen else { return }
+    if d.now.things[i].at() == at { return }
+    d.unsaved = true
+    d.now.things[i].entry = match d.now.things[i].entry {
+        .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { at, ..sprite.clone() } }
+        .Map { map } => .Map { map: pulse.SceneMap { at, ..map.clone() } }
+    }
+}
+
+/// Remembers how it was, if it is different now.
+priv fn SceneDoc.done(mut d: SceneDoc, move before: Placement) {
+    if before.things == d.now.things { return }
+    d.undo.push(move before)
+    if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
+    d.redo.clear()
+    d.unsaved = true
+}
+
+/// Another program has written the file. That is one step to undo, too.
+fn SceneDoc.reload(mut d: SceneDoc, move newer: SceneDoc) {
+    d.release()
+    let SceneDoc { now, others, written, .. } = move newer
+    let chosen: Option<u64> = if d.chosen() is .Some(t) { place_named(now.things, t.name(), d.now.chosen ?? 0) } else { .None }
+    let now = Placement { chosen, ..now }
+    d.done(std.mem.replace(mut d.now, move now))
+    d.others = move others
+    d.written = move written
+    d.unsaved = false
+    d.trouble = ""
+}
+
+/// The first thing that is called so.
+fn SceneDoc.thing_called(d: SceneDoc, name: str) -> Option<u64> {
+    for i in 0..d.now.things.len() { if d.now.things[i].called() == name { return .Some(i) } }
+    .None
+}
+
+/// The thing of this name, or of this number if it has none.
+priv fn place_named(things: [Thing], name: str, i: u64) -> Option<u64> {
+    if name != "" { for k in 0..things.len() { if things[k].name() == name { return .Some(k) } } }
+    if name == "" && i < things.len() { .Some(i) } else { .None }
+}
+
+fn SceneDoc.step_back(mut d: SceneDoc) {
+    d.release()
+    let .Ok(p) = try d.undo.pop() else { return }
+    d.redo.push(std.mem.replace(mut d.now, move p))
+    d.unsaved = true
+}
+
+fn SceneDoc.step_forward(mut d: SceneDoc) {
+    d.release()
+    let .Ok(p) = try d.redo.pop() else { return }
+    d.undo.push(std.mem.replace(mut d.now, move p))
+    d.unsaved = true
+}
+
+/// What can be done to the chosen thing.
+enum Arrange {
+    Nudge(f32, f32), PlaceAt(pulse.Vec2)
+    Rename(str), Scale(f32), Turn(f32), FlipX, FlipY, Play(str), Tint(str), Hide, Tags(Vec<str>)
+    Raise, Lower, Duplicate, Remove
+}
+
+/// Changes the chosen thing, as one step to undo. Returns why not, or `""`.
+fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
+    d.release()
+    let .Some(i) = d.now.chosen else { return "Nothing is chosen." }
+    let before = d.now.clone()
+    match what {
+        .Nudge(x, y) => d.put_at(d.now.things[i].at().add(.{ x, y }))
+        .PlaceAt(at) => d.put_at(at)
+        .Rename(name) => {
+            let wanted = name.trim().clone()
+            for k in 0..d.now.things.len() { if k != i && wanted != "" && d.now.things[k].name() == wanted { return "Another thing in this scene is called $wanted." } }
+            d.now.things[i].entry = match d.now.things[i].entry {
+                .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { name: move wanted, ..sprite.clone() } }
+                .Map { map } => .Map { map: pulse.SceneMap { name: move wanted, ..map.clone() } }
+            }
+        }
+        .Scale(scale) => {
+            if !(scale > 0.0 && scale <= 100.0) { return "The scale should be more than 0, and 100 at most." }
+            d.now.things[i].entry = match d.now.things[i].entry {
+                .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { scale, ..sprite.clone() } }
+                .Map { map } => .Map { map: pulse.SceneMap { scale, ..map.clone() } }
+            }
+        }
+        .Raise => { if i + 1 < d.now.things.len() { d.swap(i, i + 1) } }
+        .Lower => { if i > 0 { d.swap(i, i - 1) } }
+        .Remove => {
+            let _ = try d.now.things.remove(i)
+            d.now.chosen = .None
+        }
+        .Duplicate => {
+            let copy = d.now.things[i].clone()
+            let old = d.now.things[i].name().to_owned()
+            let name = d.free_name(old)
+            // A little beside it, so that it shows. A map goes right above the other.
+            copy.entry = match copy.entry {
+                .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { name: move name, at: sprite.at.add(.{ x: 16.0, y: 16.0 }), ..sprite.clone() } }
+                .Map { map } => .Map { map: pulse.SceneMap { name: move name, ..map.clone() } }
+            }
+            let _ = try d.now.things.insert(i + 1, move copy)
+            d.now.chosen = .Some(i + 1)
+        }
+        _ => {
+            let s = if d.now.things[i].entry is .Sprite { sprite } { sprite.clone() } else { return "A map does not have that." }
+            match what {
+                .Turn(turn) => { s.turn = turn - std.f32.floor(turn / 360.0) * 360.0 }
+                .FlipX => { s.flip_x = !s.flip_x }
+                .FlipY => { s.flip_y = !s.flip_y }
+                .Play(play) => { s.play = play.clone() }
+                .Tint(tint) => { s.tint = tint.clone() }
+                .Hide => { s.hidden = !s.hidden }
+                .Tags(tags) => { s.tags = tags.clone() }
+                _ => {}
+            }
+            d.now.things[i].entry = .Sprite { sprite: move s }
+        }
+    }
+    d.done(move before)
+    ""
+}
+
+priv fn SceneDoc.swap(mut d: SceneDoc, i: u64, k: u64) {
+    let one = d.now.things[i].clone()
+    d.now.things[i] = d.now.things[k].clone()
+    d.now.things[k] = move one
+    d.now.chosen = .Some(k)
+}
+
+priv fn SceneDoc.is_free(d: SceneDoc, name: str) -> bool { !(std.slice.any(d.now.things) { t => t.name() == name }) }
+
+/// `wanted`, or with a number after it if there is one already. The number that it ends in makes way: `apple 3` for another `apple 1`.
+priv fn SceneDoc.free_name(d: SceneDoc, wanted: str) -> str {
+    if wanted == "" { return "" }
+    if d.is_free(wanted) { return wanted.clone() }
+    let end = wanted.len()
+    let bytes: [u8] = wanted
+    while end > 0 && bytes[end - 1] >= '0' && bytes[end - 1] <= '9' { end -= 1 }
+    let stem = wanted[0..end].trim().clone()
+    for n in 2..100000u32 { if d.is_free("$stem $n") { return "$stem $n" } }
+    wanted.clone()
+}
+
+/// Places a sprite above all others, and chooses it. `file` is the name of its `.sprite` file, from the scene's folder.
+fn SceneDoc.add(mut d: SceneDoc, file: str, at: pulse.Vec2, scale: f32) {
+    d.release()
+    let before = d.now.clone()
+    let name = d.free_name(without_ending(base_name(file)))
+    let at = pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) }
+    d.now.things.push(Thing { entry: .Sprite { sprite: pulse.SceneSprite { name: move name, sprite: file.clone(), at, scale } } })
+    d.now.chosen = .Some(d.now.things.len() - 1)
+    d.done(move before)
+}

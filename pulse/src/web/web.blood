@@ -271,15 +271,23 @@ priv fn asset_name(loading: u64, i: u32, mut out: [u8]) -> u32 {
     copy_text(std.hot.try_with_box<Loading, str>(loading) { l => l.wanted.get_cloned(i.to_u64()) ?? "" } ?? "", mut out)
 }
 
-/// Takes the contents of that file.
+/// Takes the contents of that file. If it names others, `web_asset_name` has them now, after those that it had.
 @export("web_asset")
 priv fn asset(loading: u64, i: u32, bytes: [u8]) -> u32 {
     let taken = std.hot.try_with_box_mut<Loading, bool>(loading) { mut l =>
         let known = i.to_u64() < l.wanted.len()
-        if known { l.bundle.insert(l.wanted[i.to_u64()].clone(), bytes.to_vec()) }
+        if known { take_file(mut l, i.to_u64(), bytes) }
         known
     }
     flag(taken ?? false)
+}
+
+priv fn take_file(mut l: Loading, i: u64, bytes: [u8]) {
+    let name = l.wanted[i].clone()
+    let wanted = std.mem.take(mut l.wanted)
+    pulse.internal.Access.want_named<pulse.internal.Granted>(mut wanted, l.bundle, name, bytes)
+    l.wanted = move wanted
+    l.bundle.insert(name, bytes.to_vec())
 }
 
 /// Why the game cannot be played, after `Op.Open` returned false: its length, and the text if `out` has room.

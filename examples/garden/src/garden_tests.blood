@@ -19,14 +19,14 @@ priv fn played() -> pulse.Headless<Garden> needs { std.sys.Fs } fails { pulse.Er
 test "a flower that is planted grows, and the bee collects its nectar" {
     provide { std.sys.Host } {
         let h = played()?
-        assert h.played() == ["wind.sound", "plant.sound"]
+        assert h.played() == ["wind.sound", "meadow.song", "plant.sound"]
         assert h.game.state.flowers.len() == 1 && h.game.state.flowers[0].blooms()
         assert h.game.state.bee == pulse.Vec2 { x: 400.0, y: 100.0 } && h.game.state.nectar == 0
         h.send(.Key { key: .Right, down: false })
         h.send(.Key { key: .Left, down: true })
         let _ = h.run(10, Garden.update)
         assert h.game.state.nectar == 1 && !h.game.state.flowers[0].blooms() && h.game.state.goes_left
-        assert h.played() == ["wind.sound", "plant.sound", "nectar.sound"]
+        assert h.played() == ["wind.sound", "meadow.song", "plant.sound", "nectar.sound"]
     }
 }
 
@@ -75,8 +75,8 @@ test "the player's export shows the same picture, and again after going through 
         assert i.picture(painter) { mut call => garden.hot.game(mut call) }? == expected
         let text = i.save() { mut call => garden.hot.game(mut call) }?
         i.close() { mut call => garden.hot.game(mut call) }
-        // The wind goes on from where it was.
-        assert text.contains("wind.sound")
+        // The wind and the music go on from where they were.
+        assert text.contains("wind.sound") && text.contains("meadow.song")
         let j = pulse.hot.Instance.open(config, .Some(text)) { mut call => garden.hot.game(mut call) }?
         assert j.picture(painter) { mut call => garden.hot.game(mut call) }? == expected
         let .Some(speaker) = pulse.hot.SpeakerBox.open() else { return }
