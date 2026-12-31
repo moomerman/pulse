@@ -517,7 +517,7 @@ or how to make an effect without any recording, `hop.sound`:
 
 | `Window.sounds` | |
 |---|---|
-| `play(sound, volume, pitch, pan, loops, fade)` | Plays it, also if it is playing already. All but the sound may be left out. `pitch` is in semitones and `pan` goes from -1, left, to 1, right |
+| `play(sound, volume, pitch, pan, loops, fade, at)` | Plays it, also if it is playing already. All but the sound may be left out. `pitch` is in semitones and `pan` goes from -1, left, to 1, right. `at` begins at so many seconds of the recording |
 | `music(sound, fade)` | Plays this over and over instead of any other music, and fades from one to the other. If it is on already it just goes on, so call it in every update |
 | `stop(sound, fade)`, `stop_all(fade)` | Fades out, as long as the file says or for `.Some(seconds)` |
 | `start(sound, ...)` | `play` that returns a `pulse.Playing`, for `change(playing, options)`, `stop_one(playing)` and `is_one_playing(playing)`: an engine that speeds up, for instance |
@@ -765,7 +765,7 @@ The editor builds the player and the game itself, into `.editor/` in the project
 
 All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
-The line at the bottom has the last build and what became of the state, and the panel on the right the speed and what the game prints. On the left are the project's [sprites](#drawing-sprites), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
+The line at the bottom has the last build and what became of the state, and the panel on the right the speed and what the game prints. On the left are the project's [sprites](#drawing-sprites) and [sounds](#sounds-in-the-editor), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
 
 **Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end (on Linux only with `--offscreen`), and `--do` carries out actions (`--do help` lists them):
 
@@ -815,6 +815,31 @@ Below, it stands beside your other sprites, as large as they are. "Add to the pr
 
 ```sh
 editor/editor examples/garden --offscreen --do "import ~/ladybird.jpg; pixels 24; colours 8; wait 2; print; screenshot /tmp/a.png; add; wait 2; print"
+```
+
+### Sounds in the editor
+
+The plus beside "Sounds" makes an effect, or takes in a recording: WAV, MP3 or FLAC from anywhere, up to ten minutes, which is copied into the assets. On macOS it takes M4A, AAC and AIFF too, and makes a WAV file of them. A click in the list opens a sound. The editor plays it by itself, also while the game is paused, and **every change is saved** as soon as the slider stands still, in a [`.sound` file](#sound) that the game hears a moment later. The recording is never changed.
+
+| Key | |
+|---|---|
+| Space | Plays from the start, or from where the recording was clicked last, and stops |
+| Esc | Stops, and the next time it plays from the start |
+| ⌘Z, ⇧⌘Z | Undo and redo, 200 steps |
+
+**A recording** has two white marks for what is played of it, and two yellow ones for what goes round once the round arrow is on. Drag them, or type their times, such as `4.3` or `1:04.3`. A click anywhere else plays from there.
+
+| | |
+|---|---|
+| Trim silence | Moves the white marks to where something is heard |
+| Even out the level | Sets the volume so that it is about as loud as other sounds |
+| Find a loop | Looks for two places that sound alike, so that nobody hears where it goes round |
+
+**An effect** begins with one of the buttons above it, which make another one each time, and then has sliders for its shape, pitch and tone. "Play after every change" lets you hear each. On the right are eight others that are like it: point at one to hear it, and click to keep it. "Change" is how far they may be from it.
+
+```sh
+editor/editor examples/garden --offscreen --do "effect hit; start hit; turn fall 0.3; wait 20; print; screenshot /tmp/a.png"
+editor/editor examples/garden --offscreen --do "open wind.sound; mark from 0.5; find-loop; wait 20; print"
 ```
 
 ### A project
@@ -950,7 +975,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `player/` | The program that runs a game for an editor |
 | `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
 | `watch/` | `supervisor` as a program that prints, without a window |
-| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them |
+| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them |
 | `templates/game/`, `tools/new_game.sh` | [A new project](#a-project), and what makes one |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |

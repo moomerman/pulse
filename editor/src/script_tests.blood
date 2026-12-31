@@ -46,3 +46,10 @@ test "when a goal is reached" {
     let again = Facts { failures: 2, ..f }
     assert Goal.Died.is_reached(again, 1) && !Goal.Died.is_reached(again, 2)
 }
+
+test "a sound has words too" {
+    let s = parse_script("effect hit; start power-up; tone noise; turn fall 0.4; mark loop-from 1.5; find-loop; like 2; listen")?
+    assert s[0] is .NewSound(n) && n == "hit" && s[1] is .Hear(p) && p == .Preset(5) && s[2] is .Hear(t) && t == .Tone(4)
+    assert s[3] is .Turn(k, _) && k == .Fall && s[4] is .Mark(m, at) && m == .LoopFrom && at == 1.5 && s.len() == 8
+    assert complaint("start fireworks").contains("fireworks") && complaint("turn fun 1").contains("fun") && complaint("mark end 1").contains("end")
+}

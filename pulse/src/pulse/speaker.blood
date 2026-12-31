@@ -30,3 +30,15 @@ pub fn Speaker.resume(mut s: Speaker) needs { Offscreen } { s.device.pause(false
 
 /// Whether there is a sound device, and something has been played on it.
 pub fn Speaker.is_heard(s: Speaker) -> bool needs { Offscreen } { s.device.is_heard() }
+
+/// A recording as numbers from -1 to 1, those of all channels in turn. For tools that show one: a game has no need of it, and a browser has
+/// none.
+pub struct Samples { pub channels: u32, pub rate: u32, pub data: Vec<f32> }
+
+/// Decodes a WAV, MP3 or FLAC file. Ten minutes in stereo take 200 MB.
+pub fn Samples.decode(bytes: [u8]) -> Samples needs { Offscreen } fails { Error } {
+    let _ = recording_seconds(bytes)?
+    let .Some((channels, rate, data)) = internal.unpack_recording(bytes) else { fail asset_error("the recording is damaged") }
+    if channels == 0 || rate == 0 { fail asset_error("the recording is damaged") }
+    Samples { channels, rate, data: move data }
+}

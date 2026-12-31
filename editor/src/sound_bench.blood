@@ -1,0 +1,90 @@
+/// Plays the sound that is open, in the editor itself: also while the game is paused, or does not build.
+namespace editor
+
+/// A game that does nothing but be heard.
+priv struct Listen { sound: pulse.Sound, stops: bool = false, over: bool = false }
+
+priv fn Listen.update(mut g: Listen, mut w: pulse.Window, _dt: f32) {
+    if g.stops { w.sounds.stop(g.sound, .Some(0.02)) }
+    g.over = !w.sounds.is_playing(g.sound)
+}
+
+impl pulse.Game for Listen { fn draw(_g: Listen, mut _c: pulse.Canvas) {} }
+
+struct Bench {
+    speaker: Option<pulse.Speaker> = .None
+    game: Option<pulse.Headless<Listen>> = .None
+    file: pulse.SoundFile = pulse.SoundFile {}
+    seconds: f64 = 0.0
+    /// Where it has begun, and when.
+    at: f64 = 0.0
+    began: u64 = 0
+    before: u64 = 0
+    /// Which sound it is: the name of the one that is open, or nothing for one that is like it.
+    name: str = ""
+    played: u64 = 0
+}
+
+/// Plays it from `at`, instead of what is playing.
+fn Bench.play(mut b: Bench, name: str, file: pulse.SoundFile, seconds: f64, bytes: Vec<u8>, at: Option<f64>, now: u64) needs { pulse.Offscreen } {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("it.sound", std.bytes.of_str(std.json.encode(file)))
+    if file.file is .Some(recording) { assets.insert(recording, bytes.clone()) }
+    let made = try pulse.Headless.new({ mut a =>
+        let sound = a.sound("it.sound")?
+        a.sounds.play(sound, at: at)
+        Listen { sound }
+    }, .{ assets })
+    let .Ok(h) = move made else { return }
+    b.game = .Some(move h)
+    b.file = file.clone()
+    b.seconds = seconds
+    b.at = at ?? file.part(seconds).0
+    b.began = now
+    b.before = now
+    b.name = name.clone()
+    b.played += 1
+    b.speak()
+}
+
+/// The speaker is opened for the first sound, and stays.
+priv fn Bench.speak(mut b: Bench) needs { pulse.Offscreen } {
+    let speaker = match move b.speaker.take() { .Some(s) => move s, .None => pulse.Speaker.new() }
+    if b.game.take() is .Some(h) {
+        speaker.play(mut h)
+        b.game = .Some(move h)
+    }
+    if move std.mem.replace(mut b.speaker, .Some(move speaker)) is .Some(old) { pulse.Speaker.release(move old) }
+}
+
+fn Bench.stop(mut b: Bench) needs { pulse.Offscreen } {
+    if b.game.take() is .Some(h) {
+        h.game.stops = true
+        let _ = h.step_by(0.0, Listen.update)
+        b.game = .Some(move h)
+        b.speak()
+        b.game = .None
+    }
+}
+
+/// Once in each turn. True if something is playing.
+fn Bench.turn(mut b: Bench, now: u64) -> bool needs { pulse.Offscreen } {
+    let .Some(h) = b.game.take() else { return false }
+    let _ = h.step_by((now - std.num.min(b.before, now)).to_f64() / 1.0e9, Listen.update)
+    b.before = now
+    if h.game.over { return false }
+    b.game = .Some(move h)
+    b.speak()
+    true
+}
+
+/// Where in the recording it is now, if `name` is playing.
+fn Bench.place(b: Bench, name: str, now: u64) -> Option<f64> {
+    if b.game is .None || b.name != name { return .None }
+    .Some(place_after(b.file, b.seconds, b.at, (now - std.num.min(b.began, now)).to_f64() / 1.0e9))
+}
+
+fn Bench.close(move b: Bench) needs { pulse.Offscreen } {
+    let Bench { speaker, .. } = move b
+    if move speaker is .Some(s) { pulse.Speaker.release(move s) }
+}

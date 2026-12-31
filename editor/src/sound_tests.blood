@@ -1,0 +1,329 @@
+namespace editor
+
+/// A second of quiet, two of a tone that gets louder and softer twice, and half a second of quiet.
+priv fn tone() -> Wave {
+    let data = Vec.with_capacity<f32>(28000)
+    for i in 0..28000u64 {
+        let t = i.to_f64() / 8000.0
+        let on = t >= 1.0 && t < 3.0
+        data.push(if on { ((0.2 + 0.1 * std.f64.sin(t * std.f64.PI * 2.0)) * std.f64.sin(t * 440.0 * std.f64.PI)).to_f32() } else { 0.0 })
+    }
+    Wave { rate: 8000, data }
+}
+
+priv fn recorded() -> SoundDoc { SoundDoc.open("wind.sound", "wind.wav", pulse.SoundFile { file: .Some("wind.wav") }, "{ \"file\": \"wind.wav\", \"mine\": [1] }", tone(), []) }
+priv fn made() -> SoundDoc { SoundDoc.open("hit.sound", "", pulse.SoundFile { effect: .Some(pulse.Effect { hold: 0.1, fall: 0.3 }) }, "{}", Wave.of_effect(pulse.Effect { hold: 0.1, fall: 0.3 }), []) }
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn near(a: f64, b: f64, most: f64) -> bool { std.f64.abs(a - b) <= most }
+
+test "silence is trimmed, the level evened out, and a loop is where it does not click" {
+    let d = recorded()
+    d.trim_silence(SECOND)
+    assert near(d.at(.From), 1.0, 0.02) && near(d.at(.To), 3.0, 0.04)
+    d.even_out(2 * SECOND)
+    assert d.file.volume > 1.0 && d.file.volume <= 2.0
+    d.find_loop(3 * SECOND)
+    let (a, b) = (d.at(.LoopFrom), d.at(.LoopTo))
+    assert d.file.loops && a >= 1.0 && b <= 3.02 && b - a > 0.8
+    // Whole waves of the tone, and whole ones of its loudness, to a sample or two.
+    let waves = (b - a) * 220.0
+    assert near(waves, std.f64.round(waves), 0.1)
+    assert near(d.wave.data[(a * 8000.0).to_u64()].to_f64(), d.wave.data[(b * 8000.0).to_u64()].to_f64(), 0.05)
+    d.file.check(d.seconds())?
+    for _ in 0..3 { d.step_back(4 * SECOND) }
+    assert d.file == (pulse.SoundFile { file: .Some("wind.wav") }) && d.undo.is_empty()
+    for _ in 0..3 { d.step_forward(4 * SECOND) }
+    assert d.at(.LoopTo) == b
+}
+
+test "marks stay in order wherever they are dragged" {
+    let d = recorded()
+    d.toggle_loop(SECOND)
+    let rng = std.rand.seeded(5)
+    for i in 0..300u64 {
+        let m = [Mark.From, .To, .LoopFrom, .LoopTo][rng.range_f64(0.0, 3.999).to_u64()]
+        d.move_mark(m, rng.range_f64(-1.0, 5.0), SECOND + i)
+        let (from, to, a, b) = (d.at(.From), d.at(.To), d.at(.LoopFrom), d.at(.LoopTo))
+        assert from >= 0.0 && from <= a && a < b && b <= to && to <= 3.5
+        d.file.check(d.seconds())?
+    }
+}
+
+test "a drag is one step to undo, also a slow one, and the next drag is another" {
+    let d = recorded()
+    d.held = .Some(.From)
+    for i in 1..5u64 { d.move_mark(.From, 0.1 * i.to_f64(), 3 * i * SECOND) }
+    d.let_go()
+    assert d.undo.len() == 1
+    d.held = .Some(.From)
+    d.move_mark(.From, 0.7, 12 * SECOND + 1)
+    d.let_go()
+    assert d.undo.len() == 2
+    d.turn_knob(.Volume, 0.5, 20 * SECOND)
+    d.turn_knob(.Volume, 0.6, 20 * SECOND + 1000)
+    d.turn_knob(.Volume, 0.7, 22 * SECOND)
+    assert d.undo.len() == 4
+}
+
+test "a slider comes back to where it was, and says it in words" {
+    let f = pulse.SoundFile { effect: .Some(pulse.Effect {}) }
+    for name in ["volume", "vary-pitch", "rise", "hold", "fall", "punch", "note", "slide", "jump", "jump-at", "width", "low-cut", "high-cut", "wobble", "how-fast"] {
+        let k = knob_named(name).get()?
+        for i in 0..21u32 {
+            let place = i.to_f32() / 20.0
+            let d = SoundDoc.open("x.sound", "", f.clone(), "{}", Wave.of_effect(pulse.Effect {}), [])
+            d.turn_knob(k, k.value_at(place), SECOND)
+            let x = k.value(d.file)
+            assert near(k.value_at(k.place(d.file)), x, std.f64.abs(x) * 0.001)
+            assert k.text(d.file) != ""
+            d.file.check(d.seconds())?
+        }
+    }
+    assert Knob.Note.text(pulse.SoundFile { effect: .Some(pulse.Effect { note: 69.0 }) }) == "A4"
+}
+
+test "every beginning and everything like it can be played, and is written as it is" {
+    let rng = std.rand.seeded(1)
+    for i in 0..60u64 {
+        let e = if i % 9 == 8 { surprise(mut rng) } else { preset(i % 9, mut rng) }
+        e.check()?
+        let other = effect_like(e, (i % 11).to_f64() / 10.0, mut rng)
+        other.check()?
+        for x in [e.clone(), other] {
+            let f = pulse.SoundFile { effect: .Some(x.clone()), vary: 0.5 }
+            assert pulse.SoundFile.parse(std.bytes.of_str(sound_text(f, "{}")))? == f
+            let loudest = 0.0f32
+            for s in x.samples() { loudest = std.f32.max(loudest, std.f32.abs(s)) }
+            assert loudest <= 1.0 && loudest > 0.02
+        }
+    }
+}
+
+test "what is not pulse's stays in the file" {
+    let d = recorded()
+    d.set_group("music", SECOND)
+    d.move_mark(.From, 0.25, SECOND)
+    let text = sound_text(d.file, d.text)
+    assert text.contains("\"mine\"") && pulse.SoundFile.parse(std.bytes.of_str(text))? == d.file
+    assert d.code()[5] == "w.sounds.music(g.wind)"
+}
+
+test "times are typed as they are said" {
+    assert parse_time("4.3") == .Some(4.3) && parse_time(" 1:04.5 ") == .Some(64.5) && parse_time("0:01.1") == .Some(1.1)
+    for bad in ["", "x", "-1", "1:2:3", ":", "nan"] { assert parse_time(bad) is .None }
+    for x in [0.0f64, 1.1, 59.999, 60.0, 64.5, 599.25] { assert near(parse_time(time_text(x)) ?? -1.0, x, 0.0006) }
+    let d = recorded()
+    d.typed[0] = "soon"
+    d.apply_time(.From, SECOND)
+    assert d.trouble != "" && d.typed[0] == "0" && !d.unsaved
+    d.typed[0] = "0:01.5"
+    d.apply_time(.From, SECOND)
+    assert d.at(.From) == 1.5 && d.trouble == "" && d.unsaved
+}
+
+test "where it is, after some time" {
+    let f = pulse.SoundFile { loops: true, from: .Some(1.0), loop_from: .Some(2.0), loop_to: .Some(3.0) }
+    assert place_after(f, 5.0, 1.0, 1.5) == 2.5 && near(place_after(f, 5.0, 1.0, 2.25), 2.25, 0.0001) && near(place_after(f, 5.0, 1.0, 7.5), 2.5, 0.0001)
+    assert place_after(pulse.SoundFile { to: .Some(2.0) }, 5.0, 0.5, 9.0) == 2.0
+}
+
+// The window.
+
+priv fn with_sounds() -> Editor {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 }, sounds: [recorded(), made()] }
+    e.go_to_sound(0)
+    e
+}
+
+priv fn drawn_sound(e: Editor, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene
+}
+
+priv fn point(r: ui.Rect, move kind: ui.InputKind, x: f32, y: f32) -> ui.InputEvent { ui.InputEvent { kind, x: x * r.w, y: y * r.h, rect: r, mods: ui.Mods {}, time_ns: 0 } }
+
+test "both screens fit in every window" {
+    for (w, h) in [(1344.0f32, 754.0f32), (700.0, 500.0), (2400.0, 1300.0), (900.0, 560.0), (300.0, 200.0)] {
+        for which in 0..2u64 {
+            let e = with_sounds()
+            e.go_to_sound(which)
+            let scene = drawn_sound(e, w, h)
+            let .Some(r) = scene.rect_of(wave_id()) else { assert false }
+            let .Some(around) = scene.rect_of(sound_id()) else { assert false }
+            assert r.x >= around.x && r.x + r.w <= around.x + around.w + 0.1 && r.h >= 90.0
+            assert scene.rect_of(game_id()) is .None && (scene.rect_of(canvas_id()) is .None)
+        }
+    }
+}
+
+test "a mark is dragged, and a click elsewhere plays from there" {
+    let e = with_sounds()
+    let scene = drawn_sound(e, 1344.0, 754.0)
+    let r = scene.rect_of(wave_id()).get()?
+    e.point_at_wave(point(r, .Down { button: .Left, clicks: 1 }, 0.002, 0.2), SECOND)
+    assert e.sounds[0].held == .Some(.From) && e.ears.ask is .None
+    e.point_at_wave(point(r, .Move, 0.5, 0.2), SECOND)
+    e.point_at_wave(point(r, .Up { button: .Left }, 0.5, 0.2), SECOND)
+    assert near(e.sounds[0].at(.From), 1.75, 0.01) && e.sounds[0].held is .None
+    e.point_at_wave(point(r, .Down { button: .Left, clicks: 1 }, 0.8, 0.2), SECOND)
+    assert near(e.sounds[0].cursor ?? 0.0, 2.8, 0.01) && e.ears.ask == .Some(.Whole)
+    e.point_at_wave(point(r, .Move, 0.9, 0.2), SECOND)
+    assert near(e.sounds[0].at(.From), 1.75, 0.01)
+}
+
+test "one like it is heard under the pointer, and kept with a click" {
+    let e = with_sounds()
+    e.go_to_sound(1)
+    let scene = drawn_sound(e, 1344.0, 754.0)
+    let r = scene.rect_of(like_id(e.sounds[1], 3)).get()?
+    e.ears.ask = .None
+    e.point_at_like(3, point(r, .Move, 0.5, 0.5), SECOND)
+    assert e.ears.ask == .Some(.Like(3))
+    e.ears.ask = .None
+    e.point_at_like(3, point(r, .Move, 0.6, 0.5), SECOND)
+    assert e.ears.ask is .None
+    let wanted = e.sounds[1].likes[3].effect.clone()
+    e.point_at_like(3, point(r, .Down { button: .Left, clicks: 1 }, 0.6, 0.5), SECOND)
+    assert e.sounds[1].effect() == wanted && e.sounds[1].likes.len() == LIKES && e.sounds[1].unsaved
+}
+
+test "an effect is played once it has stood still, and a recording only goes on" {
+    let e = with_sounds()
+    e.go_to_sound(1)
+    e.ears.ask = .None
+    e.turn_sound(.Fall, 0.7, SECOND)
+    e.listen_to_changes(SECOND + 1000)
+    assert e.ears.ask is .None
+    e.listen_to_changes(SECOND + SETTLED_NS)
+    assert e.ears.ask == .Some(.Whole)
+    e.ears.ask = .None
+    e.do_sound(.Autoplay, SECOND)
+    e.turn_sound(.Fall, 0.6, SECOND)
+    e.listen_to_changes(3 * SECOND)
+    assert e.ears.ask is .None
+    e.go_to_sound(0)
+    e.ears.ask = .None
+    e.turn_sound(.Volume, 0.3, SECOND)
+    e.listen_to_changes(3 * SECOND)
+    assert e.ears.ask is .None
+    e.ears.at = .Some(1.2)
+    e.turn_sound(.Volume, 0.4, SECOND)
+    e.listen_to_changes(3 * SECOND)
+    assert e.ears.ask == .Some(.OnFrom(1.2))
+}
+
+test "tabs of sounds open and close, beside the others" {
+    let e = with_sounds()
+    let scene = drawn_sound(e, 1344.0, 754.0)
+    scene.input_with(mut e, .Activate { id: tab_id(FIRST_SOUND_TAB + 1) }, draw, on)
+    assert e.sound_front == .Some(1) && !e.shows_game() && e.ears.ask == .Some(.Silence)
+    e.open_named("wind.sound")
+    assert e.sound_front == .Some(0) && e.wanted.is_empty()
+    e.close_sound(0)
+    assert e.sound() is .Some(d) && d.name == "hit.sound"
+    e.close_sound(0)
+    assert e.shows_game() && e.sounds.is_empty()
+    e.open_named("new.sound")
+    assert e.wanted == ["new.sound"]
+}
+
+priv fn red(d: Drawing, x: u64, y: u64) -> u8 { d.bytes[(y * d.w.to_u64() + x) * 4] }
+
+test "the bars and curves are as large as they are asked for" {
+    let d = recorded()
+    let p = wave_drawing(d, 300, 80, 2.0)
+    assert p.bytes.len() == 300 * 80 * 4
+    // Quiet at the start, and louder in the middle.
+    assert red(p, 6, 28) == red(p, 6, 2) && red(p, 150, 39) > red(p, 150, 2)
+    let e = made().effect()
+    assert shape_drawing(e, 200, 60, 1.0).bytes.len() == 48000 && pitch_drawing(e, 1, 1, 2.0).bytes.len() == 4
+    assert axis_times(6.0, 800.0) == [0.0f64, 1.0, 2.0, 3.0, 4.0, 5.0] && axis_times(0.001, 10.0).len() >= 1
+}
+
+// Files.
+
+priv fn word(n: u32) -> [u8; 4] { [(n & 255).to_u8(), (n >> 8 & 255).to_u8(), (n >> 16 & 255).to_u8(), (n >> 24 & 255).to_u8()] }
+
+/// Half a second of one tone.
+priv fn wav() -> Vec<u8> {
+    let out: Vec<u8> = []
+    let data = 8000u32
+    out.push_bytes(std.bytes.of_str("RIFF")[..])
+    out.push_bytes(word(36 + data)[..])
+    out.push_bytes(std.bytes.of_str("WAVEfmt ")[..])
+    for n in [16u32, 1 + (1 << 16), 8000, 16000, 2 + (16 << 16)] { out.push_bytes(word(n)[..]) }
+    out.push_bytes(std.bytes.of_str("data")[..])
+    out.push_bytes(word(data)[..])
+    for i in 0..4000u32 { out.push_bytes([0u8, if i / 10 % 2 == 0 { 32 } else { 224 }][..]) }
+    out
+}
+
+test "a recording comes into the project once, and gets its own file with the first change" {
+    provide { std.sys.Host, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-sounds")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = Library { folder: "${dir.path()}/assets", staging: "${dir.path()}/out" }
+        std.sys.Fs.make_dir_all(l.folder)?
+        let from = "${dir.path()}/Big Wind.wav"
+        std.sys.Fs.write(from, wav())?
+        let name = import_sound(l, from)?
+        assert import_sound(l, l.path(name))? == name && import_sound(l, from)? != name
+        let _ = l.look(true)
+        assert l.sounds.len() == 2 && l.sounds[0].note == "0.5 s" && l.items.is_empty()
+        let d = open_sound(l, name)?
+        assert d.plain && d.seconds() == 0.5 && d.about.contains("mono, 8 kHz")
+        d.move_mark(.From, 0.1, SECOND)
+        save_sound(l, mut d, SECOND + 1000)
+        assert d.saves == 0
+        save_sound(l, mut d, 2 * SECOND)
+        assert d.saves == 1 && d.name == "${without_ending(name)}.sound"
+        let again = open_sound(l, d.name)?
+        assert again.file == d.file && again.at(.From) == 0.1 && !again.plain && std.sys.Fs.read(l.path(name))? == wav()
+        assert l.look(true) && l.sounds[0].name == d.name && l.sounds.len() == 2
+        // Somebody else changes it.
+        std.sys.Fs.write(l.path(d.name), std.bytes.of_str("{ \"file\": \"$name\", \"volume\": 0.25 }"))?
+        follow_sound(l, mut d)
+        assert d.file.volume == 0.25 && !d.unsaved
+        d.step_back(3 * SECOND)
+        assert d.at(.From) == 0.1 && d.unsaved
+    }
+}
+
+test "a new effect has a free name, and what is no sound is told" {
+    provide { std.sys.Host, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-sounds")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = Library { folder: "${dir.path()}/assets", staging: "${dir.path()}/out" }
+        std.sys.Fs.make_dir_all(l.folder)?
+        let d = create_sound(l, "sfx/hit", 3, 1)?
+        assert d.name == "sfx/hit.sound" && d.saves == 1 && open_sound(l, d.name)?.file == d.file
+        for name in ["sfx/hit", "", "../hit", "sfx/hit.sound"] { assert (try create_sound(l, name, 0, 1)) is .Err(_) }
+        std.sys.Fs.write("${dir.path()}/a.wav", std.bytes.of_str("no sound"))?
+        std.sys.Fs.write("${dir.path()}/a.ogg", std.bytes.of_str("OggS"))?
+        assert (try import_sound(l, "${dir.path()}/a.wav")) is .Err(_)
+        assert (try import_sound(l, "${dir.path()}/a.ogg")) is .Err(e) && e.why.contains("WAV, MP3 or FLAC")
+        assert (try import_sound(l, "${dir.path()}/b.wav")) is .Err(_) && std.sys.Fs.list(l.folder)?.len() == 1
+        std.sys.Fs.write(l.path("two.sound"), std.bytes.of_str("{ \"file\": \"x.wav\" }"))?
+        let _ = l.look(true)
+        assert l.sounds.len() == 2 && l.sounds[1].problem.contains("x.wav") && l.sounds[0].made
+    }
+}
+
+test "the bench plays from the cursor, and it ends" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let b = Bench {}
+        let e = pulse.Effect { hold: 0.1, fall: 0.3 }
+        b.play("hit.sound", pulse.SoundFile { effect: .Some(e.clone()) }, 0.4, [], .Some(0.2), SECOND)
+        assert b.turn(SECOND) && near(b.place("hit.sound", SECOND + SECOND / 10) ?? 0.0, 0.3, 0.001) && b.place("other", SECOND) is .None
+        for i in 1..60u64 { let _ = b.turn(SECOND + i * SECOND / 60) }
+        assert b.place("hit.sound", 2 * SECOND) is .None && b.played == 1
+        b.play("hit.sound", pulse.SoundFile { effect: .Some(e.clone()) }, 0.4, [], .None, 3 * SECOND)
+        b.stop()
+        assert b.place("hit.sound", 3 * SECOND) is .None
+        Bench.close(move b)
+    }
+}

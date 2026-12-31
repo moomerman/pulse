@@ -140,6 +140,13 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             e.importing = .Some(move i)
         } }
         .AddImport => { e.adding = true }
+        .NewSound(name) => {
+            e.new_sound = .Some(NewSound { name })
+            e.creating_sound = true
+        }
+        .Hear(what) => e.do_sound(what, std.perf.now_ns())
+        .Turn(knob, x) => { if e.sound_front is .Some(i) { e.sounds[i].turn_knob(knob, x, std.perf.now_ns()) } }
+        .Mark(m, at) => { if e.sound_front is .Some(i) { e.sounds[i].move_mark(m, at, std.perf.now_ns()) } }
         .Do(what) => e.carry_out(what)
         .Size { w, h } => {
             e.type_in(.Width, w)
@@ -148,7 +155,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Move { x, y } => {
             // The middle of a pixel, if it is a sprite.
-            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
+            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else if e.sound() is .Some(s) { (wave_id(), s.seconds().to_f32(), 1.0f32, 0.0f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
             if d.scene.rect_of(id) is .Some(r) {
                 d.pointer = ui.Size { w: r.x + (x + half) * r.w / w, h: r.y + (y + half) * r.h / h }
                 d.route(mut e, point_event(ui.engine.EV_MOVE, d.pointer.w, d.pointer.h))

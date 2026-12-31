@@ -212,6 +212,8 @@ pub struct PlayOptions {
     pub loops: Option<bool> = .None
     /// Seconds that it takes to get loud. Without this, its file says.
     pub fade: Option<f32> = .None
+    /// Seconds from the start of the recording to begin at. Without this, its file says.
+    pub at: Option<f64> = .None
 }
 
 /// Plays a sound, also if it is playing already: then it is heard twice.
@@ -257,7 +259,7 @@ priv fn Sounds.begin(mut s: Sounds, sound: Sound, group: SoundGroup, options: Pl
     }
     s.last_id += 1
     let off = if x.vary > 0.0 { s.rng.range_f32(-x.vary, x.vary) } else { 0.0f32 }
-    let v = Voice { id: s.last_id, sound, group, loops: options.loops ?? x.loops, options, off, at: x.from, left: .None }
+    let v = Voice { id: s.last_id, sound, group, loops: options.loops ?? x.loops, options, off, at: std.f64.clamp(options.at ?? x.from, 0.0, std.f64.max(x.to, 0.0)), left: .None }
     s.launch(v, options.fade ?? x.fade_in)
     s.voices.push(v)
     s.begun.push(name)
@@ -282,7 +284,7 @@ priv fn Voice.volume(v: Voice, x: Settings) -> f32 { std.f32.max(v.options.volum
 priv fn Voice.pan(v: Voice) -> f32 { std.f32.clamp(v.options.pan, -1.0, 1.0) }
 priv fn Voice.speed(v: Voice) -> f64 { std.f64.exp2(std.f64.clamp((v.options.pitch + v.off).to_f64(), -48.0, 48.0) / 12.0) }
 
-/// Changes one while it plays: an engine that speeds up, or a waterfall that comes nearer. Does nothing if it is over. `loops` and `fade`
+/// Changes one while it plays: an engine that speeds up, or a waterfall that comes nearer. Does nothing if it is over. `loops`, `fade` and `at`
 /// have no meaning here.
 ///
 ///     w.sounds.change(g.engine, volume: 0.8, pitch: g.speed / 40.0)
