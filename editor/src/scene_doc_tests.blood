@@ -1,0 +1,119 @@
+namespace editor
+
+priv const POND: str = """
+{
+    "things": [
+        {
+            "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 2, "base": "grass", "zoom": 3,
+            "key": { "#": "wall", "~": "water" },
+            "rows": [
+                "####",
+                "#~"
+            ]
+        },
+        { "kind": "sprite", "name": "duck 1", "sprite": "duck.sprite", "at": { "x": 20, "y": 30.5 }, "scale": 2, "tags": ["bird"], "note": {"by":"me"} },
+        { "kind": "sprite", "sprite": "duck.sprite", "at": { "x": 24, "y": 30 }, "turn": 90, "flip_x": true, "play": "swim", "tint": "#ff0000", "hidden": true }
+    ],
+    "grid": 8
+}
+"""
+
+priv fn pond() -> SceneDoc fails { pulse.Error } { SceneDoc.open("art/pond.scene", POND)? }
+
+priv fn shapes() -> Vec<Shape> {
+    [
+        Shape { name: "ground.sprite", width: 16.0, height: 16.0, hold: pulse.Vec2 { x: 8.0, y: 8.0 } }
+        Shape { name: "duck.sprite", width: 10.0, height: 6.0, hold: pulse.Vec2 { x: 2.0, y: 6.0 } }
+    ]
+}
+
+priv fn where_at(d: SceneDoc) -> pulse.Vec2 { if d.chosen() is .Some(t) { t.at() } else { pulse.Vec2 { x: -1.0, y: -1.0 } } }
+priv fn pt(x: f32, y: f32) -> pulse.Vec2 { pulse.Vec2 { x, y } }
+
+test "a scene that nobody has changed is written as it was" {
+    let d = pond()?
+    assert d.text() == "$POND\n"
+    assert SceneDoc.open("x.scene", "{}")?.text() == "{\n    \"things\": []\n}\n"
+    let bad = (try SceneDoc.open("x.scene", "{ \"things\": 3 }")) is .Err(_)
+    assert bad
+}
+
+test "the scene of the village is written as it is, too" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("examples/village/assets/village.scene")?
+        let again = SceneDoc.open("village.scene", text)?.text()
+        assert pulse.SceneFile.parse(std.bytes.of_str(again))? == pulse.SceneFile.parse(std.bytes.of_str(text))?
+        // Someone who moves a duck sees one line in git.
+        let d = SceneDoc.open("village.scene", again)?
+        d.choose(.Some(1))
+        assert d.arrange(.Nudge(3.0, 0.0)) == ""
+        let (old, new) = (again.split("\n"), d.text().split("\n"))
+        assert old.len() == new.len()
+        let changed = 0u64
+        for i in 0..old.len() { if old[i] != new[i] { changed += 1 } }
+        assert changed == 1
+    }
+}
+
+test "the highest sprite is found, and a map only where there is none" {
+    let d = pond()?
+    // The first duck fills 16 to 36 and 18.5 to 30.5, and the turned one 24 to 30 and 22 to 32.
+    assert d.find_at(pt(17.0, 20.0), shapes()) == .Some(1) && d.find_at(pt(26.0, 25.0), shapes()) == .Some(2)
+    assert d.find_at(pt(25.0, 31.5), shapes()) == .Some(2) && d.find_at(pt(100.0, 40.0), shapes()) == .Some(0)
+    assert d.find_at(pt(500.0, 40.0), shapes()) is .None && d.find_at(pt(17.0, 20.0), []) is .None
+}
+
+test "a drag is one step, on whole points, and can be given up" {
+    let d = pond()?
+    d.press(pt(17.0, 20.0), shapes())
+    d.drag(pt(18.3, 20.0), false)
+    d.drag(pt(27.3, 16.0), false)
+    assert where_at(d) == pt(30.0, 27.0) && !d.unsaved
+    d.release()
+    assert d.undo.len() == 1 && d.unsaved
+    d.press(pt(28.0, 20.0), shapes())
+    d.drag(pt(28.25, 20.0), true)
+    assert where_at(d) == pt(30.25, 27.0)
+    d.give_up()
+    assert where_at(d) == pt(30.0, 27.0) && d.undo.len() == 1
+    d.step_back()
+    assert d.text() == pond()?.text()
+    d.step_forward()
+    assert d.now.things[1].at() == pt(30.0, 27.0)
+    // A click alone is no step, and a map stays where it is.
+    d.press(pt(100.0, 40.0), shapes())
+    d.drag(pt(110.0, 40.0), false)
+    d.release()
+    assert d.undo.len() == 1 && d.now.chosen == .Some(0) && where_at(d) == pt(0.0, 0.0)
+}
+
+test "what can be done to a sprite" {
+    let d = pond()?
+    d.choose(.Some(1))
+    for what in [Arrange.Turn(-90.0), Arrange.FlipX, Arrange.FlipY, Arrange.Play("swim"), Arrange.Tint("#00ff00"), Arrange.Hide, Arrange.Scale(3.0), Arrange.Rename(" drake "), Arrange.Tags([]), Arrange.PlaceAt(pt(1.0, 2.0))] {
+        assert d.arrange(what) == ""
+    }
+    assert d.undo.len() == 10
+    assert d.text().contains("{ \"kind\": \"sprite\", \"name\": \"drake\", \"sprite\": \"duck.sprite\", \"at\": { \"x\": 1, \"y\": 2 }, \"scale\": 3, \"turn\": 270, \"flip_x\": true, \"flip_y\": true, \"play\": \"swim\", \"tint\": \"#00ff00\", \"hidden\": true, \"note\": {\"by\":\"me\"} }")
+    assert d.arrange(.Rename("ground")) == "Another thing in this scene is called ground." && d.arrange(.Scale(0.0)) != ""
+    d.choose(.Some(0))
+    assert d.arrange(.FlipX) == "A map does not have that." && d.arrange(.Scale(3.0)) == ""
+    d.choose(.None)
+    assert d.arrange(.Remove) == "Nothing is chosen." && d.undo.len() == 11
+}
+
+test "things are added, copied, put in another order and taken away" {
+    let d = pond()?
+    d.choose(.Some(1))
+    assert d.arrange(.Duplicate) == "" && d.now.chosen == .Some(2) && d.now.things[2].name() == "duck 2" && where_at(d) == pt(36.0, 46.5)
+    assert d.arrange(.Lower) == "" && d.now.chosen == .Some(1) && d.now.things[1].name() == "duck 2" && d.now.things[2].name() == "duck 1"
+    assert d.arrange(.Raise) == "" && d.now.things[2].name() == "duck 2"
+    d.add("birds/duck.sprite", pt(5.4, 6.6), 3.0)
+    assert d.now.chosen == .Some(4) && d.now.things[4].name() == "duck" && where_at(d) == pt(5.0, 7.0)
+    let steps = d.undo.len()
+    // It is the highest already.
+    assert d.arrange(.Raise) == "" && d.undo.len() == steps
+    assert d.arrange(.Remove) == "" && d.now.things.len() == 4 && d.now.chosen is .None
+    for _ in 0..9u32 { d.step_back() }
+    assert d.text() == pond()?.text()
+}
