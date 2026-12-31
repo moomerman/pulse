@@ -6,9 +6,9 @@ impl internal.Access for internal.Granted {
 
     fn embed(mut b: AssetBundle, a: Asset) -> bool { embed_asset(mut b, a) }
 
-    fn copy_asset(from: AssetBundle, name: str, mut to: AssetBundle) {
-        if (try contents_of(from, name)) is .Ok(bytes) { to.insert(name, move bytes) }
-    }
+    fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8]) { want_named(mut wanted, b, name, bytes) }
+
+    fn bytes_of(b: AssetBundle, name: str) -> Option<Vec<u8>> { match move (try contents_of(b, name)) { .Ok(bytes) => .Some(move bytes), .Err(_) => .None } }
 
     fn parts_of(move a: Assets) -> (Textures, Sounds) {
         let Assets { textures, sounds, .. } = move a

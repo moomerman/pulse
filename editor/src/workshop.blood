@@ -13,6 +13,7 @@ struct Workshop {
     /// Which sprite they are of, and how it was.
     frames_of: Seen = Seen {}
     items: Vec<str> = []
+    tiles: str = ""
     /// Of `inks`.
     inks_of: Seen = Seen {}
     previewed: u64 = 0
@@ -28,14 +29,19 @@ struct Workshop {
     wave: str = ""
     likes: str = ""
     bench: Bench = Bench {}
+    /// For the song in front, and for the notes that are written into it.
+    stage: Bench = Bench {}
+    keys: Bench = Bench {}
     began: u64 = 0
 }
 
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns() } }
 
 fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
-    let Workshop { chooser, bench, .. } = move w
+    let Workshop { chooser, bench, stage, keys, .. } = move w
     Bench.close(move bench)
+    Bench.close(move stage)
+    Bench.close(move keys)
     if move chooser is .Some(c) { c.close() }
 }
 
@@ -57,7 +63,11 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     }
     for name in e.wanted {
         new = true
-        try { if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
+        if name.ends_with(".scene") {
+            let _ = w.add_scene(mut e, name, true)
+            continue
+        }
+        try { if is_song(name) { w.add_song(mut e, open_song(w.library, name)?) } else if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
     }
     e.wanted.clear()
     for i in 0..e.docs.len() {
@@ -80,6 +90,8 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
         }
     }
     if w.turn_sounds(mut e, looked != w.library.looked) { new = true }
+    if w.turn_songs(mut e, looked != w.library.looked) { new = true }
+    if w.turn_scenes(mut e, looked != w.library.looked) { new = true }
     e.seconds = (std.perf.now_ns() - w.began).to_f64() / 1.0e9
     let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else if e.import_front && e.importing is .Some(i) { i.shown(e.seconds).to_u64() } else { 0 }
     if k != w.previewed {
@@ -176,8 +188,13 @@ fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle:
         for i in 0..icon_count() { e.pictures.icons.push(upload(mut window, .none(), thumbnail(icon_pixels(i), ICON_SIDE * icon_zoom(e.scale)))) }
     }
     w.paint_items(mut e, mut window)
+    w.paint_tiles(mut e, mut window)
     if e.import_front { w.paint_import(mut e, mut window, middle) }
     w.paint_sound(mut e, mut window, middle)
+    if e.song_front is .Some(i) {
+        let (rows, columns) = notes_in_sight(middle, e.songs[i].file.tracks.len())
+        e.songs[i].fit(rows, columns)
+    }
     let .Some(i) = e.front else { return }
     let of = Seen { name: e.docs[i].name.clone(), rev: e.docs[i].rev }
     if w.inks_of != of && e.docs[i].stroke is .None {
@@ -275,5 +292,19 @@ priv fn Workshop.paint_items(mut w: Workshop, mut e: Editor, mut window: ui.Wind
             e.pictures.items[k] = upload(mut window, e.pictures.items[k], p)
             w.items[k] = move what
         }
+    }
+}
+
+/// Of the map that is chosen in the scene.
+priv fn Workshop.paint_tiles(mut w: Workshop, mut e: Editor, mut window: ui.Window) needs { ui.WindowHost } {
+    if !e.is_arranging() { return }
+    let .Some(i) = e.tiles_item() else { return }
+    let side = std.f32.round(TILE_SIDE * e.scale).to_u32()
+    let what = "${e.items[i].name} ${e.items[i].stamp} $side"
+    if w.tiles == what { return }
+    w.tiles = move what
+    for k in 0..e.items[i].tiles.len() {
+        let p = thumbnail(e.items[i].tiles[k], side)
+        if k < e.pictures.tiles.len() { e.pictures.tiles[k] = upload(mut window, e.pictures.tiles[k], p) } else { e.pictures.tiles.push(upload(mut window, .none(), p)) }
     }
 }

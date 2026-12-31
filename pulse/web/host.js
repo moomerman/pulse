@@ -62,29 +62,30 @@ class GameModule {
     return this.callView().getBigUint64(24, true)
   }
 
-  /// Gives the module every file that it asks for. All are fetched at once.
+  /// Gives the module every file that it asks for. All are fetched at once, and then those that they name.
   async loadAssets(folder) {
     this.call(LOAD, 0)
     const loading = this.page()
-    const names = []
-    for (let i = 0; ; i++) {
-      const name = this.text((ptr, bytes) => this.exports.web_asset_name(loading, i, ptr, bytes))
-      if (name === '') break
-      names.push(name)
+    const nameOf = (i) => this.text((ptr, bytes) => this.exports.web_asset_name(loading, i, ptr, bytes))
+    for (let first = 0; ;) {
+      const names = []
+      for (let name; (name = nameOf(first + names.length)) !== '';) names.push(name)
+      if (names.length === 0) return
+      const files = await Promise.all(names.map(async (name) => {
+        const url = `${folder}/${name.split('/').map(encodeURIComponent).join('/')}`
+        const response = await fetch(url).catch((error) => { throw new Error(`${url}: ${error.message}`) })
+        if (!response.ok) throw new Error(`${url}: HTTP ${response.status}. The game needs this file.`)
+        return new Uint8Array(await response.arrayBuffer())
+      }))
+      files.forEach((file, i) => {
+        const room = Math.max(file.length, 1)
+        const ptr = this.alloc(room)
+        this.bytes(ptr, file.length).set(file)
+        this.check(this.exports.web_asset(loading, first + i, ptr, file.length), 'web_asset')
+        this.exports.blood_free(ptr, room)
+      })
+      first += names.length
     }
-    const files = await Promise.all(names.map(async (name) => {
-      const url = `${folder}/${name.split('/').map(encodeURIComponent).join('/')}`
-      const response = await fetch(url).catch((error) => { throw new Error(`${url}: ${error.message}`) })
-      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}. The game needs this file.`)
-      return new Uint8Array(await response.arrayBuffer())
-    }))
-    files.forEach((file, i) => {
-      const room = Math.max(file.length, 1)
-      const ptr = this.alloc(room)
-      this.bytes(ptr, file.length).set(file)
-      this.check(this.exports.web_asset(loading, i, ptr, file.length), 'web_asset')
-      this.exports.blood_free(ptr, room)
-    })
   }
 
   open(start, seed) {

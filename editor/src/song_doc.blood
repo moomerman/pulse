@@ -1,0 +1,667 @@
+/// A song that is open: its patterns, the place in them, and what can be done to them. Nothing here draws, is heard, or touches a file.
+namespace editor
+
+/// A step of a track of the pattern in front.
+@derive(Copy, Eq, Show)
+struct Place { step: u64 = 0, track: u64 = 0 }
+
+/// Notes that have been copied: for each track its steps. Each says which instrument it is for.
+struct Phrase { tracks: Vec<Vec<pulse.Cell>> }
+
+struct SongDoc {
+    /// Of the file among the assets.
+    name: str
+    /// The file as it was read or written last.
+    text: str = "{}"
+    file: pulse.SongFile
+    undo: Vec<pulse.SongFile> = []
+    redo: Vec<pulse.SongFile> = []
+    /// What was changed last, and when: a slider that is dragged is one step.
+    last: str = ""
+    changed_ns: u64 = 0
+    /// Another number after every change.
+    rev: u64 = 1
+    unsaved: bool = false
+    stamp: str = ""
+    saves: u64 = 0
+    trouble: str = ""
+    failed: bool = false
+    /// The place in the order that is in front, and the step and the track in its pattern.
+    at: u64 = 0
+    cursor: Place = Place {}
+    /// The other corner of what is selected.
+    corner: Option<Place> = .None
+    /// The instrument that the keys play.
+    instrument: u64 = 0
+    octave: u64 = 4
+    /// As they are typed.
+    tempo: str = ""
+    steps: str = ""
+    called: str = ""
+    /// The first step and track that are in sight, and how many fit.
+    top: u64 = 0
+    left: u64 = 0
+    rows: u64 = 32
+    columns: u64 = 4
+    /// Whether the picture goes with what is played.
+    follows: bool = false
+    /// The volume of a note is being dragged.
+    pulls: bool = false
+}
+
+const MOST_OCTAVE: u64 = 8
+
+fn SongDoc.open(name: str, move file: pulse.SongFile, text: str) -> SongDoc {
+    let d = SongDoc { name: name.clone(), text: text.clone(), file: move file }
+    d.settle()
+    d.take_track_instrument()
+    d.fill()
+    d
+}
+
+/// The number of the pattern in front.
+fn SongDoc.pattern(d: SongDoc) -> u64 { d.pattern_at(d.at) }
+fn SongDoc.pattern_at(d: SongDoc, at: u64) -> u64 {
+    let name = d.file.order[std.num.min(at, d.file.order.len() - 1)]
+    std.slice.find_index(d.file.patterns[..]) { p => p.name == name } ?? 0
+}
+
+fn SongDoc.length(d: SongDoc) -> u64 { d.file.patterns[d.pattern()].steps.to_u64() }
+
+/// What a track of the pattern in front does.
+fn SongDoc.cells(d: SongDoc, track: u64) -> Vec<pulse.Cell> { d.file.patterns[d.pattern()].cells(track) catch { _ => [] } }
+
+fn SongDoc.cell(d: SongDoc, p: Place) -> pulse.Cell {
+    let all = d.cells(p.track)
+    if p.step < all.len() { all[p.step].clone() } else { .Nothing }
+}
+
+fn SongDoc.find_instrument(d: SongDoc, name: str) -> Option<u64> { std.slice.find_index(d.file.instruments[..]) { i => i.name == name } }
+fn SongDoc.track_instrument(d: SongDoc, track: u64) -> u64 { if track < d.file.tracks.len() { d.find_instrument(d.file.tracks[track].instrument) ?? 0 } else { 0 } }
+/// Which one plays a note.
+fn SongDoc.player_of(d: SongDoc, n: pulse.Note, track: u64) -> u64 { if n.instrument == "" { d.track_instrument(track) } else { d.find_instrument(n.instrument) ?? 0 } }
+
+/// Changes the file, if it makes sense afterwards. `key` says what is changed by more and more, as with a slider.
+priv fn SongDoc.change(mut d: SongDoc, key: str, now: u64, change: |mut pulse.SongFile| -> ()) {
+    let after = d.file.clone()
+    change(mut after)
+    for p in mut after.patterns { while p.tracks.len() > 0 && p.tracks[p.tracks.len() - 1] == "" { let _ = try p.tracks.pop() } }
+    if after == d.file {
+        d.fill()
+        return
+    }
+    after.check() catch { pulse.Error { message, .. } => {
+        d.trouble = "Not done: $message."
+        d.fill()
+        return
+    } }
+    d.trouble = ""
+    d.redo.clear()
+    let goes_on = key != "" && key == d.last && now - std.num.min(d.changed_ns, now) < 1_000_000_000 && !d.undo.is_empty()
+    d.last = key.clone()
+    let before = std.mem.replace(mut d.file, move after)
+    if !goes_on { d.undo.push(move before) }
+    if d.undo.len() > MAX_STEPS { let _ = try d.undo.remove(0) }
+    d.changed(now)
+}
+
+priv fn SongDoc.changed(mut d: SongDoc, now: u64) {
+    d.rev += 1
+    d.changed_ns = now
+    d.unsaved = true
+    d.failed = false
+    d.settle()
+    d.fill()
+}
+
+/// Keeps what is chosen inside of what there is, and in sight.
+priv fn SongDoc.settle(mut d: SongDoc) {
+    d.at = std.num.min(d.at, d.file.order.len() - 1)
+    let (steps, tracks) = (d.length(), std.num.max(d.file.tracks.len(), 1))
+    d.cursor = Place { step: std.num.min(d.cursor.step, steps - 1), track: std.num.min(d.cursor.track, tracks - 1) }
+    if d.corner is .Some(c) { if c.step >= steps || c.track >= tracks { d.corner = .None } }
+    if d.instrument >= d.file.instruments.len() { d.instrument = 0 }
+    d.show_step(d.cursor.step)
+    if d.cursor.track < d.left { d.left = d.cursor.track }
+    if d.cursor.track >= d.left + d.columns { d.left = d.cursor.track + 1 - d.columns }
+    d.left = std.num.min(d.left, tracks - std.num.min(d.columns, tracks))
+}
+
+fn SongDoc.show_step(mut d: SongDoc, step: u64) {
+    if step < d.top { d.top = step }
+    if step >= d.top + d.rows { d.top = step + 1 - d.rows }
+    d.top = std.num.min(d.top, d.length() - std.num.min(d.rows, d.length()))
+}
+
+/// Another size of the window.
+fn SongDoc.fit(mut d: SongDoc, rows: u64, columns: u64) {
+    if rows == d.rows && columns == d.columns { return }
+    d.rows = std.num.max(rows, 1)
+    d.columns = std.num.max(columns, 1)
+    d.settle()
+}
+
+fn SongDoc.scroll(mut d: SongDoc, by: i64) {
+    d.follows = false
+    let most = (d.length() - std.num.min(d.rows, d.length())).to_i64()
+    d.top = std.num.clamp(d.top.to_i64() + by, 0, most).to_u64()
+}
+
+/// The fields say what is so.
+priv fn SongDoc.fill(mut d: SongDoc) {
+    d.tempo = number_text(d.file.tempo)
+    d.steps = "${d.length()}"
+    d.called = if d.instrument < d.file.instruments.len() { d.file.instruments[d.instrument].name.clone() } else { "" }
+}
+
+fn SongDoc.step_back(mut d: SongDoc, now: u64) {
+    if (try d.undo.pop()) is .Ok(before) {
+        d.redo.push(std.mem.replace(mut d.file, move before))
+        d.last = ""
+        d.trouble = ""
+        d.changed(now)
+    }
+}
+
+fn SongDoc.step_forward(mut d: SongDoc, now: u64) {
+    if (try d.redo.pop()) is .Ok(after) {
+        d.undo.push(std.mem.replace(mut d.file, move after))
+        d.last = ""
+        d.trouble = ""
+        d.changed(now)
+    }
+}
+
+fn SongDoc.failed_to_save(mut d: SongDoc, why: str) {
+    d.trouble = "Not saved: $why."
+    d.unsaved = false
+    d.failed = true
+}
+
+/// Takes in what another program has written.
+fn SongDoc.reload(mut d: SongDoc, move newer: SongDoc) {
+    d.text = newer.text.clone()
+    if newer.file == d.file { return }
+    d.undo.push(d.file.clone())
+    d.redo.clear()
+    d.last = ""
+    d.file = newer.file.clone()
+    d.rev += 1
+    d.settle()
+    d.fill()
+}
+
+// Where one is.
+
+fn SongDoc.go(mut d: SongDoc, at: u64) {
+    d.at = std.num.min(at, d.file.order.len() - 1)
+    d.corner = .None
+    d.settle()
+    d.fill()
+}
+
+/// Whoever goes to a track wants to play what it plays.
+priv fn SongDoc.take_track_instrument(mut d: SongDoc) {
+    if d.cursor.track < d.file.tracks.len() { d.instrument = d.track_instrument(d.cursor.track) }
+    d.fill()
+}
+
+fn SongDoc.put_cursor(mut d: SongDoc, p: Place, extends: bool) {
+    let track = d.cursor.track
+    d.follows = false
+    if !extends { d.corner = .None } else if d.corner is .None { d.corner = .Some(d.cursor) }
+    d.cursor = p
+    d.settle()
+    if d.cursor.track != track && !extends { d.take_track_instrument() }
+}
+
+/// By so many steps and tracks. Up and down it goes round.
+fn SongDoc.move_cursor(mut d: SongDoc, steps: i64, tracks: i64, extends: bool) {
+    let n = d.length().to_i64()
+    let step = d.cursor.step.to_i64() + steps
+    let to = if extends || steps > 1 || steps < -1 { std.num.clamp(step, 0, n - 1) } else { (step + n) % n }
+    let track = std.num.clamp(d.cursor.track.to_i64() + tracks, 0, std.num.max(d.file.tracks.len(), 1).to_i64() - 1)
+    d.put_cursor(Place { step: to.to_u64(), track: track.to_u64() }, extends)
+}
+
+/// From the first to behind the last step and track of what is selected, or of the cursor alone.
+fn SongDoc.selected(d: SongDoc) -> (Place, Place) {
+    let c = d.corner ?? d.cursor
+    let (a, b) = (d.cursor, c)
+    (Place { step: std.num.min(a.step, b.step), track: std.num.min(a.track, b.track) }, Place { step: std.num.max(a.step, b.step) + 1, track: std.num.max(a.track, b.track) + 1 })
+}
+
+fn SongDoc.select_all(mut d: SongDoc) {
+    d.corner = .Some(Place {})
+    d.cursor = Place { step: d.length() - 1, track: std.num.max(d.file.tracks.len(), 1) - 1 }
+}
+
+// Notes.
+
+/// Changes each step that is selected, or those from `from` to before `to`.
+priv fn SongDoc.change_cells(mut d: SongDoc, key: str, now: u64, from: Place, to: Place, change: |Place, pulse.Cell| -> pulse.Cell) {
+    let k = d.pattern()
+    let beat = d.file.beat
+    let (steps, tracks) = (d.length(), d.file.tracks.len())
+    d.change(key, now) { mut f => for t in from.track..std.num.min(to.track, tracks) {
+        let cells = f.patterns[k].cells(t) catch { _ => return }
+        let other = cells.clone()
+        for i in from.step..std.num.min(to.step, steps) { other[i] = change(Place { step: i, track: t }, cells[i]) }
+        // Whoever has written it by hand may have aligned it.
+        if other != cells { f.patterns[k].set_cells(t, other, beat) }
+    } }
+}
+
+/// Writes one at the cursor, which goes on to the next step.
+fn SongDoc.write(mut d: SongDoc, move c: pulse.Cell, now: u64) {
+    if d.file.tracks.is_empty() { return }
+    d.corner = .None
+    let at = d.cursor
+    d.change_cells("", now, at, Place { step: at.step + 1, track: at.track + 1 }) { _p, _old => c.clone() }
+    if d.trouble == "" { d.move_cursor(1, 0, false) }
+}
+
+/// The note of a key, of which the first is the C of the octave, by the chosen instrument. Without one the instrument's own pitch.
+fn SongDoc.note_of(d: SongDoc, key: Option<u64>) -> pulse.Note {
+    let own = if d.instrument == d.track_instrument(d.cursor.track) || d.instrument >= d.file.instruments.len() { "" } else { d.file.instruments[d.instrument].name.clone() }
+    let drum = d.instrument < d.file.instruments.len() && d.file.instruments[d.instrument].drum
+    let volume = if d.cell(d.cursor) is .Play(n) { n.volume } else { 100 }
+    let note: Option<f64> = if key is .Some(k) && !drum { .Some(std.f64.min((12 * (d.octave + 1) + k).to_f64(), 131.0)) } else { .None }
+    // An instrument at its own pitch is written with its name.
+    pulse.Note { note, instrument: if note is .None && d.instrument < d.file.instruments.len() { d.file.instruments[d.instrument].name.clone() } else { own }, volume }
+}
+
+/// Makes what is selected silent. `back` goes to the step before, as when one types.
+fn SongDoc.clear(mut d: SongDoc, back: bool, now: u64) {
+    let (from, to) = d.selected()
+    let many = d.corner is .Some(_)
+    d.change_cells("", now, from, to) { _p, _c => .Nothing }
+    if back && !many { d.move_cursor(-1, 0, false) }
+}
+
+/// Louder or softer, by so many percent.
+fn SongDoc.louder(mut d: SongDoc, by: i64, now: u64) {
+    let (from, to) = d.selected()
+    d.change_cells("louder", now, from, to) { _p, c => with_volume(c, if c is .Play(n) { n.volume.to_i64() + by } else { 0 }) }
+}
+
+fn SongDoc.set_volume(mut d: SongDoc, p: Place, volume: i64, now: u64) {
+    d.change_cells("volume ${p.step} ${p.track}", now, p, Place { step: p.step + 1, track: p.track + 1 }) { _p, c => with_volume(c, volume) }
+}
+
+priv fn with_volume(c: pulse.Cell, volume: i64) -> pulse.Cell { if c is .Play(n) { .Play(pulse.Note { volume: std.num.clamp(volume, 0, 100).to_u32(), ..n.clone() }) } else { c.clone() } }
+
+/// Higher or lower, by so many semitones. Drums stay.
+fn SongDoc.transpose(mut d: SongDoc, by: f64, now: u64) {
+    let (from, to) = d.selected()
+    d.change_cells("transpose", now, from, to) { _p, c =>
+        if c is .Play(n) { if n.note is .Some(x) { .Play(pulse.Note { note: .Some(std.f64.clamp(x + by, 12.0, 131.0)), ..n.clone() }) } else { c.clone() } } else { c.clone() }
+    }
+}
+
+fn SongDoc.copied(d: SongDoc) -> Phrase {
+    let (from, to) = d.selected()
+    let tracks: Vec<Vec<pulse.Cell>> = []
+    for t in from.track..std.num.min(to.track, d.file.tracks.len()) {
+        let own = d.file.tracks[t].instrument.clone()
+        tracks.push([if c is .Play(n) && n.instrument == "" { pulse.Cell.Play(pulse.Note { instrument: own.clone(), ..n.clone() }) } else { c.clone() } for c in d.cells(t)[from.step..to.step]])
+    }
+    Phrase { tracks }
+}
+
+/// From the cursor on, and selects it.
+fn SongDoc.paste(mut d: SongDoc, p: Phrase, now: u64) {
+    if p.tracks.is_empty() || d.file.tracks.is_empty() { return }
+    let (from, _) = d.selected()
+    let to = Place { step: std.num.min(from.step + p.tracks[0].len(), d.length()), track: std.num.min(from.track + p.tracks.len(), d.file.tracks.len()) }
+    let own: Vec<str> = [t.instrument.clone() for t in d.file.tracks]
+    let known: Vec<str> = [i.name.clone() for i in d.file.instruments]
+    d.change_cells("", now, from, to) { at, _old =>
+        let c = p.tracks[at.track - from.track][at.step - from.step].clone()
+        // One without a pitch of its own needs the name.
+        if c is .Play(n) { .Play(pulse.Note { instrument: if n.note is .Some(_) && n.instrument == own[at.track] || !known.contains(n.instrument) { "" } else { n.instrument.clone() }, ..n.clone() }) } else { c }
+    }
+    d.cursor = from
+    d.corner = .Some(Place { step: to.step - 1, track: to.track - 1 })
+}
+
+// Patterns and their order.
+
+/// A, B and so on to Z, and then P27.
+priv fn free_pattern(f: pulse.SongFile) -> str {
+    let n = 0u64
+    while true {
+        let name = if n < 26 { "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[n..n + 1].clone() } else { "P${n + 1}" }
+        if !(std.slice.any(f.patterns) { p => p.name == name }) { return name }
+        n += 1
+    }
+    ""
+}
+
+/// The pattern in front once more, after itself.
+fn SongDoc.repeat_pattern(mut d: SongDoc, now: u64) {
+    let at = d.at
+    let before = d.rev
+    d.change("", now) { mut f => { let _ = try f.order.insert(at + 1, f.order[at].clone()) } }
+    if d.rev != before { d.go(at + 1) }
+}
+
+/// Another one after it: a copy, to change, or an empty one.
+fn SongDoc.add_pattern(mut d: SongDoc, copy: bool, now: u64) {
+    let (at, k) = (d.at, d.pattern())
+    let before = d.rev
+    d.change("", now) { mut f =>
+        let name = free_pattern(f)
+        let old = f.patterns[k].clone()
+        f.patterns.push(pulse.Pattern { name: name.clone(), steps: old.steps, tracks: if copy { old.tracks.clone() } else { [] } })
+        let _ = try f.order.insert(at + 1, name)
+    }
+    if d.rev != before { d.go(at + 1) }
+}
+
+/// Takes it out of the order. One that is played nowhere any more is gone.
+fn SongDoc.remove_pattern(mut d: SongDoc, now: u64) {
+    let at = d.at
+    if d.file.order.len() < 2 { return }
+    d.change("", now) { mut f =>
+        let name = f.order[at].clone()
+        let _ = try f.order.remove(at)
+        if !f.order.contains(name) { f.patterns.retain() { p => p.name != name } }
+    }
+    d.go(std.num.min(at, d.file.order.len() - 1))
+}
+
+fn SongDoc.move_pattern(mut d: SongDoc, later: bool, now: u64) {
+    let at = d.at
+    if (if later { at + 1 >= d.file.order.len() } else { at == 0 }) { return }
+    let to = if later { at + 1 } else { at - 1 }
+    d.change("", now) { mut f => f.order.swap(at, to) }
+    d.go(to)
+}
+
+fn SongDoc.apply_tempo(mut d: SongDoc, now: u64) {
+    let x = parse_time(d.tempo)
+    if x is .Some(n) { d.change("", now) { mut f => f.tempo = n } } else { d.fill() }
+}
+
+/// What is cut off is gone, until one undoes it.
+fn SongDoc.apply_steps(mut d: SongDoc, now: u64) {
+    let (k, tracks) = (d.pattern(), d.file.tracks.len())
+    let n = std.num.parse_u64(d.steps.trim()) ?? 0
+    if n < 1 || n > 256 {
+        if d.steps.trim() != "" { d.trouble = "Not done: a pattern has from 1 to 256 steps." }
+        d.steps = "${d.length()}"
+        return
+    }
+    d.change("", now) { mut f =>
+        let beat = f.beat
+        for t in 0..std.num.min(tracks, f.patterns[k].tracks.len()) {
+            let cells = f.patterns[k].cells(t) catch { _ => continue }
+            if cells.len() > n { f.patterns[k].set_cells(t, cells[0..n], beat) }
+        }
+        f.patterns[k].steps = n.to_u32()
+    }
+}
+
+// Tracks.
+
+/// One more, for the chosen instrument.
+fn SongDoc.add_track(mut d: SongDoc, now: u64) {
+    if d.instrument >= d.file.instruments.len() { return }
+    let name = d.file.instruments[d.instrument].name.clone()
+    d.change("", now) { mut f => f.tracks.push(pulse.Track { instrument: name.clone() }) }
+    d.put_cursor(Place { step: d.cursor.step, track: d.file.tracks.len() - 1 }, false)
+}
+
+fn SongDoc.remove_track(mut d: SongDoc, t: u64, now: u64) {
+    if t >= d.file.tracks.len() || d.file.tracks.len() < 2 { return }
+    d.change("", now) { mut f =>
+        let _ = try f.tracks.remove(t)
+        for p in mut f.patterns { if t < p.tracks.len() { let _ = try p.tracks.remove(t) } }
+    }
+    d.corner = .None
+    d.take_track_instrument()
+}
+
+fn SongDoc.mute(mut d: SongDoc, t: u64, now: u64) { if t < d.file.tracks.len() { d.change("", now) { mut f => f.tracks[t].muted = !f.tracks[t].muted } } }
+
+/// The track of the cursor plays the chosen instrument from now on.
+fn SongDoc.give_to_track(mut d: SongDoc, now: u64) {
+    let t = d.cursor.track
+    if t >= d.file.tracks.len() || d.instrument >= d.file.instruments.len() { return }
+    let name = d.file.instruments[d.instrument].name.clone()
+    d.change("", now) { mut f => f.tracks[t].instrument = name.clone() }
+}
+
+// Instruments.
+
+/// What a new one can be, with its settings.
+const TIMBRES: [str; 9] = ["Lead", "Bass", "Bell", "Pad", "Pluck", "Flute", "Kick", "Snare", "Hat"]
+
+fn timbre(which: u64) -> pulse.Instrument {
+    let (e, volume, sustain): (pulse.Effect, f64, bool) = match which {
+        0 => (pulse.Effect { tone: "square", width: 0.25, rise: 0.005, hold: 0.05, fall: 0.15, wobble: 0.15, wobble_speed: 6.0, high_cut: 6000.0 }, 0.4f64, true)
+        1 => (pulse.Effect { tone: "triangle", note: 36.0, rise: 0.005, hold: 0.08, fall: 0.35 }, 0.8, false)
+        2 => (pulse.Effect { tone: "sine", note: 72.0, hold: 0.02, fall: 1.0, punch: 0.3 }, 0.6, false)
+        3 => (pulse.Effect { tone: "saw", rise: 0.25, hold: 0.1, fall: 0.6, high_cut: 1400.0, wobble: 0.1, wobble_speed: 4.0 }, 0.4, true)
+        4 => (pulse.Effect { tone: "saw", hold: 0.01, fall: 0.3, punch: 0.4, high_cut: 3000.0 }, 0.5, false)
+        5 => (pulse.Effect { tone: "triangle", note: 72.0, rise: 0.05, hold: 0.05, fall: 0.2, wobble: 0.2, wobble_speed: 5.0 }, 0.5, true)
+        6 => (pulse.Effect { tone: "sine", note: 52.0, slide: -24.0, hold: 0.02, fall: 0.2, punch: 0.5 }, 1.0, false)
+        7 => (pulse.Effect { tone: "noise", note: 70.0, slide: -6.0, hold: 0.01, fall: 0.14, punch: 0.4, low_cut: 400.0 }, 0.5, false)
+        _ => (pulse.Effect { tone: "noise", note: 100.0, hold: 0.0, fall: 0.05, low_cut: 5000.0 }, 0.4, false)
+    }
+    pulse.Instrument { name: TIMBRES[which].lower(), effect: .Some(e), volume, sustain, drum: which >= 6 }
+}
+
+/// A name that an instrument can have, from another one.
+fn instrument_name(f: pulse.SongFile, wanted: str) -> str {
+    let stem = ""
+    for c in wanted.chars() {
+        let n: u32 = c
+        if n >= 97 && n <= 122 || n >= 65 && n <= 90 || n >= 48 && n <= 57 || n == 95 { stem.push_char(c) } else { stem.push("_") }
+    }
+    if stem == "" || pulse.note_named(stem) is .Some(_) { stem = "x$stem" }
+    let name = stem.clone()
+    let n = 2u32
+    while (std.slice.any(f.instruments) { i => i.name == name }) {
+        name = "${stem}_$n"
+        n += 1
+    }
+    name
+}
+
+/// It is chosen then, to be tried with the keys.
+fn SongDoc.add_instrument(mut d: SongDoc, x: pulse.Instrument, now: u64) {
+    let name = instrument_name(d.file, x.name)
+    let before = d.rev
+    d.change("", now) { mut f => f.instruments.push(pulse.Instrument { name: name.clone(), ..x.clone() }) }
+    if d.rev != before { d.choose(d.file.instruments.len() - 1) }
+}
+
+/// One of the game's sounds, which plays at its own pitch unless one wants it otherwise.
+fn SongDoc.add_sound(mut d: SongDoc, file: str, now: u64) { d.add_instrument(pulse.Instrument { name: without_ending(base_name(file)), sound: .Some(file.clone()), drum: true }, now) }
+
+fn SongDoc.choose(mut d: SongDoc, i: u64) {
+    if i < d.file.instruments.len() { d.instrument = i }
+    d.fill()
+}
+
+/// Whatever it plays is played by another one, or at least by its track's.
+fn SongDoc.remove_instrument(mut d: SongDoc, now: u64) {
+    let i = d.instrument
+    if d.file.instruments.len() < 2 || i >= d.file.instruments.len() { return }
+    let name = d.file.instruments[i].name.clone()
+    let other = d.file.instruments[if i == 0 { 1 } else { 0 }].name.clone()
+    d.change("", now) { mut f =>
+        rename_in(mut f, name, "", other)
+        let _ = try f.instruments.remove(i)
+    }
+    d.take_track_instrument()
+}
+
+fn SongDoc.apply_name(mut d: SongDoc, now: u64) {
+    let i = d.instrument
+    if i >= d.file.instruments.len() { return }
+    let (old, name) = (d.file.instruments[i].name.clone(), d.called.trim().clone())
+    if name == old { return }
+    d.change("", now) { mut f =>
+        rename_in(mut f, old, name, name)
+        f.instruments[i].name = name.clone()
+    }
+}
+
+/// Notes that name an instrument, and tracks, get another name. Notes with none left play the first note there is: C4.
+priv fn rename_in(mut f: pulse.SongFile, old: str, for_notes: str, for_tracks: str) {
+    let beat = f.beat
+    for t in mut f.tracks { if t.instrument == old { t.instrument = for_tracks.clone() } }
+    for k in 0..f.patterns.len() { for t in 0..f.patterns[k].tracks.len() {
+        let cells = f.patterns[k].cells(t) catch { _ => continue }
+        let other: Vec<pulse.Cell> = [if c is .Play(n) && n.instrument == old { pulse.Cell.Play(pulse.Note { instrument: if for_notes == "" && n.note is .None { for_tracks.clone() } else { for_notes.clone() }, ..n.clone() }) } else { c.clone() } for c in cells]
+        if other != cells { f.patterns[k].set_cells(t, other, beat) }
+    } }
+}
+
+/// The chosen instrument as a sound, which has the sliders.
+fn SongDoc.as_sound(d: SongDoc) -> pulse.SoundFile {
+    if d.instrument >= d.file.instruments.len() { return pulse.SoundFile {} }
+    let i = d.file.instruments[d.instrument]
+    pulse.SoundFile { effect: i.effect.clone(), volume: i.volume }
+}
+
+fn SongDoc.turn_knob(mut d: SongDoc, k: Knob, x: f64, now: u64) {
+    let i = d.instrument
+    if i >= d.file.instruments.len() { return }
+    let s = d.as_sound()
+    k.set(mut s, k.allowed(x))
+    d.change("$i ${k.name()}", now) { mut f =>
+        f.instruments[i].effect = s.effect.clone()
+        f.instruments[i].volume = s.volume
+    }
+}
+
+fn SongDoc.set_tone(mut d: SongDoc, tone: str, now: u64) {
+    let i = d.instrument
+    if i >= d.file.instruments.len() { return }
+    d.change("", now) { mut f => if f.instruments[i].effect is .Some(e) { f.instruments[i].effect = .Some(rounded_effect(pulse.Effect { tone: tone.clone(), ..e.clone() })) } }
+}
+
+fn SongDoc.toggle_sustain(mut d: SongDoc, now: u64) { let i = d.instrument; if i < d.file.instruments.len() { d.change("", now) { mut f => f.instruments[i].sustain = !f.instruments[i].sustain } } }
+fn SongDoc.toggle_drum(mut d: SongDoc, now: u64) { let i = d.instrument; if i < d.file.instruments.len() { d.change("", now) { mut f => f.instruments[i].drum = !f.instruments[i].drum } } }
+fn SongDoc.toggle_loop(mut d: SongDoc, now: u64) { d.change("", now) { mut f => f.loops = !f.loops } }
+fn SongDoc.set_whole_volume(mut d: SongDoc, x: f64, now: u64) { d.change("volume of all", now) { mut f => f.volume = Knob.Volume.allowed(x) } }
+
+// What is played.
+
+/// Seconds from the start of the song to a place in the order.
+fn SongDoc.time_of(d: SongDoc, at: u64, step: u64) -> f64 {
+    let n = step
+    for i in 0..std.num.min(at, d.file.order.len()) { n += d.file.patterns[d.pattern_at(i)].steps.to_u64() }
+    n.to_f64() * d.file.step_seconds()
+}
+
+/// The place in the order that is played then, and its step.
+fn SongDoc.place_of(d: SongDoc, seconds: f64) -> (u64, u64) {
+    let n = (seconds / d.file.step_seconds() + 0.001).to_u64()
+    for i in 0..d.file.order.len() {
+        let steps = d.file.patterns[d.pattern_at(i)].steps.to_u64()
+        if n < steps { return (i, n) }
+        n -= steps
+    }
+    (d.file.order.len() - 1, std.num.max(d.file.patterns[d.pattern_at(d.file.order.len() - 1)].steps.to_u64(), 1) - 1)
+}
+
+/// A song of one note, by the chosen instrument.
+fn SongDoc.note_alone(d: SongDoc, n: pulse.Note) -> pulse.SongFile {
+    let i = d.player_of(n, d.cursor.track)
+    let x = d.file.instruments[i].clone()
+    let track = pulse.Track { instrument: x.name.clone(), volume: if d.cursor.track < d.file.tracks.len() { d.file.tracks[d.cursor.track].volume } else { 1.0 } }
+    let p = pulse.Pattern { name: "A", steps: 1 }
+    p.set_cells(0, [.Play(n.clone())], 0)
+    pulse.SongFile { tempo: 120.0, beat: 1, volume: d.file.volume, loops: false, instruments: [move x], tracks: [move track], patterns: [move p], order: ["A"] }
+}
+
+// The file.
+
+/// What it says now, with the keys that the editor does not know as they were before.
+fn song_text(f: pulse.SongFile, before: str) -> str {
+    let old = std.json.decode<std.json.Value>(before) catch { _ => std.json.Value.Null }
+    let usual = pulse.SongFile {}
+    let lines: Vec<str> = ["\"tempo\": ${number_text(f.tempo)}"]
+    if f.beat != usual.beat { lines.push("\"beat\": ${f.beat}") }
+    if f.volume != usual.volume { lines.push("\"volume\": ${number_text(f.volume)}") }
+    if f.group != usual.group { lines.push("\"group\": \"${f.group}\"") }
+    if !f.loops { lines.push("\"loops\": false") }
+    if f.fade_in != usual.fade_in { lines.push("\"fade_in\": ${number_text(f.fade_in)}") }
+    if f.fade_out != usual.fade_out { lines.push("\"fade_out\": ${number_text(f.fade_out)}") }
+    add_others(mut lines, .Some(old.clone()), ["tempo", "beat", "volume", "group", "loops", "fade_in", "fade_out", "instruments", "tracks", "patterns", "order"])
+    lines.push(listed("instruments", [instrument_text(i, named_in(old, "instruments", i.name)) for i in f.instruments]))
+    let tracks: Vec<str> = []
+    for t in f.tracks {
+        let fields: Vec<str> = ["\"instrument\": \"${t.instrument}\""]
+        if t.volume != 1.0 { fields.push("\"volume\": ${number_text(t.volume)}") }
+        if t.muted { fields.push("\"muted\": true") }
+        tracks.push("{ ${std.text.join(fields, ", ")} }")
+    }
+    lines.push(listed("tracks", move tracks))
+    let patterns: Vec<str> = []
+    for p in f.patterns {
+        let fields: Vec<str> = ["\"name\": ${std.json.encode(p.name)}", "\"steps\": ${p.steps}"]
+        add_others(mut fields, named_in(old, "patterns", p.name), ["name", "steps", "tracks"])
+        let rows: Vec<str> = ["            ${std.json.encode(t)}" for t in p.tracks]
+        fields.push(if rows.is_empty() { "\"tracks\": []" } else { "\"tracks\": [\n${std.text.join(rows, ",\n")}\n        ]" })
+        patterns.push("{ ${std.text.join(fields, ", ")} }")
+    }
+    lines.push(listed("patterns", move patterns))
+    lines.push("\"order\": [${std.text.join([std.json.encode(n) for n in f.order], ", ")}]")
+    "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
+}
+
+priv fn listed(key: str, move parts: Vec<str>) -> str { if parts.is_empty() { "\"$key\": []" } else { "\"$key\": [\n        ${std.text.join(parts, ",\n        ")}\n    ]" } }
+
+/// The one of a list that has this name.
+priv fn named_in(all: std.json.Value, list: str, name: str) -> Option<std.json.Value> {
+    let parts = all.get(list) catch { _ => return .None }
+    let i = 0u64
+    while (try parts.at(i)) is .Ok(p) {
+        if (try p.get("name")) is .Ok(n) { if n.as_str() is .Some(s) && s == name { return .Some(p.clone()) } }
+        i += 1
+    }
+    .None
+}
+
+priv fn instrument_text(i: pulse.Instrument, old: Option<std.json.Value>) -> str {
+    let fields: Vec<str> = ["\"name\": \"${i.name}\""]
+    if i.effect is .Some(e) { fields.push("\"effect\": { ${effect_text(e)} }") }
+    if i.sound is .Some(s) { fields.push("\"sound\": ${std.json.encode(s)}") }
+    if i.note != 60.0 { fields.push("\"note\": ${number_text(i.note)}") }
+    if i.volume != 1.0 { fields.push("\"volume\": ${number_text(i.volume)}") }
+    if i.sustain { fields.push("\"sustain\": true") }
+    if i.drum { fields.push("\"drum\": true") }
+    add_others(mut fields, old, ["name", "effect", "sound", "note", "volume", "sustain", "drum"])
+    "{ ${std.text.join(fields, ", ")} }"
+}
+
+/// What a new song begins with.
+fn new_song() -> pulse.SongFile {
+    let f = pulse.SongFile { patterns: [pulse.Pattern { name: "A" }], order: ["A"] }
+    for i in [0u64, 1, 6, 8] {
+        f.instruments.push(timbre(i))
+        f.tracks.push(pulse.Track { instrument: timbre(i).name })
+    }
+    f
+}
+
+/// The lines for a game that plays it.
+fn SongDoc.code(d: SongDoc) -> Vec<str> {
+    let field = field_name(d.name)
+    // What it names comes with it.
+    ["// in ASSETS", ".{ name: \"${d.name}\" }", "// in new", "$field: assets.song(\"${d.name}\")?", "// in update", "w.sounds.music(g.$field)"]
+}
+
+fn SongDoc.line(d: SongDoc) -> str {
+    let out = "${d.name}: ${fixed(d.file.seconds(), 1)} s, tempo ${number_text(d.file.tempo)}, ${d.file.tracks.len()} tracks, plays ${std.text.join(d.file.order.clone(), " ")}, at ${d.at} step ${d.cursor.step} track ${d.cursor.track}"
+    if d.file.tracks.len() > 0 { out.push(", ${d.cell(d.cursor).text()}") }
+    out.push(if d.unsaved || d.failed { ", not saved" } else { ", saved ${d.saves} times" })
+    if d.trouble != "" { out.push("; ${d.trouble}") }
+    out
+}

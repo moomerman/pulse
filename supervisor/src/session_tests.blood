@@ -163,6 +163,14 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         assert before.bee.x > 130.0 && before.bee.y == 100.0 && before.flowers.len() == 1 && before.flowers[0].at == pulse.Vec2 { x: 200.0, y: 200.0 }
         assert color(s, before.bee) == BEE && color(s, .{ x: 200.0, y: 200.0 }) != MEADOW
 
+        // Seen from elsewhere, it is the same game.
+        s.look(pulse.Transform.IDENTITY.scaled(2.0).translated(.{ x: -50.0, y: 0.0 }))
+        pass(mut s, 200)
+        assert color(s, .{ x: 2.0 * (before.bee.x - 50.0), y: 200.0 }) == BEE
+        s.look(pulse.Transform.IDENTITY)
+        pass(mut s, 200)
+        assert color(s, before.bee) == BEE && s.scenes().is_empty()
+
         // Paused, nothing moves, and a step is one update of a sixtieth of a second.
         let (n, t) = (frame(s), time(s))
         pass(mut s, 300)
@@ -184,6 +192,24 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         until(mut s, "saving a change to its picture", { s => color(s, CORNER) == [0x5a, 0x2c, 0x34, 255] })
         assert s.loaded is .Some(l) && l.state == .Kept && l.number == 2
         assert frame(s) == n + 2 && s.status() == .Paused && s.pid() == .Some(pid)
+
+        // A picture of the build before, as it was, and then one that there never was.
+        let newest = if s.picture is .Some(p) { p.number } else { 0 }
+        s.show(newest - 1)
+        until(mut s, "the picture before", { s => s.past() is .Some(p) && p.number == newest - 1 && p.width == 800 })
+        assert color(s, CORNER) == MEADOW && s.picture is .Some(p) && p.number == newest
+        s.show(newest)
+        until(mut s, "the newest again", { s => s.past() is .Some(p) && p.number == newest })
+        assert color(s, CORNER) == [0x5a, 0x2c, 0x34, 255]
+        s.show(newest + 100)
+        until(mut s, "that there is no such picture", { s => s.past() is .Some(p) && p.number == newest + 100 && p.width == 0 })
+        // Asked while it plays, it pauses.
+        s.play()
+        until(mut s, "playing on", { s => s.past() is .None })
+        s.show(newest)
+        until(mut s, "the same once more", { s => s.past() is .Some(p) && p.number == newest })
+        pass(mut s, 100)
+        assert s.status() == .Paused && s.past() is .Some(_) && color(s, CORNER) == [0x5a, 0x2c, 0x34, 255]
 
         // A mistake is told, and the game goes on.
         s.play()

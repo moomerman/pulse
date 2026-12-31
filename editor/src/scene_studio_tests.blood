@@ -1,0 +1,305 @@
+namespace editor
+
+/// A game of 400 by 300 points that shows a scene twice as large, 10 points to the right. It has moved the hen.
+priv const MEADOW: str = r#"{ "things": [
+    { "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 2, "base": "grass", "rows": ["......", "......", "......"] },
+    { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 40, "y": 40 }, "scale": 2, "tags": ["bird"] },
+    { "kind": "sprite", "name": "egg", "sprite": "egg.sprite", "at": { "x": 80, "y": 60 } },
+    { "kind": "map", "name": "clouds", "tiles": "ground.sprite", "scale": 2, "key": { "c": "cloud" }, "rows": ["     c"] }
+] }"#
+
+priv fn sprite_item(name: str, side: f32) -> Item {
+    Item {
+        name: "land/$name.sprite", stamp: "", image: "land/$name.png", plays: ["sit", "run"]
+        shape: .Some(Shape { name: "land/$name.sprite", width: side, height: side, hold: pulse.Vec2 { x: side / 2.0, y: side / 2.0 } })
+    }
+}
+
+priv const VIEW: pulse.Transform = pulse.Transform { x_axis: pulse.Vec2 { x: 2.0, y: 0.0 }, y_axis: pulse.Vec2 { x: 0.0, y: 2.0 }, translation: pulse.Vec2 { x: 10.0, y: 0.0 } }
+
+priv fn arranging() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "farm", pad: Pad { width: 400.0, height: 300.0 }, facts: running() }
+    e.items = [sprite_item("ground", 16.0), sprite_item("hen", 8.0), sprite_item("egg", 6.0), Item { name: "tree.sprite", stamp: "", shape: .Some(Shape { name: "tree.sprite", width: 9.0, height: 9.0, hold: pulse.Vec2.ZERO }) }]
+    e.arranging.files = ["land/meadow.scene"]
+    e.arranging.scenes = [SceneDoc.open("land/meadow.scene", MEADOW)?]
+    e.arranging.front = .Some(0)
+    e.arranging.views = [pulse.SceneView { file: "land/meadow.scene", transform: VIEW, moved: [pulse.MovedSprite { thing: 1, by: pulse.Vec2 { x: 30.0, y: 0.0 } }] }]
+    e.do_in_scene(.Toggle)
+    e
+}
+
+/// The pointer at a place in the game's points. The picture is shown at half its size, from 100, 50 on.
+priv fn hand(mut e: Editor, move kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods = ui.Mods {}) {
+    e.point_at_scene(ui.InputEvent { kind, x: x / 2.0, y: y / 2.0, rect: ui.Rect.new(100.0, 50.0, 200.0, 150.0), mods, time_ns: 0 })
+}
+priv fn grab(mut e: Editor, x: f32, y: f32) { hand(mut e, .Down { button: .Left, clicks: 1 }, x, y) }
+priv fn let_go(mut e: Editor, x: f32, y: f32) { hand(mut e, .Up { button: .Left }, x, y) }
+
+priv fn chosen_name(e: Editor) -> str { if e.scene() is .Some(d) { if d.chosen() is .Some(t) { return t.called() } }; "" }
+priv fn chosen_at(e: Editor) -> pulse.Vec2 { if e.scene() is .Some(d) { if d.chosen() is .Some(t) { return t.at() } }; pulse.Vec2 { x: -1.0, y: -1.0 } }
+
+test "to arrange is to stop the game, and to play is to stop arranging" {
+    let e = arranging()?
+    assert e.is_arranging() && e.asked == [Ask.PlayPause]
+    e.asked.clear()
+    // Whoever is at a sprite in between goes on where they were.
+    e.docs.push(Doc.open("a.png", "a.png", pulse.Pixels.new(4, 4), .None, ""))
+    e.go_to_tab(.Some(0))
+    assert !e.is_arranging()
+    e.go_to_tab(.None)
+    assert e.is_arranging()
+    e.do_in_scene(.Zoom(2.0))
+    e.do_in_scene(.Toggle)
+    assert e.asked == [Ask.PlayPause]
+    e.stop_arranging()
+    assert !e.is_arranging() && e.arranging.look == pulse.Transform.IDENTITY
+}
+
+test "a thing is taken where the game shows it, and moves as far as the pointer" {
+    let e = arranging()?
+    // The hen is at 40, 40 in the file, and the game has it at 70, 40: that is 150, 80 on its canvas.
+    grab(mut e, 150.0, 80.0)
+    assert chosen_name(e) == "hen" && e.typed_setting(.X) == "40" && e.typed_setting(.Tags) == "bird"
+    let .Some(c) = e.chosen_corners() else { assert false }
+    assert c[0] == pulse.Vec2 { x: 134.0, y: 64.0 } && c[2] == pulse.Vec2 { x: 166.0, y: 96.0 }
+    hand(mut e, .Move, 170.0, 100.0)
+    // The game makes the hen anew, elsewhere, while it is held. That changes nothing for the hand.
+    e.arranging.views[0].moved = []
+    let .Some(there) = e.chosen_corners() else { assert false }
+    assert there[0] == pulse.Vec2 { x: 154.0, y: 84.0 } && chosen_at(e) == pulse.Vec2 { x: 50.0, y: 50.0 }
+    let_go(mut e, 171.0, 100.0)
+    assert e.typed_setting(.X) == "51"
+    e.do_in_scene(.Undo)
+    assert chosen_at(e).x == 40.0 && e.typed_setting(.X) == "40"
+    e.do_in_scene(.Redo)
+    assert chosen_name(e) == "hen" && chosen_at(e).x == 51.0
+    // Escape in the middle of a drag, and then once more.
+    grab(mut e, 112.0, 100.0)
+    hand(mut e, .Move, 200.0, 200.0)
+    e.do_in_scene(.LetGo)
+    assert chosen_at(e) == pulse.Vec2 { x: 51.0, y: 50.0 }
+    e.do_in_scene(.LetGo)
+    assert chosen_name(e) == ""
+}
+
+test "the ground moves the view, and the wheel keeps what is under the pointer" {
+    let e = arranging()?
+    grab(mut e, 40.0, 20.0)
+    assert chosen_name(e) == "ground"
+    hand(mut e, .Move, 60.0, 10.0)
+    let_go(mut e, 60.0, 10.0)
+    assert e.arranging.look.translation == pulse.Vec2 { x: 20.0, y: -10.0 } && chosen_at(e) == pulse.Vec2.ZERO
+    // A map with holes is only hit where it has tiles.
+    grab(mut e, 350.0, 20.0)
+    let_go(mut e, 350.0, 20.0)
+    assert chosen_name(e) == "clouds"
+    let before = e.arranging.look
+    let at = pulse.Vec2 { x: 100.0, y: 200.0 }
+    let .Some(back) = before.try_inverse() else { assert false }
+    hand(mut e, .Wheel { dx: 0.0, dy: -1.0, precise: false }, at.x, at.y)
+    let look = e.arranging.look
+    assert look.x_axis.x > 1.05 && look.transform_point(back.transform_point(at)).distance(at) < 0.01
+    for _ in 0..100u32 { hand(mut e, .Wheel { dx: 0.0, dy: 1.0, precise: false }, 0.0, 0.0) }
+    assert e.arranging.look.x_axis.x == 0.1
+    e.do_in_scene(.WholeView)
+    // Two fingers.
+    hand(mut e, .Wheel { dx: 5.0, dy: 0.0, precise: true }, 0.0, 0.0)
+    assert e.arranging.look == pulse.Transform.from_translation(.{ x: -10.0, y: 0.0 })
+    // Nothing is there.
+    grab(mut e, 5.0, 290.0)
+    assert chosen_name(e) == ""
+}
+
+test "what is typed is taken with Enter, or when one goes on" {
+    let e = arranging()?
+    e.do_in_scene(.Choose(.Some(2)))
+    e.type_setting(.X, " 81.5 ")
+    e.type_setting(.Turn, "-90")
+    e.type_setting(.Tags, "white, , small")
+    e.type_setting(.Tint, "FF8000")
+    assert e.has_typed()
+    e.do_in_scene(.Apply)
+    assert !e.has_typed() && e.arranging.trouble == "" && chosen_at(e).x == 81.5
+    assert e.typed_setting(.Turn) == "270" && e.typed_setting(.Tags) == "white, small" && e.typed_setting(.Tint) == "#ff8000"
+    e.type_setting(.Scale, "big")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble == "\"big\" is no number." && e.typed_setting(.Scale) == "big"
+    // Someone who goes on does not hear of it, and nothing is half done.
+    e.do_in_scene(.Choose(.Some(1)))
+    assert e.arranging.trouble == "" && e.typed_setting(.Scale) == "2"
+    e.type_setting(.Name, "rooster")
+    e.do_in_scene(.Choose(.None))
+    let .Some(d) = e.scene() else { assert false }
+    assert d.now.things[1].name() == "rooster" && d.now.things[2].name() == "egg"
+    e.do_in_scene(.Choose(.Some(1)))
+    e.type_setting(.Name, "egg")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble == "Another thing in this scene is called egg."
+}
+
+test "a sprite is placed in the middle of what is shown, as large as the others of it" {
+    let e = arranging()?
+    e.do_in_scene(.Place("land/hen.sprite"))
+    assert chosen_name(e) == "hen 2" && chosen_at(e) == pulse.Vec2 { x: 95.0, y: 75.0 } && e.typed_setting(.Scale) == "2"
+    // The scene can only name what is beside it or below.
+    e.do_in_scene(.Place("tree.sprite"))
+    assert e.arranging.trouble != "" && chosen_name(e) == "hen 2"
+    e.do_in_scene(.Change(.Remove))
+    assert chosen_name(e) == ""
+    // Its sprite opens in a tab, by the name that the assets have.
+    e.do_in_scene(.Choose(.Some(2)))
+    e.do_in_scene(.Draw)
+    assert e.wanted == ["land/egg.sprite"]
+}
+
+test "the lines for the game load the scene only if it does not yet" {
+    let e = arranging()?
+    e.do_in_scene(.Choose(.Some(2)))
+    let code = std.text.join(e.scene_code(), "\n")
+    assert code.contains("g.meadow.edit(\"egg\")") && !code.contains("ASSETS") && !code.contains("assets.scene")
+    e.arranging.views = []
+    assert std.text.join(e.scene_code(), "\n").contains("assets.scene(\"land/meadow.scene\")?") && e.scene_line().contains("does not show it")
+}
+
+/// The letters of a map of the scene.
+priv fn map_rows(e: Editor, thing: u64) -> Vec<str> { if e.scene() is .Some(d) { if d.now.things[thing].entry is .Map { map } { return map.rows.clone() } }; [] }
+
+test "a tile is painted where the pointer is, and Esc puts the brush down" {
+    let e = arranging()?
+    e.do_in_scene(.Choose(.Some(0)))
+    assert e.brush() is .None && e.typed_setting(.Columns) == "6" && e.typed_setting(.Rows) == "3"
+    e.do_in_scene(.Tile("run"))
+    assert e.brush() == .Some(.Brush)
+    // A tile is 32 points in the scene and 64 on the canvas, which begins at 10. The hen in the way does not matter.
+    grab(mut e, 80.0, 70.0)
+    hand(mut e, .Move, 210.0, 70.0)
+    let_go(mut e, 210.0, 70.0)
+    assert map_rows(e, 0) == ["......", ".rrr..", "......"] && chosen_name(e) == "ground"
+    assert e.brush_corners() is .Some(c) && c[0] == pulse.Vec2 { x: 202.0, y: 64.0 } && c[2] == pulse.Vec2 { x: 266.0, y: 128.0 }
+    // The right button erases, Alt picks, and the base counts as a tile.
+    hand(mut e, .Down { button: .Right, clicks: 1 }, 80.0, 70.0)
+    hand(mut e, .Up { button: .Right }, 80.0, 70.0)
+    assert map_rows(e, 0)[1] == "..rr.."
+    e.do_in_scene(.Tile("sit"))
+    assert e.tile() == "sit"
+    hand(mut e, .Down { button: .Left, clicks: 1 }, 150.0, 70.0, ui.Mods { opt: true })
+    hand(mut e, .Up { button: .Left }, 150.0, 70.0, ui.Mods { opt: true })
+    assert e.tile() == "run" && e.brush() == .Some(.Brush)
+    // Outside the map, and with the middle button, the view moves.
+    grab(mut e, 20.0, 250.0)
+    let_go(mut e, 25.0, 250.0)
+    assert e.arranging.look.translation.x == 5.0 && map_rows(e, 0)[2] == "......"
+    e.do_in_scene(.WholeView)
+    // Esc: first the stroke, then the brush, then the map.
+    grab(mut e, 20.0, 10.0)
+    e.do_in_scene(.LetGo)
+    assert map_rows(e, 0)[0] == "......" && e.brush() is .Some(_)
+    e.do_in_scene(.LetGo)
+    assert e.brush() is .None && chosen_name(e) == "ground"
+    e.do_in_scene(.LetGo)
+    assert chosen_name(e) == ""
+    // A tool stays with tiles only.
+    e.do_in_scene(.Choose(.Some(0)))
+    e.do_in_scene(.Paint(.Some(.Fill)))
+    e.do_in_scene(.Tile("run"))
+    assert e.brush() == .Some(.Fill)
+    e.do_in_scene(.Choose(.Some(1)))
+    assert e.brush() is .None
+}
+
+test "a new map is as large as the game's picture, and its size can be typed" {
+    let e = arranging()?
+    e.do_in_scene(.NewMap("land/ground.sprite"))
+    // 400 by 300 points, in tiles of 32.
+    assert chosen_name(e) == "ground 2" && map_rows(e, 1).len() == 10 && map_rows(e, 1)[0].len() == 13 && e.brush() == .Some(.Brush)
+    e.type_setting(.Columns, "20")
+    e.do_in_scene(.Apply)
+    assert map_rows(e, 1)[9].len() == 20 && e.typed_setting(.Columns) == "20"
+    e.type_setting(.Rows, "many")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble != "" && map_rows(e, 1).len() == 10
+    e.do_in_scene(.NewMap("tree.sprite"))
+    assert e.arranging.trouble != "" && chosen_name(e) == "ground 2" && chosen_at(e) == pulse.Vec2.ZERO
+    // Far away it is made where one looks.
+    e.arranging.views[0].transform = pulse.Transform.from_translation(.{ x: -1000.0, y: 0.0 })
+    e.do_in_scene(.NewMap("land/ground.sprite"))
+    assert chosen_at(e) == pulse.Vec2 { x: 992.0, y: 0.0 }
+}
+
+test "the window has the tiles of a map to paint with" {
+    let e = arranging()?
+    let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let new_map = settings_id().child("newmap").index(0)
+    assert scene.rect_of(new_map) is .Some(_)
+    scene.input_with(mut e, .Activate { id: scene_list_id().child("things").index(0) }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let paint = ui.key("root").child("body").child("view").child("placing").child("paint")
+    assert scene.rect_of(new_map) is .None
+    assert scene.rect_of(palette_id()) is .None
+    assert scene.rect_of(settings_id().child("grow")) is .Some(_)
+    scene.input_with(mut e, .Activate { id: paint.child("tiles").index(0).index(1) }, draw, on)
+    assert e.tile() == "run" && e.brush() == .Some(.Brush)
+    scene.input_with(mut e, .Activate { id: paint.child("tools").child("b").child("area") }, draw, on)
+    assert e.brush() == .Some(.Area)
+    scene.input_with(mut e, .Activate { id: settings_id().child("grow").child("below") }, draw, on)
+    assert map_rows(e, 0).len() == 4
+}
+
+test "the window has the scene, its settings and the sprites to place" {
+    let e = arranging()?
+    let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let .Some(game) = scene.rect_of(game_id()) else { assert false }
+    assert std.f32.abs(game.w / game.h - 4.0 / 3.0) < 0.001
+    let row = scene_list_id().child("things").index(1)
+    assert scene.rect_of(row) is .Some(_) && scene.rect_of(settings_id().child("at")) is .None
+    scene.input_with(mut e, .Activate { id: row }, draw, on)
+    assert chosen_name(e) == "hen"
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(settings_id().child("at")) is .Some(_) && scene.rect_of(ui.key("root").child("body").child("side")) is .None
+    // The tiles of its ground are nothing to place.
+    assert scene.rect_of(palette_id().index(0)) is .None && scene.rect_of(palette_id().index(3)) is .None
+    scene.input_with(mut e, .Activate { id: palette_id().index(2) }, draw, on)
+    assert chosen_name(e) == "egg 2"
+    scene.input_with(mut e, .Activate { id: ui.key("root").child("toolbar").child("arrange") }, draw, on)
+    assert e.asked.len() == 2
+}
+
+test "scenes are read, saved and followed" {
+    provide { std.sys.Host } {
+        let root = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "pulse-scene-test-${std.sys.Process.pid()}")
+        std.sys.Fs.make_dir_all("$root/assets/land")?
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let l = Library { folder: "$root/assets", staging: "$root/staging" }
+        std.sys.write_text("$root/assets/land/meadow.scene", MEADOW)?
+        let _ = l.look(true)
+        assert l.scenes == ["land/meadow.scene"]
+        let d = read_scene(l, "land/meadow.scene")?
+        assert !follow_scene(l, mut d)
+        d.choose(.Some(2))
+        let _ = d.arrange(.PlaceAt(pulse.Vec2 { x: 1.0, y: 2.0 }))
+        save_scene(l, mut d, 1)
+        let there = std.sys.Fs.read_text("$root/assets/land/meadow.scene")?
+        assert there == d.text() && !d.unsaved && !follow_scene(l, mut d)
+        // Held, it is written now and then.
+        d.press(pulse.Vec2 { x: 1.0, y: 2.0 }, [Shape { name: "egg.sprite", width: 6.0, height: 6.0, hold: pulse.Vec2 { x: 3.0, y: 3.0 } }])
+        d.drag(pulse.Vec2 { x: 5.0, y: 2.0 }, false)
+        save_scene(l, mut d, 1000)
+        assert d.unsaved
+        save_scene(l, mut d, 200_000_000)
+        assert !d.unsaved && std.sys.Fs.read_text("$root/assets/land/meadow.scene")? != there
+        d.give_up()
+        save_scene(l, mut d, 200_000_001)
+        assert std.sys.Fs.read_text("$root/assets/land/meadow.scene")? == there
+        // Another program writes it, first badly.
+        std.sys.write_text("$root/assets/land/meadow.scene", "{")?
+        assert follow_scene(l, mut d) && d.trouble != "" && d.now.things.len() == 4
+        std.sys.write_text("$root/assets/land/meadow.scene", MEADOW.replace("\"egg\"", "\"ball\""))?
+        assert follow_scene(l, mut d) && d.trouble == "" && d.now.things[2].name() == "ball"
+        d.step_back()
+        assert d.now.things[2].name() == "egg" && d.unsaved
+    }
+}

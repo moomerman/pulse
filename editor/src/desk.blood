@@ -144,8 +144,24 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             e.new_sound = .Some(NewSound { name })
             e.creating_sound = true
         }
-        .Hear(what) => e.do_sound(what, std.perf.now_ns())
-        .Turn(knob, x) => { if e.sound_front is .Some(i) { e.sounds[i].turn_knob(knob, x, std.perf.now_ns()) } }
+        .NewSong(name) => {
+            e.new_sound = .Some(NewSound { name })
+            e.creating_song = true
+        }
+        .Song(what) => e.do_song(what, std.perf.now_ns())
+        .Step(step, track) => { if e.song_front is .Some(i) { e.songs[i].put_cursor(Place { step, track }, false) } }
+        .Tempo(text) => {
+            e.take_song(.Tempo(text), std.perf.now_ns())
+            e.do_song(.ApplyTempo, std.perf.now_ns())
+        }
+        .Steps(text) => {
+            e.take_song(.Steps(text), std.perf.now_ns())
+            e.do_song(.ApplySteps, std.perf.now_ns())
+        }
+        .Hear(what) => {
+            if e.song_front is .Some(_) { e.do_song(if what == .Loop { .Loops } else if what == .Silence { .Silence } else { .PlayOrStop }, std.perf.now_ns()) } else { e.do_sound(what, std.perf.now_ns()) }
+        }
+        .Turn(knob, x) => { if e.song_front is .Some(i) { e.songs[i].turn_knob(knob, x, std.perf.now_ns()) } else if e.sound_front is .Some(i) { e.sounds[i].turn_knob(knob, x, std.perf.now_ns()) } }
         .Mark(m, at) => { if e.sound_front is .Some(i) { e.sounds[i].move_mark(m, at, std.perf.now_ns()) } }
         .Do(what) => e.carry_out(what)
         .Size { w, h } => {
@@ -155,7 +171,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Move { x, y } => {
             // The middle of a pixel, if it is a sprite.
-            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else if e.sound() is .Some(s) { (wave_id(), s.seconds().to_f32(), 1.0f32, 0.0f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
+            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else if e.sound() is .Some(s) { (wave_id(), s.seconds().to_f32(), 1.0f32, 0.0f32) } else if e.song() is .Some(_) && d.scene.rect_of(notes_id()) is .Some(r) { (notes_id(), r.w, r.h, 0.0f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
             if d.scene.rect_of(id) is .Some(r) {
                 d.pointer = ui.Size { w: r.x + (x + half) * r.w / w, h: r.y + (y + half) * r.h / h }
                 d.route(mut e, point_event(ui.engine.EV_MOVE, d.pointer.w, d.pointer.h))
@@ -172,7 +188,25 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             d.route(mut e, host_event(ui.engine.EV_RESIZE, w.to_i32() * 16, h.to_i32() * 16))
         }
         .Screenshot(path) => { d.shot = .Some(path) }
+        .Scene(what) => e.do_in_scene(what.clone())
+        .Choose(name) => {
+            let k: Option<u64> = if e.scene() is .Some(s) { s.thing_called(name) } else { .None }
+            if k is .None {
+                d.trouble = "the scene has nothing called \"$name\""
+                return false
+            }
+            e.do_in_scene(.Choose(k))
+        }
+        .Set(field, text) => e.type_setting(field, text.clone())
         .Panel(panel) => { e.panel = panel }
+        .Frame(back) => {
+            if d.scene.rect_of(graph_id()) is .Some(r) {
+                let (x, y) = (r.x + r.w - (back.to_f32() + 0.5) * bar_width(e.scale), r.y + r.h / 2.0)
+                if x < r.x { d.trouble = "the graph does not go back $back frames" }
+                for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { d.route(mut e, point_event(kind, x, y)) }
+            } else { d.trouble = "there is no graph to click" }
+            if d.trouble != "" { return false }
+        }
         .Print => std.sys.Stdio.eprintln(e.words())
         .Speed => std.sys.Stdio.eprintln("${e.speed()} (drawing ${ms(d.step_ns)}, presenting ${ms(d.present_ns)})")
         .Trace => { d.trace = true }
@@ -189,8 +223,8 @@ priv fn Desk.route(mut d: Desk, mut e: Editor, ev: ui.engine.HostEvent) needs { 
 }
 
 /// Shows the game's picture from now on.
-fn Desk.upload(mut d: Desk, p: wire.Picture, pixels: [u8]) needs { ui.WindowHost } {
-    let (w, h) = (p.width.to_u64(), p.height.to_u64())
+fn Desk.upload(mut d: Desk, width: u32, height: u32, pixels: [u8]) needs { ui.WindowHost } {
+    let (w, h) = (width.to_u64(), height.to_u64())
     if d.image.is_external() { let _ = d.window.upload_external(GAME, pixels, w, h, .Rgba8) } else { let _ = d.window.replace_image(d.image, pixels, w, h) }
 }
 

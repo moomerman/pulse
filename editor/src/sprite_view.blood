@@ -318,12 +318,17 @@ priv fn sprite_side(e: Editor, d: Doc, mut v: ui.View<Msg>) {
             v.space()
             ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .CopyCode)
         }
-        v.col("code", ui.Box { gap: 3.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0 }) }) { mut v =>
-            let lines = d.code()
-            for i in 0..lines.len() {
-                let color = if lines[i].starts_with("//") { t.subtle } else { ui.Color.from_rgb(0xc8d4e3, 1.0) }
-                v.col_ix(i, ui.Box {}) { mut v => v.text_box("line", lines[i], .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(color) })) }
-            }
+        code_box(mut v, d.code())
+    }
+}
+
+/// Lines of Blood to copy.
+fn code_box(mut v: ui.View<Msg>, lines: [str]) {
+    let t = ui.Theme.dark()
+    v.col("code", ui.Box { gap: 3.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0 }) }) { mut v =>
+        for i in 0..lines.len() {
+            let color = if lines[i].starts_with("//") { t.subtle } else { ui.Color.from_rgb(0xc8d4e3, 1.0) }
+            v.col_ix(i, ui.Box {}) { mut v => v.text_box("line", lines[i], .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(color) })) }
         }
     }
 }

@@ -6,7 +6,7 @@
 <link rel="icon" href="data:,">
 <noscript>This page needs JavaScript.</noscript>
 <script type="module">
-  // pulse's own, so serve the whole project. To put the game elsewhere, copy host.js next to this page.
+  // pulse's own, so serve the whole project. To put the game elsewhere: python3 engine/pulse/tools/share_game.py .
   import { play } from '../../../pulse/web/host.js'
   play('starter.wasm', { assets: '../assets' })
 </script>

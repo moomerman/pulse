@@ -4,5 +4,7 @@
 # the game, built
 /starter
 /web/*.wasm
+# the game to give away: python3 engine/pulse/tools/share_game.py .
+/share/
 # wgpu-native and GLFW: sh engine/pulse/tools/fetch_native.sh engine/pulse
 /engine/pulse/vendor/

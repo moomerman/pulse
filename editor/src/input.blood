@@ -24,7 +24,7 @@ struct Pad {
 /// F5, F6 and F7 are the editor's, and so is what is pressed together with Cmd.
 fn is_for_editor(e: ui.InputEvent) -> bool {
     match e.kind {
-        .Key { key, .. } | .KeyUp { key } => key is .F { n } && n >= 5 && n <= 7 || e.mods.cmd
+        .Key { key, .. } | .KeyUp { key } => key is .F { n } && n >= 5 && n <= 8 || e.mods.cmd
         .Text { .. } => e.mods.cmd
         _ => false
     }

@@ -29,8 +29,8 @@ priv const FOLDER: str = "assets"
 /// None: for a game without any, and to `insert` some in a test.
 pub fn AssetBundle.new() -> AssetBundle { AssetBundle {} }
 
-/// Reads the assets that are not embedded from a folder called `assets`: the one beside the program or, if there is
-/// none, the one in the current folder. Fails if one of them is not there.
+/// Reads the assets that are not embedded from a folder called `assets`: the one beside the program or in its Mac app or,
+/// if there is none, the one in the current folder. Fails if one of them is not there.
 pub fn AssetBundle.open(assets: [Asset]) -> AssetBundle needs { std.sys.Fs, std.os.Libc } fails { Error } {
     let embedded = !std.slice.any(assets, { a => a.base64.is_none() })
     // Then it is not looked for, and need not be there.
@@ -40,10 +40,51 @@ pub fn AssetBundle.open(assets: [Asset]) -> AssetBundle needs { std.sys.Fs, std.
 /// The same with another folder.
 pub fn AssetBundle.open_in(folder: str, assets: [Asset]) -> AssetBundle needs { std.sys.Fs } fails { Error } {
     let b = AssetBundle.new()
-    for a in assets {
-        if !embed_asset(mut b, a) { b.insert(a.name, read_file(folder, a.name)?) }
+    let wanted: Vec<str> = []
+    for a in assets { if !embed_asset(mut b, a) { wanted.push(a.name.clone()) } }
+    let i = 0u64
+    while i < wanted.len() {
+        let bytes = read_file(folder, wanted[i])?
+        want_named(mut wanted, b, wanted[i].clone(), bytes)
+        b.insert(wanted[i], move bytes)
+        i += 1
     }
     b
+}
+
+/// Adds the files that a `.scene`, `.sprite`, `.sound` or `.song` file names to those that a game needs, so that its list has only the first.
+priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8]) {
+    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song")) { return }
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    for file in named_files(bytes) {
+        let path = if folder == "" { file.clone() } else { "$folder/$file" }
+        if !wanted.contains(path) && !(std.slice.any(b.files) { f => f.name == path }) { wanted.push(move path) }
+    }
+}
+
+/// The values of the keys `sprite`, `tiles`, `image`, `file` and `sound` in JSON text. Without `std.json`, which would make every game's
+/// module for a browser 120 KB larger. What is no JSON is found out later.
+priv fn named_files(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let is_file = false
+    let i = 0u64
+    while i < bytes.len() {
+        if bytes[i] != '"' {
+            // Between a key and its value there is nothing but this.
+            if bytes[i] != ':' && bytes[i] > ' ' { is_file = false }
+            i += 1
+            continue
+        }
+        let start = i + 1
+        i = start
+        while i < bytes.len() && bytes[i] != '"' { i += if bytes[i] == '\\' { 2 } else { 1 } }
+        if i >= bytes.len() { break }
+        let text = std.text.from_utf8_lossy(bytes[start..i])
+        i += 1
+        if is_file && text != "" && !text.contains("\\") { out.push(text.clone()) }
+        is_file = !is_file && (text == "sprite" || text == "tiles" || text == "image" || text == "file" || text == "sound")
+    }
+    out
 }
 
 /// Adds a file, or replaces it.
@@ -86,9 +127,12 @@ priv fn contents_of(b: AssetBundle, name: str) -> Vec<u8> fails { Error } {
 }
 
 priv fn find_folder() -> str needs { std.sys.Fs, std.os.Libc } fails { Error } {
-    let program = std.os.self_path() ?? ""
-    let beside = std.path.join_in(std.path.host_flavor(), std.path.parent_in(std.path.host_flavor(), program) ?? "", FOLDER)
-    for folder in [beside.clone(), FOLDER.clone()] {
+    let flavor = std.path.host_flavor()
+    let around = std.path.parent_in(flavor, std.os.self_path() ?? "") ?? ""
+    let beside = std.path.join_in(flavor, around, FOLDER)
+    // In a Mac app the program is in Contents/MacOS. Signing one wants all that is not a program in Contents/Resources.
+    let bundled = std.path.join_in(flavor, around, "../Resources/$FOLDER")
+    for folder in [beside.clone(), move bundled, FOLDER.clone()] {
         if std.sys.Fs.exists(folder) ?? false { return folder.clone() }
     }
     fail asset_error("no folder with the game's assets: neither $beside nor $FOLDER in the current folder")
