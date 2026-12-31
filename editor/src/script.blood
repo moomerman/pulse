@@ -58,6 +58,8 @@ enum Action {
     /// A thing of the scene, by its name.
     Choose(str)
     Set(SceneField, str)
+    /// A setting of the chosen thing's shader, by its name.
+    Shade(str, str)
     Quit
 }
 
@@ -119,6 +121,10 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   choose NAME, place NAME        a thing of the scene; a sprite or a sound to put in it
   set name|x|y|scale|turn|tint|tags|columns|rows|near|far|volume TEXT
                                  of the chosen thing; the arrow keys, delete, [ and ] and cmd+d work too
+  shader NAME|none               for the chosen sprite: outline, or a file of the project such as frost.wgsl
+  shade SETTING VALUE            of that shader, such as "shade amount 0.5" or "shade color #ff8000"
+  new-shader, copy-shader        a new file, or one like the shader of Pulse's that the sprite has
+  shaders on|off                 below the game, or what can be placed
   hear                           plays the chosen sound as it is heard where the pointer is, or stops that
   new-map NAME                   an empty map of the tiles of a sprite
   tile NAME                      of the chosen map, for the brush; NAME as the sprite calls it
@@ -271,6 +277,14 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 out.push(.Set(field, rest(rest(raw, words[0]), words[1])))
                 out.push(.Scene(.Apply))
             }
+            "shaders" if n == 2 => out.push(.Scene(.Dress(is_on(words[1])?)))
+            "shader" if n == 2 => out.push(.Scene(.Wear(if words[1] == "none" { "" } else { words[1].clone() })))
+            "shade" if n == 3 => {
+                out.push(.Shade(words[1].clone(), words[2].clone()))
+                out.push(.Scene(.Apply))
+            }
+            "new-shader" if n == 1 => out.push(.Scene(.ShaderFile(false)))
+            "copy-shader" if n == 1 => out.push(.Scene(.ShaderFile(true)))
             "scroll" if n == 2 => out.push(.Scroll(number(words[1])?))
             "leave" if n == 1 => out.push(.Window { focused: false })
             "return" if n == 1 => out.push(.Window { focused: true })

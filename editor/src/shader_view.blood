@@ -1,0 +1,125 @@
+/// Shaders on the screen where a scene is arranged: below the game how the chosen sprite looks with each, beside it the settings of the one that it has,
+/// and on the left the project's.
+namespace editor
+
+/// What is below the game, for a sprite: these, or what can be placed.
+fn strip_title(e: Editor, mut v: ui.View<Msg>, placing: str) {
+    let t = ui.Theme.dark()
+    let on = e.arranging.dressing
+    v.row("title", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        for (key, name, value) in [("shaders", "Shaders", true), ("place", "Place", false)] {
+            v.text(key, name, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(if value == on { t.text } else { t.subtle }) }))
+            v.on_click(.Scene(.Dress(value)))
+            v.describe_click_label(name)
+        }
+        let what = if !on { placing.clone() } else if e.worn() is .Some(w) && e.shader_named(w.name) is .Some(s) && s.file.about != "" { s.file.about.clone() } else { "How it looks with this project's, and with those that come with Pulse" }
+        v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.subtle) }))
+    }
+}
+
+fn shader_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let shown = e.shaders_to_wear()
+    let now = if e.worn() is .Some(w) { w.name.clone() } else { "" }
+    let side = LOOK_W + 8.0
+    let room = std.f32.max((width - 2.0 * PAD) / (side + 5.0), 1.0).to_u64()
+    // None, those, and a new one.
+    let count = shown.len() + 2
+    v.scroll("shaders", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
+        for r in 0..(count + room - 1) / room {
+            v.row_ix(r, ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+                for i in r * room..std.num.min((r + 1) * room, count) {
+                    let is_new = i == count - 1
+                    let name = if i == 0 || is_new { "" } else { e.shaders[shown[i - 1]].name.clone() }
+                    let is_wrong = i > 0 && !is_new && e.shaders[shown[i - 1]].trouble != ""
+                    let lit = !is_new && name == now
+                    let ground = ui.Color.from_rgb(0x34343a, 1.0)
+                    let back = v.style(ui.Style { bg: .Some(ground), hover_bg: .Some(t.border), radius: 5.0, clip_children: true, border_w: 2.0, border: .Some(if lit { t.accent } else { ground }) })
+                    v.col_ix(i, ui.Box { w: fixed_pt(side), h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: back }) { mut v =>
+                        if is_new { v.row("picture", ui.Box { h: fixed_pt(LOOK_H), align: .Center, justify: .Center }) { mut v => icon(e, mut v, "icon", .Plus, 0.8) } } else { v.image("picture", ui.Size { w: LOOK_W, h: LOOK_H }, if i < e.pictures.shaders.len() { e.pictures.shaders[i] } else { ui.ImageId.none() }) }
+                        words(mut v, "name", if is_new { "new" } else if i == 0 { "none" } else { without_ending(base_name(name)) }, 10.0, ui.FACE_REGULAR, if is_wrong { tone_color(.Bad) } else if lit { t.text } else { t.muted })
+                    }
+                    v.on_click(.Scene(if is_new { .ShaderFile(false) } else { .Wear(name.clone()) }))
+                    v.describe_click_label(if is_new { "New shader" } else if name == "" { "No shader" } else { "Shader $name" })
+                }
+            }
+        }
+    }
+}
+
+/// In the settings of a sprite.
+fn shader_part(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    ui.kit.divider_h(mut v, "h5", .Dark)
+    let worn = e.worn()
+    v.row("shader", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        head(mut v, "title", "Shader")
+        if worn is .Some(w) {
+            v.text_box("file", w.choice.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.muted) }))
+            if !is_shader(w.name) { ui.kit.button(mut v, "copy", "Make it mine", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.ShaderFile(true))) }
+            ui.kit.button(mut v, "none", "None", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Wear("")))
+        } else {
+            v.space()
+            if !e.arranging.dressing { ui.kit.button(mut v, "choose", "Choose", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Dress(true))) }
+        }
+    }
+    let .Some(w) = worn else {
+        v.text_box("why", "A shader makes it glow, sway, freeze or crumble. Choose one below the game.", .Fill, .Hug, quiet)
+        return
+    }
+    let .Some(s) = e.shader_named(w.name) else {
+        v.text_box("gone", "There is no ${w.name} in this project.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) }))
+        return
+    }
+    if s.trouble != "" { v.text_box("wrong", s.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) })) }
+    for k in 0..s.file.settings.len() {
+        let x = s.file.settings[k]
+        let name = capital(x.name.replace("_", " "))
+        v.row("setting $k", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, name)
+            match x.kind {
+                .Number { low, high, .. } => {
+                    let at = if value_of(x, w.choice) is .Number(n) { n } else { low }
+                    ui.kit.slider(mut v, "slider", name, std.f32.clamp((at - low) / (high - low), 0.0, 1.0), ui.kit.SliderSpec { width: 152.0 }, .Dark) { to => .Slide(k, to) }
+                }
+                .Color { .. } => {
+                    let shown = Ink.from_hex(e.typed_setting(.Shader(k))) ?? Ink { rgba: [255, 255, 255, 255] }
+                    v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(color_of(shown)), radius: 4.0, border_w: 1.0, border: .Some(t.subtle) }) })
+                }
+            }
+            v.field("value", "", e.typed_setting(.Shader(k)), field_spec(mut v, .Fill)) { move s => .Setting(.Shader(k), move s) }
+            v.on_key(.Enter, ui.Mods {}, .Scene(.Apply))
+        }
+        if x.note != "" { v.text_box("note $k", x.note, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.subtle), pad: ui.Insets { left: 70.0 } })) }
+    }
+    if s.is_own() { v.text_box("own", "Whoever changes assets/${s.name}, you or your agent, sees it here at once.", .Fill, .Hug, quiet) }
+}
+
+priv fn capital(name: str) -> str { if name == "" { "" } else { "${name[0..1].upper()}${name[1..name.len()]}" } }
+
+/// The project's, in the list of what it is made of.
+fn shader_list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    if !(std.slice.any(e.shaders) { s => s.is_own() }) { return }
+    v.col("shaders", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => words(mut v, "title", "Shaders", 13.0, ui.FACE_SEMIBOLD, t.text) }
+        for i in 0..e.shaders.len() {
+            let s = e.shaders[i]
+            if !s.is_own() { continue }
+            let lit = e.is_arranging() && e.worn() is .Some(w) && w.name == s.name
+            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Spark, 0.7) }
+                v.text_box("name", without_ending(base_name(s.name)), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if s.trouble == "" { t.text } else { tone_color(.Bad) }) }))
+                let n = e.wearers(s.name).len()
+                words(mut v, "note", if s.trouble != "" { "broken" } else if n == 0 { "" } else if n == 1 { "1 thing" } else { "$n things" }, 11.0, ui.FACE_REGULAR, t.subtle)
+            }
+            // Only there one can see who has it.
+            if e.is_arranging() {
+                v.on_click(.Scene(.Wearer(s.name.clone())))
+                v.describe_click_label("Find ${s.name}")
+            }
+        }
+    }
+}

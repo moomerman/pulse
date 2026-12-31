@@ -32,6 +32,7 @@ struct Workshop {
     /// For the song in front, and for the notes that are written into it.
     stage: Bench = Bench {}
     keys: Bench = Bench {}
+    shades: ShaderBench = ShaderBench {}
     began: u64 = 0
     /// Of the project.
     folder: str = ""
@@ -45,18 +46,19 @@ struct Workshop {
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns(), folder: p.folder.clone(), workspace: p.workspace.clone() } }
 
 fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
-    let Workshop { chooser, bench, stage, keys, sharing, serving, revealing, .. } = move w
+    let Workshop { chooser, bench, stage, keys, shades, sharing, serving, revealing, .. } = move w
     if move sharing is .Some(j) { j.close() }
     if move serving is .Some(j) { j.close() }
     if move revealing is .Some(j) { j.close() }
     Bench.close(move bench)
     Bench.close(move stage)
     Bench.close(move keys)
+    ShaderBench.close(move shades)
     if move chooser is .Some(c) { c.close() }
 }
 
 /// Does what has been asked for, and saves. True if the window has to be drawn again.
-fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost, pulse.Offscreen } {
+fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost, pulse.Offscreen, std.Unsafe } {
     let new = w.turn_import(mut e)
     if e.to_clipboard.take() is .Some(text) { let _ = window.clipboard_write(text) }
     let made = new
@@ -103,6 +105,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     if w.turn_songs(mut e, looked != w.library.looked) { new = true }
     if w.turn_share(mut e) { new = true }
     if w.turn_scenes(mut e, looked != w.library.looked) { new = true }
+    if w.turn_shaders(mut e, looked != w.library.looked) { new = true }
     e.seconds = (std.perf.now_ns() - w.began).to_f64() / 1.0e9
     let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else if e.import_front && e.importing is .Some(i) { i.shown(e.seconds).to_u64() } else { 0 }
     if k != w.previewed {
@@ -194,12 +197,13 @@ priv fn Editor.complain(mut e: Editor, why: str) {
 priv fn Editor.say_no_chooser(mut e: Editor) { e.complain("This system has no window to choose a file (zenity or kdialog). Paste its path instead.") }
 
 /// Brings the images up to what is to be drawn.
-fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost } {
+fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost, pulse.Offscreen, std.Unsafe } {
     if e.pictures.icons.is_empty() {
         for i in 0..icon_count() { e.pictures.icons.push(upload(mut window, .none(), thumbnail(icon_pixels(i), ICON_SIDE * icon_zoom(e.scale)))) }
     }
     w.paint_items(mut e, mut window)
     w.paint_tiles(mut e, mut window)
+    w.paint_shaders(mut e, mut window)
     if e.import_front { w.paint_import(mut e, mut window, middle) }
     w.paint_sound(mut e, mut window, middle)
     if e.song_front is .Some(i) {

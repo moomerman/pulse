@@ -1276,11 +1276,17 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
-- Below the game are the project's sprites and sounds. A click places one in the middle of what you see.
+- Below the game are the project's sprites and sounds. A click places one in the middle of what you see. For a chosen sprite there are [shaders](#shaders) instead; "Place" above them goes back.
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things, the highest at the top.
 
 **A sound has a mark**, a small loudspeaker, since there is nothing else to see of it. Around the chosen one are two circles: inside the small one it is as loud as it gets, and outside the large one it is silent. Drag the mark, or a circle. "Listen" in the panel plays it as it is heard where the pointer is, while the game stands still.
+
+**A sprite gets a shader** with a click on one of the pictures below the game. They move, and show how this sprite looks with each: those of the project first, and then those that come with Pulse. The panel on the right has the settings of the one that it has, a slider for each number, and "None" takes it off. What a slider does is one step to undo.
+
+- "Make it mine" copies one of Pulse's into the project, as `my_shine.wgsl`, and "new" makes a small one to begin with. The sprite has it at once. Whoever writes in the file then, in another program, sees every version in the pictures and in the game as soon as it is saved, also while the game runs.
+- A version with a mistake is told below the game, with its line. The pictures and the game go on with the last one that was right.
+- The time stands still in the paused game, so there a shader that moves does not. The pictures do.
 
 **A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
 
@@ -1295,6 +1301,7 @@ What the game's code moves is elsewhere than in the file. The panel says how far
 
 ```sh
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; shader outline; shade width 2; wait 30; screenshot /tmp/a.png"
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; click 420 400; wait 20; print"
 ```
 
@@ -1446,7 +1453,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `player/` | The program that runs a game for an editor |
 | `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
 | `watch/` | `supervisor` as a program that prints, without a window |
-| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them. For songs they are `song_doc.blood`, `song_files.blood`, `song_studio.blood`, `song_view.blood` and `song_workshop.blood` |
+| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them. For shaders they are `shader_studio.blood`, `shader_view.blood` and `shader_workshop.blood`. For songs they are `song_doc.blood`, `song_files.blood`, `song_studio.blood`, `song_view.blood` and `song_workshop.blood` |
 | `templates/game/`, `tools/new_game.sh` | [A new project](#a-project), and what makes one |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |

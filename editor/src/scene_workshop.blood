@@ -17,7 +17,7 @@ fn read_scene(l: Library, name: str) -> SceneDoc needs { std.sys.Fs } fails { No
 
 /// Writes what has changed, or says in `trouble` why it cannot.
 fn save_scene(l: Library, mut d: SceneDoc, now: u64) needs { std.sys.Fs } {
-    let least = if d.held is .Some(_) { WHILE_HELD_NS } else if d.painting is .Some(_) { WHILE_PAINTED_NS } else { 0 }
+    let least = if d.held is .Some(_) || d.turned is .Some(_) { WHILE_HELD_NS } else if d.painting is .Some(_) { WHILE_PAINTED_NS } else { 0 }
     if !d.unsaved || now - std.num.min(d.saved, now) < least { return }
     d.unsaved = false
     d.saved = now

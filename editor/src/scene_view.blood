@@ -116,7 +116,12 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
         }
         if e.tiles_item() is .Some(i) { tile_palette(e, e.items[i], width, mut v) } else if e.scene() is .Some(d) {
-            words(mut v, "title", if e.placeable_sounds(d).is_empty() { "Click a sprite to place it in the middle" } else { "Click a sprite or a sound to place it in the middle" }, 11.5, ui.FACE_REGULAR, t.subtle)
+            let placing = if e.placeable_sounds(d).is_empty() { "Click a sprite to place it in the middle" } else { "Click a sprite or a sound to place it in the middle" }
+            if e.has_sprite_chosen() { strip_title(e, mut v, placing) } else { words(mut v, "title", placing, 11.5, ui.FACE_REGULAR, t.subtle) }
+            if e.shows_shaders() {
+                shader_strip(e, width, mut v)
+                return
+            }
             v.row("palette", ui.Box { gap: 6.0 }) { mut v =>
                 let whole = std.f32.max((width - 2.0 * PAD) / (PLACE_SIDE + 10.0), 1.0).to_u64()
                 // Neither kind takes all the room from the other.
@@ -391,6 +396,8 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
             label(mut v, "Tags")
             setting(mut v, e, "tags", "fruit, slow", .Tags)
         }
+        shader_part(e, mut v)
+        ui.kit.divider_h(mut v, "h6", .Dark)
     }
     if thing.entry is .Map { map: m } {
         v.row("tiles", ui.Box { gap: 6.0, align: .Center }) { mut v =>

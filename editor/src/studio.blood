@@ -260,6 +260,7 @@ fn Editor.is_moving(e: Editor) -> bool {
     if e.sound() is .Some(d) { return e.ears.at is .Some(_) || d.unsaved || d.rev != e.ears.rev }
     if e.song() is .Some(d) { return e.hall.at is .Some(_) || d.unsaved || d.rev != e.hall.rev }
     if e.import_front { return e.importing is .Some(i) && i.count > 1 }
+    if e.shows_shaders() { return true }
     if e.doc() is .Some(d) { d.playing && d.art.animation() is .Some(_) && d.art.strip().len() > 1 } else { false }
 }
 

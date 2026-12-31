@@ -262,8 +262,13 @@ test "the window has the scene, its settings and the sprites to place" {
     assert scene.rect_of(settings_id().child("at")) is .Some(_) && scene.rect_of(ui.key("root").child("body").child("side")) is .None
     // The tiles of its ground are nothing to place.
     assert scene.rect_of(palette_id().index(0)) is .None && scene.rect_of(palette_id().index(3)) is .None
+    // For a sprite there are shaders, until somebody wants to place something.
+    let strip = ui.key("root").child("body").child("view").child("placing")
+    assert scene.rect_of(palette_id()) is .None && scene.rect_of(strip.child("shaders")) is .Some(_)
+    scene.input_with(mut e, .Activate { id: strip.child("title").child("place") }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
     scene.input_with(mut e, .Activate { id: palette_id().index(2) }, draw, on)
-    assert chosen_name(e) == "egg 2"
+    assert chosen_name(e) == "egg 2" && !e.shows_shaders()
     scene.input_with(mut e, .Activate { id: ui.key("root").child("toolbar").child("arrange") }, draw, on)
     assert e.asked.len() == 2
 }
