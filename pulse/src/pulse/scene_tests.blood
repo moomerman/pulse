@@ -301,3 +301,111 @@ test "a tile with edges takes each quarter from the frame that goes with the til
     assert (try path_yard("[0, 1, 2]")) is .Err(e) && e.message.contains("four frames")
     assert (try path_yard("[0, 1, 2, 5]")) is .Err(e) && e.message.contains("an edge of")
 }
+
+// Sounds.
+
+priv const BROOK: str = r#"{ "effect": { "tone": "noise", "hold": 1.0, "fall": 0.0 }, "group": "ambience", "loops": true, "fade_in": 0.5 }"#
+
+priv struct Bank { yard: Scene, at: Vec2 = Vec2 { x: 100.0, y: 0.0 }, silent: bool = false }
+
+priv fn Bank.new(mut a: Assets) -> Bank fails { Error } { Bank { yard: a.scene("yard/yard.scene")? } }
+priv fn Bank.update(mut b: Bank, mut w: Window, _dt: f32) { if !b.silent { w.sounds.scene(b.yard, b.at) } }
+
+impl Game for Bank { fn draw(b: Bank, mut c: Canvas) { c.scene(b.yard) } }
+
+/// A brook at 100, 0, loud up to 20 points away and silent from 120 on.
+priv fn bank_files(more: str = "") -> AssetBundle fails { Error } {
+    let files = yard_files("{ \"things\": [{ \"kind\": \"sound\", \"name\": \"brook\", \"sound\": \"brook.sound\", \"at\": { \"x\": 100 , \"y\": 0 }, \"near\": 20, \"far\": 120, \"tags\": [\"wet\"] }$more] }")?
+    files.insert("yard/brook.sound", std.bytes.of_str(BROOK))
+    files
+}
+
+priv fn bank(more: str = "") -> Headless<Bank> fails { Error } { Headless.new(Bank.new, .{ dt: 0.1, assets: bank_files(more)? })? }
+
+priv fn bank_message(more: str) -> str { match try bank(", $more") { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+test "a placed sound is louder the nearer one is, and comes from its side" {
+    let y = bank()?.game.yard
+    let .Some(brook) = y.sound("brook") else { fail asset_error("no brook") }
+    assert brook.has_tag("wet") && y.has("brook") && y.get("brook") is .None && y.sounds().len() == 1 && y.sound("") is .None
+    assert brook.heard(.{ x: 100.0, y: 0.0 }) == PlayOptions {} && brook.heard(.{ x: 100.0, y: 20.0 }).volume == 1.0
+    // Half way it is a quarter as loud.
+    assert std.f32.abs(brook.heard(.{ x: 100.0, y: -70.0 }).volume - 0.25) < 0.0001
+    assert brook.heard(.{ x: 100.0, y: 120.0 }).volume == 0.0 && brook.heard(.{ x: 900.0, y: 0.0 }).volume == 0.0
+    // To the right of someone who stands on its left, and less so close by.
+    assert std.f32.abs(brook.heard(.{ x: 30.0, y: 0.0 }).pan - 0.7) < 0.0001 && std.f32.abs(brook.heard(.{ x: 170.0, y: 0.0 }).pan + 0.7) < 0.0001
+    assert std.f32.abs(brook.heard(.{ x: 85.0, y: 0.0 }).pan - 0.35) < 0.0001
+}
+
+test "a placed sound is played while it is near, once, and falls silent when it is not" {
+    let h = bank()?
+    let _ = h.step(Bank.update)
+    assert h.played() == ["yard/brook.sound"] && h.window.sounds.voices.len() == 1
+    let _ = h.run(30, Bank.update)
+    let s = h.window.sounds
+    // It goes round, and nothing is said while nothing changes.
+    assert s.voices.len() == 1 && s.voices[0].loops && s.voices[0].id == 1
+    let before = s.commands.len()
+    let _ = h.step(Bank.update)
+    assert h.window.sounds.commands.len() == before
+    h.game.at.x = 50.0
+    let _ = h.step(Bank.update)
+    let last = h.window.sounds.commands[h.window.sounds.commands.len() - 1]
+    assert h.window.sounds.commands.len() == before + 1 && last.op == internal.SoundCommand.CHANGE && std.f32.abs(last.volume - 0.49) < 0.001 && last.pan > 0.6
+    // Too far away, which the next update finds, and it fades.
+    h.game.at.x = -500.0
+    let _ = h.run(2, Bank.update)
+    assert !h.window.sounds.is_playing(h.game.yard.sounds()[0].sound) && h.window.sounds.voices.len() == 1
+    let _ = h.run(5, Bank.update)
+    assert h.window.sounds.voices.is_empty()
+    // Back again, and then the game shows its menu.
+    h.game.at.x = 100.0
+    let _ = h.step(Bank.update)
+    assert h.window.sounds.voices.len() == 1
+    h.game.silent = true
+    let _ = h.run(7, Bank.update)
+    assert h.window.sounds.voices.is_empty()
+}
+
+test "a game can turn placed sounds on and off, move, add and remove them" {
+    let h = bank(", { \"kind\": \"sound\", \"name\": \"mill\", \"sound\": \"brook.sound\", \"at\": { \"x\": 100, \"y\": 0 }, \"off\": true }")?
+    // The file is there once.
+    assert h.game.yard.sounds()[0].sound == h.game.yard.sounds()[1].sound
+    let _ = h.step(Bank.update)
+    assert h.window.sounds.voices.len() == 1
+    h.game.yard.edit_sound("mill") { mut mill => {
+        mill.off = false
+        mill.at.x += 8.0
+    } }
+    let _ = h.step(Bank.update)
+    assert h.window.sounds.voices.len() == 2
+    assert h.draw().scenes[0].moved == [MovedSprite { thing: 1, by: Vec2 { x: 8.0, y: 0.0 } }]
+    let sound = h.game.yard.sounds()[0].sound
+    // Two of the same name are two.
+    for _ in 0..2 { h.game.yard.add_sound(.{ name: "fire", sound, at: h.game.at }) }
+    let _ = h.run(3, Bank.update)
+    assert h.window.sounds.voices.len() == 4
+    assert h.game.yard.remove("brook") && !h.game.yard.remove("brook") && h.game.yard.has("mill") && h.game.yard.remove("fire")
+    let _ = h.run(8, Bank.update)
+    assert h.window.sounds.voices.len() == 2
+}
+
+test "a placed sound goes on when the game is made again, and is there once" {
+    let h = bank()?
+    let _ = h.run(5, Bank.update)
+    // Something else has come before it in the file.
+    let files = bank_files()?
+    let more = "{ \"things\": [{ \"kind\": \"sprite\", \"sprite\": \"hen.sprite\" }, "
+    files.insert("yard/yard.scene", std.bytes.of_str(std.text.from_utf8_lossy(contents_of(files, "yard/yard.scene")?).replace("{ \"things\": [", more)))
+    let again = Headless.new(Bank.new, .{ dt: 0.1, assets: files, sounds: h.save_sounds(), frame: 5 })?
+    assert again.window.sounds.voices.len() == 1 && again.window.sounds.voices[0].at > 0.35
+    let _ = again.run(3, Bank.update)
+    assert again.window.sounds.voices.len() == 1 && again.window.sounds.voices[0].left is .None && again.window.sounds.voices[0].id == 1
+}
+
+test "a mistake in a placed sound is found when the game is made" {
+    assert bank_message("{ \"kind\": \"sound\", \"name\": \"brook\", \"sound\": \"brook.sound\" }") == "yard/yard.scene: \"brook\": two things have this name"
+    assert bank_message("{ \"kind\": \"sound\", \"sound\": \"brook.sound\", \"near\": 50, \"far\": 50 }").starts_with("yard/yard.scene: thing 2: it is loud up to 50")
+    assert bank_message("{ \"kind\": \"sound\", \"sound\": \"brook.sound\", \"volume\": 5 }").contains("volume is 5")
+    assert bank_message("{ \"kind\": \"sound\", \"sound\": \"mill.sound\" }") == "yard/mill.sound: not in the game's list of assets"
+}

@@ -142,6 +142,10 @@ priv struct Voice {
     at: f64
     /// Seconds until it is silent, if it has been stopped.
     left: Option<f64>
+    /// The `PlacedSound.key` that it is played for, or 0.
+    placed: u64 = 0
+    /// Whether `Sounds.scene` has asked for it since the last update began.
+    wanted: bool = false
 }
 
 /// The most that play at once. One more takes the place of the oldest that does not go round.
@@ -247,6 +251,34 @@ pub fn Sounds.music(mut s: Sounds, sound: Sound, fade: f32 = 1.0) {
     let _ = s.begin(sound, .Music, PlayOptions { loops: .Some(true), fade: if after_another { .Some(fade) } else { .None } })
 }
 
+/// Plays the sounds that are placed in a scene, as they are heard from a point in it: louder the nearer that is, and from their side. This
+/// belongs in every update. What it is no longer called for falls silent, so a game that goes to another scene, or
+/// shows a menu and leaves this out, need not stop anything.
+///
+///     w.sounds.scene(g.village, g.at)
+///
+/// `volume` is for all of them.
+pub fn Sounds.scene(mut s: Sounds, scene: Scene, from: Vec2, volume: f32 = 1.0) {
+    for p in scene.sounds {
+        if p.off || !s.contains(p.sound) { continue }
+        let heard = p.heard(from)
+        // Only what is heard takes one of the places.
+        if !(heard.volume * volume > 0.0) { continue }
+        let options = PlayOptions { volume: heard.volume * volume, loops: .Some(true), fade: .Some(std.f32.max(s.slots[p.sound.slot.to_u64()].settings.fade_in, PLACED_FADE)), ..heard }
+        let k = s.voices.find_index({ v => v.placed == p.key && v.sound == p.sound && v.left is .None }) ?? s.voices.len()
+        if k == s.voices.len() {
+            let _ = s.begin(p.sound, s.slots[p.sound.slot.to_u64()].settings.group, options)
+            // It is the last, wherever there was room.
+            k = s.voices.len() - 1
+            s.voices[k].placed = p.key
+        } else if s.voices[k].options != options { s.change(Playing { id: s.voices[k].id }, options) }
+        s.voices[k].wanted = true
+    }
+}
+
+/// Seconds that a placed sound takes at least to come and go, so that nothing clicks when somebody jumps there.
+priv const PLACED_FADE: f32 = 0.3
+
 priv fn Sounds.begin(mut s: Sounds, sound: Sound, group: SoundGroup, options: PlayOptions) -> Playing {
     let slot = s.slots[sound.slot.to_u64()]
     let x = slot.settings
@@ -342,6 +374,10 @@ pub fn Sounds.volume(s: Sounds, group: SoundGroup) -> f32 { s.volumes[group_inde
 /// Before each update: so much time has gone by.
 priv fn pass_time(mut s: Sounds, dt: f64) {
     s.begun.clear()
+    for i in 0..s.voices.len() {
+        if s.voices[i].placed != 0 && !s.voices[i].wanted { s.silence(i, std.f32.max(s.slots[s.voices[i].sound.slot.to_u64()].settings.fade_out, PLACED_FADE)) }
+        s.voices[i].wanted = false
+    }
     for v in mut s.voices {
         v.at += dt * v.speed()
         if v.left is .Some(left) { v.left = .Some(left - dt) }
@@ -512,13 +548,13 @@ priv struct SoundsState {
 }
 /// Of one that goes round. The others are over before anybody would notice.
 @derive(std.Json)
-priv struct VoiceState { id: u32, name: str, group: u64, at: f64, options: PlayOptions }
+priv struct VoiceState { id: u32, name: str, group: u64, at: f64, options: PlayOptions, placed: u64 = 0 }
 
 priv fn save_sounds(s: Sounds) -> str {
     let voices: Vec<VoiceState> = []
     for v in s.voices {
         let name = s.slots[v.sound.slot.to_u64()].name
-        if v.loops && v.left is .None && name != "" { voices.push(VoiceState { id: v.id, name: name.clone(), group: group_index(v.group), at: v.at, options: v.options }) }
+        if v.loops && v.left is .None && name != "" { voices.push(VoiceState { id: v.id, name: name.clone(), group: group_index(v.group), at: v.at, options: v.options, placed: v.placed }) }
     }
     std.json.encode(SoundsState { volumes: s.volumes[..].to_vec(), last_id: s.last_id, names: [x.name.clone() for x in s.slots], voices: move voices })
 }
@@ -541,7 +577,7 @@ priv fn load_sounds(mut s: Sounds, text: str) {
             if s.slots[i].generation % 2 == 0 || s.slots[i].name != v.name { continue }
             let x = s.slots[i].settings
             let at = if v.at >= x.from && v.at < round_of(x).1 { v.at } else { x.from }
-            let voice = Voice { id: v.id, sound: Sound { slot: i.to_u32(), generation: s.slots[i].generation }, group: group_at(v.group), loops: true, options: v.options, off: 0.0, at, left: .None }
+            let voice = Voice { id: v.id, sound: Sound { slot: i.to_u32(), generation: s.slots[i].generation }, group: group_at(v.group), loops: true, options: v.options, off: 0.0, at, left: .None, placed: v.placed, wanted: true }
             s.launch(voice, 0.0)
             s.voices.push(voice)
             break

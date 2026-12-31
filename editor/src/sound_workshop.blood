@@ -30,10 +30,36 @@ fn Workshop.turn_sounds(mut w: Workshop, mut e: Editor, looked: bool) -> bool ne
     e.listen_to_changes(now)
     let was = e.ears.at
     if e.ears.ask.take() is .Some(what) { w.play(mut e, what, now) }
+    w.listen_in_scene(e, now)
     let _ = w.bench.turn(now)
     e.ears.at = if e.sound() is .Some(d) { w.bench.place(d.name, now) } else { .None }
     e.ears.played = w.bench.played
     new || was != e.ears.at
+}
+
+/// Before the name of what `Editor.listened` has the bench play, so that it is no sound of a tab.
+priv const PLACED: str = "placed "
+
+/// Plays the chosen sound of a scene from where the pointer is. A file that has changed is played anew.
+priv fn Workshop.listen_in_scene(mut w: Workshop, e: Editor, now: u64) needs { std.sys.Fs, pulse.Offscreen } {
+    let .Some((name, options)) = e.listened() else {
+        if w.bench.name.starts_with(PLACED) {
+            w.bench.stop()
+            w.bench.name = ""
+        }
+        return
+    }
+    let stamp = ""
+    for item in e.sound_items { if item.name == name { stamp = item.stamp.clone() } }
+    let which = "$PLACED$name $stamp"
+    if w.bench.name == which {
+        w.bench.hear_from(options)
+        return
+    }
+    w.bench.stop()
+    w.bench.name = which.clone()
+    let (file, _, bytes) = read_sound(w.library, name) catch { NoDoc { .. } => return }
+    w.bench.play_placed(which, file, bytes, options, now)
 }
 
 fn Workshop.add_sound(mut w: Workshop, mut e: Editor, move d: SoundDoc) {

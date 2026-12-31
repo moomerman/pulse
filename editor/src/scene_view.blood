@@ -37,7 +37,7 @@ fn scene_keys(e: Editor, mut v: ui.View<Msg>) {
 fn arranged_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
     v.stack("game", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.image("picture", size, e.image)
-        if e.chosen_corners() is .Some(corners) {
+        if !e.has_sound_chosen() && e.chosen_corners() is .Some(corners) {
             let accent = ui.Theme.dark().accent
             v.canvas("frame", size) { mut c, _t =>
                 let k = size.w / e.pad.width
@@ -56,6 +56,8 @@ fn arranged_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
                 }
             }
         }
+        let marks = e.sound_marks()
+        if !marks.is_empty() { sound_marks(e, marks, size, mut v) }
         if e.brush_corners() is .Some(corners) {
             v.canvas("brush", size) { mut c, _t =>
                 let k = size.w / e.pad.width
@@ -73,6 +75,33 @@ fn arranged_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
     }
 }
 
+fn Editor.has_sound_chosen(e: Editor) -> bool { e.scene() is .Some(d) && d.chosen() is .Some(t) && t.entry is .Sound { .. } }
+
+/// What cannot be seen in a scene: where its sounds are, and how far the chosen one is heard.
+priv fn sound_marks(e: Editor, marks: [SoundMark], size: ui.Size, mut v: ui.View<Msg>) {
+    let accent = ui.Theme.dark().accent
+    let k = size.w / e.pad.width
+    v.canvas("sounds", size) { mut c, _t =>
+        let around = 2.0 * std.f32.PI
+        for m in marks {
+            let at = ui.canvas.Pt.new(m.at.x * k, m.at.y * k)
+            if m.chosen { for (radius, width, ink) in [(m.far * k, 2.0f32, accent), (m.near * k, 1.5f32, ui.Color.from_rgb(0xffffff, 0.9))] {
+                c.arc(at, radius, 0.0, around, ui.canvas.StrokeStyle { width: width + 2.0, ink: ui.Color.from_rgb(0x000000, 0.45) })
+                c.arc(at, radius, 0.0, around, ui.canvas.StrokeStyle { width, ink })
+            } }
+            c.arc(at, SOUND_MARK / 4.0, 0.0, around, ui.canvas.StrokeStyle { width: SOUND_MARK / 2.0, ink: if m.chosen { accent } else { ui.Color.from_rgb(0x1c1c22, if m.off { 0.5 } else { 0.85 }) } })
+            c.arc(at, SOUND_MARK / 2.0, 0.0, around, ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.from_rgb(0xffffff, if m.off { 0.4 } else { 0.9 }) })
+        }
+    }
+    let half = icon_side(e.scale) / 2.0
+    for i in 0..marks.len() {
+        let (left, top) = (marks[i].at.x * k - half, marks[i].at.y * k - half)
+        // One at the edge would be pushed in.
+        if left < 0.0 || top < 0.0 || left > size.w - 2.0 * half || top > size.h - 2.0 * half { continue }
+        v.row_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top } }) { mut v => icon(e, mut v, "icon", .Speaker, if marks[i].off { 0.5 } else { 1.0 }) }
+    }
+}
+
 /// Below the game: where the chosen thing is, how close one looks, and the sprites that can be placed.
 fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
@@ -87,9 +116,12 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
         }
         if e.tiles_item() is .Some(i) { tile_palette(e, e.items[i], width, mut v) } else if e.scene() is .Some(d) {
-            words(mut v, "title", "Click a sprite to place it in the middle", 11.5, ui.FACE_REGULAR, t.subtle)
+            words(mut v, "title", if e.placeable_sounds(d).is_empty() { "Click a sprite to place it in the middle" } else { "Click a sprite or a sound to place it in the middle" }, 11.5, ui.FACE_REGULAR, t.subtle)
             v.row("palette", ui.Box { gap: 6.0 }) { mut v =>
-                let room = std.f32.max((width - 2.0 * PAD) / (PLACE_SIDE + 10.0), 1.0).to_u64()
+                let whole = std.f32.max((width - 2.0 * PAD) / (PLACE_SIDE + 10.0), 1.0).to_u64()
+                // Neither kind takes all the room from the other.
+                let sounds = e.placeable_sounds(d)
+                let room = whole - std.num.min(sounds.len(), whole / 3)
                 let shown = 0u64
                 for i in 0..e.items.len() {
                     let item = e.items[i]
@@ -103,9 +135,25 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
                     v.on_click(.Scene(.Place(item.name.clone())))
                     v.describe_click_label("Place ${item.name}")
                 }
+                for i in sounds[0..std.num.min(sounds.len(), whole - shown)] {
+                    let item = e.sound_items[i]
+                    let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34343a, 1.0)), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+                    v.col("sound $i", ui.Box { w: fixed_pt(PLACE_SIDE + 4.0), h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: back }) { mut v =>
+                        v.row("picture", ui.Box { h: fixed_pt(PLACE_SIDE - 6.0), align: .Center, justify: .Center }) { mut v => icon(e, mut v, "icon", .Speaker, 0.9) }
+                        words(mut v, "name", without_ending(base_name(item.name)), 10.0, ui.FACE_REGULAR, t.muted)
+                    }
+                    v.on_click(.Scene(.Place(item.name.clone())))
+                    v.describe_click_label("Place ${item.name}")
+                }
             }
         }
     }
+}
+
+/// The items of the sounds that this scene can name.
+fn Editor.placeable_sounds(e: Editor, d: SceneDoc) -> Vec<u64> {
+    let folder = d.asset_of("")
+    [i for i in 0..e.sound_items.len() if e.sound_items[i].name.starts_with(folder) && !is_song(e.sound_items[i].name) && e.sound_items[i].problem == ""]
 }
 
 /// A tool, or the hand that moves the view.
@@ -168,7 +216,7 @@ fn Editor.placing_line(e: Editor) -> (str, Tone) {
         let what = if tool is .Eraser | .Picker { "" } else { " with ${e.tile()}" }
         return ("$name$place.   ${tool.words().0}$what. ${tool.words().2}", .Plain)
     }
-    let how = if t.entry is .Map { .. } { "Click a tile below to paint with it. Drag to look elsewhere" } else { "Drag, or arrows for one point and with ⇧ for 8. ⌘D makes another" }
+    let how = if t.entry is .Map { .. } { "Click a tile below to paint with it. Drag to look elsewhere" } else if t.entry is .Sound { .. } { if e.arranging.listening { "You hear it from where the pointer is" } else { "Drag it, or its circles: loud inside the small one, silent outside the large one" } } else { "Drag, or arrows for one point and with ⇧ for 8. ⌘D makes another" }
     ("$name   x ${short(t.at().x)}   y ${short(t.at().y)}.   $how", .Plain)
 }
 
@@ -182,18 +230,19 @@ fn scene_list(e: Editor, mut v: ui.View<Msg>) {
             v.text_box("file", d.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) }))
         }
         v.scroll("things", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
-            if d.now.things.is_empty() { v.text_box("none", "There is nothing in it yet. Place a sprite from below the game.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+            if d.now.things.is_empty() { v.text_box("none", "There is nothing in it yet. Place a sprite or a sound from below the game.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
             for k in 0..d.now.things.len() {
                 let i = d.now.things.len() - 1 - k
                 let thing = d.now.things[i]
                 let lit = d.now.chosen == .Some(i)
-                let is_hidden = thing.entry is .Sprite { sprite } && sprite.hidden
+                let is_sound = thing.entry is .Sound { .. }
+                let is_hidden = thing.entry is .Sprite { sprite } && sprite.hidden || thing.entry is .Sound { sound } && sound.off
                 let back = v.style(ui.Style { bg: .Some(if lit { t.accent.with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(if lit { t.accent.with_alpha(0.55) } else { t.border }), radius: 5.0, clip_children: true })
                 v.row_ix(i, ui.Box { h: fixed_pt(26.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                    v.image("picture", ui.Size { w: 20.0, h: 20.0 }, item_image(e, e.item_of(d, thing)))
+                    if is_sound { v.row("picture", ui.Box { w: fixed_pt(20.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Speaker, 0.8) } } else { v.image("picture", ui.Size { w: 20.0, h: 20.0 }, item_image(e, e.item_of(d, thing))) }
                     let name = thing.called()
                     v.text_box("name", name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if is_hidden || thing.name() == "" { t.muted } else { t.text }) }))
-                    if thing.entry is .Map { .. } { words(mut v, "note", "map", 11.0, ui.FACE_REGULAR, t.subtle) } else if is_hidden { words(mut v, "note", "hidden", 11.0, ui.FACE_REGULAR, t.subtle) }
+                    if thing.entry is .Map { .. } { words(mut v, "note", "map", 11.0, ui.FACE_REGULAR, t.subtle) } else if is_hidden { words(mut v, "note", if is_sound { "off" } else { "hidden" }, 11.0, ui.FACE_REGULAR, t.subtle) }
                 }
                 v.on_click(.Scene(.Choose(.Some(i))))
                 v.describe_click_label("Choose $i")
@@ -290,8 +339,9 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let at = e.item_of(d, thing)
     let is_map = thing.entry is .Map { .. }
+    let is_sound = thing.entry is .Sound { .. }
     v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        v.row("frame", ui.Box { w: fixed_pt(52.0), h: fixed_pt(52.0), pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0 }) }) { mut v => v.image("picture", ui.Size { w: 48.0, h: 48.0 }, item_image(e, at)) }
+        v.row("frame", ui.Box { w: fixed_pt(52.0), h: fixed_pt(52.0), pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0 }), align: .Center, justify: .Center }) { mut v => if is_sound { icon(e, mut v, "icon", .Speaker, 0.9) } else { v.image("picture", ui.Size { w: 48.0, h: 48.0 }, item_image(e, at)) } }
         v.col("words", ui.Box { gap: 5.0 }) { mut v =>
             setting(mut v, e, "name", "Name", .Name)
             let size = if at is .Some(i) && e.items[i].shape is .Some(s) { ", ${short(s.width)} × ${short(s.height)}" } else { "" }
@@ -299,7 +349,7 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
         }
     }
     v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
-        ui.kit.button(mut v, "draw", if is_map { "Edit tiles" } else { "Edit pixels" }, ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Scene(.Draw))
+        ui.kit.button(mut v, "draw", if is_map { "Edit tiles" } else if is_sound { "Edit sound" } else { "Edit pixels" }, ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Scene(.Draw))
         scene_button(mut v, "another", "Another", .Change(.Duplicate))
         scene_button(mut v, "remove", "Remove", .Change(.Remove))
     }
@@ -313,11 +363,12 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
         let by = moved_by(view.moved, d.now.chosen ?? 0)
         if by != pulse.Vec2.ZERO && d.held is .None { v.text_box("moved", "The game has moved it by ${short(by.x)}, ${short(by.y)} since.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })) }
     }
-    v.row("scale", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+    if thing.entry is .Sound { sound: s } { sound_part(e, s, mut v) }
+    if !is_sound { v.row("scale", ui.Box { gap: 6.0, align: .Center }) { mut v =>
         label(mut v, if is_map { "Scale" } else { "Scale, turn" })
         setting(mut v, e, "n", "Scale", .Scale)
         if !is_map { setting(mut v, e, "turn", "Degrees", .Turn) }
-    }
+    } }
     if thing.entry is .Sprite { sprite: s } {
         let plays: Vec<str> = if at is .Some(i) { e.items[i].plays.clone() } else { [] }
         if plays.len() > 1 { plays_part(plays, s.play, mut v) }
@@ -363,11 +414,43 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
             if m.base != "" { scene_button(mut v, "clear", "Nothing", .Change(.Base(""))) }
         }
     }
-    v.row("order", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-        label(mut v, "Order")
-        scene_button(mut v, "raise", "Higher  ]", .Change(.Raise))
-        scene_button(mut v, "lower", "Lower  [", .Change(.Lower))
+    if !is_sound || e.has_typed() { v.row("order", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, if is_sound { "" } else { "Order" })
+        if !is_sound {
+            scene_button(mut v, "raise", "Higher  ]", .Change(.Raise))
+            scene_button(mut v, "lower", "Lower  [", .Change(.Lower))
+        }
         if e.has_typed() { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Scene(.Apply)) }
+    } }
+}
+
+/// What only a sound has.
+priv fn sound_part(e: Editor, s: pulse.SceneSound, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("loud", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Loud up to")
+        setting(mut v, e, "near", "Points", .Near)
+    }
+    v.row("silent", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Silent from")
+        setting(mut v, e, "far", "Points", .Far)
+    }
+    v.row("volume", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Volume")
+        setting(mut v, e, "volume", "1", .Volume)
+    }
+    v.row("listen", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        label(mut v, "Listen")
+        ui.kit.button(mut v, "play", if e.arranging.listening { "Stop" } else { "From the pointer" }, ui.kit.ButtonStyle { size: .Sm, kind: if e.arranging.listening { .Primary } else { .Secondary } }, .Dark, .Scene(.Listen))
+        if e.listened() is .Some((_, o)) { words(mut v, "level", "${std.f32.round(o.volume * 100.0).to_i32()}%", 12.0, ui.FACE_MONO, t.muted) }
+    }
+    v.row("off", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        label(mut v, "Off")
+        scene_check(mut v, "off", "Until the game turns it on", s.off, .Hide)
+    }
+    v.row("tags", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "Tags")
+        setting(mut v, e, "tags", "water, night", .Tags)
     }
 }
 
