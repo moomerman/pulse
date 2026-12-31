@@ -78,7 +78,7 @@ test "a recording says how long it is" {
 
 /// Why a `.sound` file is refused.
 priv fn refusal(text: str) -> str {
-    let a = Assets { bundle: with_file(text), textures: new_textures(), sounds: new_sounds() }
+    let a = Assets { bundle: with_file(text), textures: new_textures(), sounds: new_sounds(), kept: Kept.new() }
     match try a.sound("test.sound") {
         .Ok(_) => ""
         .Err(e) => {
@@ -209,7 +209,7 @@ test "a sound varies by as much as its file says, and no more" {
 test "every kind of recording is heard as it was made" {
     provide { internal.Audio } {
         for file in internal.sound_tests.ASSETS {
-            let a = Assets { bundle: recordings(), textures: new_textures(), sounds: new_sounds() }
+            let a = Assets { bundle: recordings(), textures: new_textures(), sounds: new_sounds(), kept: Kept.new() }
             let sound = a.sound(file.name)?
             let d = internal.AudioDevice.without_device()
             defer internal.AudioDevice.release(move d)
@@ -279,7 +279,7 @@ test "a sound goes round where it is told to, without a gap, and only what is pl
         b.insert("steps.wav", wav(levels))
         b.insert("part.sound", b"{ \"file\": \"steps.wav\", \"from\": 0.2, \"to\": 0.6 }".to_vec())
         b.insert("round.sound", b"{ \"file\": \"steps.wav\", \"from\": 0.2, \"loops\": true, \"loop_from\": 0.4, \"loop_to\": 0.8 }".to_vec())
-        let a = Assets { bundle: b, textures: new_textures(), sounds: new_sounds() }
+        let a = Assets { bundle: b, textures: new_textures(), sounds: new_sounds(), kept: Kept.new() }
         let part = a.sound("part.sound")?
         let round = a.sound("round.sound")?
         let s = a.sounds

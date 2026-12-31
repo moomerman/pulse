@@ -2,7 +2,7 @@
 namespace pulse
 
 impl internal.Access for internal.Granted {
-    fn new_assets(bundle: view AssetBundle) -> Assets { Assets { textures: new_textures(), sounds: new_sounds(), bundle } }
+    fn new_assets(bundle: view AssetBundle, move kept: Kept) -> Assets { Assets { textures: new_textures(), sounds: new_sounds(), kept: move kept, bundle } }
 
     fn embed(mut b: AssetBundle, a: Asset) -> bool { embed_asset(mut b, a) }
 
@@ -10,17 +10,22 @@ impl internal.Access for internal.Granted {
 
     fn bytes_of(b: AssetBundle, name: str) -> Option<Vec<u8>> { match move (try contents_of(b, name)) { .Ok(bytes) => .Some(move bytes), .Err(_) => .None } }
 
-    fn parts_of(move a: Assets) -> (Textures, Sounds) {
-        let Assets { textures, sounds, .. } = move a
-        (move textures, move sounds)
+    fn parts_of(move a: Assets) -> (Textures, Sounds, Kept) {
+        let Assets { textures, sounds, kept, .. } = move a
+        (move textures, move sounds, move kept)
     }
 
-    fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds) -> Window { new_window(start, focused, move textures, move sounds) }
+    fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds, move kept: Kept) -> Window { new_window(start, focused, move textures, move sounds, move kept) }
+
+    fn kept_from(text: str) -> Kept { kept_from(text) }
+
+    fn take_kept(mut w: Window) -> Option<str> { take_kept(mut w.kept) }
 
     fn begin_update(mut w: Window, screen: internal.Screen, dt: f64, events: [Event]) {
         w.screen = screen
         w.time += dt
         w.wanted_size = .None
+        w.wanted_full_screen = .None
         take_events(mut w, events)
         pass_time(mut w.sounds, dt)
         start_timers(mut w.timers)

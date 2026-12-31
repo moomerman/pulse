@@ -130,14 +130,14 @@ test "what is wrong with a sprite's file is told, with its name" {
 
 test "new pixels go in the textures of a file, and anything more takes a new game" {
     let h = stage(WALKER)?
-    let before = h.kept[h.game.walker.sheet.slot.to_u64()].digest
+    let before = h.stored[h.game.walker.sheet.slot.to_u64()].digest
     assert h.swap_assets(files(WALKER)?)?
-    assert h.kept[h.game.walker.sheet.slot.to_u64()].digest == before
+    assert h.stored[h.game.walker.sheet.slot.to_u64()].digest == before
     let b = files(WALKER)?
     b.insert("art/walker.png", Pixels.filled(6, 8, LIME).to_png()?)
     // Inserted last, as it was before: the order is that of the list.
     assert h.swap_assets(b)?
-    assert h.kept[h.game.walker.sheet.slot.to_u64()].bytes[0..4] == LIME
+    assert h.stored[h.game.walker.sheet.slot.to_u64()].bytes[0..4] == LIME
     // The same again changes nothing.
     assert h.swap_assets(b)?
 
@@ -149,5 +149,5 @@ test "new pixels go in the textures of a file, and anything more takes a new gam
     let damaged = b.clone()
     damaged.insert("art/walker.png", b"GIF89a".to_vec())
     assert (try h.swap_assets(damaged)) is .Err(e) && e.message == "art/walker.png: not a PNG file"
-    assert h.kept[h.game.walker.sheet.slot.to_u64()].bytes[0..4] == LIME
+    assert h.stored[h.game.walker.sheet.slot.to_u64()].bytes[0..4] == LIME
 }

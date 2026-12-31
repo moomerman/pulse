@@ -1,13 +1,7 @@
-/// The pictures: the village as far as it is in sight, the light of the day over it, the numbers, and the words of the menus.
+/// The pictures: the village as far as it is in sight, the light of the day over it, and the screens over that.
 namespace windfall
 
 const FOREST: u32 = 0x173a22
-const INK: pulse.Color = pulse.Color.hex(0x4a2318)
-const PAPER: pulse.Color = pulse.Color.hex(0xf7e7c4)
-const SHADE: pulse.Color = pulse.Color.hex(0xdeba80)
-const CREAM: pulse.Color = pulse.Color.hex(0xfff0c8)
-const NIGHT: pulse.Color = pulse.Color.hex(0x301816)
-const RED: pulse.Color = pulse.Color.hex(0xd12f2e)
 
 /// How much of the village is always in sight, in points of the scene.
 const VIEW: pulse.Vec2 = pulse.Vec2 { x: 960.0, y: 600.0 }
@@ -44,85 +38,15 @@ fn light(left: f32) -> pulse.Color {
     }
 }
 
-/// A piece of paper with an edge.
-fn paper(mut c: pulse.Canvas, area: pulse.Rect) {
-    c.rect(area.inset(-3.0), INK)
-    c.rect(area, PAPER)
-    c.rect(.{ y: area.y + area.h - 5.0, h: 5.0, ..area }, SHADE)
-}
-
-/// Words that can be read over anything.
-fn Windfall.words(g: Windfall, mut c: pulse.Canvas, text: str, at: pulse.Vec2, size: f32, color: pulse.Color = CREAM) {
-    let options = pulse.TextOptions { font: .Some(g.font), align: .Center, vertical: .Middle, ..pulse.TextOptions {} }
-    let edge = std.f32.max(size * 0.07, 2.0)
-    for i in 0..12u64 { c.text(text, at.add(pulse.Vec2.from_angle(i.to_f32() * std.f32.TAU / 12.0).scale(edge)).add(.{ x: 0.0, y: edge * 0.5 }), size, NIGHT, options) }
-    c.text(text, at, size, color, options)
-}
-
-/// Apples in the basket, apples at home, and where the sun is.
-fn Windfall.numbers(g: Windfall, mut c: pulse.Canvas) {
-    let d = g.state.day
-    // Everything fits beside each other on a phone, too.
-    let size = std.f32.min(1.25, c.width() / 520.0)
-    let width = c.width() / size
-    c.transform(pulse.Transform.IDENTITY.scaled(size)) { mut c =>
-        let options = pulse.TextOptions { font: .Some(g.font), vertical: .Middle, ..pulse.TextOptions {} }
-        let carried = d.carried()
-        let play = "$carried"
-        paper(mut c, .{ x: 18.0, y: 18.0, w: 206.0, h: 42.0 })
-        c.sprite(g.basket, .{ x: 44.0, y: 54.0 }, play: play, scale: 3.0)
-        c.text("$carried", .{ x: 72.0, y: 38.0 }, 28.0, if carried == BASKET { RED } else { INK }, options)
-        c.sprite(g.apple, .{ x: 116.0, y: 37.0 }, scale: 3.0)
-        c.text("${d.home()} of ${d.apples.len()}", .{ x: 136.0, y: 38.0 }, 28.0, INK, options)
-
-        let track = pulse.Rect { x: width - 220.0, y: 34.0, w: 180.0, h: 8.0 }
-        paper(mut c, .{ x: width - 238.0, y: 18.0, w: 220.0, h: 42.0 })
-        c.rect(track.inset(-2.0), INK)
-        c.gradient_quad(.{ x: track.x, y: track.y + track.h }, .{ x: track.x, y: track.y }, .{ x: track.x + track.w, y: track.y }, .{ x: track.x + track.w, y: track.y + track.h }, pulse.Color.hex(0xffcd3c), pulse.Color.hex(0x3a346e))
-        let sun = pulse.Vec2 { x: track.x + track.w * (1.0 - d.left / DAY), y: track.y + 4.0 }
-        c.circle(sun, 13.0, INK)
-        c.circle(sun, 10.5, pulse.Color.hex(0xf59b36))
-        c.circle(sun, 6.5, pulse.Color.hex(0xffe26e))
-    }
-}
-
-fn Windfall.menu(g: Windfall, mut c: pulse.Canvas, title: str, lines: [str]) {
-    let size = std.f32.min(c.width() / 640.0, c.height() / 480.0)
-    let middle = c.bounds().center()
-    g.words(mut c, title, middle.add(.{ x: 0.0, y: -90.0 * size }), 96.0 * size)
-    for i in 0..lines.len() { g.words(mut c, lines[i], middle.add(.{ x: 0.0, y: (10.0 + 40.0 * i.to_f32()) * size }), 27.0 * size) }
-}
-
-fn Windfall.go_on(g: Windfall, what: str) -> str {
-    match g.controls { .Keyboard => "Space $what", .Pad => "The lowest button $what", .Touch => "A tap $what" }
-}
-
 impl pulse.Game for Windfall {
     fn draw(g: Windfall, mut c: pulse.Canvas) {
-        c.clear(pulse.Color.hex(FOREST))
-        c.transform(g.camera(c)) { mut c => c.scene(g.village, time: g.state.time) }
-        let d = g.state.day
-        let left = match g.state.phase { .Title => 0.35, .Done => 0.0, _ => d.left / DAY }
-        c.blend(.Multiply) { mut c => c.rect(c.bounds(), light(left)) }
-        match g.state.phase {
-            .Title => {
-                let best = if g.state.best > 0 { "Best day: ${g.state.best} apples" } else { "" }
-                g.menu(mut c, "Windfall", ["Every apple home before dark", g.go_on("begins"), best])
-            }
-            .Playing => {
-                g.numbers(mut c)
-                g.stick.draw(mut c)
-            }
-            .Paused => {
-                g.numbers(mut c)
-                c.rect(c.bounds(), pulse.Color.BLACK.with_alpha(0.55))
-                g.menu(mut c, "Paused", [g.go_on("goes on"), if g.controls == .Keyboard { "Escape leaves" } else { "" }])
-            }
-            .Done => {
-                let title = if d.home() == d.apples.len() { "Home before dark!" } else { "It is dark" }
-                let stars = match d.stars() { 3 => "Three stars", 2 => "Two stars", 1 => "One star", _ => "No star today" }
-                g.menu(mut c, title, ["${d.home()} of ${d.apples.len()} apples, ${d.lost} lost to geese", stars, g.go_on("begins another day")])
-            }
+        // The title has a village of its own.
+        if !g.screens.has_scene() {
+            c.clear(pulse.Color.hex(FOREST))
+            c.transform(g.camera(c)) { mut c => c.scene(g.village, time: g.state.time) }
+            c.blend(.Multiply) { mut c => c.rect(c.bounds(), light(g.state.day.left / DAY)) }
         }
+        c.screens(g.screens)
+        g.stick.draw(mut c)
     }
 }

@@ -574,3 +574,57 @@ test "a shader is drawn with in a block" {
     let h = pulse.Headless.new(Pond.new, .{ assets })?
     assert pulse.debug.draw_calls(h.draw()) == 2
 }
+
+namespace readme.moths
+
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "title.screen" }, .{ name: "dawn.screen" }]
+
+pub struct Night { screens: pulse.Screens, left: f32 = 60.0 }
+
+fn Night.new(mut assets: pulse.Assets) -> Night fails { pulse.Error } { Night { screens: assets.screens("title.screen")? } }
+
+fn Night.update(mut n: Night, mut w: pulse.Window, dt: f32) {
+    n.screens.update(mut w)
+    if n.screens.said("begin") { n.left = 60.0 }
+    if n.screens.is_playing() { n.left -= dt }
+    n.screens.set_text("left", "${std.f32.ceil(n.left).to_u64()}")
+    if n.left <= 0.0 { n.screens.go("dawn") }
+}
+
+impl pulse.Game for Night { fn draw(n: Night, mut c: pulse.Canvas) { c.screens(n.screens) } }
+
+fn finish(mut w: pulse.Window, apples: f64) {
+    if apples > (w.kept.number("best") ?? 0.0) { w.kept.set_number("best", apples) }
+}
+
+priv const TITLE: str = r#"{ "things": [{ "kind": "button", "name": "play", "text": "Play", "w": 220, "h": 48, "first": true, "open": "play", "say": "begin" }] }"#
+
+test "a night has a title, and ends at dawn" {
+    let b = pulse.AssetBundle.new()
+    b.insert("title.screen", std.bytes.of_str(TITLE))
+    b.insert("play.screen", b"{ \"plays\": true, \"things\": [{ \"kind\": \"text\", \"name\": \"left\" }] }".to_vec())
+    b.insert("dawn.screen", b"{}".to_vec())
+    let h = pulse.Headless.new(Night.new, .{ assets: b, dt: 0.5 })?
+    let _ = h.run(3, Night.update)
+    assert h.game.screens.top() == "title" && h.game.left == 60.0
+    h.game.screens.press("play")
+    let _ = h.run(21, Night.update)
+    let .Some(left) = h.game.screens.get("left") else { return }
+    assert h.game.screens.is_playing() && left.text == "50"
+    let _ = h.run(100, Night.update)
+    assert h.game.screens.top() == "dawn"
+}
+
+test "the best is kept" {
+    let kept = pulse.Kept.new()
+    kept.set_number("best", 7.0)
+    let h = pulse.Headless.new(Night.new, .{ kept, assets: {
+        let b = pulse.AssetBundle.new()
+        b.insert("title.screen", b"{}".to_vec())
+        b
+    } })?
+    let _ = h.step { mut _n, mut w, _dt => finish(mut w, 5.0) }
+    assert h.kept().number("best") == .Some(7.0)
+    let _ = h.step { mut _n, mut w, _dt => finish(mut w, 9.0) }
+    assert h.kept().number("best") == .Some(9.0)
+}

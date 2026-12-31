@@ -40,10 +40,10 @@
         { "kind": "sprite", "name": "apple 11", "sprite": "apple.sprite", "at": { "x": 840, "y": 130 }, "scale": 3, "tags": ["apple", "later"] },
         { "kind": "sprite", "name": "apple 12", "sprite": "apple.sprite", "at": { "x": 96, "y": 400 }, "scale": 3, "tags": ["apple", "later"] },
         { "kind": "sprite", "name": "crate", "sprite": "crate.sprite", "at": { "x": 384, "y": 324 }, "scale": 3 },
-        { "kind": "sprite", "name": "goose 1", "sprite": "goose.sprite", "at": { "x": 700, "y": 560 }, "scale": 3, "tags": ["goose"] },
+        { "kind": "sprite", "name": "goose 1", "sprite": "goose.sprite", "at": { "x": 770, "y": 570 }, "scale": 3, "tags": ["goose"] },
         { "kind": "sprite", "name": "goose 2", "sprite": "goose.sprite", "at": { "x": 470, "y": 640 }, "scale": 3, "tags": ["goose"] },
         { "kind": "sprite", "name": "gardener", "sprite": "gardener.sprite", "at": { "x": 312, "y": 360 }, "scale": 3 },
-        { "kind": "sprite", "name": "basket", "sprite": "basket.sprite", "at": { "x": 312, "y": 360 }, "scale": 3 },
+        { "kind": "sprite", "name": "basket", "sprite": "basket.sprite", "at": { "x": 330, "y": 357 }, "scale": 2 },
         { "kind": "sound", "name": "pond", "sound": "pond.sound", "at": { "x": 864, "y": 312 }, "near": 190, "far": 520 },
         {
             "kind": "map", "name": "crowns", "tiles": "ground.sprite", "scale": 3,

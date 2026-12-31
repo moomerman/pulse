@@ -22,7 +22,7 @@ priv const MOST_PAST: u64 = 600
 priv fn new_past() -> Past { Past { frames: std.VecDeque.new<PastFrame>() } }
 
 /// Takes in the picture of `c`, for which the device had the textures of `kept`, and forgets the oldest if there is no room.
-priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Kept], files: [FileTexture]) {
+priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Stored], files: [FileTexture]) {
     let number = p.next
     p.next += 1
     if p.room == 0 { return }
@@ -78,11 +78,11 @@ priv fn Past.drop_textures(mut p: Past, newest: u64) {
 }
 
 /// The textures of a picture. Only those that differ from `now` have their pixels.
-priv fn textures_of(p: Past, f: PastFrame, now: [Held]) -> Vec<Kept> {
-    let out: Vec<Kept> = []
+priv fn textures_of(p: Past, f: PastFrame, now: [Held]) -> Vec<Stored> {
+    let out: Vec<Stored> = []
     for i in 0..f.held.len() {
         let h = f.held[i]
-        let k = Kept { width: h.width, height: h.height, digest: h.digest }
+        let k = Stored { width: h.width, height: h.height, digest: h.digest }
         if h.width != 0 && !(i < now.len() && now[i] == h) {
             for t in p.textures { if t.held == h { k.bytes = t.pixels.clone() } }
         }

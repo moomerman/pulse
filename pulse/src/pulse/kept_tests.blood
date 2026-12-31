@@ -1,0 +1,25 @@
+namespace pulse
+
+test "what is kept comes back from its text" {
+    let k = Kept.new()
+    k.set("a = b", "50% = half\nand \"more\"\r")
+    k.set("empty", "")
+    k.set_number("best", 12.0)
+    k.set_number("less", -0.0255)
+    k.set_number("tiny", 0.004)
+    let again = kept_from(kept_text(k))
+    assert again.get("a = b") == .Some("50% = half\nand \"more\"\r") && again.get("empty") == .Some("")
+    assert again.number("best") == .Some(12.0) && again.number("less") == .Some(-0.0255) && again.number("tiny") == .Some(0.004)
+    assert again.number("a = b") is .None && again.number("other") is .None
+}
+
+test "it is written only when something has changed, and a damaged file is no matter" {
+    let k = kept_from("best = 3\nnonsense\n = \n")
+    assert k.number("best") == .Some(3.0) && take_kept(mut k) is .None
+    k.set("best", "3")
+    assert take_kept(mut k) is .None
+    k.set_number("best", 4.0)
+    assert take_kept(mut k) is .Some(_) && take_kept(mut k) is .None
+    k.remove("best")
+    assert take_kept(mut k) is .Some(_) && k.get("best") is .None
+}

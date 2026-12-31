@@ -4,7 +4,7 @@
 namespace pulse
 
 /// Where lines go sideways from the point that they are drawn at.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
 pub enum Align {
     /// They start there.
     Left

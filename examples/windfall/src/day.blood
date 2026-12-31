@@ -31,6 +31,8 @@ const GOOSE_SPEED: f32 = 132.0
 const GOOSE_STROLL: f32 = 40.0
 /// From feet to feet.
 const PECK: f32 = 28.0
+/// What is left of both for gentle geese.
+const GENTLE: f32 = 0.65
 /// Seconds that a goose is proud of itself, and that the gardener has peace from all of them.
 const PROUD: f32 = 3.5
 const PEACE: f32 = 1.6
@@ -89,6 +91,8 @@ pub struct Day {
     /// Seconds without geese.
     pub peace: f32 = 0.0
     pub luck: u64 = 1
+    /// Geese see less far, and are never as fast as the gardener.
+    pub gentle: bool = false
 }
 
 /// What has happened in an update, for the sounds.
@@ -213,11 +217,12 @@ fn Day.move_goose(mut d: Day, i: u64, village: pulse.Scene, gardener: pulse.Vec2
     // Only a basket with something in it is of any interest.
     let tempting = d.carried() > 0 && d.peace <= 0.0
     let mood = d.geese[i].mood
+    let gentle = if d.gentle { GENTLE } else { 1.0 }
     let way = pulse.Vec2.ZERO
     match mood {
         .Calm { left } => {
             way = d.geese[i].way.scale(GOOSE_STROLL)
-            if tempting && far < SIGHT {
+            if tempting && far < SIGHT * gentle {
                 mood = .Chases
                 news.push(.Honked { at })
             } else if left > dt { mood = .Calm { left: left - dt } } else {
@@ -229,7 +234,7 @@ fn Day.move_goose(mut d: Day, i: u64, village: pulse.Scene, gardener: pulse.Vec2
             }
         }
         .Chases => {
-            way = gardener.sub(at).normalize_or_zero().scale(GOOSE_SPEED)
+            way = gardener.sub(at).normalize_or_zero().scale(GOOSE_SPEED * gentle)
             if !tempting || far > LOSES_SIGHT || d.geese[i].went.length() > LEASH { mood = .GoesHome } else if far < PECK {
                 d.drop_one(village, gardener)
                 news.push(.Dropped)
@@ -243,7 +248,7 @@ fn Day.move_goose(mut d: Day, i: u64, village: pulse.Scene, gardener: pulse.Vec2
             if d.geese[i].went.length() < 40.0 {
                 d.geese[i].way = pulse.Vec2.ZERO
                 mood = .Calm { left: 1.0 }
-            } else if tempting && far < SIGHT * 0.7 && d.geese[i].went.length() < LEASH * 0.8 {
+            } else if tempting && far < SIGHT * 0.7 * gentle && d.geese[i].went.length() < LEASH * 0.8 {
                 mood = .Chases
                 news.push(.Honked { at })
             }

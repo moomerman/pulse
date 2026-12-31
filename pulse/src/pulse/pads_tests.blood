@@ -1,6 +1,6 @@
 namespace pulse
 
-priv fn playing() -> Window { new_window(0.0, true, new_textures(), new_sounds()) }
+priv fn playing() -> Window { new_window(0.0, true, new_textures(), new_sounds(), Kept.new()) }
 priv fn is_at(a: Vec2, x: f32, y: f32) -> bool { a.distance(.{ x, y }) < 0.001 }
 
 priv fn push(mut w: Window, x: f32, y: f32) { take_events(mut w, [.PadStick { pad: 0, side: .Right, to: Vec2 { x, y } }]) }

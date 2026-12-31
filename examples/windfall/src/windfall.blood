@@ -1,41 +1,36 @@
 /// Windfall: the wind took every apple in the village, and they have to be home before dark. A full basket is slow, and geese are after it.
 ///
-/// day.blood has the rules, draw.blood the pictures. This file is what goes on around a day: it loads, begins, pauses and ends one, and
-/// plays the sounds. Its menus are only words for now.
+/// day.blood has the rules, draw.blood the pictures, and the `.screen` files in assets/ the title, the menus and the numbers. This file is what
+/// goes on around a day: it loads, begins and ends one, and plays the sounds.
 namespace windfall
 
 /// The files in assets/ that the game needs.
 pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "village.scene" }, .{ name: "Fredoka.ttf" }
+    .{ name: "village.scene" }, .{ name: "title.screen" }, .{ name: "done.screen" }
     .{ name: "pick.sound" }, .{ name: "land.sound" }, .{ name: "honk.sound" }, .{ name: "home.sound" }, .{ name: "lost.sound" }, .{ name: "evening.sound" }
 ]
 
 pub struct Windfall {
     village: pulse.Scene
-    /// For the numbers during a day.
-    basket: pulse.Sprite
-    apple: pulse.Sprite
-    font: pulse.Font
+    pub screens: pulse.Screens
     sounds: Sounds
     /// For a touch screen.
     stick: pulse.TouchStick
-    controls: pulse.Controls = .Keyboard
     pub state: State
 }
 
 @derive(Copy)
 struct Sounds { pick: pulse.Sound, land: pulse.Sound, honk: pulse.Sound, home: pulse.Sound, lost: pulse.Sound, evening: pulse.Sound }
 
-@derive(Copy, Eq, Show, std.Json)
-pub enum Phase { Title, Playing, Paused, Done }
-
 /// A new field needs a default, or a state that was saved before it was there cannot be loaded.
 @derive(Eq, Show, std.Json)
 pub struct State {
-    pub phase: Phase = .Title
+    pub screens: pulse.ScreensState = pulse.ScreensState {}
     pub day: Day = Day {}
-    /// The most apples in a day, since the program started.
+    /// The most apples in a day, ever.
     pub best: u64 = 0
+    /// Whether that was the last one.
+    pub is_best: bool = false
     /// For what moves in the picture. It stands still in a pause.
     pub time: f64 = 0.0
 }
@@ -45,55 +40,65 @@ pub fn Windfall.new(mut assets: pulse.Assets) -> Windfall fails { pulse.Error } 
     village.need(["ground", "gardener", "basket", "crate"])?
     let day = Day.new(village, 1)
     let g = Windfall {
-        village: move village, basket: assets.sprite("basket.sprite")?, apple: assets.sprite("apple.sprite")?, font: assets.font("Fredoka.ttf")?
+        village: move village, screens: assets.screens("title.screen")?
         sounds: Sounds {
             pick: assets.sound("pick.sound")?, land: assets.sound("land.sound")?, honk: assets.sound("honk.sound")?
             home: assets.sound("home.sound")?, lost: assets.sound("lost.sound")?, evening: assets.sound("evening.sound")?
         }
-        stick: pulse.TouchStick.new(), state: State { day: move day }
+        stick: pulse.TouchStick.new(), state: State { day: move day, best: (assets.kept.number("best") ?? 0.0).to_u64() }
     }
+    g.screens.need(["best", "basket", "carried", "home", "sun", "verdict", "star 1", "star 2", "star 3", "brought", "lost", "spare", "new best"])?
     g.arrange()
     g
 }
 
-pub fn Windfall.save(g: Windfall) -> str { std.json.encode(g.state) }
+pub fn Windfall.save(g: Windfall) -> str { std.json.encode(State { screens: g.screens.state(), ..g.state.clone() }) }
 pub fn Windfall.load(mut g: Windfall, text: str) fails { std.json.Bad } {
     g.state = std.json.decode<State>(text)?
+    g.screens.restore(g.state.screens)
     g.state.day.meet(g.village)
     g.arrange()
+    g.write_down()
 }
 
 fn Windfall.begin(mut g: Windfall) {
     // Every day has other geese.
     g.state.day = Day.new(g.village, g.state.day.luck + 1 + (g.state.time * 1000.0).to_u64())
-    g.state.phase = .Playing
 }
 
 pub fn Windfall.update(mut g: Windfall, mut w: pulse.Window, dt: f32) {
-    g.controls = w.controls()
-    let fingers = w.touches.all()
-    // One finger walks, so it takes a second one to pause.
-    let second = fingers.len() == 2 && fingers[1].began && !fingers[0].ended
-    let tapped = fingers.len() == 1 && fingers[0].began
-    let onward = w.keys.any_pressed([.Space, .Enter]) || w.pads.any_pressed([.South, .Start]) || tapped
-    match g.state.phase {
-        .Title => {
-            if w.keys.pressed(.Escape) { w.quit() }
-            g.state.time += dt.to_f64()
-            if onward { g.begin() }
-        }
-        .Playing => {
-            if w.keys.any_pressed([.Escape, .P]) || w.pads.pressed(.Start) || second || w.lost_focus() || w.pads.lost() { g.state.phase = .Paused } else { g.play(mut w, dt) }
-        }
-        .Paused => { if w.keys.pressed(.Escape) { g.state.phase = .Title } else if onward || w.keys.pressed(.P) { g.state.phase = .Playing } }
-        .Done => {
-            g.state.time += dt.to_f64()
-            if w.keys.pressed(.Escape) { g.state.phase = .Title } else if onward { g.begin() }
-        }
-    }
+    g.screens.update(mut w)
+    if g.screens.said("begin") { g.begin() }
+    if g.screens.is_playing() { g.play(mut w, dt) } else { g.stick = pulse.TouchStick.new() }
+    // Only a pause stops the ducks and the pond.
+    let waits = g.screens.is_open("play") && g.screens.top() != "play" && g.screens.top() != "done"
+    if !waits { g.state.time += dt.to_f64() }
     g.arrange()
-    // On the title and after a day the pond goes on.
-    if g.state.phase != .Paused { w.sounds.scene(g.village, g.gardener()) }
+    g.write_down()
+    if !waits && !g.screens.has_scene() { w.sounds.scene(g.village, g.gardener()) }
+}
+
+/// Puts the numbers on the screens.
+fn Windfall.write_down(mut g: Windfall) {
+    let d = g.state.day.clone()
+    let (carried, home, all) = (d.carried(), d.home(), d.apples.len())
+    g.screens.set_text("best", if g.state.best > 0 { "Best day: ${g.state.best} apples" } else { "" })
+    g.screens.edit("basket") { mut p => p.play = "$carried" }
+    g.screens.edit("carried") { mut p => {
+        p.text = "$carried"
+        p.color = if carried == BASKET { "#d12f2e" } else { "" }
+    } }
+    g.screens.set_text("home", "$home of $all")
+    g.screens.set_value("sun", 1.0 - d.left / DAY)
+
+    g.screens.set_text("verdict", if home == all { "Home before dark!" } else { "It is dark" })
+    for i in 1..4u64 { g.screens.edit("star $i") { mut p => p.play = if d.stars() >= i { "won" } else { "missed" } } }
+    g.screens.set_text("brought", "$home of $all")
+    g.screens.set_text("lost", "${d.lost}")
+    let seconds = d.left.to_u64()
+    g.screens.set_text("spare", "${seconds / 60}:${if seconds % 60 < 10 { "0" } else { "" }}${seconds % 60}")
+    let is_best = g.state.is_best
+    g.screens.edit("new best") { mut p => p.hidden = !is_best }
 }
 
 /// Where keys, a stick or a thumb push the gardener.
@@ -111,8 +116,8 @@ fn Windfall.way(mut g: Windfall, w: pulse.Window) -> pulse.Vec2 {
 }
 
 fn Windfall.play(mut g: Windfall, mut w: pulse.Window, dt: f32) {
-    g.state.time += dt.to_f64()
     let way = g.way(w)
+    g.state.day.gentle = g.screens.is_on("gentle geese")
     let news = g.state.day.update(g.village, way, dt)
     let here = g.gardener()
     let sounds = g.sounds
@@ -126,8 +131,11 @@ fn Windfall.play(mut g: Windfall, mut w: pulse.Window, dt: f32) {
         }
     }
     if g.state.day.is_over() {
-        g.state.phase = .Done
-        g.state.best = std.num.max(g.state.best, g.state.day.home())
+        let home = g.state.day.home()
+        g.state.is_best = home > g.state.best
+        g.state.best = std.num.max(g.state.best, home)
+        w.kept.set_number("best", g.state.best.to_f64())
+        g.screens.go("done")
         w.sounds.play(sounds.evening)
     }
 }

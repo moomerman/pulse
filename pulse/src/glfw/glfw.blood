@@ -53,6 +53,12 @@ pub extern service Glfw {
     fn get_framebuffer_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetFramebufferSize"
     fn get_window_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetWindowSize"
     fn set_window_size(w: WindowPtr, width: i32, height: i32) = "glfwSetWindowSize"
+    fn get_window_pos(w: WindowPtr, mut x: i32, mut y: i32) = "glfwGetWindowPos"
+    fn get_primary_monitor() -> Option<MonitorPtr> = "glfwGetPrimaryMonitor"
+    fn get_window_monitor(w: WindowPtr) -> Option<MonitorPtr> = "glfwGetWindowMonitor"
+    /// Not for longer than until the monitor changes.
+    fn get_video_mode(m: MonitorPtr) -> Option<std.ffi.Ptr<VideoMode>> = "glfwGetVideoMode"
+    fn set_window_monitor(w: WindowPtr, monitor: Option<MonitorPtr>, x: i32, y: i32, width: i32, height: i32, refresh_rate: i32) = "glfwSetWindowMonitor"
     fn wait_events_timeout(seconds: f64) = "glfwWaitEventsTimeout"
     fn get_time() -> f64 = "glfwGetTime"
     fn get_error(description: Option<std.ffi.MutPtr<u64>>) -> i32 = "glfwGetError"
@@ -160,6 +166,29 @@ pub fn WindowPtr.resize(w: WindowPtr, width: u32, height: u32) needs { Glfw } {
     let units = w.units_per_point()
     Glfw.set_window_size(w, (width.to_f64() * units + 0.5).to_i32(), (height.to_f64() * units + 0.5).to_i32())
 }
+
+/// `GLFWvidmode`.
+@repr(C) @derive(Copy)
+pub struct VideoMode { width: i32, height: i32, red_bits: i32, green_bits: i32, blue_bits: i32, refresh_rate: i32 }
+
+/// Where a window was before it filled the screen, in GLFW's own units.
+@derive(Copy)
+pub struct Placement { x: i32 = 0, y: i32 = 0, width: i32 = 0, height: i32 = 0 }
+
+/// Fills the main screen, without changing its resolution. `.None` if it does so already or cannot.
+pub fn WindowPtr.fill_screen(w: WindowPtr) -> Option<Placement> needs { Glfw, std.Unsafe } {
+    if Glfw.get_window_monitor(w) is .Some(_) { return .None }
+    let monitor = Glfw.get_primary_monitor()?
+    let mode = Glfw.get_video_mode(monitor)?.read()
+    let before = Placement {}
+    Glfw.get_window_pos(w, mut before.x, mut before.y)
+    Glfw.get_window_size(w, mut before.width, mut before.height)
+    Glfw.set_window_monitor(w, .Some(monitor), 0, 0, mode.width, mode.height, mode.refresh_rate)
+    .Some(before)
+}
+
+/// The opposite.
+pub fn WindowPtr.leave_screen(w: WindowPtr, to: Placement) needs { Glfw } { Glfw.set_window_monitor(w, .None, to.x, to.y, to.width, to.height, 0) }
 
 pub fn Window.close(move w: Window) needs { Glfw } {
     let Window { ptr } = move w

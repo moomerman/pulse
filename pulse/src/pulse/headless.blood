@@ -14,7 +14,7 @@ pub struct Headless<G> {
     priv window: Window
     priv events: Vec<Event>
     /// What a graphics device would hold, by slot.
-    priv kept: Vec<Kept>
+    priv stored: Vec<Stored>
     /// The assets that it was made with.
     priv files: Vec<FileDigest>
     /// A `Speaker` knows it already.
@@ -24,7 +24,7 @@ pub struct Headless<G> {
 }
 
 /// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot. A shader has its text, `width` bytes, and a `height` of 0.
-priv struct Kept {
+priv struct Stored {
     width: u32 = 0
     height: u32 = 0
     bytes: Vec<u8> = []
@@ -50,16 +50,18 @@ pub struct Headless.Config {
     pub assets: AssetBundle = AssetBundle.new()
     /// What `Headless.save_sounds` has said of the same game before, whose music then goes on.
     pub sounds: str = ""
+    /// What the game has kept from the last time.
+    pub kept: Kept = Kept.new()
     /// Measures each `Window.part` and `Canvas.part`, for `Painter.parts`.
     pub parts: bool = false
 }
 
 /// Makes the game with `new`, as `run` does, and fails if that does.
 pub fn Headless.new<G: Game>(new: |mut Assets| -> G fails E, config: Headless.Config) -> Headless<G> fails E {
-    let (game, textures, sounds) = internal.make(config.assets, new)?
+    let (game, textures, sounds, kept) = internal.make(config.assets, config.kept.clone(), new)?
     let h = Headless {
         game: move game, width: config.width, height: config.height, scale: config.scale, dt: config.dt
-        window: new_window(config.start, true, move textures, move sounds), events: [], kept: [], files: digests_of(config.assets)
+        window: new_window(config.start, true, move textures, move sounds, move kept), events: [], stored: [], files: digests_of(config.assets)
     }
     h.window.frame = config.frame
     h.window.timers.on = config.parts
@@ -157,8 +159,12 @@ pub fn Headless.step_by<G: Game>(mut h: Headless<G>, dt: f64, update: |mut G, mu
         h.width = size.0
         h.height = size.1
     }
+    if h.window.wanted_full_screen is .Some(on) { h.events.push(.FullScreen { on }) }
     true
 }
+
+/// What the game keeps for the next time.
+pub fn Headless.kept<G>(h: Headless<G>) -> Kept { h.window.kept.clone() }
 
 /// Up to `n` updates; returns how many ran before the game quit.
 pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64, update: |mut G, mut Window, f32| -> () fails E) -> u64 fails E {
@@ -190,24 +196,24 @@ priv fn Headless.run_commands<G>(mut h: Headless<G>) {
     for c in h.window.textures.commands {
         let slot = c.slot.to_u64()
         if c.op == internal.TextureCommand.CREATE {
-            if slot == h.kept.len() { h.kept.push(Kept {}) }
-            h.kept[slot] = Kept { width: c.width, height: c.height, bytes: Vec.zeroed_u8(internal.byte_count(c.width, c.height)) }
+            if slot == h.stored.len() { h.stored.push(Stored {}) }
+            h.stored[slot] = Stored { width: c.width, height: c.height, bytes: Vec.zeroed_u8(internal.byte_count(c.width, c.height)) }
         } else if c.op == internal.TextureCommand.SHADER {
-            if slot == h.kept.len() { h.kept.push(Kept {}) }
+            if slot == h.stored.len() { h.stored.push(Stored {}) }
             let text = internal.bytes_of(h.window.textures, c)
-            h.kept[slot] = Kept { width: c.width, bytes: text.to_vec(), digest: std.hash.wyhash(text, 0) }
+            h.stored[slot] = Stored { width: c.width, bytes: text.to_vec(), digest: std.hash.wyhash(text, 0) }
         } else if c.op == internal.TextureCommand.WRITE {
             let rows = internal.bytes_of(h.window.textures, c)
             let row = c.width.to_u64() * 4
-            let full_row = h.kept[slot].width.to_u64() * 4
+            let full_row = h.stored[slot].width.to_u64() * 4
             for y in 0..c.height.to_u64() {
-                h.kept[slot].bytes.copy_from_slice((c.y.to_u64() + y) * full_row + c.x.to_u64() * 4, rows, y * row, row)
+                h.stored[slot].bytes.copy_from_slice((c.y.to_u64() + y) * full_row + c.x.to_u64() * 4, rows, y * row, row)
             }
             // Where it was written counts as well. None of the four is more than `MAX_TEXTURE_SIDE`.
             let place = c.x.to_u64() | c.y.to_u64() << 16 | c.width.to_u64() << 32 | c.height.to_u64() << 48
-            h.kept[slot].digest = std.hash.wyhash(rows, h.kept[slot].digest ^ place)
+            h.stored[slot].digest = std.hash.wyhash(rows, h.stored[slot].digest ^ place)
         } else {
-            h.kept[slot] = Kept {}
+            h.stored[slot] = Stored {}
         }
     }
     forget_commands(mut h.window.textures)

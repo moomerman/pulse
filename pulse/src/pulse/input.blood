@@ -32,6 +32,8 @@ pub enum Event {
     TouchUp { id: u32 }
     /// The device is a phone or a tablet: `Window.controls` is `.Touch` before anybody has touched it.
     TouchScreen
+    /// The window has begun or stopped to fill the whole screen.
+    FullScreen { on: bool }
 }
 
 /// What the player plays with.
@@ -128,6 +130,7 @@ priv fn take_events(mut w: Window, events: [Event]) {
     w.mouse.delta = Vec2.ZERO
     w.mouse.scroll = Vec2.ZERO
     w.lost_focus = false
+    w.told_full_screen = false
     begin_pads(mut w.pads)
     begin_touches(mut w.touches)
     // A finger is the mouse until the end of the update in which that is released.
@@ -203,6 +206,10 @@ priv fn take_event(mut w: Window, e: Event) {
             if w.mouse.finger == .Some(id) { set_switch(mut w.mouse.switches[0], false) }
         }
         .TouchScreen => { w.controls = .Touch }
+        .FullScreen { on } => {
+            w.full_screen = on
+            w.told_full_screen = true
+        }
     }
 }
 

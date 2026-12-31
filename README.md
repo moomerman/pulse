@@ -90,7 +90,7 @@ blood build village.main -o examples/village/village
 examples/village/village
 ```
 
-**Windfall**, in `examples/windfall`, is a whole game that grows out of the village. The wind took every apple, and they have to be home before dark. Arrow keys, WASD, a gamepad or a thumb move the gardener, whose basket holds five; an apple goes in when it is touched, and all of them come out at the crate beside the door. A full basket is slow, and geese come after it. P, Start or a second finger pauses. Where the apples, the geese and the crate are says `assets/village.scene`, and the rules are in `src/day.blood`. `python3 -I tools/draw_windfall.py examples/windfall/assets` draws the geese, the basket and the crate.
+**Windfall**, in `examples/windfall`, is a whole game that grows out of the village. The wind took every apple, and they have to be home before dark. Arrow keys, WASD, a gamepad or a thumb move the gardener, whose basket holds five; an apple goes in when it is touched, and all of them come out at the crate beside the door. A full basket is slow, and geese come after it. P, Escape, Start or the button on a phone pauses. Its title, pause, settings, the end of a day and the numbers during one are [screens](#screens), and the best day is kept. Where the apples, the geese and the crate are says `assets/village.scene`, and the rules are in `src/day.blood`. `python3 -I tools/draw_windfall.py examples/windfall/assets` draws the geese, the basket, the crate, the sun and the stars.
 
 ```sh
 blood build windfall.main -o examples/windfall/windfall
@@ -417,12 +417,13 @@ test "the cat walks to the mouse" {
 }
 ```
 
-`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite`, `.sound` or `.song` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
+`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite`, `.sound`, `.song`, `.screen` or `.look` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
 
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
 | `texture(name, options)` | A texture of a PNG file. The options are those of `create` |
 | `sprite(name, options)` | A [sprite](#sprites), from a `.sprite` file and its picture |
+| `screens(first)` | [Screens](#screens), from `.screen` files that lead on to each other |
 | `scene(name, options)` | [A scene](#scenes-and-maps), from a `.scene` file and all that it names |
 | `sound(name)` | A [sound](#sound), from a WAV, MP3 or FLAC file, or a `.sound` file |
 | `shader(name)` | [A shader](#shaders), from a `.wgsl` file, or one of Pulse's own |
@@ -624,6 +625,94 @@ fn walk(mut m: Meadow, mut w: pulse.Window) { w.sounds.scene(m.meadow, m.at) }
 ```
 
 It is louder the nearer that point is, and comes from its side. Call it in every update: what it is no longer called for fades out, so a game that goes to another scene or opens a menu need not stop anything. A third argument is the volume of all of them. Only sounds that are near enough to be heard take one of the 64 places. `m.meadow.edit_sound("brook") { mut s => s.off = true }` turns one off, and changes its place, its `pitch` or how far it is heard. When the game is [made again](#changing-a-game-while-it-runs) they go on from where they were.
+
+### Screens
+
+A title, a menu, a pause, settings, and the numbers that are there while one plays: each is a small file, `title.screen`, and its buttons say what they lead to. A game draws them last, and needs no code for the keys, the gamepad, the mouse or the fingers that work them.
+
+```json
+{
+    "scene": "farm.scene", "view": { "x": 200, "y": 120 },
+    "things": [
+        { "kind": "text", "text": "Moths", "hold": "top", "at": { "x": 0, "y": 60 }, "size": 80, "outline": true },
+        { "kind": "button", "name": "play", "text": "Play", "w": 220, "h": 48, "first": true, "open": "play", "say": "begin" },
+        { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 64 }, "w": 220, "h": 48, "open": "settings" }
+    ]
+}
+```
+
+`"open": "play"` is for `play.screen` beside it, which comes with this one. So the list of assets needs only the first screen, and those that nothing but the game itself opens:
+
+```blood
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "title.screen" }, .{ name: "dawn.screen" }]
+
+pub struct Night { screens: pulse.Screens, left: f32 = 60.0 }
+
+fn Night.new(mut assets: pulse.Assets) -> Night fails { pulse.Error } { Night { screens: assets.screens("title.screen")? } }
+
+fn Night.update(mut n: Night, mut w: pulse.Window, dt: f32) {
+    n.screens.update(mut w)
+    if n.screens.said("begin") { n.left = 60.0 }
+    if n.screens.is_playing() { n.left -= dt }
+    n.screens.set_text("left", "${std.f32.ceil(n.left).to_u64()}")
+    if n.left <= 0.0 { n.screens.go("dawn") }
+}
+
+impl pulse.Game for Night { fn draw(n: Night, mut c: pulse.Canvas) { c.screens(n.screens) } }
+```
+
+| A `.screen` file | |
+|---|---|
+| `scene`, `view`, `zoom` | A [scene](#scenes-and-maps) behind it, and the point of that in the middle of the window |
+| `shade` | A colour over all that is below: `"#00000080"` darkens it |
+| `on_top` | It opens over the screen that is there. Escape and the right button of a gamepad go back to that. Without it, it takes the place of all others |
+| `plays` | Here the game itself goes on: `is_playing`. The arrow keys are the game's |
+| `goes_on` | Of one that is `on_top`: the game below does not wait |
+| `slides` | It slides in |
+| `keys` | Keys that do something: `[{ "keys": ["escape", "p"], "pads": ["start"], "left": true, "open": "pause" }]`. `left` is for a player who goes to another window |
+| `area`, `grow` | What has to fit in the window, 640 by 480, and how much larger it gets at most, 2 |
+| `look` | A `.look` file with the `font` and the colours. All screens have that of the first |
+
+Everything on it has a `kind`, and may have a `name`. `hold` says what it holds on to, so that it stays in place in every window: `top_left`, `top`, `top_right`, `left`, `middle`, `right`, `bottom_left`, `bottom` or `bottom_right`; `at` is how far from there it is. `only` is for one that is not everywhere: `touch`, `keyboard`, `pad`, `desktop` or `web`.
+
+| `kind` | |
+|---|---|
+| `text` | `text`, `size`, `color`, `align`, and `outline` for one that is read over a picture |
+| `button` | `text`, `w`, `h`. It may `open` a screen, go `back`, `quit` and `say` a word to the game. `first` is chosen at the beginning, and `off` cannot be |
+| `slider` | `setting`, `w`, `h`, `value` at the beginning, `low`, `high`, and `step` for the arrow keys. A `sprite` may be its knob |
+| `switch` | `setting`, `w`, `h`, `value` |
+| `picture` | `sprite`, `play`, `scale` |
+| `panel` | Paper to put others on: `w`, `h` |
+| `bar` | How full something is: `value`, `low`, `high`, `w`, `h`, `color`, `color_to`, and a `sprite` that moves along it |
+
+The settings `music`, `effects`, `ambience` and `full screen` do what they say. Any other is the game's: `n.screens.is_on("easy")`, or `setting("speed")` for a number. **All of them are [kept](#keeping-things-until-next-time) until next time.**
+
+| `pulse.Screens` | |
+|---|---|
+| `update(mut w)` | First in every update |
+| `said(word)` | Whether a button or a key has said it, in this update |
+| `is_playing()`, `is_open(name)`, `top()` | Where the player is |
+| `go(name)`, `back()` | The same as a button does |
+| `set_text(name, text)`, `set_value(name, value)`, `edit(name) { mut t => ... }` | Changes what has this name, on every screen |
+| `need(names)` | Fails if something with one of these names is missing: for when the game is made |
+| `press(name)` | Presses a button in the next update, for a test |
+| `state()`, `restore(state)` | Which screens are open, for a [game that is saved](#changing-a-game-while-it-runs) |
+
+A game with a scene behind its title need not draw anything else then: `has_scene()`. One that wants menus of its own leaves all this out and draws them.
+
+### Keeping things until next time
+
+`w.kept` remembers texts and numbers after the game has ended, and has them when it starts again:
+
+```blood
+fn finish(mut w: pulse.Window, apples: f64) {
+    if apples > (w.kept.number("best") ?? 0.0) { w.kept.set_number("best", apples) }
+}
+```
+
+`get` and `set` are for texts, `remove` forgets one, and `assets.kept` is the same while the game is made. On a desktop it takes a name for the folder, `pulse.run(.{ keeps: "moths", ... })`, which is `~/Library/Application Support/moths` on a Mac and `~/.local/share/moths` on Linux; without a name nothing is kept. A browser keeps it for the page. In a test `Headless.Config` has `kept`, and `h.kept()` is what has become of it. In the editor a game remembers only while it runs.
+
+`w.set_full_screen(true)` fills the whole screen, and `is_full_screen` says whether that is so. A browser allows it only just after a press, and an iPhone not at all.
 
 ### Blending and clipping
 
@@ -1421,6 +1510,8 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/shader.blood` | `Shader`: what the comments of a `.wgsl` file say, and `Canvas.shade` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
+| `pulse/src/pulse/screen_file.blood`, `screens.blood`, `screens_draw.blood` | The `.screen` and `.look` files, what is open and what the player does there, and how it looks |
+| `pulse/src/pulse/kept.blood`, `internal/keeper.blood` | What a game remembers, and the file for it |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
 | `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
 | `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |

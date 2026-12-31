@@ -1,0 +1,20 @@
+namespace pulse.internal
+
+test "a file is written into a folder that was not there, and read again" {
+    provide { std.sys.MemFs } {
+        assert read_text("/home/ann/.local/share/bat") == ""
+        write_kept("/home/ann/.local/share/bat", "best = 3\n")?
+        write_kept("/home/ann/.local/share/bat", "best = 4\n")?
+        assert read_text("/home/ann/.local/share/bat") == "best = 4\n"
+    }
+}
+
+test "a game that keeps nothing has no folder, and others have one of their own" {
+    provide { std.sys.Env.Test } {
+        assert folder_of("") is .None && folder_of("bat") is .None
+        std.sys.Env.Test.set("HOME", "/home/ann")
+        std.sys.Env.Test.set("APPDATA", "C:\\Users\\ann")
+        let folder = folder_of("bat") ?? ""
+        assert folder.ends_with("bat") && folder.contains("ann")
+    }
+}

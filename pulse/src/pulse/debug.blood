@@ -35,7 +35,7 @@ pub fn vertices(c: pulse.Canvas) -> Vec<f32> {
 pub fn draw_calls(c: pulse.Canvas) -> u64 { c.draws.len() }
 
 /// `pulse.run`, with a count of what happened.
-pub fn run<G: pulse.Game + std.Storable>(config: pulse.Config, new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Report<G> needs { std.Unsafe, pulse.Desktop } fails { pulse.Error, E } {
+pub fn run<G: pulse.Game + std.Storable>(config: pulse.Config, new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> () fails E) -> Report<G> needs { std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails { pulse.Error, E } {
     let (played, stats) = pulse.internal.run_counted(config, new, update)?
     Report { game: move played, stats }
 }

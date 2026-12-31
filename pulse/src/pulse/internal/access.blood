@@ -9,16 +9,16 @@ namespace pulse.internal
 /// Implemented for `Granted`: `Access.new_canvas<Granted>()`.
 trait Access {
     /// For the function that makes the game.
-    fn new_assets(bundle: view pulse.AssetBundle) -> pulse.Assets
+    fn new_assets(bundle: view pulse.AssetBundle, move kept: pulse.Kept) -> pulse.Assets
     /// What it has made, for the window.
-    fn parts_of(move a: pulse.Assets) -> (pulse.Textures, pulse.Sounds)
+    fn parts_of(move a: pulse.Assets) -> (pulse.Textures, pulse.Sounds, pulse.Kept)
     /// Adds an asset whose contents are in the program. False if they are not.
     fn embed(mut b: pulse.AssetBundle, a: pulse.Asset) -> bool
     /// Adds to `wanted` what this file names and `b` does not have.
     fn want_named(mut wanted: Vec<str>, b: pulse.AssetBundle, name: str, bytes: [u8]) -> ()
     fn bytes_of(b: pulse.AssetBundle, name: str) -> Option<Vec<u8>>
     /// Before the first update. `start` is what `Window.time` will be in it.
-    fn new_window(start: f64, focused: bool, move textures: pulse.Textures, move sounds: pulse.Sounds) -> pulse.Window
+    fn new_window(start: f64, focused: bool, move textures: pulse.Textures, move sounds: pulse.Sounds, move kept: pulse.Kept) -> pulse.Window
     fn begin_update(mut w: pulse.Window, screen: Screen, dt: f64, events: [pulse.Event]) -> ()
     /// Not after one that failed, which does not count.
     fn end_update(mut w: pulse.Window) -> ()
@@ -26,6 +26,10 @@ trait Access {
     fn forget_commands(mut w: pulse.Window) -> ()
     /// The same for sounds.
     fn forget_sound_commands(mut w: pulse.Window) -> ()
+    /// What a file or a page has kept.
+    fn kept_from(text: str) -> pulse.Kept
+    /// What it is to keep, as text, if that has changed since the last time.
+    fn take_kept(mut w: pulse.Window) -> Option<str>
     fn new_canvas() -> pulse.Canvas
     /// Tells it which textures there are now. After every update that made or destroyed one.
     fn learn_textures(mut c: pulse.Canvas, t: pulse.Textures) -> ()

@@ -1,0 +1,22 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "area": { "x": 440, "y": 440 },
+    "grow": 1.4,
+    "things": [
+        { "kind": "panel", "w": 400, "h": 390 },
+        { "kind": "text", "text": "Settings", "at": { "x": 0, "y": -152 }, "size": 44 },
+        { "kind": "text", "text": "Music", "at": { "x": -174, "y": -100 }, "align": "left", "size": 25 },
+        { "kind": "slider", "name": "music", "setting": "music", "value": 0.7, "at": { "x": 76, "y": -100 }, "w": 190, "h": 34, "sprite": "apple.sprite" },
+        { "kind": "text", "text": "Effects", "at": { "x": -174, "y": -56 }, "align": "left", "size": 25 },
+        { "kind": "slider", "name": "effects", "setting": "effects", "value": 1, "at": { "x": 76, "y": -56 }, "w": 190, "h": 34, "sprite": "apple.sprite" },
+        { "kind": "text", "text": "Outdoors", "at": { "x": -174, "y": -12 }, "align": "left", "size": 25 },
+        { "kind": "slider", "name": "outdoors", "setting": "ambience", "value": 0.8, "at": { "x": 76, "y": -12 }, "w": 190, "h": 34, "sprite": "apple.sprite" },
+        { "kind": "text", "text": "Full screen", "at": { "x": -174, "y": 34 }, "align": "left", "size": 25 },
+        { "kind": "switch", "name": "full screen", "setting": "full screen", "at": { "x": 142, "y": 34 }, "w": 56, "h": 26 },
+        { "kind": "text", "text": "Gentle geese", "at": { "x": -174, "y": 80 }, "align": "left", "size": 25 },
+        { "kind": "switch", "name": "gentle geese", "setting": "gentle geese", "at": { "x": 142, "y": 80 }, "w": 56, "h": 26 },
+        { "kind": "button", "name": "done", "text": "Done", "at": { "x": 0, "y": 142 }, "w": 210, "h": 48, "first": true, "back": true }
+    ]
+}

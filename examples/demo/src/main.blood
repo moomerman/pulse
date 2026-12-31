@@ -52,7 +52,7 @@ fn save_snapshot(o: Options, path: str) needs { std.sys.Fs, std.Unsafe, pulse.Of
     std.sys.Fs.write(path, if path.ends_with(".png") { picture.to_png()? } else { picture.to_ppm() })?
 }
 
-fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, pulse.Desktop } fails { pulse.Error, std.sys.IoError } {
+fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, pulse.Desktop, std.sys.Fs, std.sys.Env } fails { pulse.Error, std.sys.IoError } {
     let config = pulse.Config { title: "pulse demo", max_frames: o.frames }
     if !o.resize_test {
         let _ = pulse.run(config, { _ => Demo.new() }, Demo.update)?

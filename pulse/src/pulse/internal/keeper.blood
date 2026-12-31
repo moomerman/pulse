@@ -1,0 +1,61 @@
+/// The file in which a window keeps what `pulse.Kept` has.
+namespace pulse.internal
+
+/// Writes what it is given once nothing new has come for a moment, so that a slider that is dragged does not write a file for every picture.
+struct Keeper {
+    /// Of the folder. `""` keeps nothing.
+    name: str
+    text: Option<str> = .None
+    since: f64 = 0.0
+}
+
+const KEEP_AFTER: f64 = 0.5
+
+fn Keeper.take(mut k: Keeper, text: str, now: f64) {
+    k.text = .Some(text.clone())
+    k.since = now
+}
+
+/// A game goes on if this fails, for instance because the disk is full: there is nobody to tell.
+fn Keeper.save(mut k: Keeper, now: f64) needs { std.sys.Fs, std.sys.Env } {
+    if now - k.since < KEEP_AFTER { return }
+    let .Some(text) = std.mem.take(mut k.text) else { return }
+    if folder_of(k.name) is .Some(folder) { let _ = try write_kept(folder, text) }
+}
+
+fn read_kept(name: str) -> pulse.Kept needs { std.sys.Fs, std.sys.Env } {
+    let text = if folder_of(name) is .Some(folder) { read_text(folder) } else { "" }
+    Access.kept_from<Granted>(text)
+}
+
+fn write_kept(folder: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // One after the other, from the outermost.
+    let flavor = std.path.host_flavor()
+    let missing: Vec<str> = []
+    let at = folder.clone()
+    while at != "" && !(std.sys.Fs.exists(at) ?? false) {
+        missing.push(at.clone())
+        at = std.path.parent_in(flavor, at) ?? ""
+    }
+    for i in 0..missing.len() { std.sys.Fs.create_dir(missing[missing.len() - 1 - i])? }
+    std.sys.Fs.write_atomic(std.path.join_in(flavor, folder, FILE), std.bytes.of_str(text))?
+}
+
+fn read_text(folder: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(std.path.join_in(std.path.host_flavor(), folder, FILE)) catch { _ => "" } }
+
+priv const FILE: str = "kept.txt"
+
+/// Where programs of this system keep such things. `.None` for a game that keeps nothing, or a user without a folder.
+fn folder_of(name: str) -> Option<str> needs { std.sys.Env } {
+    if name == "" { return .None }
+    let flavor = std.path.host_flavor()
+    let base = match std.os.target() {
+        .MacOs => std.path.join_in(flavor, std.sys.Env.var_non_empty("HOME")?, "Library/Application Support")
+        .Windows => std.sys.Env.var_non_empty("APPDATA")?
+        .Linux | .Wasm => match move std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+            .Some(folder) => folder
+            .None => std.path.join_in(flavor, std.sys.Env.var_non_empty("HOME")?, ".local/share")
+        }
+    }
+    .Some(std.path.join_in(flavor, base, name))
+}

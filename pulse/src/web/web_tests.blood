@@ -320,9 +320,9 @@ test "gamepads and fingers reach the game" {
 
 test "structs have the sizes host.js reads" {
     assert std.mem.size_of<Setup>() == 92
-    assert std.mem.size_of<FrameInfo>() == 52
+    assert std.mem.size_of<FrameInfo>() == 60
     // `page` at 24, after 5 four-byte fields and a gap; `picture` at 52, after 3 of eight bytes and `focused`.
-    assert std.mem.size_of<Call>() == 104
+    assert std.mem.size_of<Call>() == 112
     assert std.mem.size_of<pulse.internal.Vertex>() == pulse.internal.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
     assert std.mem.size_of<pulse.internal.Draw>() == 44
     assert std.mem.size_of<pulse.internal.TextureCommand>() == 28
@@ -414,5 +414,43 @@ test "a page that cannot make its game is told why" {
             assert !reader(mut call, .Update) && !reader(mut call, .Draw)
         }
         assert text_of({ mut out => Browser.message(0, mut out) }) == ""
+    }
+}
+
+/// Remembers how often it has been played, and fills the screen when somebody presses F.
+priv struct Visits { visits: f64, full: bool = false }
+impl pulse.Game for Visits { fn draw(_v: Visits, mut _c: pulse.Canvas) {} }
+priv fn visits(mut call: Call, op: Op) -> bool needs { Browser } {
+    call.op = op
+    handle(mut call, [], { mut a, _ => Visits { visits: (a.kept.number("visits") ?? 0.0) + 1.0 } }) { mut v, mut w, _ =>
+        w.kept.set_number("visits", v.visits)
+        if w.keys.pressed(.F) { w.set_full_screen(!w.is_full_screen()) }
+        v.full = w.is_full_screen()
+    }
+}
+
+test "a page keeps what the game wants to remember, and gives it back" {
+    provide { Browser } {
+        let call = Call { width: 100.0, height: 100.0 }
+        assert visits(mut call, .Load) && Browser.remember(call.page, b"visits = 4\n") == 1
+        assert visits(mut call, .Open) && visits(mut call, .Update) && visits(mut call, .Draw)
+        let page = call.page
+        let text = text_of({ mut out => Browser.kept(page, mut out) })
+        assert text.starts_with("visits = 5") && call.picture.kept_bytes.to_u64() == std.bytes.of_str(text).len()
+        // Nothing new.
+        assert visits(mut call, .Update) && visits(mut call, .Draw) && call.picture.kept_bytes == 0
+        assert visits(mut call, .Close)
+    }
+}
+
+test "a page fills the screen when it is asked to, and says so" {
+    provide { Browser } {
+        let call = Call { width: 100.0, height: 100.0 }
+        assert visits(mut call, .Load) && visits(mut call, .Open) && Browser.key(call.page, b"KeyF", 1) == 1
+        assert visits(mut call, .Update) && visits(mut call, .Draw) && call.picture.full_screen == 1
+        assert visits(mut call, .Update) && visits(mut call, .Draw) && call.picture.full_screen == 0
+        assert Browser.full_screen(call.page, 1) == 1 && Browser.key(call.page, b"KeyF", 0) == 1 && Browser.key(call.page, b"KeyF", 1) == 1
+        assert visits(mut call, .Update) && visits(mut call, .Draw) && call.picture.full_screen == 2
+        assert visits(mut call, .Close)
     }
 }
