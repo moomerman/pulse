@@ -277,6 +277,20 @@ test "blend modes" {
 /// The clip of the only draw of a rect over everything inside `body`'s blocks.
 priv fn clip_of(c: Canvas) -> internal.PixelRect { internal.draw_at(c, c.draws.len() - 1).clip }
 
+/// Whether the tests draw with llvmpipe, Mesa's GPU in software. With multisampling it fills half of each pixel just left of
+/// a scissor rect and just above it (seen in Mesa 25.2.8, also in a C program with nothing but wgpu-native). To the right,
+/// below and further out it is exact, as other drivers are everywhere.
+priv fn on_llvmpipe() -> bool needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
+    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+    defer wgpu.Gpu.release(move g)
+    g.adapter_name().starts_with("llvmpipe")
+}
+
+/// Whether `got`, of a pixel just left of a clip or above it, has nothing of the `fill` inside; `leaky` is `on_llvmpipe`.
+priv fn kept_out(got: (u8, u8, u8, u8), fill: Color, leaky: bool) -> bool {
+    got == NOTHING || leaky && roughly(got, fill.r * 127.5, fill.g * 127.5, fill.b * 127.5)
+}
+
 test "a clip covers exactly its pixels, and clips in clips what both leave" {
     provide { std.Unsafe, Offscreen } {
         let c = blank()
@@ -292,10 +306,12 @@ test "a clip covers exactly its pixels, and clips in clips what both leave" {
         assert c.draws.len() == 3
         let p = pixels(c)?
         for (x, y, color) in [
-            (10u64, 5u64, GREEN), (19, 9, GREEN), (20, 9, RED), (19, 10, RED), (29, 16, RED), (9, 5, BLACK), (10, 4, BLACK), (30, 16, BLACK), (29, 17, BLACK), (51, 41, BLUE),
+            (10u64, 5u64, GREEN), (19, 9, GREEN), (20, 9, RED), (19, 10, RED), (29, 16, RED), (8, 5, BLACK), (10, 3, BLACK), (30, 16, BLACK), (29, 17, BLACK), (51, 41, BLUE),
         ] {
             assert roughly(px(p, W, x, y), color.r * 255.0, color.g * 255.0, color.b * 255.0)
         }
+        let leaky = on_llvmpipe()?
+        assert kept_out(px(p, W, 9, 5), GREEN, leaky) && kept_out(px(p, W, 10, 4), GREEN, leaky)
     }
 }
 
@@ -330,7 +346,8 @@ test "a clip keeps a picture inside a fitted area" {
         let c = blank()
         c.transform(Transform.fit(room, c.bounds())) { mut c => c.clip(room) { mut c => c.circle(.{ x: 5.0, y: 5.0 }, 20.0, RED) } }
         let p = pixels(c)?
-        assert px(p, W, 7, 24) == NOTHING && px(p, W, 8, 24) == (255, 0, 0, 255) && px(p, W, 55, 24) == (255, 0, 0, 255) && px(p, W, 56, 24) == NOTHING
+        assert px(p, W, 6, 24) == NOTHING && kept_out(px(p, W, 7, 24), RED, on_llvmpipe()?)
+        assert px(p, W, 8, 24) == (255, 0, 0, 255) && px(p, W, 55, 24) == (255, 0, 0, 255) && px(p, W, 56, 24) == NOTHING
     }
 }
 

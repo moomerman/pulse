@@ -17,7 +17,7 @@ The three libraries are linked statically, so the program needs only libraries t
 | macOS arm64 | Xcode command line tools | Built, tested and run |
 | macOS x86_64 | the same | Cross-built from arm64, not run |
 | Linux arm64, X11 and Wayland | see below | Before `pulse`: built, tested and run in a Debian 13 container, on a software GPU. Since: compiled, not linked or run |
-| Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. Two tests of clips fail there: that GPU, llvmpipe, half fills the pixels just outside a clip |
+| Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. That GPU, llvmpipe, half fills the pixels just left of a clip and just above it, and the tests allow for that |
 | Windows x86_64 | Visual Studio build tools, Git Bash for the script | **Never linked with the real Windows SDK, never run** |
 
 The part of `pulse` that is in C, `pulse/native/audio.c`, is compiled by the same script. Run it again when that file has changed.
@@ -44,6 +44,8 @@ The library is the package in `pulse/`, which has no program of its own. The exa
 blood check                     # the library and the examples
 blood test                      # draws offscreen; a few tests briefly open a window, so it needs a display
 ```
+
+Every pull request runs these on Linux and macOS, and also builds everything: see `.github/workflows/checks.yml`. `sh tools/build_all.sh /tmp/pulse-build` does the building on your own machine.
 
 **The demo**, in `examples/demo`, is an animated scene. Space pauses, hold the left mouse button for a cursor, Escape quits.
 
@@ -905,6 +907,8 @@ In a project of `tools/new_game.sh` that is `python3 engine/pulse/tools/share_ga
 | `Bat.app` | On a Mac only: the game as an app, with its assets inside |
 | `bat-mac.zip` | The same, to send to somebody |
 
+`python3 pulse/tools/share_game.py bat try` plays what is in `web/` in the browser, until Ctrl+C.
+
 The page is the game's own `web/index.html`, with its `import` and folder of assets changed, and whatever else is in `web/` goes along. Its `<title>` is the game's name, also of the app, unless there is a `--title`. A square `icon.png` beside `package.blood`, best of 1024 by 1024 pixels, is the icon of both. The app needs a `main`, `bat.main`, and `--id com.example.bat` gives it an identifier of your own.
 
 A browser needs WebGPU, and the site HTTPS. The app is for the kind of Mac that it was made on, Apple silicon or Intel, with macOS 11 or later.
@@ -961,6 +965,7 @@ The editor builds the player and the game itself, into `.editor/` in the project
 | Arrange | F8 | Stops the game, and what is in its [scene](#arranging-a-scene) can be moved |
 | Reload | F5 | Builds again if the source has changed, and reads the assets again. The state stays |
 | Restart | Shift+F5 | A new game |
+| Share | | Makes [what players get](#sharing-a-game) |
 
 All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
@@ -975,6 +980,14 @@ editor/editor examples/garden --offscreen --do "open bee.sprite; wait 3; colour 
 ```
 
 The last one changes `bee.png`.
+
+### Sharing from the editor
+
+"Share" runs [`share_game.py`](#sharing-a-game) for the project, while the game goes on, and the panel on the right lists what is in `share/` then: a folder and a zip for the web, and on a Mac an app and its zip. "Try it in the browser" plays the web page from this machine, until the editor ends, and "Show in Finder" opens the folder. If the game does not build, the panel says why. Signing for Apple needs the command. A project from before this was there needs a new copy of `pulse` in `engine/`.
+
+```sh
+editor/editor examples/garden --offscreen --do "until running; share; until shared; print"
+```
 
 ### Speed
 

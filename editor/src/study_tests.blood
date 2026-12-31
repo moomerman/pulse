@@ -29,6 +29,10 @@ test "the draw calls are those of the newest frame, or of the picked one" {
     // The keyboard is the game's again, and the picture is as it was.
     e.show_panel(.Output)
     assert e.to_show == .Some(30) && e.picture_view() == .Picture && e.pad.picture && e.panel == .Output
+    // The button in the toolbar leaves them too.
+    e.show_panel(.Calls)
+    e.do_share(.Begin)
+    assert e.panel == .Share && e.picture_view() == .Picture && e.pad.picture
 }
 
 test "a new picture is taken apart too, and nothing is before the game goes on" {

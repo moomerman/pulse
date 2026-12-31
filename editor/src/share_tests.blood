@@ -1,0 +1,25 @@
+namespace editor
+
+test "what was made is read from what the tool says" {
+    let said = "ok: built bat.web -> /tmp/x/web/bat.wasm\n\n   0.8 MB  /g/my games/bat/share/web\n  12.4 MB  /g/my games/bat/share/Bat & Co.app\n\nTo try it: python3 share_game.py /g/my games/bat/share/ try"
+    assert made_of(said, "/g/my games/bat") == [Made { path: "web", size: "0.8 MB" }, Made { path: "Bat & Co.app", size: "12.4 MB" }]
+    assert made_of("", "/g").is_empty() && share_trouble("") != "" && share_trouble("error: x\nshare_game.py: this failed: blood\n") == "error: x\nthis failed: blood"
+}
+
+test "the button shows the panel, and starts only one at a time" {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 } }
+    let scene = ui.Scene.open<Msg>(256, 1304.0, 608.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let button = ui.key("root").child("toolbar").child("share")
+    scene.input_with(mut e, .Activate { id: button }, draw, on)
+    assert e.panel == .Share && e.sharing.asked == .Some(.Begin) && e.sharing.shared == .Working
+    e.sharing.asked = .None
+    scene.input_with(mut e, .Activate { id: button }, draw, on)
+    assert e.sharing.asked is .None
+    e.sharing.shared = .Done { made: [Made { path: "web", size: "0.8 MB" }] }
+    scene.invalidate()
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut e, .Activate { id: ui.key("root").child("body").child("side").child("share").child("try") }, draw, on)
+    assert e.sharing.asked == .Some(.Try) && e.sharing.report() == "sharing: made web (0.8 MB)"
+}
