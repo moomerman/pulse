@@ -279,7 +279,7 @@ priv fn paint_layers(f: Found, most: u32, mut rgba: Vec<u8>) {
 }
 
 /// Changes `rgba`, the picture of `c`, into `view`, and tells what `c` is made of.
-fn show_view(c: pulse.Canvas, names: [(u32, str)], view: View, mut rgba: Vec<u8>) -> Study {
+pub fn show_view(c: pulse.Canvas, names: [(u32, str)], view: View, mut rgba: Vec<u8>) -> Study {
     let (s, f) = look_into(c, names)
     match view {
         .Picture => {}

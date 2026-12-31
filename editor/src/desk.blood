@@ -199,6 +199,15 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             }
             e.do_in_scene(.Choose(k))
         }
+        .Animation(name) => {
+            let k: Option<u64> = .None
+            if e.doc() is .Some(s) { for i in 0..s.art.file.animations.len() { if s.art.file.animations[i].name == name { k = .Some(i) } } }
+            if k is .None && name != "all" {
+                d.trouble = "there is no animation called \"$name\""
+                return false
+            }
+            e.carry_out(.Show(k))
+        }
         .Set(field, text) => e.type_setting(field, text.clone())
         .Panel(panel) => e.show_panel(panel)
         .Study(what) => e.do_study(what.clone())

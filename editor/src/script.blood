@@ -31,6 +31,8 @@ enum Action {
     /// An end of what is played or goes round, in seconds.
     Mark(Mark, f64)
     Do(Do)
+    /// Of the sprite in front, by its name.
+    Animation(str)
     Size { w: str, h: str }
     /// In the game's points, in pixels of the sprite in front, or in seconds of the sound and from 0 to 1 down.
     Move { x: f32, y: f32 }
@@ -111,6 +113,8 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   outline on|off, trim on|off
   add                            to the project
   colour RRGGBB, size W H        of the brush, and of the frames of the sprite in front
+  animation NAME|all             of the sprite in front; then, for a tile of a map:
+  solid, mix, round              nothing gets in, each place has one frame, and it is round where it ends
   arrange                        stops the game to arrange its scene, or lets it go on
   choose NAME, place NAME        a thing of the scene; a sprite to put in it
   set name|x|y|scale|turn|tint|tags|columns|rows TEXT
@@ -232,6 +236,10 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "outline" if n == 2 => out.push(.Setting(.Outlines(is_on(words[1])?)))
             "trim" if n == 2 => out.push(.Setting(.Trims(is_on(words[1])?)))
             "add" if n == 1 => out.push(.AddImport)
+            "animation" if n >= 2 => out.push(.Animation(rest(raw, words[0])))
+            "solid" if n == 1 => out.push(.Do(.Solid))
+            "mix" if n == 1 => out.push(.Do(.Mix))
+            "round" if n == 1 => out.push(.Do(.Edges))
             "size" if n == 3 => {
                 out.push(.Size { w: words[1].clone(), h: words[2].clone() })
             }

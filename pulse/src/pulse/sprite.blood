@@ -54,6 +54,10 @@ pub struct Animation {
     /// For a tile too: its frames are not played, but every place on the map has one of them for good. So grass does not look
     /// stamped. A frame that is in the list twice is there twice as often.
     pub mix: bool = false
+    /// For a tile that is to be round where it ends: four more frames for each of `frames`, in the same order. The first has an
+    /// edge all around, the second at the left and right, the third at the top and bottom, and the fourth in the corners only. A
+    /// place on the map takes each quarter of its tile from the one that goes with the tiles beside it.
+    pub edges: Vec<u32> = []
 }
 
 /// Fails if this is no such JSON. Whether it goes with its picture, `check` says.
@@ -81,6 +85,11 @@ pub fn SpriteFile.check(f: SpriteFile, width: u32, height: u32) fails { Error } 
         if !(f.animations[i].fps > 0.0 && std.f64.is_finite(f.animations[i].fps)) { fail asset_error("the fps of \"$name\" should be more than 0") }
         for k in f.animations[i].frames {
             if k >= count { fail asset_error("\"$name\" shows frame $k, but the last one in ${f.image} is ${count - 1}") }
+        }
+        let edges = f.animations[i].edges.len()
+        if edges != 0 && edges != 4 * f.animations[i].frames.len() { fail asset_error("the edges of \"$name\" should be four frames for each of its frames") }
+        for k in f.animations[i].edges {
+            if k >= count { fail asset_error("an edge of \"$name\" is frame $k, but the last one in ${f.image} is ${count - 1}") }
         }
     }
 }
@@ -178,12 +187,15 @@ priv fn frame_of(s: Sprite, play: str, time: f64) -> Option<u32> {
 }
 
 /// The same for the animation at `i`.
-priv fn nth_frame(s: Sprite, i: u64, time: f64) -> u32 {
+priv fn nth_frame(s: Sprite, i: u64, time: f64) -> u32 { s.animations[i].frames[nth_place(s, i, time)] }
+
+/// The place of that in its list.
+priv fn nth_place(s: Sprite, i: u64, time: f64) -> u64 {
     let count = s.animations[i].frames.len()
     let n = count.to_f64()
     // A little more, or a time that is a whole number of frames, but for the last bit, would show the one before.
     let k = std.f64.floor(time * s.animations[i].fps + 1.0e-6)
     let k = if s.animations[i].loops { k - std.f64.floor(k / n) * n } else { std.f64.clamp(k, 0.0, n - 1.0) }
     // Also for times that are no numbers.
-    s.animations[i].frames[if k > 0.0 { std.num.min(k.to_u64(), count - 1) } else { 0 }]
+    if k > 0.0 { std.num.min(k.to_u64(), count - 1) } else { 0 }
 }
