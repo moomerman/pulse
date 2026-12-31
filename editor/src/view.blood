@@ -23,6 +23,7 @@ enum Msg {
     /// A screen: what a button asks for, the pointer on its picture, and a setting as it is typed.
     Screen(ScreenDo), ScreenHand(ui.InputEvent), ScreenType(ScreenField, str), ToScreen(u64), CloseScreen(u64)
     Look(LookDo), LookHand(ui.InputEvent), LookType(u64, str), ToLook, CloseLook
+    Map(MapDo), MapHand(ui.InputEvent), CloseMap
     /// A sprite from a picture: which one, how, and the end of it.
     /// A sound: what a button asks for, the pointer on its picture and on one like it, a slider, and a time as it is typed.
     Hear(SoundDo), Wave(ui.InputEvent), OverLike(u64, ui.InputEvent), Turn(Knob, f32), HowFar(f32), Time(Span, str)
@@ -85,6 +86,7 @@ struct Editor {
     dyes: Vec<Dye> = []
     screening: Screening = Screening {}
     looking: Looking = Looking {}
+    mapping: Mapping = Mapping {}
     sharing: Sharing = Sharing {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.
     choosing: bool = false
@@ -225,6 +227,17 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             e.do_on_look(move what)
             if typed { cmds.focus(look_id()) }
         }
+        .Map(what) => {
+            e.do_on_map(move what)
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
+        .MapHand(event) => e.point_at_map(event)
+        .CloseMap => {
+            let front = e.mapping.front
+            e.mapping.open = false
+            if front { e.go_to_tab(.None) }
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
         .LookHand(event) => e.point_at_look(event)
         .LookType(k, text) => e.type_look(k, move text)
         .ToLook => {
@@ -364,7 +377,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
-            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else {
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
@@ -424,6 +437,7 @@ priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
         for i in 0..e.sounds.len() { tab(e, mut v, FIRST_SOUND_TAB + i, if e.sounds[i].is_effect() { .Wave } else { .Speaker }, e.sounds[i].name, e.sound_front == .Some(i), .ToSound(i), .Some(.CloseSound(i))) }
         for i in 0..e.songs.len() { tab(e, mut v, FIRST_SONG_TAB + i, .Notes, e.songs[i].name, e.song_front == .Some(i), .ToSong(i), .Some(.CloseSong(i))) }
         for i in 0..e.screening.docs.len() { tab(e, mut v, FIRST_SCREEN_TAB + i, .Select, e.screening.docs[i].name, e.screening.front == .Some(i), .ToScreen(i), .Some(.CloseScreen(i))) }
+        if e.mapping.open { tab(e, mut v, LOOK_TAB + 1, .Grid, "Map of screens", e.mapping.front, .Map(.Show), .Some(.CloseMap)) }
         if e.looking.doc is .Some(d) { tab(e, mut v, LOOK_TAB, .Fill, d.name, e.looking.front, .ToLook, .Some(.CloseLook)) }
     }
 }

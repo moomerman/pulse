@@ -31,6 +31,9 @@ pub fn Screens.look_at(mut s: Screens, names: [str], bounds: Rect, controls: Con
     s.restore(ScreensState { open: [ScreensState.Open { screen: n.clone() } for n in names], time })
 }
 
+/// What `Event.OpenScreen` calls the screen of this name. An event has no room for a text.
+pub fn screen_number(name: str) -> u64 { std.hash.wyhash(std.bytes.of_str(name), 0) }
+
 /// Shows the things of this name as if they were chosen, pressed or off, whatever the player does.
 pub fn Screens.pose(mut s: Screens, name: str, state: ThingState) {
     s.posed.retain { p => p.0 != name }

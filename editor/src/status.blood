@@ -135,6 +135,7 @@ fn Editor.words(e: Editor) -> str {
     if e.is_arranging() { out.push("\n${e.scene_line()}") }
     if e.importing is .Some(i) { out.push("\n${i.line()}") }
     if e.screen() is .Some(_) { out.push("\n${e.screen_line()}") }
+    if e.mapping.front { out.push("\n${e.map_line()}") }
     if e.look_doc() is .Some(_) { out.push("\n${e.look_line()}") }
     if e.song() is .Some(d) {
         out.push("\n${d.line()}, played ${e.hall.played} times")

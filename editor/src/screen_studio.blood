@@ -226,6 +226,13 @@ fn stack_of(files: [ScreenItem], name: str, on_top: bool) -> Vec<str> {
             top = files[i].file is .Some(f) && f.on_top
         }
     }
+    // Only the game's code opens it, and that most likely while it is played.
+    let lowest = out[0].clone()
+    let hangs = if lowest == name { on_top } else { std.slice.any(files) { f => f.name == lowest && f.file is .Some(x) && x.on_top } }
+    if hangs { for f in files { if f.file is .Some(x) && x.plays && folder_of(f.name) == folder_of(name) && !out.contains(f.name) {
+        let _ = try out.insert(0, f.name.clone())
+        break
+    } } }
     out
 }
 

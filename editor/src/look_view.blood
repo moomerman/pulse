@@ -161,7 +161,7 @@ priv fn picture_part(e: Editor, d: LookDoc, of: pulse.LookPicture.Of, k: u64, mu
     v.text_box("about", about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
 }
 
-priv fn row_back(lit: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+fn row_back(lit: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let t = ui.Theme.dark()
     v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
 }

@@ -37,6 +37,8 @@ struct Workshop {
     easel: Easel = Easel {}
     /// For the look.
     mirror: Easel = Easel {}
+    /// For the map of screens.
+    atlas: Easel = Easel {}
     began: u64 = 0
     /// Of the project.
     folder: str = ""
@@ -50,7 +52,7 @@ struct Workshop {
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns(), folder: p.folder.clone(), workspace: p.workspace.clone() } }
 
 fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
-    let Workshop { chooser, bench, stage, keys, shades, easel, mirror, sharing, serving, revealing, .. } = move w
+    let Workshop { chooser, bench, stage, keys, shades, easel, mirror, atlas, sharing, serving, revealing, .. } = move w
     if move sharing is .Some(j) { j.close() }
     if move serving is .Some(j) { j.close() }
     if move revealing is .Some(j) { j.close() }
@@ -60,6 +62,7 @@ fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
     ShaderBench.close(move shades)
     Easel.close(move easel)
     Easel.close(move mirror)
+    Easel.close(move atlas)
     if move chooser is .Some(c) { c.close() }
 }
 
@@ -115,6 +118,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     if w.turn_songs(mut e, looked != w.library.looked) { new = true }
     if w.turn_screens(mut e, looked != w.library.looked) { new = true }
     if w.turn_look(mut e, looked != w.library.looked) { new = true }
+    if w.turn_map(mut e, looked != w.library.looked) { new = true }
     if w.turn_share(mut e) { new = true }
     if w.turn_scenes(mut e, looked != w.library.looked) { new = true }
     if w.turn_shaders(mut e, looked != w.library.looked) { new = true }
@@ -220,6 +224,7 @@ fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle:
     w.paint_sound(mut e, mut window, middle)
     w.paint_screen(mut e, mut window, middle)
     w.paint_look(mut e, mut window, middle)
+    w.paint_map(mut e, mut window)
     if e.song_front is .Some(i) {
         let (rows, columns) = notes_in_sight(middle, e.songs[i].file.tracks.len())
         e.songs[i].fit(rows, columns)

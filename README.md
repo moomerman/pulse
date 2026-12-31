@@ -1454,6 +1454,14 @@ Below the screens in the list is their look. Without a file for it, a click make
 - What is heard when a player chooses and presses is chosen from the sounds of the project.
 - One of Pulse's looks as it is needs no file. The first screen has a choice for that, "Look of all", when nothing on it is chosen.
 
+#### How they lead to each other
+
+"Map of screens", below them in the list, has a small picture of each and an arrow for each way from one to another. It is made from the buttons and keys of the screens, and from `screens.go("dawn")` in the game's code, whose arrows are broken lines. So there is nothing to keep up.
+
+- A click on a screen says what leads to it and where it leads, and has what belongs to the whole of it: whether it opens on top, slides in, or the game is played there.
+- **"Try from here"** begins the game with this screen open, and with those that are below it. The same button is above a screen that is laid out.
+- A name in red has something wrong: nothing leads there, a player cannot leave it, or cannot with a finger.
+
 ### A project
 
 A project is the folder of a game's package. The editor needs to be told nothing else, because:

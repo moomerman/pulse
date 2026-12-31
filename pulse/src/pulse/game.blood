@@ -48,6 +48,8 @@ pub struct Window {
     /// An event has said so since the last update, also if nothing changed.
     priv told_full_screen: bool
     priv wanted_full_screen: Option<bool>
+    /// By `Event.OpenScreen`.
+    priv asked_screens: Vec<u64>
     priv timers: Timers
 }
 
@@ -55,7 +57,7 @@ pub struct Window {
 priv fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds, move kept: Kept) -> Window {
     Window {
         keys: new_keys(), mouse: new_mouse(), pads: new_pads(), touches: new_touches(), textures: move textures, sounds: move sounds, kept: move kept, screen: internal.Screen.new(1.0, 1.0, 1.0)
-        time: start, frame: 0, focused, lost_focus: false, controls: .Keyboard, quitting: false, wanted_size: .None, full_screen: false, told_full_screen: false, wanted_full_screen: .None, timers: Timers {}
+        time: start, frame: 0, focused, lost_focus: false, controls: .Keyboard, quitting: false, wanted_size: .None, full_screen: false, told_full_screen: false, wanted_full_screen: .None, asked_screens: [], timers: Timers {}
     }
 }
 

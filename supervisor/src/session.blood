@@ -121,6 +121,8 @@ pub linear struct Session {
     priv muted: bool = false
     /// The game has the keyboard. A player that starts later has to hear of it, or it leaves the gamepads alone.
     priv focused: bool = false
+    /// Where the next player begins: `restart_at`.
+    priv screens: Vec<str> = []
     priv parts: Vec<wire.Part> = []
     priv past: Option<wire.Past> = .None
     priv study: Option<pulse.debug.Study> = .None
@@ -231,6 +233,15 @@ pub fn Session.restart(mut s: Session) needs { std.sys.Process, wire.Posix } {
     s.quick = 0
 }
 
+/// The same, but it begins with these of its screens open, from the lowest to the highest, for a game with `pulse.Screens`. Others take no
+/// notice.
+///
+///     s.restart_at(["play", "pause"])
+pub fn Session.restart_at(mut s: Session, screens: [str]) needs { std.sys.Process, wire.Posix } {
+    s.restart()
+    s.screens = screens.to_vec()
+}
+
 pub fn Session.status(s: Session) -> Status {
     if s.gave_up { return .GaveUp }
     if s.ended { return .Quit }
@@ -310,6 +321,8 @@ priv fn Session.start(mut s: Session) needs { std.sys.Process, wire.Posix } {
             s.ended = false
             s.put_link(move l)
             if s.focused { s.say(.Input { event: .FocusGained }) }
+            // Once: if the game dies there, the next begins as usual.
+            for name in std.mem.take(mut s.screens) { s.say(.Input { event: .OpenScreen { number: pulse.screen_number(name) } }) }
             if s.muted { s.say(.Mute { on: true }) }
             if s.view != pulse.Transform.IDENTITY { s.say(.Look { view: s.view }) }
         }

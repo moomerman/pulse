@@ -1,0 +1,116 @@
+/// The window while the map of screens is in front: each screen as a small picture, an arrow for each way, and what there is to say about the
+/// one that is chosen.
+namespace editor
+
+fn map_view(e: Editor, shares: Shares, mut v: ui.View<Msg>) {
+    let room = ui.Size { w: shares.middle.w, h: shares.middle.h + shares.strip }
+    let m = e.screen_map()
+    let s = m.shape(room, e.game_aspect())
+    let t = ui.Theme.dark()
+    v.stack("map", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let lines: Vec<(Vec<pulse.Vec2>, bool, bool)> = []
+        for x in m.edges { lines.push((arrow(s.place(m.nodes[x.from]), s.place(m.nodes[x.to])), m.nodes[x.from].name == e.mapping.chosen || m.nodes[x.to].name == e.mapping.chosen, x.is_code)) }
+        let (quiet, accent) = (ui.Color.from_rgb(0x8a8a94, 1.0), t.accent)
+        v.canvas("arrows", room) { mut c, _t =>
+            // Those of the chosen one are above the others.
+            for lit in [false, true] { for l in lines { if l.1 == lit {
+                let style = ui.canvas.StrokeStyle { width: if lit { 2.5 } else { 1.5 }, ink: if lit { accent } else { quiet } }
+                let p = l.0
+                for i in 1..p.len() { if !l.2 || i % 2 == 1 { c.line(ui.canvas.Pt.new(p[i - 1].x, p[i - 1].y), ui.canvas.Pt.new(p[i].x, p[i].y), style) } }
+                let tip = p[p.len() - 1]
+                let along = tip.sub(p[p.len() - 3]).normalize_or_zero()
+                for side in [-1.0f32, 1.0] {
+                    let end = tip.sub(along.scale(9.0)).add(along.perp().scale(5.0 * side))
+                    c.line(ui.canvas.Pt.new(tip.x, tip.y), ui.canvas.Pt.new(end.x, end.y), style)
+                }
+            } } }
+        }
+        for i in 0..m.nodes.len() {
+            let n = m.nodes[i]
+            let r = s.place(n)
+            let lit = n.name == e.mapping.chosen
+            let bad = !map_warnings(e.screening.files, m, i).is_empty()
+            v.col_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 3.0, pad: ui.Insets { left: r.x, top: r.y } }) { mut v =>
+                let back = v.style(ui.Style { bg: .Some(t.surface), border_w: if lit { 2.0 } else { 1.0 }, border: .Some(if lit { t.accent } else { t.subtle }), clip_children: true })
+                v.stack("frame", ui.Box { w: fixed_pt(r.w), h: fixed_pt(r.h), style: back }) { mut v =>
+                    if n.item < e.pictures.map.len() { v.image("picture", ui.Size { w: r.w, h: r.h }, e.pictures.map[n.item]) }
+                }
+                v.row("name", ui.Box { w: fixed_pt(r.w), h: fixed_pt(MAP_NAME - 4.0), gap: 6.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                    words(mut v, "text", n.name, 12.5, ui.FACE_MEDIUM, if bad { tone_color(.Bad) } else { t.text })
+                    if bad { words(mut v, "bad", "!", 12.5, ui.FACE_SEMIBOLD, tone_color(.Bad)) }
+                }
+            }
+        }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { .. } => .Send(.MapHand(ev))
+            _ => .Pass
+        }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge8", .Dark)
+        map_side(e, m, mut v)
+    }
+}
+
+priv fn map_words(mut v: ui.View<Msg>, key: str, text: str, tone: Tone) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { ui.Theme.dark().muted } else { tone_color(tone) }) }))
+}
+
+priv fn map_side(e: Editor, m: ScreenMap, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+        if e.mapping.trouble != "" { map_words(mut v, "trouble", e.mapping.trouble, .Bad) }
+        let .Some(n) = m.find(e.mapping.chosen) else {
+            head(mut v, "title", "Map of screens")
+            map_words(mut v, "about", "An arrow is a button or a key that opens a screen. A broken one is from your code. The map is made from the screens, so there is nothing to keep up.", .Plain)
+            let found = 0u64
+            for i in 0..m.nodes.len() { for w in map_warnings(e.screening.files, m, i) {
+                if found == 0 {
+                    ui.kit.divider_h(mut v, "h1", .Dark)
+                    head(mut v, "warnings", "Look at these")
+                }
+                v.row_ix(100 + found, ui.Box { h: .Hug }) { mut v => map_words(mut v, "text", "${m.nodes[i].name}: $w", .Bad) }
+                v.on_click(.Map(.Choose(m.nodes[i].name.clone())))
+                v.describe_click_label("Choose ${m.nodes[i].name}")
+                found += 1
+            } }
+            return
+        }
+        let name = m.nodes[n].name.clone()
+        head(mut v, "title", name)
+        v.row("do", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "try", "Try from here", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Map(.Try(name.clone())))
+            ui.kit.button(mut v, "open", "Lay it out", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Map(.Open(name.clone())))
+        }
+        let warnings = map_warnings(e.screening.files, m, n)
+        for i in 0..warnings.len() { v.row_ix(i, ui.Box { h: .Hug }) { mut v => map_words(mut v, "text", warnings[i], .Bad) } }
+        ui.kit.divider_h(mut v, "h1", .Dark)
+        for (key, title, out) in [("to", "Leads to", true), ("from", "Comes from", false)] {
+            head(mut v, "$key head", title)
+            v.col(key, ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
+                let count = 0u64
+                for x in m.edges {
+                    if (if out { x.from } else { x.to }) != n { continue }
+                    let other = m.nodes[if out { x.to } else { x.from }].name.clone()
+                    v.row_ix(count, ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.xy(6.0, 4.0), style: row_back(false, mut v) }) { mut v =>
+                        words(mut v, "name", other, 12.5, ui.FACE_MEDIUM, t.text)
+                        map_words(mut v, "by", std.text.join(x.words, ", "), .Plain)
+                    }
+                    v.on_click(.Map(.Choose(other.clone())))
+                    v.describe_click_label("Choose $other")
+                    count += 1
+                }
+                if count == 0 { map_words(mut v, "none", if out { "No other screen." } else if m.nodes[n].reached { "The game begins here." } else { "Nothing." }, .Plain) }
+            }
+        }
+        let f = if e.screening.files[m.nodes[n].item].file is .Some(f) { f.clone() } else { return }
+        ui.kit.divider_h(mut v, "h2", .Dark)
+        for (key, text, on, flag) in [
+            ("top", "Opens on top of what is there", f.on_top, ScreenFlag.OnTop), ("goes on", "The game below goes on", f.goes_on, .GoesOn)
+            ("slides", "Slides in", f.slides, .Slides), ("plays", "The game is played here", f.plays, .Plays)
+        ] { if key != "goes on" || f.on_top { ui.kit.checkbox(mut v, key, text, if on { .Checked } else { .Unchecked }, .Map(.Flip(flag)), .Dark) } }
+        if f.on_top { map_words(mut v, "back", "Going back from here returns to the screen that opened it, whichever that was.", .Plain) }
+    }
+}

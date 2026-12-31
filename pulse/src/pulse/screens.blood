@@ -346,6 +346,7 @@ pub fn Screens.update(mut s: Screens, mut w: Window) {
     }
     // The player may have left that without the switch, or the browser may not have allowed it.
     if w.told_full_screen { s.note_setting(FULL_SCREEN, if w.is_full_screen() { 1.0 } else { 0.0 }) }
+    for number in w.asked_screens { for i in 0..s.screens.len() { if screen_number(s.screens[i].name) == number { s.show(i) } } }
     let way = way_of(w)
     let turned = way != s.way
     s.way = way

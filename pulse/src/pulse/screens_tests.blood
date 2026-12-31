@@ -186,6 +186,17 @@ test "things hold on to their edges, and grow with the window" {
     assert thing_area(s, 0, 1) == Rect { x: 110.0, y: 310.0, w: 100.0, h: 20.0 }
 }
 
+test "a tool can begin at any screen" {
+    let h = menus(.{})?
+    for name in ["play", "pause", "gone"] { h.send(.OpenScreen { number: screen_number(name) }) }
+    let _ = h.step(menus_update)
+    assert h.game.screens.top() == "pause" && h.game.screens.is_open("play") && !h.game.screens.is_open("title")
+    // Once.
+    h.game.screens.go("title")
+    let _ = h.run(2, menus_update)
+    assert h.game.screens.top() == "title"
+}
+
 test "what is open is saved and comes back" {
     let h = menus(.{})?
     h.game.screens.go("play")

@@ -1,0 +1,268 @@
+/// How the screens of a game lead to each other. The map is made from their buttons and keys, and from what the game's code opens, so there is
+/// no file for it. Nothing here draws, or touches a file.
+namespace editor
+
+/// What the game's code does with its screens, as far as that can be read off it.
+@derive(Eq, Show)
+struct CodeSays {
+    /// Of `assets.screens("title.screen")`.
+    first: str = ""
+    /// Of `g.screens.go("done")`.
+    opened: Vec<str> = []
+}
+
+struct Mapping {
+    /// Whether it has a tab, and whether that is in front.
+    open: bool = false
+    front: bool = false
+    /// The name of a screen, such as "pause".
+    chosen: str = ""
+    code: CodeSays = CodeSays {}
+    /// Whether `code` is to be read now.
+    stale: bool = true
+    trouble: str = ""
+    /// For the loop: to change something of a screen, by its file, and where to begin the game.
+    flipping: Option<(str, ScreenFlag)> = .None
+    trying: Vec<str> = []
+}
+
+enum MapDo {
+    Show, Choose(str), Open(str)
+    /// Begins the game with this one open.
+    Try(str)
+    Flip(ScreenFlag)
+}
+
+/// One screen on the map. `item` is its place in `Screening.files`.
+@derive(Eq, Show)
+struct MapNode { item: u64, name: str, column: u64, row: u64, reached: bool = true }
+
+/// `words` is what leads there: "Play", "escape", or "your code". Several between the same two are one arrow.
+@derive(Eq, Show)
+struct MapWay { from: u64, to: u64, words: Vec<str>, is_code: bool = false }
+
+struct ScreenMap { nodes: Vec<MapNode> = [], edges: Vec<MapWay> = [], columns: u64 = 0, rows: u64 = 0 }
+
+/// Reads one file of the game's source.
+fn CodeSays.read(mut c: CodeSays, text: str) {
+    for name in quoted_after(text, ".screens(\"") { if c.first == "" && is_screen(name) { c.first = screen_name(name) } }
+    for name in quoted_after(text, "screens.go(\"") { if !c.opened.contains(name) { c.opened.push(name.clone()) } }
+}
+
+/// The texts in quotes after each `mark`, which ends with the first quote. Not in comments.
+priv fn quoted_after(text: str, mark: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if line.trim().starts_with("//") { continue }
+        let parts: Vec<str> = [p.clone() for p in line.split(mark)]
+        for i in 1..parts.len() { for name in parts[i].split("\"") {
+            out.push(name.clone())
+            break
+        } }
+    }
+    out
+}
+
+/// The screen that a game begins with: as its code says, or otherwise the title, or one that no other leads to.
+fn first_screen(files: [ScreenItem], code: CodeSays) -> Option<u64> {
+    for i in 0..files.len() { if screen_name(files[i].name) == code.first { return .Some(i) } }
+    for i in 0..files.len() { if screen_name(files[i].name) == "title" { return .Some(i) } }
+    for i in 0..files.len() {
+        let name = screen_name(files[i].name)
+        let is_led_to = std.slice.any(files) { f => f.file is .Some(x) && opens(x, name) }
+        if files[i].file is .Some(f) && !f.on_top && !is_led_to { return .Some(i) }
+    }
+    if files.is_empty() { .None } else { .Some(0) }
+}
+
+fn map_of(files: [ScreenItem], code: CodeSays) -> ScreenMap {
+    let .Some(first) = first_screen(files, code) else { return ScreenMap {} }
+    let folder = folder_of(files[first].name)
+    let nodes: Vec<MapNode> = [MapNode { item: i, name: screen_name(files[i].name), column: 0, row: 0, reached: i == first } for i in 0..files.len() if folder_of(files[i].name) == folder]
+    let edges: Vec<MapWay> = []
+    for a in 0..nodes.len() {
+        let f = if files[nodes[a].item].file is .Some(f) { f.clone() } else { continue }
+        for b in 0..nodes.len() {
+            let words: Vec<str> = []
+            for t in f.things { if t.open == nodes[b].name { words.push(if t.text != "" { t.text.replace("\n", " ") } else if t.name != "" { t.name.clone() } else { "a button" }) } }
+            for k in f.keys { if k.open == nodes[b].name { words.push(keys_words(k)) } }
+            if !words.is_empty() { edges.push(MapWay { from: a, to: b, words: move words }) }
+        }
+    }
+    // What the code opens comes from where the game is played, if there is such a screen.
+    let player = 0u64
+    for a in 0..nodes.len() { if nodes[a].item == first { player = a } }
+    for a in 0..nodes.len() { if files[nodes[a].item].file is .Some(f) && f.plays { player = a } }
+    for b in 0..nodes.len() { if b != player && code.opened.contains(nodes[b].name) { edges.push(MapWay { from: player, to: b, words: ["your code"], is_code: true }) } }
+
+    // Each is one column after the first that leads to it.
+    let last = 0u64
+    let more = true
+    while more {
+        more = false
+        for e in edges { if nodes[e.from].reached && nodes[e.from].column == last && !nodes[e.to].reached {
+            nodes[e.to].reached = true
+            nodes[e.to].column = last + 1
+            more = true
+        } }
+        if more { last += 1 }
+    }
+    // Those that nothing leads to are below the first.
+    let rows: Vec<u64> = Vec.filled(last + 1, 0)
+    for lost in [false, true] { for n in mut nodes { if n.reached != lost {
+        n.row = rows[n.column]
+        rows[n.column] += 1
+    } } }
+    let most = 0u64
+    for r in rows { most = std.num.max(most, r) }
+    ScreenMap { nodes: move nodes, edges: move edges, columns: last + 1, rows: most }
+}
+
+/// "p, escape, start on a gamepad".
+fn keys_words(k: pulse.ScreenKeys) -> str {
+    let names = k.keys.clone()
+    for p in k.pads { names.push("$p on a gamepad") }
+    if k.left { names.push("leaving the window") }
+    std.text.join(names, ", ")
+}
+
+fn ScreenMap.find(m: ScreenMap, name: str) -> Option<u64> {
+    for i in 0..m.nodes.len() { if m.nodes[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// What is wrong with a screen for somebody who plays. Empty if nothing is.
+fn map_warnings(files: [ScreenItem], m: ScreenMap, n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let item = files[m.nodes[n].item]
+    if item.problem != "" { return [item.problem.clone()] }
+    if !m.nodes[n].reached { out.push("Nothing leads here: no button, no key, and no screens.go in your code.") }
+    let f = if item.file is .Some(f) { f.clone() } else { return out }
+    let names: Vec<str> = [x.name.clone() for x in m.nodes]
+    for t in f.things { if t.open != "" && !names.contains(t.open) { out.push("A button opens ${t.open}, which is not there.") } }
+    // The code may do anything while the game is played.
+    if f.plays { return out }
+    let by_button = std.slice.any(f.things) { t => t.kind == .Button && leads_on(t.open, t.back, t.quit, t.say) }
+    let by_finger = std.slice.any(f.things) { t => t.kind == .Button && leads_on(t.open, t.back, false, t.say) && (t.only is "" | "touch" | "web") }
+    let by_key = f.on_top || (std.slice.any(f.keys) { k => leads_on(k.open, k.back, k.quit, k.say) })
+    if !by_button && !by_key { out.push("Nobody can leave it: it has no button or key that leads on or goes back.") } else if !by_finger { out.push("Nobody can leave it with a finger: only a key does that, or a button that is not there on a phone.") }
+    out
+}
+priv fn leads_on(open: str, back: bool, quit: bool, say: str) -> bool { open != "" || back || quit || say != "" }
+
+/// Where everything is, in a room of this size.
+struct MapShape { node: ui.Size, across: f32, down: f32, left: f32, top: f32, tall: Vec<f32> }
+/// Of the name below a picture.
+const MAP_NAME: f32 = 24.0
+
+fn ScreenMap.shape(m: ScreenMap, room: ui.Size, aspect: f32) -> MapShape {
+    let (columns, rows) = (std.num.max(m.columns, 1).to_f32(), std.num.max(m.rows, 1).to_f32())
+    // Half as much between two as each is wide, and some for the arrows that go back below.
+    let w = std.f32.min((room.w - 2.0 * PAD) / (columns * 1.5 - 0.5), 260.0)
+    let h = (room.h - 2.0 * PAD - 40.0 - rows * (MAP_NAME + 24.0)) / rows
+    let w = std.f32.max(std.f32.min(w, h * aspect), 40.0)
+    let node = ui.Size { w, h: w / aspect }
+    let (across, down) = (w * 1.5, node.h + MAP_NAME + 24.0)
+    let tall: Vec<f32> = []
+    for c in 0..m.columns {
+        let count = 0u64
+        for n in m.nodes { if n.column == c { count += 1 } }
+        tall.push((m.rows - count).to_f32() * down / 2.0)
+    }
+    MapShape { node, across, down, left: (room.w - across * columns + w * 0.5) / 2.0, top: std.f32.max((room.h - down * rows - 16.0) / 2.0, PAD), tall: move tall }
+}
+
+fn MapShape.place(s: MapShape, n: MapNode) -> pulse.Rect {
+    pulse.Rect { x: s.left + s.across * n.column.to_f32(), y: s.top + s.tall[n.column] + s.down * n.row.to_f32(), w: s.node.w, h: s.node.h }
+}
+
+/// The points of an arrow, from one screen to another.
+fn arrow(from: pulse.Rect, to: pulse.Rect) -> Vec<pulse.Vec2> {
+    let (a, b, c, d) = if to.x > from.x {
+        // From the right edge to the left one.
+        let (a, d) = (pulse.Vec2 { x: from.x + from.w, y: from.y + from.h * 0.4 }, pulse.Vec2 { x: to.x - 3.0, y: to.y + to.h * 0.4 })
+        let bend = (d.x - a.x) * 0.5
+        (a, pulse.Vec2 { x: a.x + bend, y: a.y }, pulse.Vec2 { x: d.x - bend, y: d.y }, d)
+    } else if to.x == from.x {
+        // In one column it goes around at the right.
+        let (a, d) = (pulse.Vec2 { x: from.x + from.w, y: from.y + from.h * 0.7 }, pulse.Vec2 { x: to.x + to.w + 3.0, y: to.y + to.h * 0.5 })
+        (a, pulse.Vec2 { x: a.x + from.w * 0.3, y: a.y }, pulse.Vec2 { x: d.x + from.w * 0.3, y: d.y }, d)
+    } else {
+        // Back, below what is between them.
+        let (a, d) = (pulse.Vec2 { x: from.x + from.w * 0.4, y: from.y + from.h + MAP_NAME }, pulse.Vec2 { x: to.x + to.w * 0.6, y: to.y + to.h + MAP_NAME + 3.0 })
+        let low = std.f32.max(a.y, d.y) + 34.0
+        (a, pulse.Vec2 { x: a.x - from.w * 0.2, y: low }, pulse.Vec2 { x: d.x + from.w * 0.2, y: low }, d)
+    }
+    let out: Vec<pulse.Vec2> = []
+    for i in 0..25u64 {
+        let t = i.to_f32() / 24.0
+        let u = 1.0 - t
+        out.push(a.scale(u * u * u).add(b.scale(3.0 * u * u * t)).add(c.scale(3.0 * u * t * t)).add(d.scale(t * t * t)))
+    }
+    out
+}
+
+fn Editor.screen_map(e: Editor) -> ScreenMap { map_of(e.screening.files, e.mapping.code) }
+
+/// How wide the picture of a game is for its height.
+fn Editor.game_aspect(e: Editor) -> f32 { e.pad.width / std.f32.max(e.pad.height, 1.0) }
+
+fn Editor.do_on_map(mut e: Editor, move what: MapDo) {
+    match move what {
+        .Show => {
+            e.go_to_tab(.None)
+            e.pad.set_focus(false, e.pad.window)
+            e.mapping.open = true
+            e.mapping.front = true
+            e.mapping.stale = true
+            e.mapping.trouble = ""
+        }
+        .Choose(name) => { e.mapping.chosen = move name }
+        .Open(name) => {
+            let m = e.screen_map()
+            if m.find(name) is .Some(n) { e.open_named(e.screening.files[m.nodes[n].item].name.clone()) }
+        }
+        .Try(name) => {
+            let file = ""
+            let on_top = false
+            // The one in front may be newer than its file.
+            if e.screen() is .Some(d) && screen_name(d.name) == name {
+                file = d.name.clone()
+                on_top = d.now.head.on_top
+            } else { for f in e.screening.files { if screen_name(f.name) == name && f.file is .Some(x) {
+                file = f.name.clone()
+                on_top = x.on_top
+            } } }
+            if file == "" { return }
+            e.mapping.trying = [screen_name(f) for f in stack_of(e.screening.files, file, on_top)]
+            e.stop_arranging()
+            e.end_study()
+            e.go_to_tab(.None)
+        }
+        .Flip(flag) => {
+            let m = e.screen_map()
+            if m.find(e.mapping.chosen) is .Some(n) { e.mapping.flipping = .Some((e.screening.files[m.nodes[n].item].name.clone(), flag)) }
+        }
+    }
+}
+
+fn Editor.point_at_map(mut e: Editor, ev: ui.InputEvent) {
+    if !(ev.kind is .Down { .. }) { return }
+    let m = e.screen_map()
+    let s = m.shape(ui.Size { w: ev.rect.w, h: ev.rect.h }, e.game_aspect())
+    e.mapping.chosen = ""
+    for n in m.nodes {
+        let r = s.place(n)
+        if (pulse.Rect { h: r.h + MAP_NAME, ..r }).contains(pulse.Vec2 { x: ev.x, y: ev.y }) { e.mapping.chosen = n.name.clone() }
+    }
+}
+
+/// For whoever does not see it.
+fn Editor.map_line(e: Editor) -> str {
+    let m = e.screen_map()
+    let out = "map: ${std.text.join(["${n.name} in column ${n.column + 1}" for n in m.nodes], ", ")}"
+    for x in m.edges { out.push("; ${m.nodes[x.from].name} to ${m.nodes[x.to].name} (${std.text.join(x.words, ", ")})") }
+    for n in 0..m.nodes.len() { for w in map_warnings(e.screening.files, m, n) { out.push("; ${m.nodes[n].name}: $w") } }
+    if e.mapping.trouble != "" { out.push("; ${e.mapping.trouble}") }
+    out
+}
