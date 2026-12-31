@@ -33,6 +33,8 @@ struct Workshop {
     stage: Bench = Bench {}
     keys: Bench = Bench {}
     shades: ShaderBench = ShaderBench {}
+    /// For the screen in front.
+    easel: Easel = Easel {}
     began: u64 = 0
     /// Of the project.
     folder: str = ""
@@ -46,7 +48,7 @@ struct Workshop {
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns(), folder: p.folder.clone(), workspace: p.workspace.clone() } }
 
 fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
-    let Workshop { chooser, bench, stage, keys, shades, sharing, serving, revealing, .. } = move w
+    let Workshop { chooser, bench, stage, keys, shades, easel, sharing, serving, revealing, .. } = move w
     if move sharing is .Some(j) { j.close() }
     if move serving is .Some(j) { j.close() }
     if move revealing is .Some(j) { j.close() }
@@ -54,6 +56,7 @@ fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
     Bench.close(move stage)
     Bench.close(move keys)
     ShaderBench.close(move shades)
+    Easel.close(move easel)
     if move chooser is .Some(c) { c.close() }
 }
 
@@ -79,7 +82,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
             let _ = w.add_scene(mut e, name, true)
             continue
         }
-        try { if is_song(name) { w.add_song(mut e, open_song(w.library, name)?) } else if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
+        try { if is_screen(name) { w.add_screen(mut e, open_screen(w.library, name)?) } else if is_song(name) { w.add_song(mut e, open_song(w.library, name)?) } else if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
     }
     e.wanted.clear()
     for y in std.mem.take(mut e.dyes) {
@@ -107,6 +110,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     }
     if w.turn_sounds(mut e, looked != w.library.looked) { new = true }
     if w.turn_songs(mut e, looked != w.library.looked) { new = true }
+    if w.turn_screens(mut e, looked != w.library.looked) { new = true }
     if w.turn_share(mut e) { new = true }
     if w.turn_scenes(mut e, looked != w.library.looked) { new = true }
     if w.turn_shaders(mut e, looked != w.library.looked) { new = true }
@@ -201,7 +205,7 @@ priv fn Editor.complain(mut e: Editor, why: str) {
 priv fn Editor.say_no_chooser(mut e: Editor) { e.complain("This system has no window to choose a file (zenity or kdialog). Paste its path instead.") }
 
 /// Brings the images up to what is to be drawn.
-fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost, pulse.Offscreen, std.Unsafe } {
+fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { std.sys.Fs, ui.WindowHost, pulse.Offscreen, std.Unsafe } {
     if e.pictures.icons.is_empty() {
         for i in 0..icon_count() { e.pictures.icons.push(upload(mut window, .none(), thumbnail(icon_pixels(i), ICON_SIDE * icon_zoom(e.scale)))) }
     }
@@ -210,6 +214,7 @@ fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle:
     w.paint_shaders(mut e, mut window)
     if e.import_front { w.paint_import(mut e, mut window, middle) }
     w.paint_sound(mut e, mut window, middle)
+    w.paint_screen(mut e, mut window, middle)
     if e.song_front is .Some(i) {
         let (rows, columns) = notes_in_sight(middle, e.songs[i].file.tracks.len())
         e.songs[i].fit(rows, columns)
@@ -273,7 +278,7 @@ priv fn Workshop.paint_import(mut w: Workshop, mut e: Editor, mut window: ui.Win
     }
 }
 
-priv fn upload(mut window: ui.Window, id: ui.ImageId, p: pulse.Pixels) -> ui.ImageId needs { ui.WindowHost } {
+fn upload(mut window: ui.Window, id: ui.ImageId, p: pulse.Pixels) -> ui.ImageId needs { ui.WindowHost } {
     window.replace_image(id, p.as_rgba(), p.width().to_u64(), p.height().to_u64())
 }
 

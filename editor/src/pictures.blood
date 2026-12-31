@@ -120,6 +120,8 @@ struct Pictures {
     shape: ui.ImageId = ui.ImageId.none()
     pitch: ui.ImageId = ui.ImageId.none()
     likes: Vec<ui.ImageId> = []
+    /// Of the screen in front.
+    screen: ui.ImageId = ui.ImageId.none()
 }
 
 /// How many frames have one.

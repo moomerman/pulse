@@ -1,0 +1,83 @@
+/// Screens for a tool that shows and changes them, such as an editor. A game has no need of this: see screens.blood.
+namespace pulse
+
+/// Where everything on a screen is, in the points of its file: `scale` of them are one of the window.
+@derive(Eq, Show)
+pub struct ScreenLayout {
+    pub scale: f32
+    /// Of the window.
+    pub width: f32
+    pub height: f32
+    /// For each thing, in the order of the file.
+    pub spots: Vec<ScreenSpot>
+}
+
+@derive(Copy, Eq, Show)
+pub struct ScreenSpot {
+    pub area: Rect
+    /// What `ScreenThing.at` moves, if it holds on to the middle. For a text this is between the feet and the heads of its letters, and not
+    /// the middle of `area`.
+    pub middle: Vec2
+    /// Whether it is there, for this player.
+    pub shown: bool
+}
+
+/// Opens these screens, from the lowest to the highest, as they are in a window of this size for somebody who plays with `controls`,
+/// in a browser or on a desktop. Nothing slides.
+pub fn Screens.look_at(mut s: Screens, names: [str], bounds: Rect, controls: Controls, on_web: bool = false, time: f64 = 0.0) {
+    s.bounds = bounds
+    s.controls = controls
+    s.on_web = on_web
+    s.restore(ScreensState { open: [ScreensState.Open { screen: n.clone() } for n in names], time })
+}
+
+/// Where the things of a screen are, in the window and for the player of the last `update` or `look_at`. `.None` if there is no such screen.
+pub fn Screens.layout(s: Screens, name: str) -> Option<ScreenLayout> {
+    let i = s.place_of(name)?
+    let k = scale_of(s.screens[i].file, s.bounds)
+    let (width, height) = (s.bounds.w / k, s.bounds.h / k)
+    let spots: Vec<ScreenSpot> = []
+    for p in s.screens[i].things {
+        let area = place_thing(p, s.font, width, height)
+        let middle = area.center()
+        if p.thing.kind == .Text { middle.y -= descent(p.thing.size, text_options(p.thing, s.font)) / 2.0 }
+        spots.push(ScreenSpot { area, middle, shown: is_shown(p.thing, s.controls, s.on_web) })
+    }
+    .Some(ScreenLayout { scale: k, width, height, spots: move spots })
+}
+
+/// Goes on with another version of a screen's file. False, changing nothing, if that names a scene, a sprite or a look that these screens do
+/// not have yet: then they have to be made again. Fails if something in it is wrong.
+pub fn Screens.take_file(mut s: Screens, name: str, file: ScreenFile) -> bool fails { Error } {
+    let .Some(i) = s.place_of(name) else { return false }
+    if file.scene != s.screens[i].file.scene || file.look != s.screens[i].file.look { return false }
+    check_screen(file)?
+    let keys = keys_of(file)?
+    let things: Vec<Placement> = []
+    for t in file.things {
+        check_named(things, t)?
+        let sprite: Option<Sprite> = .None
+        if t.sprite != "" {
+            for x in s.screens { for p in x.things { if sprite is .None && p.thing.sprite == t.sprite { sprite = p.sprite.clone() } } }
+            if sprite is .None { return false }
+        }
+        things.push(placed(t, move sprite)?)
+    }
+    let shade = some_color(file.shade)?
+    let head = file.clone()
+    head.things = []
+    s.screens[i].file = move head
+    s.screens[i].shade = shade
+    s.screens[i].keys = move keys
+    s.screens[i].things = move things
+    add_settings(mut s, Kept.new())
+    // What was chosen may be another thing now.
+    s.held = .None
+    for o in mut s.open { if o.screen == i { o.chosen = .None } }
+    true
+}
+
+priv fn Screens.place_of(s: Screens, name: str) -> Option<u64> {
+    for i in 0..s.screens.len() { if s.screens[i].name == name { return .Some(i) } }
+    .None
+}

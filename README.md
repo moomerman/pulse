@@ -1406,6 +1406,19 @@ editor/editor examples/village --offscreen --do "until running; arrange; until p
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; click 420 400; wait 20; print"
 ```
 
+### Laying out a screen
+
+The title, the pause and all other [screens](#screens) of a game are in the list on the left, and the plus makes another one. A click opens one in a tab, as it is in the game. It is there at once, without playing up to it, and also while the game does not build.
+
+- **Drag** a thing to move it, or one of its corners to make it larger. It keeps to the edges and middles of what is beside it, and Alt lets it go anywhere. The arrow keys move it by a point, with Shift by eight. A panel can be dragged once it is chosen, so that one does not take the paper for what is on it.
+- **"Phone" and "On its side"** above the picture show it as it is on one, with what is only there for fingers.
+- **"Holds on"** is the edge, the corner or the middle that a thing stays with in every window. Another one does not move it in the window that is shown.
+- **A button** says on the right which screen it opens, or that it goes back, quits or tells your code a word. A slider or a switch says which setting it changes.
+- With nothing chosen, the panel has what belongs to the whole screen: what is behind it, whether it opens on top, and how much of it has to fit in a window. Its keys can be removed there; new ones are written in the file.
+- Every change is in the file at once, and the running game follows. ⌘Z takes it back, ⌘D makes another, Delete removes, and `[` and `]` change what is above what.
+
+A screen that opens on top is shown over the first one that leads to it. Texts that the game sets are as the file has them.
+
 ### A project
 
 A project is the folder of a game's package. The editor needs to be told nothing else, because:

@@ -173,7 +173,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Move { x, y } => {
             // The middle of a pixel, if it is a sprite.
-            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else if e.sound() is .Some(s) { (wave_id(), s.seconds().to_f32(), 1.0f32, 0.0f32) } else if e.song() is .Some(_) && d.scene.rect_of(notes_id()) is .Some(r) { (notes_id(), r.w, r.h, 0.0f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
+            let (id, w, h, half) = if e.doc() is .Some(s) { (canvas_id(), s.art.width().to_f32(), s.art.height().to_f32(), 0.5f32) } else if e.sound() is .Some(s) { (wave_id(), s.seconds().to_f32(), 1.0f32, 0.0f32) } else if e.screen() is .Some(_) { (screen_id(), e.screen_size().0, e.screen_size().1, 0.0f32) } else if e.song() is .Some(_) && d.scene.rect_of(notes_id()) is .Some(r) { (notes_id(), r.w, r.h, 0.0f32) } else { (game_id(), e.pad.width, e.pad.height, 0.0f32) }
             if d.scene.rect_of(id) is .Some(r) {
                 d.pointer = ui.Size { w: r.x + (x + half) * r.w / w, h: r.y + (y + half) * r.h / h }
                 d.route(mut e, point_event(ui.engine.EV_MOVE, d.pointer.w, d.pointer.h))
@@ -191,7 +191,19 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Screenshot(path) => { d.shot = .Some(path) }
         .Scene(what) => e.do_in_scene(what.clone())
+        .Screen(what) => e.do_on_screen(what.clone())
         .Choose(name) => {
+            if e.screen() is .Some(s) {
+                let k = s.part_called(name)
+                if k is .None {
+                    d.trouble = "the screen has nothing called \"$name\""
+                    return false
+                }
+                e.do_on_screen(.Choose(k))
+                d.at += 1
+                d.since_ns = 0
+                return true
+            }
             let k: Option<u64> = if e.scene() is .Some(s) { s.thing_called(name) } else { .None }
             if k is .None {
                 d.trouble = "the scene has nothing called \"$name\""

@@ -1,0 +1,273 @@
+/// What a click or a key does while a screen is in front. Nothing here draws, or touches a file.
+///
+/// The game has no part in it: the editor makes the picture itself, with the same code (`Easel`). So one sees every screen at once, at the
+/// size of a phone too, and also while the game does not build.
+namespace editor
+
+/// One of the project's, for the list, and for what leads where.
+struct ScreenItem {
+    name: str
+    stamp: str = ""
+    file: Option<pulse.ScreenFile> = .None
+    problem: str = ""
+}
+
+struct Screening {
+    /// Those that are open, one tab each, and the one in front.
+    docs: Vec<ScreenDoc> = []
+    front: Option<u64> = .None
+    /// All that the project has.
+    files: Vec<ScreenItem> = []
+    size: ScreenSize = .Window
+    /// Where everything is in the picture. `.None` while there is none.
+    layout: Option<pulse.ScreenLayout> = .None
+    /// Points of the window in one of the file's.
+    fine: f32 = 1.0
+    /// Each `ScreenField` as it is typed, and as it is.
+    typed: Vec<str> = []
+    shown: Vec<str> = []
+    trouble: str = ""
+    /// The name of a new one, while it is typed.
+    naming: Option<str> = .None
+    /// For the loop: to make it.
+    creating: bool = false
+}
+
+/// What is looked at: a window of the game's size, and a phone, upright or on its side.
+@derive(Copy, Eq, Show)
+enum ScreenSize { Window, Phone, Side }
+const SCREEN_SIZES: [ScreenSize; 3] = [.Window, .Phone, .Side]
+
+enum ScreenDo {
+    Size(ScreenSize), Choose(Option<u64>), Change(ScreenChange)
+    /// Takes the settings as they are typed.
+    Apply
+    Undo, Redo, LetGo
+    /// The sprite of the chosen thing, in a tab.
+    Draw
+    /// The form for another screen, its name as it is typed, and the end of that.
+    Plus, NewName(str), Create
+}
+
+fn Editor.screen(e: Editor) -> Option<view ScreenDoc> {
+    let i = e.screening.front?
+    if i < e.screening.docs.len() { .Some(e.screening.docs[i]) } else { .None }
+}
+
+/// In points, and what it is played with.
+fn Editor.screen_size(e: Editor) -> (f32, f32, pulse.Controls) {
+    match e.screening.size {
+        .Window => (e.pad.width, e.pad.height, .Keyboard)
+        .Phone => (390.0, 844.0, .Touch)
+        .Side => (844.0, 390.0, .Touch)
+    }
+}
+
+fn Editor.go_to_screen(mut e: Editor, i: u64) {
+    if i >= e.screening.docs.len() { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.screening.front = .Some(i)
+    e.screening.layout = .None
+    e.screening.shown.clear()
+    e.show_fields()
+}
+
+fn Editor.leave_screen(mut e: Editor) {
+    e.take_typed(true)
+    if e.screening.front is .Some(i) { if i < e.screening.docs.len() { e.screening.docs[i].release() } }
+    e.screening.front = .None
+    e.screening.naming = .None
+    e.screening.trouble = ""
+}
+
+fn Editor.close_screen(mut e: Editor, i: u64) {
+    if i >= e.screening.docs.len() { return }
+    let front = e.screening.front
+    if front is .Some(_) { e.leave_screen() }
+    // What is not in the file yet would be lost.
+    if e.screening.docs[i].unsaved && e.screening.docs[i].trouble == "" {
+        e.screening.front = front
+        e.screening.trouble = "It is being saved. Try again."
+        return
+    }
+    let _ = try e.screening.docs.remove(i)
+    let .Some(f) = front else { return }
+    if e.screening.docs.is_empty() { e.go_to_tab(.None) } else { e.go_to_screen(if f > i || f == e.screening.docs.len() { f - 1 } else { f }) }
+}
+
+/// The pointer on the picture of the screen.
+fn Editor.point_at_screen(mut e: Editor, ev: ui.InputEvent) {
+    let .Some(i) = e.screening.front else { return }
+    let l = if e.screening.layout is .Some(l) { l.clone() } else { return }
+    if ev.rect.w < 1.0 || ev.rect.h < 1.0 { return }
+    let at = pulse.Vec2 { x: ev.x * l.width / ev.rect.w, y: ev.y * l.height / ev.rect.h }
+    e.screening.fine = ev.rect.w / l.width
+    match ev.kind {
+        .Down { button, .. } => {
+            e.take_typed(true)
+            e.screening.trouble = ""
+            if button == .Left { let _ = e.screening.docs[i].press(at, l, 8.0 / e.screening.fine) }
+        }
+        .Move => e.screening.docs[i].drag(at, l, ev.mods.opt)
+        .Up { .. } => {
+            e.screening.docs[i].drag(at, l, ev.mods.opt)
+            e.screening.docs[i].release()
+        }
+        .Cancel => e.screening.docs[i].release()
+        _ => {}
+    }
+    e.show_fields()
+}
+
+fn Editor.do_on_screen(mut e: Editor, move what: ScreenDo) {
+    e.screening.trouble = ""
+    match move what {
+        .Plus => { e.screening.naming = if e.screening.naming is .Some(_) { .None } else { .Some("") }; return }
+        .NewName(name) => { e.screening.naming = .Some(move name); return }
+        .Create => { e.screening.creating = true; return }
+        .Size(size) => { e.screening.size = size; e.screening.layout = .None; return }
+        .Apply => { e.take_typed(false); return }
+        .Draw => {
+            let name = if e.screen() is .Some(d) { if d.chosen() is .Some(t) && t.sprite != "" { "${folder_of(d.name)}${t.sprite}" } else { "" } } else { "" }
+            if name != "" { e.open_named(name) }
+            return
+        }
+        .Choose(which) => {
+            e.take_typed(true)
+            if e.screening.front is .Some(i) { e.screening.docs[i].choose(which) }
+        }
+        .Undo => { if e.screening.front is .Some(i) { e.screening.docs[i].step_back() } }
+        .Redo => { if e.screening.front is .Some(i) { e.screening.docs[i].step_forward() } }
+        .LetGo => {
+            let .Some(i) = e.screening.front else { return }
+            e.screening.typed = e.screening.shown.clone()
+            if e.screening.docs[i].held is .Some(_) { e.screening.docs[i].give_up() } else { e.screening.docs[i].choose(.None) }
+        }
+        .Change(change) => {
+            e.take_typed(true)
+            if e.screening.front is .Some(i) { e.screening.trouble = e.screening.docs[i].change(change, e.screening.layout.clone()) }
+        }
+    }
+    e.show_fields()
+}
+
+fn Editor.type_on_screen(mut e: Editor, field: ScreenField, move text: str) {
+    let k = field.place()
+    if k < e.screening.typed.len() { e.screening.typed[k] = move text }
+    e.screening.trouble = ""
+}
+
+fn Editor.typed_on_screen(e: Editor, field: ScreenField) -> str {
+    let k = field.place()
+    if k < e.screening.typed.len() { e.screening.typed[k].clone() } else { "" }
+}
+
+fn Editor.is_typing_on_screen(e: Editor) -> bool { e.screening.typed != e.screening.shown }
+
+/// Fills the fields, if another thing is chosen now or it is different.
+fn Editor.show_fields(mut e: Editor) {
+    let now: Vec<str> = []
+    if e.screen() is .Some(d) {
+        for f in SCREEN_FIELDS { now.push(d.field(f)) }
+        // For another thing the same words are other ones.
+        now.push("${d.name} ${if d.now.chosen is .Some(i) { "$i" } else { "" }}")
+    }
+    if now != e.screening.shown {
+        e.screening.typed = now.clone()
+        e.screening.shown = move now
+    }
+}
+
+/// Takes what is typed. `quietly` if somebody has gone on to something else: what makes no sense is dropped then.
+fn Editor.take_typed(mut e: Editor, quietly: bool) {
+    if !e.is_typing_on_screen() { return }
+    let .Some(i) = e.screening.front else { return }
+    let why = ""
+    for f in SCREEN_FIELDS {
+        let k = f.place()
+        if why != "" || k >= e.screening.typed.len() || e.screening.typed[k] == e.screening.shown[k] { continue }
+        let text = e.screening.typed[k].clone()
+        why = e.screening.docs[i].change(.Set(f, text), .None)
+    }
+    e.screening.trouble = if quietly { "" } else { why.clone() }
+    if why != "" && !quietly { return }
+    e.screening.shown.clear()
+    e.show_fields()
+}
+
+/// The names of the screens in the same folder, as buttons call them.
+fn Editor.screens_beside(e: Editor, d: ScreenDoc) -> Vec<str> {
+    let folder = folder_of(d.name)
+    [screen_name(f.name) for f in e.screening.files if folder_of(f.name) == folder]
+}
+
+/// Whether a button or a key of `f` opens the screen of this name.
+fn opens(f: pulse.ScreenFile, name: str) -> bool { (std.slice.any(f.things) { t => t.open == name }) || (std.slice.any(f.keys) { k => k.open == name }) }
+
+/// The files that are seen from the lowest to the highest when this screen is open: for one that is on top of others, the first way that leads
+/// to it.
+fn stack_of(files: [ScreenItem], name: str, on_top: bool) -> Vec<str> {
+    let out: Vec<str> = [name.clone()]
+    let top = on_top
+    while top {
+        top = false
+        let now = out[0].clone()
+        let best: Option<u64> = .None
+        for i in 0..files.len() {
+            let f = if files[i].file is .Some(f) { f.clone() } else { continue }
+            if out.contains(files[i].name) || folder_of(files[i].name) != folder_of(name) || !opens(f, screen_name(now)) { continue }
+            // One that is below all others comes first.
+            if best is .None || !f.on_top { best = .Some(i) }
+            if !f.on_top { break }
+        }
+        if best is .Some(i) {
+            let _ = try out.insert(0, files[i].name.clone())
+            top = files[i].file is .Some(f) && f.on_top
+        }
+    }
+    out
+}
+
+/// The lines of Blood that go with the chosen thing, or with the screen.
+fn Editor.screen_code(e: Editor) -> Vec<str> {
+    let .Some(d) = e.screen() else { return [] }
+    if d.chosen() is .Some(t) {
+        let out: Vec<str> = []
+        if t.say != "" { for line in ["// after g.screens.update(mut w)", "if g.screens.said(\"${t.say}\") {", "}"] { out.push(line.clone()) } }
+        if t.setting != "" && !(std.slice.any(KNOWN_SETTINGS) { k => k == t.setting }) {
+            out.push("// anywhere")
+            out.push(if t.kind == .Switch { "g.screens.is_on(\"${t.setting}\")" } else { "g.screens.setting(\"${t.setting}\")" })
+        }
+        if t.name != "" {
+            if t.kind == .Text { out.push("g.screens.set_text(\"${t.name}\", \"${"$"}{g.apples}\")") }
+            if t.kind == .Bar { out.push("g.screens.set_value(\"${t.name}\", 0.5)") }
+            if t.kind == .Button { out.push("g.screens.edit(\"${t.name}\") { mut it => it.off = true }") }
+        }
+        return out
+    }
+    // The first is the one that has the look, or that no other leads to.
+    let first = d.now.head.look != "" || !(std.slice.any(e.screening.files) { f => f.file is .Some(x) && opens(x, screen_name(d.name)) })
+    if !first { return ["g.screens.go(\"${screen_name(d.name)}\")"] }
+    [
+        "// in ASSETS", ".{ name: \"${d.name}\" }", "// in your game's struct", "screens: pulse.Screens", "// in new", "screens: assets.screens(\"${d.name}\")?"
+        "// first in update", "g.screens.update(mut w)", "if g.screens.is_playing() {", "}", "// last in draw", "c.screens(g.screens)"
+    ]
+}
+
+/// Those that pulse puts into effect by itself.
+const KNOWN_SETTINGS: [str; 4] = ["music", "effects", "ambience", "full screen"]
+
+fn Editor.screen_line(e: Editor) -> str {
+    let .Some(d) = e.screen() else { return "" }
+    let out = d.line()
+    if e.screening.layout is .Some(l) {
+        out.push("; seen in ${short(l.width * l.scale)} × ${short(l.height * l.scale)}")
+        if d.now.chosen is .Some(i) { if i < l.spots.len() {
+            let a = l.spots[i].area
+            out.push(if l.spots[i].shown { ", from ${short(a.x)}, ${short(a.y)} to ${short(a.x + a.w)}, ${short(a.y + a.h)}" } else { ", not there" })
+        } }
+    } else { out.push("; there is no picture") }
+    if e.screening.trouble != "" { out.push("; ${e.screening.trouble}") }
+    out
+}
