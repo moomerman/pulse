@@ -99,7 +99,7 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
     if turn.fresh { if s.picture() is .Some(p) {
         st.desk.upload(p, s.pixels())
         turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
-        st.e.speed.take(p, std.perf.now_ns() - t0 + st.own_ns, t0)
+        st.e.speed.take(p, s.parts(), std.perf.now_ns() - t0 + st.own_ns, t0)
         if st.e.arranging.views.view_of() != s.scenes() { st.e.arranging.views = s.scenes().to_vec() }
     } }
     // Neither a pause nor loading is the game's slowness.

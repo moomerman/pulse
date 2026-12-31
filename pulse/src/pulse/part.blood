@@ -1,0 +1,96 @@
+/// Parts of a game that it has named, and what each has taken. An editor shows them. In a window or a page of its own a game pays
+/// next to nothing for having them: there they only run their block.
+namespace pulse
+
+/// What a part of `update` or `draw` took in one frame, all its runs together.
+@derive(Eq, Show)
+pub struct Part {
+    pub name: str
+    /// In `draw`, and otherwise in `update`.
+    pub in_draw: bool
+    /// The place in the list of the part that it is in, which comes before it. What that took includes this one.
+    pub inside: Option<u32>
+    pub times: u32 = 0
+    pub ns: u64 = 0
+    /// Blocks of memory asked for.
+    pub allocs: u64 = 0
+    /// That begin in it. Shapes with the same texture, blend mode and clip as those before them need none of their own.
+    pub draw_calls: u32 = 0
+    pub triangles: u32 = 0
+}
+
+/// Parts with other names than these are not told apart from what is around them, or a game that numbers them would be slowed down.
+priv const MOST_PARTS: u64 = 64
+
+/// Of one `update`, or one `draw`.
+priv struct Timers {
+    /// Whether anybody wants to know.
+    on: bool = false
+    in_draw: bool = false
+    parts: Vec<Part> = []
+    /// The part that runs now.
+    inside: Option<u32> = .None
+    /// Blocks of memory that all of it has asked for, once it is over. Before that, how many the thread had when it began.
+    allocs: u64 = 0
+}
+
+/// A part that has begun. `at` is `.None` if it is not measured.
+@derive(Copy)
+priv struct Begun { at: Option<u32> = .None, outer: Option<u32> = .None, ns: u64 = 0, allocs: u64 = 0, draws: u64 = 0, triangles: u64 = 0 }
+
+priv fn start_timers(mut t: Timers) {
+    // Whether or not it is on: a canvas may have been another game's.
+    t.parts.clear()
+    t.inside = .None
+    t.allocs = if t.on { std.perf.heap_allocs() } else { 0 }
+}
+
+priv fn stop_timers(mut t: Timers) { if t.on { t.allocs = std.perf.heap_allocs() - t.allocs } }
+
+priv fn enter_part(mut t: Timers, name: str, draws: u64, triangles: u64) -> Begun {
+    if !t.on { return Begun {} }
+    let outer = t.inside
+    let at: Option<u32> = .None
+    for i in 0..t.parts.len() { if t.parts[i].inside == outer && t.parts[i].name == name { at = .Some(i.to_u32()) } }
+    if at is .None {
+        if t.parts.len() == MOST_PARTS { return Begun {} }
+        at = .Some(t.parts.len().to_u32())
+        t.parts.push(Part { name: name.clone(), in_draw: t.in_draw, inside: outer })
+    }
+    t.inside = at
+    Begun { at, outer, draws, triangles, allocs: std.perf.heap_allocs(), ns: std.perf.now_ns() }
+}
+
+priv fn leave_part(mut t: Timers, b: Begun, draws: u64, triangles: u64) {
+    let .Some(at) = b.at else { return }
+    let ns = std.perf.now_ns() - b.ns
+    let allocs = std.perf.heap_allocs() - b.allocs
+    let i = at.to_u64()
+    t.parts[i].times += 1
+    t.parts[i].ns += ns
+    t.parts[i].allocs += allocs
+    // `Canvas.clear` in the middle leaves fewer.
+    t.parts[i].draw_calls += (draws - std.num.min(b.draws, draws)).to_u32()
+    t.parts[i].triangles += (triangles - std.num.min(b.triangles, triangles)).to_u32()
+    t.inside = b.outer
+}
+
+/// Runs `body`, and gives what it does a name in the editor's list of what takes how long:
+///
+///     w.part("bees") { mut w => for bee in mut g.bees { bee.fly(mut w, dt) } }
+///
+/// Runs under one name add up. A part in a part is listed under it. It returns what `body` returns.
+pub fn Window.part<R>(mut w: Window, name: str, body: |mut Window| -> R fails E) -> R fails E {
+    let begun = enter_part(mut w.timers, name, 0, 0)
+    defer { leave_part(mut w.timers, begun, 0, 0) }
+    body(mut w)?
+}
+
+/// `Window.part` for `draw`. It also counts what is drawn.
+///
+///     c.part("glow") { mut c => c.blend(.Additive) { mut c => c.image(glow, around(lamp)) } }
+pub fn Canvas.part<R>(mut c: Canvas, name: str, body: |mut Canvas| -> R fails E) -> R fails E {
+    let begun = enter_part(mut c.timers, name, c.draws.len(), c.triangles.len())
+    defer { leave_part(mut c.timers, begun, c.draws.len(), c.triangles.len()) }
+    body(mut c)?
+}

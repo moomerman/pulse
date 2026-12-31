@@ -103,7 +103,7 @@ pub fn handle<G: pulse.Game + std.Storable>(
         let files = pulse.AssetBundle.open_in(config.folder, assets) catch { e => return call.refuse("$e") }
         let (start, frame) = if saved is .Some(s) { (s.time, s.frame) } else { (0.0f64, 0u64) }
         let sounds = if saved is .Some(s) { s.sounds.clone() } else { "" }
-        let h = pulse.Headless.new(new, .{ width: config.width, height: config.height, scale: config.scale, start, frame, assets: files, sounds })?
+        let h = pulse.Headless.new(new, .{ width: config.width, height: config.height, scale: config.scale, start, frame, assets: files, sounds, parts: true })?
         if saved is .Some(s) { load(mut h.game, s.game)? }
         call.note(h)
         call.game = boxed(move h)
