@@ -21,6 +21,8 @@ pub struct Setup {
     /// Seconds that `Step` moves the game on.
     pub step: f64
     pub playing: bool
+    /// Pictures that players before this one have made. Its own are counted on from there.
+    pub pictures: u64
 }
 
 /// A library to load. The number is the editor's own, and comes back with every picture.
@@ -49,6 +51,8 @@ pub enum ToPlayer {
     /// The picture has been copied, and the memory is the player's again. Without it there is no other picture, and as in a window, no
     /// update either unless there is a picture to follow. This is what paces the player.
     Release
+    /// Sends a picture that it has made before, once more. For a game that is paused.
+    Show { number: u64 }
     Quit
 }
 
@@ -68,6 +72,9 @@ pub enum ToEditor {
     Scenes { all: Vec<pulse.SceneView> }
     /// With the parts of it that the game has named.
     Picture { picture: Picture, parts: Vec<Part> }
+    /// The answer to `Show`. The picture is in the shared memory as with `Picture`, but if it is not kept any more, the size is 0 and there is
+    /// nothing.
+    Past(Past)
     /// Sent about once a second while the game moves on, and when it is paused.
     Snapshot { text: str }
     /// The game has quit by itself. Its last picture stays.
@@ -94,6 +101,8 @@ pub enum State {
 /// A picture that is in the shared memory.
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Picture {
+    /// No other picture of the same editor has it, and the next has one more.
+    pub number: u64
     /// In pixels.
     pub width: u32
     pub height: u32
@@ -116,6 +125,10 @@ pub struct Picture {
     pub update_allocs: u64
     pub draw_allocs: u64
 }
+
+/// A picture that was made before.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Past { pub number: u64, pub width: u32, pub height: u32 }
 
 /// `pulse.Part`.
 @derive(Eq, Show, bind.Pack)

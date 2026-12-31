@@ -143,3 +143,27 @@ test "every key that prints something has its place" {
     }
     assert char_key(0xe9) is .None
 }
+
+test "a click on the graph, a drag there and the arrow keys pick frames, and the game hears none of it" {
+    provide { ui.WindowHost } {
+        let r = clicked()
+        r.e.speed = numbered(50, { _ => 1 })
+        let _ = r.hear([])
+        let .Some(at) = r.scene.rect_of(graph_id()) else { assert false }
+        let wide = bar_width(1.0)
+        let bar = at.x + at.w - wide / 2.0
+        let y = at.y + 9.0
+        let _ = r.hear([point_event(ui.engine.EV_MOVE, bar - 4.0 * wide, y)])
+        assert r.e.speed.picked is .None
+        let _ = r.hear([point_event(ui.engine.EV_DOWN, bar - 4.0 * wide, y)])
+        assert r.e.speed.picked == .Some(46) && r.e.to_show == .Some(46)
+        let _ = r.hear([point_event(ui.engine.EV_MOVE, bar - 9.0 * wide, y), point_event(ui.engine.EV_UP, bar - 9.0 * wide, y), point_event(ui.engine.EV_MOVE, bar, y)])
+        assert r.e.speed.picked == .Some(41)
+        assert r.hear([key_event(.Left, true), key_event(.Left, false), key_event(.Left, true)]).is_empty()
+        assert r.e.speed.picked == .Some(39) && r.e.to_show == .Some(39)
+        let _ = r.hear([key_event(.Right, true, ui.Mods { shift: true }), key_event(.Right, true)])
+        assert r.e.speed.picked == .Some(50)
+        let _ = r.hear([key_event(.Right, true)])
+        assert r.e.speed.picked == .Some(50)
+    }
+}

@@ -17,6 +17,30 @@ pub enum Event {
     /// they count as released.
     FocusLost
     FocusGained
+    /// `pad` is the player's number, from 0, in all of these.
+    PadConnected { pad: u32, connected: bool }
+    /// Not for the triggers, which `PadTrigger` has.
+    PadButton { pad: u32, button: PadButton, down: bool }
+    /// Where a stick is, from -1 to 1 both ways; right and down are positive.
+    PadStick { pad: u32, side: Side, to: Vec2 }
+    /// How far a trigger is pulled, from 0 to 1.
+    PadTrigger { pad: u32, side: Side, to: f32 }
+    /// A finger comes down. `id` is any number that no other finger on the screen has.
+    TouchDown { id: u32, at: Vec2 }
+    TouchMove { id: u32, to: Vec2 }
+    /// It is lifted, or the system has taken it away.
+    TouchUp { id: u32 }
+    /// The device is a phone or a tablet: `Window.controls` is `.Touch` before anybody has touched it.
+    TouchScreen
+}
+
+/// What the player plays with.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Controls {
+    /// And the mouse.
+    Keyboard
+    Pad
+    Touch
 }
 
 /// A key or button. One pressed and released between two updates is held for one update and goes up
@@ -24,14 +48,14 @@ pub enum Event {
 @derive(Copy)
 priv struct Switch { held: bool = false, went_down: bool = false, went_up: bool = false, up_next: bool = false }
 
-priv fn Switch.begin(mut s: Switch) {
+priv fn begin_switch(mut s: Switch) {
     s = Switch { held: s.held && !s.up_next, went_up: s.up_next }
 }
 
 /// Whether the key itself is down. After a tap it is up, although `held` lasts for the rest of the update.
-priv fn Switch.is_down(s: Switch) -> bool { s.held && !s.up_next }
+priv fn is_down(s: Switch) -> bool { s.held && !s.up_next }
 
-priv fn Switch.set(mut s: Switch, down: bool) {
+priv fn set_switch(mut s: Switch, down: bool) {
     if down {
         s.went_down = s.went_down || !s.held
         s.held = true
@@ -60,10 +84,12 @@ pub struct Mouse {
     priv position: Option<Vec2>
     priv delta: Vec2
     priv scroll: Vec2
+    /// The finger that is the mouse.
+    priv finger: Option<u32>
 }
 
 priv fn new_keys() -> Keys { Keys { switches: [Switch {}; 348], presses: [], text: "" } }
-priv fn new_mouse() -> Mouse { Mouse { switches: [Switch {}; 5], position: .None, delta: Vec2.ZERO, scroll: Vec2.ZERO } }
+priv fn new_mouse() -> Mouse { Mouse { switches: [Switch {}; 5], position: .None, delta: Vec2.ZERO, scroll: Vec2.ZERO, finger: .None } }
 
 /// Pressed since the last update. Not repeated while held.
 pub fn Keys.pressed(k: Keys, key: Key) -> bool { k.switches[internal.key_code(key).to_u64()].went_down }
@@ -90,16 +116,22 @@ pub fn Mouse.position(m: Mouse) -> Vec2 { m.position ?? Vec2.ZERO }
 pub fn Mouse.delta(m: Mouse) -> Vec2 { m.delta }
 /// Wheel steps since the last update; trackpads give fractions. y is positive away from the user.
 pub fn Mouse.scroll(m: Mouse) -> Vec2 { m.scroll }
+/// Whether it is a finger on a touch screen, which plays the mouse: `Touches`.
+pub fn Mouse.is_touch(m: Mouse) -> bool { m.finger is .Some(_) }
 
 /// Forgets what happened before the last update, then takes in what has happened since, in order.
 priv fn take_events(mut w: Window, events: [Event]) {
-    for s in mut w.keys.switches { s.begin() }
-    for s in mut w.mouse.switches { s.begin() }
+    for s in mut w.keys.switches { begin_switch(mut s) }
+    for s in mut w.mouse.switches { begin_switch(mut s) }
     w.keys.presses.clear()
     w.keys.text.clear()
     w.mouse.delta = Vec2.ZERO
     w.mouse.scroll = Vec2.ZERO
     w.lost_focus = false
+    begin_pads(mut w.pads)
+    begin_touches(mut w.touches)
+    // A finger is the mouse until the end of the update in which that is released.
+    if !w.mouse.switches[0].held && !w.mouse.switches[0].went_up { w.mouse.finger = .None }
     for e in events { take_event(mut w, e) }
 }
 
@@ -107,10 +139,19 @@ priv fn take_event(mut w: Window, e: Event) {
     match e {
         .Key { key, down } => {
             let i = internal.key_code(key).to_u64()
-            if down && !w.keys.switches[i].is_down() { w.keys.presses.push(key) }
-            w.keys.switches[i].set(down)
+            if down {
+                w.controls = .Keyboard
+                if !is_down(w.keys.switches[i]) { w.keys.presses.push(key) }
+            }
+            set_switch(mut w.keys.switches[i], down)
         }
-        .Button { button, down } => w.mouse.switches[internal.button_code(button).to_u64()].set(down)
+        .Button { button, down } => {
+            if down {
+                w.controls = .Keyboard
+                w.mouse.finger = .None
+            }
+            set_switch(mut w.mouse.switches[internal.button_code(button).to_u64()], down)
+        }
         .MouseMove { to } => {
             // The first position is not a movement.
             w.mouse.delta = w.mouse.delta.add(to.sub(w.mouse.position ?? to))
@@ -119,12 +160,49 @@ priv fn take_event(mut w: Window, e: Event) {
         .Scroll { by } => { w.mouse.scroll = w.mouse.scroll.add(by) }
         .Char { char } => { if is_text(char) { std.text.push_char(mut w.keys.text, std.text.Char(char)) } }
         .FocusLost => {
-            for s in mut w.keys.switches { s.set(false) }
-            for s in mut w.mouse.switches { s.set(false) }
+            for s in mut w.keys.switches { set_switch(mut s, false) }
+            for s in mut w.mouse.switches { set_switch(mut s, false) }
+            let_go_pads(mut w.pads)
+            lift_all(mut w.touches)
             w.lost_focus = w.lost_focus || w.focused
             w.focused = false
         }
         .FocusGained => { w.focused = true }
+        .PadConnected { pad, connected } => connect_pad(mut w.pads, pad, connected)
+        .PadButton { pad, button, down } => {
+            if down { w.controls = .Pad }
+            set_pad_button(mut w.pads, pad, button, down)
+        }
+        .PadStick { pad, side, to } => {
+            if without_dead_zone(to) != Vec2.ZERO { w.controls = .Pad }
+            move_stick(mut w.pads, pad, side, to)
+        }
+        .PadTrigger { pad, side, to } => {
+            if to > TRIGGER_DOWN { w.controls = .Pad }
+            pull_trigger(mut w.pads, pad, side, to)
+        }
+        .TouchDown { id, at } => {
+            w.controls = .Touch
+            let first = !std.slice.any(w.touches.touches) { f => !f.ended }
+            if press_touch(mut w.touches, id, at) && first {
+                // It comes from nowhere, so this is not a movement.
+                w.mouse.position = .Some(at)
+                w.mouse.finger = .Some(id)
+                set_switch(mut w.mouse.switches[0], true)
+            }
+        }
+        .TouchMove { id, to } => {
+            move_touch(mut w.touches, id, to)
+            if w.mouse.finger == .Some(id) && is_down(w.mouse.switches[0]) {
+                w.mouse.delta = w.mouse.delta.add(to.sub(w.mouse.position ?? to))
+                w.mouse.position = .Some(to)
+            }
+        }
+        .TouchUp { id } => {
+            lift_touch(mut w.touches, id)
+            if w.mouse.finger == .Some(id) { set_switch(mut w.mouse.switches[0], false) }
+        }
+        .TouchScreen => { w.controls = .Touch }
     }
 }
 

@@ -144,11 +144,11 @@ priv fn open_loading(assets: [pulse.Asset]) -> u64 {
 }
 
 /// A game's half that does not depend on its type. The game has a box of its own.
-priv struct Page { window: pulse.Window, timer: pulse.internal.FrameTimer, canvas: pulse.Canvas, events: Vec<pulse.Event>, game: u64 }
+priv struct Page { window: pulse.Window, timer: pulse.internal.FrameTimer, canvas: pulse.Canvas, events: Vec<pulse.Event>, pads: pulse.internal.PadReader, game: u64 }
 
 priv fn open_game<G: pulse.Game + std.Storable>(start: f64, focused: bool, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds) -> u64 {
     let boxed = match move std.hot.try_box_new(move game) { .Ok(handle) => handle, .Err(_) => return 0 }
-    let page = Page { window: pulse.internal.Access.new_window<pulse.internal.Granted>(start, focused, move textures, move sounds), timer: pulse.internal.FrameTimer {}, canvas: pulse.internal.Access.new_canvas<pulse.internal.Granted>(), events: [], game: boxed }
+    let page = Page { window: pulse.internal.Access.new_window<pulse.internal.Granted>(start, focused, move textures, move sounds), timer: pulse.internal.FrameTimer {}, canvas: pulse.internal.Access.new_canvas<pulse.internal.Granted>(), events: [], pads: pulse.internal.PadReader {}, game: boxed }
     match move std.hot.try_box_new(move page) {
         .Ok(handle) => handle
         .Err(_) => {
@@ -229,6 +229,9 @@ pub extern service Browser {
     priv fn mouse_move(page: u64, x: f32, y: f32) -> u32 = "web_mouse_move"
     priv fn scroll(page: u64, x: f32, y: f32) -> u32 = "web_scroll"
     priv fn focus(page: u64, focused: u32) -> u32 = "web_focus"
+    priv fn pads(page: u64, readings: [pulse.internal.PadReading], focused: u32) -> u32 = "web_pads"
+    priv fn touch(page: u64, id: u32, phase: u32, x: f32, y: f32) -> u32 = "web_touch"
+    priv fn touch_screen(page: u64) -> u32 = "web_touch_screen"
 }
 
 /// Calls each of them once, on page 0, which is never open, so nothing happens.
@@ -255,6 +258,10 @@ priv fn link_exports() needs { Browser } {
     let _ = Browser.mouse_move(0, 0.0, 0.0)
     let _ = Browser.scroll(0, 0.0, 0.0)
     let _ = Browser.focus(0, 0)
+    let readings: [pulse.internal.PadReading; 0] = []
+    let _ = Browser.pads(0, readings, 0)
+    let _ = Browser.touch(0, 0, 0, 0.0, 0.0)
+    let _ = Browser.touch_screen(0)
 }
 
 /// The name of the `i`th file that the page has to fetch, in UTF-8. Returns its length, and copies it if `out` has room.
@@ -393,3 +400,20 @@ priv fn scroll(page: u64, x: f32, y: f32) -> u32 { keep_event(page, .Scroll { by
 priv fn focus(page: u64, focused: u32) -> u32 {
     keep_event(page, if focused != 0 { pulse.Event.FocusGained } else { pulse.Event.FocusLost })
 }
+
+/// All the gamepads that are plugged in, as they are now: before every update. `focused` is 0 if the page has not got the keyboard.
+@export("web_pads")
+priv fn pads(page: u64, readings: [pulse.internal.PadReading], focused: u32) -> u32 {
+    flag(std.hot.try_with_box_mut<Page, ()>(page) { mut p => p.pads.read(readings, focused != 0, mut p.events) } is .Some(_))
+}
+
+/// A finger comes down, 0, moves, 1, or is lifted, 2. Points are as for the mouse.
+@export("web_touch")
+priv fn touch(page: u64, id: u32, phase: u32, x: f32, y: f32) -> u32 {
+    let at = pulse.Vec2 { x, y }
+    keep_event(page, match phase { 0 => pulse.Event.TouchDown { id, at }, 1 => pulse.Event.TouchMove { id, to: at }, _ => pulse.Event.TouchUp { id } })
+}
+
+/// The page is on a phone or a tablet.
+@export("web_touch_screen")
+priv fn touch_screen(page: u64) -> u32 { keep_event(page, .TouchScreen) }

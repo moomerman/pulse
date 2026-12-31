@@ -78,6 +78,11 @@ fn Editor.start_arranging(mut e: Editor) {
     e.pad.set_focus(false, e.pad.window)
     e.arranging.on = true
     e.arranging.trouble = ""
+    // It is arranged on the picture of now, not on one from before.
+    if e.speed.picked is .Some(_) {
+        e.speed.picked = .None
+        if e.facts.picture is .Some(p) { e.to_show = .Some(p.number) }
+    }
     if e.facts.status is .Running { e.asked.push(.PlayPause) }
 }
 

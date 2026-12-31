@@ -1,0 +1,173 @@
+/// Gamepads as `update` asks for them. What a stick or a button counts as is decided here, for a desktop and a browser alike;
+/// internal/pad_reader.blood turns what those two say into `Event`s.
+namespace pulse
+
+/// A button, by its place on the pad and not by what is printed on it, which differs: `.South` is A on an Xbox pad, a cross on a
+/// PlayStation one and B on a Nintendo one. `.Up`, `.Down`, `.Left` and `.Right` are the directional pad.
+///
+/// The button in the middle with the maker's logo is not covered: the system or the browser may keep it for itself.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum PadButton {
+    South, East, West, North
+    /// Above the triggers.
+    LeftShoulder, RightShoulder
+    /// Down from about half of the way. `trigger` says how far.
+    LeftTrigger, RightTrigger
+    /// The small ones in the middle, left and right: View and Menu, Share and Options, or minus and plus.
+    Select, Start
+    /// A stick pressed like a button.
+    LeftStick, RightStick
+    Up, Down, Left, Right
+}
+
+/// Which stick or trigger.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Side { Left, Right }
+
+/// The most gamepads that a game sees at once.
+pub const MAX_PADS: u32 = 4
+
+/// A stick this close to its middle counts as let go, since few come back all the way.
+priv const DEAD_ZONE: f32 = 0.2
+/// And this far out as pushed to the edge, which some never reach.
+priv const EDGE: f32 = 0.95
+/// Where a trigger goes down as a button, and where up again: apart, or one held in between would flutter.
+priv const TRIGGER_DOWN: f32 = 0.5
+priv const TRIGGER_UP: f32 = 0.4
+
+/// One gamepad. One that is not there has nothing pressed.
+@derive(Copy)
+pub struct Pad {
+    // Indexed by `internal.pad_button_code`.
+    priv switches: [Switch; 16] = [Switch {}; 16]
+    /// As they were reported. Left and right.
+    priv sticks: [Vec2; 2] = [Vec2.ZERO; 2]
+    priv triggers: [f32; 2] = [0.0; 2]
+    priv connected: bool = false
+}
+
+/// The gamepads. `Window.pads` in an update.
+///
+/// A game for one player asks this, and hears all of them as if they were one: whichever the player picks up works. A game for more
+/// asks `player` for each.
+@derive(Copy)
+pub struct Pads { priv pads: [Pad; 4], priv lost: bool }
+
+priv fn new_pads() -> Pads { Pads { pads: [Pad {}; 4], lost: false } }
+
+/// Pressed since the last update.
+pub fn Pad.pressed(p: Pad, button: PadButton) -> bool { p.switches[internal.pad_button_code(button).to_u64()].went_down }
+/// Let go since the last update, or gone with the pad.
+pub fn Pad.released(p: Pad, button: PadButton) -> bool { p.switches[internal.pad_button_code(button).to_u64()].went_up }
+pub fn Pad.is_held(p: Pad, button: PadButton) -> bool { p.switches[internal.pad_button_code(button).to_u64()].held }
+/// Where a stick is pushed: right and down are positive, as on the screen, and the length is from 0 to 1. Exactly zero when it is let go.
+pub fn Pad.stick(p: Pad, side: Side) -> Vec2 { without_dead_zone(p.sticks[side_index(side)]) }
+/// How far a trigger is pulled, from 0 to 1.
+pub fn Pad.trigger(p: Pad, side: Side) -> f32 { p.triggers[side_index(side)] }
+/// The way to go: the directional pad if it is used, and otherwise the left stick. The length is from 0 to 1.
+pub fn Pad.direction(p: Pad) -> Vec2 {
+    let way = Vec2.ZERO
+    if p.is_held(.Left) { way.x -= 1.0 }
+    if p.is_held(.Right) { way.x += 1.0 }
+    if p.is_held(.Up) { way.y -= 1.0 }
+    if p.is_held(.Down) { way.y += 1.0 }
+    if way == Vec2.ZERO { p.stick(.Left) } else { way.normalize_or_zero() }
+}
+pub fn Pad.is_connected(p: Pad) -> bool { p.connected }
+
+/// The pad of one player, from 0. It is the same pad until it is unplugged; the next one that is plugged in takes the first free place.
+/// There is always an answer: a pad that is not there, also for a number of `MAX_PADS` or more, has nothing pressed.
+pub fn Pads.player(p: Pads, player: u32) -> Pad { if player < MAX_PADS { p.pads[player.to_u64()] } else { Pad {} } }
+/// Those that are there now.
+pub fn Pads.count(p: Pads) -> u32 {
+    let n = 0u32
+    for pad in p.pads { if pad.connected { n += 1 } }
+    n
+}
+/// Whether one was unplugged, or its battery died, since the last update, for a game that then pauses itself.
+pub fn Pads.lost(p: Pads) -> bool { p.lost }
+
+/// On any of them, since the last update.
+pub fn Pads.pressed(p: Pads, button: PadButton) -> bool { std.slice.any(p.pads) { pad => pad.pressed(button) } }
+pub fn Pads.released(p: Pads, button: PadButton) -> bool { std.slice.any(p.pads) { pad => pad.released(button) } }
+pub fn Pads.is_held(p: Pads, button: PadButton) -> bool { std.slice.any(p.pads) { pad => pad.is_held(button) } }
+/// `w.pads.any_pressed([.South, .Start])`, for an action with more than one button.
+pub fn Pads.any_pressed(p: Pads, buttons: [PadButton]) -> bool { std.slice.any(buttons) { b => p.pressed(b) } }
+pub fn Pads.any_held(p: Pads, buttons: [PadButton]) -> bool { std.slice.any(buttons) { b => p.is_held(b) } }
+/// `Pad.stick`, of the pad on which it is pushed furthest.
+pub fn Pads.stick(p: Pads, side: Side) -> Vec2 {
+    let most = Vec2.ZERO
+    for pad in p.pads { most = longer(most, pad.stick(side)) }
+    most
+}
+/// `Pad.trigger`, of the pad on which it is pulled furthest.
+pub fn Pads.trigger(p: Pads, side: Side) -> f32 {
+    let most: f32 = 0.0
+    for pad in p.pads { most = std.f32.max(most, pad.trigger(side)) }
+    most
+}
+/// `Pad.direction`, of the pad that goes furthest.
+pub fn Pads.direction(p: Pads) -> Vec2 {
+    let most = Vec2.ZERO
+    for pad in p.pads { most = longer(most, pad.direction()) }
+    most
+}
+
+priv fn longer(a: Vec2, b: Vec2) -> Vec2 { if b.length() > a.length() { b } else { a } }
+priv fn side_index(side: Side) -> u64 { match side { .Left => 0, .Right => 1 } }
+
+/// Round, so that a stick is as easy to push askew as straight, and beginning at 0, so that a game can go slowly.
+priv fn without_dead_zone(raw: Vec2) -> Vec2 {
+    let length = raw.length()
+    if length <= DEAD_ZONE { return Vec2.ZERO }
+    raw.scale(std.f32.min((length - DEAD_ZONE) / (EDGE - DEAD_ZONE), 1.0) / length)
+}
+
+// Taking in events.
+
+priv fn begin_pads(mut p: Pads) {
+    for pad in mut p.pads { for s in mut pad.switches { begin_switch(mut s) } }
+    p.lost = false
+}
+
+/// Everything is up and in the middle, but the pads are still there.
+priv fn let_go_pads(mut p: Pads) { for pad in mut p.pads { let_go_pad(mut pad) } }
+
+priv fn let_go_pad(mut p: Pad) {
+    for s in mut p.switches { set_switch(mut s, false) }
+    p.sticks = [Vec2.ZERO; 2]
+    p.triggers = [0.0; 2]
+}
+
+priv fn connect_pad(mut p: Pads, player: u32, connected: bool) {
+    if player >= MAX_PADS { return }
+    let i = player.to_u64()
+    if !connected {
+        p.lost = p.lost || p.pads[i].connected
+        let_go_pad(mut p.pads[i])
+    }
+    p.pads[i].connected = connected
+}
+
+/// An event of a pad says that it is there. So a test need not plug it in.
+priv fn set_pad_button(mut p: Pads, player: u32, button: PadButton, down: bool) {
+    if player >= MAX_PADS { return }
+    p.pads[player.to_u64()].connected = true
+    set_switch(mut p.pads[player.to_u64()].switches[internal.pad_button_code(button).to_u64()], down)
+}
+
+priv fn move_stick(mut p: Pads, player: u32, side: Side, to: Vec2) {
+    if player >= MAX_PADS { return }
+    p.pads[player.to_u64()].connected = true
+    p.pads[player.to_u64()].sticks[side_index(side)] = to
+}
+
+priv fn pull_trigger(mut p: Pads, player: u32, side: Side, to: f32) {
+    if player >= MAX_PADS { return }
+    let i = player.to_u64()
+    p.pads[i].connected = true
+    p.pads[i].triggers[side_index(side)] = std.f32.clamp(to, 0.0, 1.0)
+    let button = internal.pad_button_code(match side { .Left => PadButton.LeftTrigger, .Right => PadButton.RightTrigger }).to_u64()
+    let down = to > (if is_down(p.pads[i].switches[button]) { TRIGGER_UP } else { TRIGGER_DOWN })
+    set_switch(mut p.pads[i].switches[button], down)
+}

@@ -1,0 +1,93 @@
+/// Turns what GLFW or a browser says about the gamepads into `pulse.Event`s. Neither reports changes: both have to be asked, and tell
+/// how everything is now. So a button that goes down and up again between two updates is not seen.
+namespace pulse.internal
+
+/// How a gamepad is. host.js writes this by position: every field is four bytes.
+@repr(C) @derive(Copy, Eq, Show)
+struct PadReading {
+    /// The number that GLFW or the browser has for it.
+    device: u32 = 0
+    /// A bit for each button that is down, by `pad_button_code`. The triggers have none here.
+    buttons: u32 = 0
+    /// From -1 to 1; right and down are positive.
+    left_x: f32 = 0.0
+    left_y: f32 = 0.0
+    right_x: f32 = 0.0
+    right_y: f32 = 0.0
+    /// From 0 to 1.
+    left_trigger: f32 = 0.0
+    right_trigger: f32 = 0.0
+}
+
+/// Remembers how the gamepads were, and which player has which.
+@derive(Copy)
+struct PadReader { seats: [Option<PadReading>; 4] = [.None; 4] }
+
+/// Adds what has changed to `events`. `readings` are all the pads that are there. Without the keyboard, `focused`, they all count as let
+/// go: a pad reaches every program, and the game should not play on while its player does something else.
+fn PadReader.read(mut r: PadReader, readings: [PadReading], focused: bool, mut events: Vec<pulse.Event>) {
+    for i in 0..4u64 {
+        if r.seats[i] is .Some(seat) {
+            if !(std.slice.any(readings) { x => x.device == seat.device }) {
+                r.seats[i] = .None
+                events.push(.PadConnected { pad: i.to_u32(), connected: false })
+            }
+        }
+    }
+    for reading in readings {
+        let .Some(i) = r.seat_of(reading.device, mut events) else { continue }
+        let now = if focused { tidy(reading) } else { PadReading { device: reading.device } }
+        let before = r.seats[i] ?? now
+        r.seats[i] = .Some(now)
+        note_changes(i.to_u32(), before, now, mut events)
+    }
+}
+
+/// The place of a pad that has one, or the first free one. `.None` if they are all taken.
+priv fn PadReader.seat_of(mut r: PadReader, device: u32, mut events: Vec<pulse.Event>) -> Option<u64> {
+    for i in 0..4u64 { if r.seats[i] is .Some(seat) { if seat.device == device { return .Some(i) } } }
+    for i in 0..4u64 {
+        if r.seats[i] is .None {
+            r.seats[i] = .Some(PadReading { device })
+            events.push(.PadConnected { pad: i.to_u32(), connected: true })
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// A driver may say anything, and no number that is none should get into a game.
+priv fn tidy(r: PadReading) -> PadReading {
+    PadReading {
+        left_x: within(r.left_x, -1.0), left_y: within(r.left_y, -1.0), right_x: within(r.right_x, -1.0), right_y: within(r.right_y, -1.0)
+        left_trigger: within(r.left_trigger, 0.0), right_trigger: within(r.right_trigger, 0.0), ..r
+    }
+}
+priv fn within(x: f32, least: f32) -> f32 { if x >= least && x <= 1.0 { x } else if x > 1.0 { 1.0 } else if x < least { least } else { 0.0 } }
+
+priv fn note_changes(pad: u32, a: PadReading, b: PadReading, mut events: Vec<pulse.Event>) {
+    for button in PAD_BUTTONS {
+        let bit = 1u32 << pad_button_code(button)
+        if (a.buttons & bit) != (b.buttons & bit) { events.push(.PadButton { pad, button, down: (b.buttons & bit) != 0 }) }
+    }
+    if a.left_x != b.left_x || a.left_y != b.left_y { events.push(.PadStick { pad, side: .Left, to: pulse.Vec2 { x: b.left_x, y: b.left_y } }) }
+    if a.right_x != b.right_x || a.right_y != b.right_y { events.push(.PadStick { pad, side: .Right, to: pulse.Vec2 { x: b.right_x, y: b.right_y } }) }
+    if a.left_trigger != b.left_trigger { events.push(.PadTrigger { pad, side: .Left, to: b.left_trigger }) }
+    if a.right_trigger != b.right_trigger { events.push(.PadTrigger { pad, side: .Right, to: b.right_trigger }) }
+}
+
+/// All but the triggers.
+priv const PAD_BUTTONS: [pulse.PadButton; 14] = [
+    .South, .East, .West, .North, .LeftShoulder, .RightShoulder, .Select, .Start, .LeftStick, .RightStick, .Up, .Down, .Left, .Right
+]
+
+/// The number of the button in the Gamepad API's standard layout, at most 15. `Pad` counts them in the same way.
+fn pad_button_code(b: pulse.PadButton) -> u32 {
+    match b {
+        .South => 0, .East => 1, .West => 2, .North => 3, .LeftShoulder => 4, .RightShoulder => 5, .LeftTrigger => 6, .RightTrigger => 7
+        .Select => 8, .Start => 9, .LeftStick => 10, .RightStick => 11, .Up => 12, .Down => 13, .Left => 14, .Right => 15
+    }
+}
+
+/// `pad_button_code` for each of the fifteen buttons of a `GLFWgamepadstate`. 16, which nothing asks for, is the one with the logo.
+const PAD_CODES_OF_GLFW: [u32; 15] = [0, 1, 2, 3, 4, 5, 8, 9, 16, 10, 11, 12, 15, 13, 14]

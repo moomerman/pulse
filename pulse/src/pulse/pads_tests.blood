@@ -1,0 +1,96 @@
+namespace pulse
+
+priv fn playing() -> Window { new_window(0.0, true, new_textures(), new_sounds()) }
+priv fn is_at(a: Vec2, x: f32, y: f32) -> bool { a.distance(.{ x, y }) < 0.001 }
+
+priv fn push(mut w: Window, x: f32, y: f32) { take_events(mut w, [.PadStick { pad: 0, side: .Right, to: Vec2 { x, y } }]) }
+priv fn pull(mut w: Window, to: f32) { take_events(mut w, [.PadTrigger { pad: 0, side: .Right, to }]) }
+
+test "a pad's button goes down once, is held, and goes up once" {
+    let w = playing()
+    take_events(mut w, [.PadButton { pad: 0, button: .South, down: true }])
+    assert w.pads.pressed(.South) && w.pads.is_held(.South) && !w.pads.released(.South) && !w.pads.pressed(.East)
+    assert w.pads.any_pressed([.Start, .South]) && !w.pads.any_pressed([.Start]) && w.pads.any_held([.South])
+    take_events(mut w, [])
+    assert !w.pads.pressed(.South) && w.pads.is_held(.South)
+    take_events(mut w, [.PadButton { pad: 0, button: .South, down: false }])
+    assert w.pads.released(.South) && !w.pads.is_held(.South)
+}
+
+test "each player has a pad, and a game for one hears them all" {
+    let w = playing()
+    take_events(mut w, [.PadButton { pad: 2, button: .West, down: true }, .PadStick { pad: 1, side: .Left, to: .{ x: -1.0, y: 0.0 } }, .PadStick { pad: 2, side: .Left, to: .{ x: 0.0, y: 0.4 } }])
+    assert w.pads.pressed(.West) && w.pads.player(2).pressed(.West) && !w.pads.player(1).pressed(.West)
+    assert is_at(w.pads.stick(.Left), -1.0, 0.0) && w.pads.player(2).stick(.Left).y > 0.0
+    assert w.pads.count() == 2 && w.pads.player(1).is_connected() && !w.pads.player(0).is_connected()
+    // One that is not there, and one that cannot be.
+    assert !w.pads.player(0).is_held(.West) && !w.pads.player(4).is_connected() && w.pads.player(99).direction() == Vec2.ZERO
+    take_events(mut w, [.PadButton { pad: 4, button: .West, down: true }, .PadConnected { pad: 9, connected: true }])
+    assert w.pads.count() == 2
+}
+
+test "a stick has a round dead zone, starts slowly after it, and is never longer than 1" {
+    let w = playing()
+    push(mut w, 0.14, -0.13)
+    assert w.pads.stick(.Right) == Vec2.ZERO
+    push(mut w, 0.21, 0.0)
+    assert w.pads.stick(.Right).x > 0.0 && w.pads.stick(.Right).x < 0.02
+    push(mut w, 0.0, 0.575)
+    assert is_at(w.pads.stick(.Right), 0.0, 0.5)
+    push(mut w, 1.0, 1.0)
+    assert std.f32.abs(w.pads.stick(.Right).length() - 1.0) < 0.001
+    assert w.pads.stick(.Left) == Vec2.ZERO && w.pads.direction() == Vec2.ZERO
+}
+
+test "the way to go is the directional pad's, or else the left stick's" {
+    let w = playing()
+    take_events(mut w, [.PadStick { pad: 0, side: .Left, to: .{ x: 1.0, y: 0.0 } }])
+    assert is_at(w.pads.direction(), 1.0, 0.0)
+    take_events(mut w, [.PadButton { pad: 0, button: .Up, down: true }])
+    assert is_at(w.pads.direction(), 0.0, -1.0)
+    take_events(mut w, [.PadButton { pad: 0, button: .Left, down: true }])
+    assert is_at(w.pads.direction(), -0.70711, -0.70711)
+}
+
+test "a trigger is a number and a button, which does not flutter half way" {
+    let w = playing()
+    pull(mut w, 0.45)
+    assert w.pads.trigger(.Right) == 0.45 && !w.pads.is_held(.RightTrigger) && w.pads.trigger(.Left) == 0.0
+    pull(mut w, 0.55)
+    assert w.pads.pressed(.RightTrigger) && !w.pads.is_held(.LeftTrigger)
+    pull(mut w, 0.45)
+    assert w.pads.is_held(.RightTrigger) && !w.pads.released(.RightTrigger)
+    pull(mut w, 0.3)
+    assert w.pads.released(.RightTrigger)
+}
+
+test "a pad that is unplugged lets go of everything, and that is seen for one update" {
+    let w = playing()
+    take_events(mut w, [.PadButton { pad: 0, button: .Start, down: true }, .PadStick { pad: 0, side: .Left, to: .{ x: 1.0, y: 0.0 } }, .PadTrigger { pad: 0, side: .Left, to: 1.0 }])
+    take_events(mut w, [])
+    take_events(mut w, [.PadConnected { pad: 0, connected: false }])
+    assert w.pads.lost() && w.pads.released(.Start) && w.pads.released(.LeftTrigger) && w.pads.direction() == Vec2.ZERO && w.pads.trigger(.Left) == 0.0
+    take_events(mut w, [])
+    assert !w.pads.lost() && w.pads.count() == 0
+}
+
+test "losing the focus lets go of pads, which stay" {
+    let w = playing()
+    take_events(mut w, [.PadButton { pad: 0, button: .South, down: true }])
+    take_events(mut w, [.FocusLost])
+    assert w.pads.released(.South) && w.pads.count() == 1 && !w.pads.lost()
+}
+
+test "the game knows what is played with" {
+    let w = playing()
+    assert w.controls() == .Keyboard
+    take_events(mut w, [.PadConnected { pad: 0, connected: true }, .PadStick { pad: 0, side: .Left, to: .{ x: 0.1, y: 0.0 } }])
+    // Lying there is not playing.
+    assert w.controls() == .Keyboard
+    take_events(mut w, [.PadButton { pad: 0, button: .South, down: true }])
+    assert w.controls() == .Pad
+    take_events(mut w, [.PadButton { pad: 0, button: .South, down: false }, .Key { key: .A, down: true }])
+    assert w.controls() == .Keyboard
+    take_events(mut w, [.Key { key: .A, down: false }, .TouchScreen, .MouseMove { to: .{ x: 1.0, y: 1.0 } }])
+    assert w.controls() == .Touch
+}
