@@ -1,12 +1,19 @@
 /// A new project from tools/new_game.sh, outside this repository, in the editor without a window.
 ///
 /// This builds the editor, a player and a game, so `blood test --skip-tag build` leaves it out. Without the compiler, the
-/// native libraries or macOS it is skipped.
+/// native libraries or, on Linux, the headers that `ui` draws with, it is skipped.
 namespace editor
 
 /// What is missing, or "".
 priv fn missing() -> str needs { std.sys.Fs, std.sys.Process } {
-    if !(std.os.target() is .MacOs) { return "the editor has been tried only on macOS" }
+    match std.os.target() {
+        .MacOs => {}
+        .Linux => {
+            let here = std.slice.any(["/usr/local/include", "/usr/include"]) { dir => std.sys.Fs.exists("$dir/webgpu/webgpu.h") ?? false }
+            if !here { return "there are no wgpu-native headers for ui: see README.md" }
+        }
+        _ => return "the editor has been tried only on macOS and Linux"
+    }
     for path in ["pulse/vendor", "tools/new_game.sh", "templates/game/package.blood", "editor/package.blood"] {
         if !(std.sys.Fs.exists(path) ?? false) { return "there is no $path here" }
     }
@@ -25,7 +32,7 @@ priv fn run(folder: str, args: [str]) -> str needs { std.sys.Process } fails { s
     "${std.text.from_utf8_lossy(out.stdout)}${std.text.from_utf8_lossy(out.stderr)}"
 }
 
-@tag("build")
+@tag("build") @timeout(ms: 180000)
 test "a new project builds, passes its tests and runs in the editor" {
     provide { std.sys.Host } {
         let why = missing()
