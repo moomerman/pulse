@@ -1,0 +1,104 @@
+/// Files from outside the project: the system's own window to choose one, as `ui` has none, and pictures of every kind.
+namespace editor
+
+/// The window to choose a file, in a program of its own: the game goes on meanwhile.
+linear struct Chooser { child: std.sys.IoChild, said: std.bytes.Bytes }
+
+enum Choice {
+    /// Still looking.
+    Open
+    Chosen(str)
+    /// It was closed without one.
+    Nothing
+    /// This system has no such window.
+    Missing
+}
+
+const PICTURE_ENDINGS: [str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "tif", "tiff"]
+
+/// `kind` is what macOS calls such files, and `endings` are for the others.
+fn Chooser.start(prompt: str, kind: str, endings: [str]) -> Option<Chooser> needs { std.sys.Process } {
+    let mac = std.os.target() is .MacOs
+    let c = std.sys.command(if mac { "osascript" } else { "sh" })
+    for a in chooser_words(mac, prompt, kind, endings) { std.sys.arg(mut c, a) }
+    let options = std.sys.SpawnOptions { stderr: std.sys.Stream.Null, stdin: std.sys.StdinMode.Null, ..std.sys.SpawnOptions.piped() }
+    let child = std.sys.spawn_io(c, options) catch { _ => return .None }
+    .Some(Chooser { child: move child, said: std.bytes.Bytes.new() })
+}
+
+/// What the program is told. The texts are the editor's own, without quotes.
+fn chooser_words(mac: bool, prompt: str, kind: str, endings: [str]) -> Vec<str> {
+    if mac { return ["-e", "activate", "-e", "POSIX path of (choose file with prompt \"$prompt\" of type {\"$kind\"})"] }
+    let patterns = std.text.join(["*.$e *.${e.upper()}" for e in endings], " ")
+    ["-c", "if command -v zenity >/dev/null; then exec zenity --file-selection --title='$prompt' --file-filter='$patterns'
+elif command -v kdialog >/dev/null; then exec kdialog --title '$prompt' --getopenfilename . '$patterns'
+else exit 127; fi"]
+}
+
+/// Never waits.
+fn Chooser.turn(mut c: Chooser) -> Choice {
+    while true {
+        let n = c.child.read_stdout_within(mut c.said, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return .Open
+            _ => 0
+        }
+        if n == 0 { break }
+    }
+    match c.child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) } {
+        .None => .Open
+        .Some(.Code { code: 0 }) => {
+            let path = std.text.from_utf8_lossy(c.said.view_of()).trim()
+            if path == "" { .Nothing } else { .Chosen(path) }
+        }
+        .Some(.Code { code: 127 }) => .Missing
+        .Some(_) => .Nothing
+    }
+}
+
+fn Chooser.close(move c: Chooser) needs { std.sys.Process } {
+    let Chooser { child, .. } = move c
+    child.abort()
+}
+
+/// A path as somebody types or pastes it. One that begins with nothing special is among the `assets`.
+fn whole_path(typed: str, home: str, assets: str) -> str {
+    let s = typed.trim().clone()
+    for q in ["\"", "'"] { if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) { s = s[1..s.len() - 1].clone() } }
+    if s.starts_with("file://") { s = s["file://".len()..s.len()].clone().replace("%20", " ") }
+    // A terminal writes a space like this.
+    s = s.replace("\\ ", " ")
+    if s.starts_with("~/") { return std.path.join(home, s[2..s.len()].clone()) }
+    if s.starts_with("/") { s } else { std.path.join(assets, s) }
+}
+
+/// Photos of today's phones have half as many pixels.
+priv const MOST_PIXELS: u64 = 100_000_000
+priv const MOST_BYTES: u64 = 256_000_000
+
+/// Any picture, upright.
+fn read_picture(path: str) -> pulse.Pixels needs { std.sys.Fs } fails { NoDoc } {
+    let name = base_name(path)
+    let st = std.sys.Fs.stat(path) catch { _ => fail NoDoc { why: "There is no file $path." } }
+    if st.len > MOST_BYTES { fail NoDoc { why: "$name is too large." } }
+    let bytes = std.sys.Fs.read(path) catch { _ => fail NoDoc { why: "$name cannot be read." } }
+    decode_picture(name, bytes)?
+}
+
+fn decode_picture(name: str, bytes: [u8]) -> pulse.Pixels fails { NoDoc } {
+    let caps = image.Caps { max_pixels: MOST_PIXELS, ..image.Caps.default() }
+    let i = image.decode(bytes, caps) catch {
+        image.Error.PixelLimit { .. } => fail NoDoc { why: "$name has too many pixels." }
+        _ => fail NoDoc { why: if is_heic(bytes) { "$name is a HEIC photo, which cannot be read here. Export it as JPEG or PNG first." } else { "$name is no picture that can be read. PNG, JPEG, GIF, WebP, BMP, TGA and TIFF can." } }
+    }
+    if i.w == 0 || i.h == 0 { fail NoDoc { why: "$name is empty." } }
+    let how = orientation_of(bytes)
+    let p = pulse.Pixels.from_rgba(i.w, i.h, move i.pixels) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    if how == 1 { p } else { turned(p, how) }
+}
+
+fn is_heic(bytes: [u8]) -> bool {
+    if bytes.len() < 12 || std.text.from_utf8_lossy(bytes[4..8]) != "ftyp" { return false }
+    let brand = std.text.from_utf8_lossy(bytes[8..12])
+    for b in ["heic", "heix", "hevc", "mif1", "msf1"] { if b == brand { return true } }
+    false
+}

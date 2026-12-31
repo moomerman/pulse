@@ -17,7 +17,13 @@ struct Studio {
 }
 
 /// The form for a new sprite.
-struct NewSprite { name: str = "", side: u32 = 16, trouble: str = "" }
+struct NewSprite {
+    name: str = ""
+    side: u32 = 16
+    /// Of a picture to make it from.
+    path: str = ""
+    trouble: str = ""
+}
 
 const SIDES: [u32; 5] = [8, 16, 24, 32, 48]
 
@@ -49,6 +55,7 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
     // The picture is no longer there, and does not say so.
     if to is .Some(_) { e.pad.set_focus(false, e.pad.window) }
     e.front = to
+    e.import_front = false
     e.studio.under = .None
     e.new_sprite = .None
 }
@@ -63,6 +70,30 @@ fn Editor.open_named(mut e: Editor, name: str) {
         }
     }
     e.wanted.push(name.clone())
+}
+
+/// To the picture that is being made into a sprite.
+fn Editor.go_to_import(mut e: Editor) {
+    if e.importing is .None { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.import_front = true
+}
+
+fn Editor.close_import(mut e: Editor) {
+    e.importing = .None
+    if e.import_front { e.go_to_tab(.None) }
+}
+
+fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front }
+
+/// A click on the picture takes that colour away.
+fn Editor.pick_paper(mut e: Editor, ev: ui.InputEvent) {
+    let ink: Option<Ink> = if e.importing is .Some(i) { i.paper_at(ev.x / std.f32.max(ev.rect.w, 1.0), ev.y / std.f32.max(ev.rect.h, 1.0)) } else { .None }
+    if ink is .Some(c) { if e.importing.take() is .Some(i) {
+        i.apply(.Paper(c))
+        e.importing = .Some(move i)
+    } }
 }
 
 fn Editor.stop_stroke(mut e: Editor) { if e.front is .Some(i) { if i < e.docs.len() { e.docs[i].release() } } }
@@ -205,7 +236,10 @@ fn Editor.carry_out(mut e: Editor, what: Do) {
 }
 
 /// Whether the preview wants another picture before anything else happens.
-fn Editor.is_moving(e: Editor) -> bool { if e.doc() is .Some(d) { d.playing && d.art.animation() is .Some(_) && d.art.strip().len() > 1 } else { false } }
+fn Editor.is_moving(e: Editor) -> bool {
+    if e.import_front { return e.importing is .Some(i) && i.count > 1 }
+    if e.doc() is .Some(d) { d.playing && d.art.animation() is .Some(_) && d.art.strip().len() > 1 } else { false }
+}
 
 /// What a tool is called, its key, and what one does with it.
 fn Tool.words(t: Tool) -> (view str, view str, view str) {

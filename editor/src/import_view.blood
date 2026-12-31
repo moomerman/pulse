@@ -1,0 +1,168 @@
+/// The screen for a sprite from a picture: the picture and the sprite side by side, and how to make one of the other.
+namespace editor
+
+priv const GAP_BETWEEN: f32 = 16.0
+priv const CAPTION: f32 = 24.0
+/// Of the row that compares the sprite with others.
+const BESIDE: f32 = 96.0
+
+fn import_id() -> ui.Id { ui.key("root").child("body").child("import") }
+fn source_id() -> ui.Id { import_id().child("both").child("yours").child("picture") }
+
+/// A side of the squares for the picture and the sprite.
+fn import_side(middle: ui.Size) -> f32 {
+    std.f32.floor(std.f32.max(std.f32.min((middle.w - 3.0 * GAP_BETWEEN) / 2.0, middle.h - CAPTION - BESIDE - 4.0 * GAP_BETWEEN), 24.0))
+}
+
+/// Where in its square the picture is: as large as fits, in the middle.
+fn picture_rect(w: u32, h: u32, side: f32) -> ui.Rect {
+    let k = side / std.num.max(w, h).to_f32()
+    let (a, b) = (w.to_f32() * k, h.to_f32() * k)
+    ui.Rect { x: (side - a) / 2.0, y: (side - b) / 2.0, w: a, h: b }
+}
+
+/// How many pixels of the display a pixel of the sprite is wide.
+fn made_cell(side: u32, w: u32, h: u32) -> u32 { std.num.max(side / std.num.max(w, h), 1) }
+
+fn import_view(e: Editor, i: Import, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let side = import_side(shares.middle)
+    v.col("import", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: GAP_BETWEEN, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("both", ui.Box { w: .Hug, h: .Hug, gap: GAP_BETWEEN }) { mut v =>
+            v.col("yours", ui.Box { w: fixed_pt(side), h: .Hug }) { mut v =>
+                caption(mut v, "Your picture", "${i.width} × ${i.height}")
+                v.stack("picture", square(mut v, side)) { mut v =>
+                    let a = picture_rect(i.width, i.height, side)
+                    v.row("place", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: a.x, top: a.y } }) { mut v => v.image("image", ui.Size { w: a.w, h: a.h }, e.pictures.source) }
+                    if i.is_sheet { cell_lines(i, side, mut v) }
+                }
+                v.on_input { move ev => if ev.kind is .Down { .. } { .Send(.Paper(ev)) } else { .Pass } }
+            }
+            v.col("sprite", ui.Box { w: fixed_pt(side), h: .Hug }) { mut v =>
+                let (w, h) = i.frame_size()
+                caption(mut v, "The sprite", if i.result is .None { "" } else if i.count > 1 { "${i.count} frames, $w × $h" } else { "$w × $h, ${if i.inks.len() > 64 { "many" } else { "${i.inks.len()}" }} colours" })
+                v.col("made", ui.Box { align: .Center, justify: .Center, ..square(mut v, side) }) { mut v =>
+                    if i.result is .None { v.text_box("why", i.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(tone_color(.Notice)), pad: ui.Insets.all(20.0) })) } else {
+                        let cell = made_cell(std.num.max((side * e.scale).to_u32(), 1), w, h).to_f32() / e.scale
+                        v.image("image", ui.Size { w: w.to_f32() * cell, h: h.to_f32() * cell }, e.pictures.made)
+                    }
+                }
+            }
+        }
+        v.row("beside", ui.Box { w: .Hug, h: fixed_pt(BESIDE), gap: 14.0, align: .Center }) { mut v =>
+            if i.result is .Some(_) {
+                words(mut v, "what", "Beside others", 12.0, ui.FACE_REGULAR, t.muted)
+                let (w, h) = (e.pictures.beside_w, e.pictures.beside_h)
+                v.row("floor", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34343a, 1.0)), radius: 5.0 }) }) { mut v =>
+                    v.image("image", ui.Size { w: w.to_f32() / e.scale, h: h.to_f32() / e.scale }, e.pictures.beside)
+                }
+            }
+        }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge3", .Dark)
+        import_side_panel(i, mut v)
+    }
+}
+
+priv fn square(mut v: ui.View<Msg>, side: f32) -> ui.Box {
+    ui.Box { w: fixed_pt(side), h: fixed_pt(side), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x222226, 1.0)), clip_children: true }) }
+}
+
+priv fn caption(mut v: ui.View<Msg>, title: str, note: str) {
+    v.row("caption", ui.Box { h: fixed_pt(CAPTION), align: .Center }) { mut v =>
+        head(mut v, "title", title)
+        v.space()
+        words(mut v, "note", note, 11.0, ui.FACE_MONO, ui.Theme.dark().muted)
+    }
+}
+
+/// Where the sheet is cut.
+priv fn cell_lines(i: Import, side: f32, mut v: ui.View<Msg>) {
+    let a = picture_rect(i.width, i.height, side)
+    let (left, top, w, h) = (a.x, a.y, a.w, a.h)
+    let line = v.style(ui.Style { bg: .Some(ui.Theme.dark().accent) })
+    v.stack("lines", ui.Box { w: fixed_pt(side), h: fixed_pt(side) }) { mut v =>
+        for c in 1..i.columns {
+            v.row_ix(c.to_u64(), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: left + w * c.to_f32() / i.columns.to_f32(), top } }) { mut v => v.rect("line", ui.Box { w: fixed_pt(1.0), h: fixed_pt(h), style: line }) }
+        }
+        for r in 1..i.rows {
+            v.row_ix((100 + r).to_u64(), ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: top + h * r.to_f32() / i.rows.to_f32() } }) { mut v => v.rect("line", ui.Box { w: fixed_pt(w), h: fixed_pt(1.0), style: line }) }
+        }
+    }
+}
+
+priv fn check(mut v: ui.View<Msg>, key: str, text: str, on: bool, move msg: Msg) { ui.kit.checkbox(mut v, key, text, if on { .Checked } else { .Unchecked }, move msg, .Dark) }
+
+/// The place of `n` in `all`, or the last.
+priv fn place_of(all: [u32], n: u32) -> u64 {
+    for i in 0..all.len() { if all[i] == n { return i } }
+    all.len()
+}
+
+priv fn stepper(mut v: ui.View<Msg>, key: str, name: str, n: u32, step: |i32| -> Setting) {
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, name)
+        ui.kit.button(mut v, "less", "−", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Import(step(-1)))
+        v.text_box("n", "$n", fixed_pt(28.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(ui.Theme.dark().text) }))
+        ui.kit.button(mut v, "more", "+", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Import(step(1)))
+    }
+}
+
+priv fn import_side_panel(i: Import, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inside = SIDE - 24.0
+    v.col("importing", ui.Box { w: fixed_pt(SIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+        v.scroll("panel", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
+            words(mut v, "title", "Sprite from a picture", 14.0, ui.FACE_SEMIBOLD, t.text)
+            v.row("name", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                label(mut v, "Name")
+                v.field("text", "Name", i.name, field_spec(mut v, .Fill)) { move s => .Import(.Name(move s)) }
+                v.on_key(.Enter, ui.Mods {}, .AddImport)
+            }
+            ui.kit.segments(mut v, "kind", ["One picture", "Sheet of frames"], if i.is_sheet { 1 } else { 0 }, inside, .Dark) { k => .Import(.Sheet(k == 1)) }
+            if i.is_sheet {
+                stepper(mut v, "columns", "Columns", i.columns) { by => .Columns(by) }
+                stepper(mut v, "rows", "Rows", i.rows) { by => .Rows(by) }
+            }
+            ui.kit.divider_h(mut v, "h1", .Dark)
+            check(mut v, "clears", "Take the background away", i.clears, .Import(.Clears(!i.clears)))
+            if i.clears {
+                v.row("paper", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    label(mut v, "Colour")
+                    v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(22.0), style: v.style(ui.Style { bg: .Some(color_of(i.paper)), radius: 3.0, border_w: 1.0, border: .Some(t.subtle) }) })
+                    words(mut v, "how", "Click the picture to change it", 11.5, ui.FACE_REGULAR, t.muted)
+                }
+                v.row("reach", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    label(mut v, "Reach")
+                    ui.kit.slider(mut v, "slider", "Reach", i.reach, ui.kit.SliderSpec { width: 170.0 }, .Dark) { x => .Import(.Reach(x)) }
+                    words(mut v, "n", "${std.f32.round(i.reach * 100.0).to_u32()}%", 12.0, ui.FACE_MONO, t.text)
+                }
+                check(mut v, "everywhere", "Also in the holes", i.everywhere, .Import(.Everywhere(!i.everywhere)))
+            }
+            ui.kit.divider_h(mut v, "h2", .Dark)
+            head(mut v, "pixels", "Pixels on the longer side")
+            let sides: Vec<str> = [if n == 0 { "As is" } else { "$n" } for n in IMPORT_SIDES]
+            ui.kit.segments(mut v, "side", sides, place_of(IMPORT_SIDES, i.side), inside, .Dark) { k => .Import(.Side(IMPORT_SIDES[k])) }
+            if !i.is_sheet { check(mut v, "trims", "Trim the empty edges", i.trims, .Import(.Trims(!i.trims))) }
+            check(mut v, "outlines", "Add a dark outline", i.outlines, .Import(.Outlines(!i.outlines)))
+            ui.kit.divider_h(mut v, "h3", .Dark)
+            head(mut v, "colours", "Colours")
+            if !i.game.is_empty() { ui.kit.segments(mut v, "whose", ["From the picture", "From your sprites"], if i.uses_game { 1 } else { 0 }, inside, .Dark) { k => .Import(.Game(k == 1)) } }
+            if !i.uses_game {
+                let most: Vec<str> = [if n == 0 { "All" } else { "$n" } for n in IMPORT_COLOURS]
+                ui.kit.segments(mut v, "most", most, place_of(IMPORT_COLOURS, i.colours), inside, .Dark) { k => .Import(.Colours(IMPORT_COLOURS[k])) }
+            }
+            v.row("inks", ui.Box { h: fixed_pt(22.0), gap: 4.0, align: .Center }) { mut v =>
+                for k in 0..std.num.min(i.inks.len(), 11) { v.row_ix(k, ui.Box { w: fixed_pt(21.0), h: fixed_pt(21.0), style: v.style(ui.Style { bg: .Some(color_of(i.inks[k])), radius: 3.0, border_w: 1.0, border: .Some(t.subtle.with_alpha(0.5)) }) }) { mut _v => } }
+                if i.inks.len() > 11 { words(mut v, "more", "+", 12.0, ui.FACE_REGULAR, t.muted) }
+            }
+        }
+        ui.kit.divider_h(mut v, "line", .Dark)
+        v.col("end", ui.Box { gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            if i.refused != "" { v.text_box("why", i.refused, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) })) }
+            ui.kit.button(mut v, "add", "Add to the project", ui.kit.ButtonStyle { kind: .Primary, fill: true }, .Dark, .AddImport)
+            ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost, fill: true }, .Dark, .CloseImport)
+        }
+    }
+}

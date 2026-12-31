@@ -708,6 +708,26 @@ Below the canvas are the frames of an animation, or all that the picture has. In
 
 A picture without a `.sprite` file can be drawn on too, and becomes a sprite when you give the size of its frames. A frame can have 256 pixels on a side. Adding, removing or resizing frames puts them all in one row; the editor refuses that if a second `.sprite` file uses the same picture. It writes `.sprite` files with one animation on each line, and leaves keys that it does not know as they are.
 
+### A sprite from a picture
+
+The plus above the list also takes a picture or a photo: PNG, JPEG, GIF, WebP, BMP, TGA or TIFF, from anywhere, and never changed. "Choose a file…" opens the system's own window (on Linux with `zenity` or `kdialog`), or paste a path. HEIC photos have to be exported as JPEG first. For a picture that is among the assets already, open it and press "Make a small sprite from it…".
+
+The picture and the sprite are side by side, and the sprite follows every change on the right:
+
+| | |
+|---|---|
+| Take the background away | What looks like the colour at the edges, from the edges inwards. A click on the picture takes another colour. Reach is how different it may look: more takes shadows too. "Also in the holes" does not stop at what is in front |
+| Pixels on the longer side | "As is" keeps the size, for a picture that is pixel art already, up to 256 |
+| Trim, outline | An outline is within that size |
+| Colours | At most so many of the picture's own, or those that your sprites have |
+| Sheet of frames | Cut into columns and rows, which become an animation, `play`. Empty ones at the end are left out |
+
+Below, it stands beside your other sprites, as large as they are. "Add to the project" writes the `.sprite` file and its picture, and opens it to be [drawn on](#drawing-sprites). Until then nothing is written.
+
+```sh
+editor/editor examples/garden --offscreen --do "import ~/ladybird.jpg; pixels 24; colours 8; wait 2; print; screenshot /tmp/a.png; add; wait 2; print"
+```
+
 ### A project
 
 A project is the folder of a game's package. The editor needs to be told nothing else, because:

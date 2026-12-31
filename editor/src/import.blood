@@ -1,0 +1,535 @@
+/// A sprite from a picture: takes the background away, makes few and large pixels of it, and few colours. Nothing here reads a file.
+namespace editor
+
+/// A picture that is being made into a sprite, and how.
+struct Import {
+    /// Of the file, without its folder.
+    file: str
+    /// What the picture measures. `source` has fewer pixels if that is more than `SOURCE_SIDE`.
+    width: u32
+    height: u32
+    source: pulse.Pixels
+    /// The same, but not larger than `WORK_SIDE`: enough for one sprite, and fast.
+    small: pulse.Pixels
+    /// As it is typed. What the sprite will be called.
+    name: str
+    /// Cut into `columns` and `rows`, instead of one frame.
+    is_sheet: bool = false
+    columns: u32 = 1
+    rows: u32 = 1
+    /// Takes away what looks like `paper`, from the edges inwards.
+    clears: bool = true
+    paper: Ink
+    /// How different it may look, from 0 to 1.
+    reach: f32 = 0.3
+    /// Also where it is not connected to the edges.
+    everywhere: bool = false
+    /// The longest side of a frame. 0 leaves it as large as it is.
+    side: u32 = 24
+    trims: bool = true
+    outlines: bool = false
+    /// At most so many. 0 is all.
+    colours: u32 = 8
+    /// The colours of the project's sprites, if they are to be used instead.
+    game: Vec<Ink>
+    uses_game: bool = false
+    /// Another number after every change of the above.
+    rev: u64 = 1
+    made_of: u64 = 0
+    /// The frames in one row, or why there are none.
+    result: Option<pulse.Pixels> = .None
+    count: u32 = 1
+    trouble: str = ""
+    /// Why it could not be added.
+    refused: str = ""
+    /// The colours in it, the most used first, and no more than 65.
+    inks: Vec<Ink> = []
+}
+
+const IMPORT_SIDES: [u32; 6] = [16, 24, 32, 48, 64, 0]
+const IMPORT_COLOURS: [u32; 5] = [4, 8, 16, 32, 0]
+/// Frames in a row or a column of a sheet.
+const MOST_CELLS: u32 = 64
+priv const WORK_SIDE: u32 = 640
+priv const SOURCE_SIDE: u32 = 2048
+
+fn Import.new(file: str, name: str, move source: pulse.Pixels, move game: Vec<Ink>) -> Import {
+    let (width, height) = (source.width(), source.height())
+    if std.num.max(width, height) > SOURCE_SIDE { source = fit(source, SOURCE_SIDE) }
+    let small = fit(source, WORK_SIDE)
+    let (paper, is_clear) = border_of(small)
+    let i = Import { file: file.clone(), name: name.clone(), width, height, small, paper, clears: !is_clear, game, source: move source }
+    // Pixel art is small already.
+    if std.num.max(i.source.width(), i.source.height()) <= 64 {
+        i.side = 0
+        i.colours = 0
+    }
+    i
+}
+
+/// The colour that is most common at the edges, and whether they are mostly clear.
+fn border_of(p: pulse.Pixels) -> (Ink, bool) {
+    // Near colours count together, and are averaged.
+    let sums: Map<u32, [u64; 4]> = Map.new()
+    let clear = 0u64
+    let all = 0u64
+    let (w, h) = (p.width(), p.height())
+    for i in 0..2 * (w + h) {
+        let (x, y) = if i < w { (i, 0u32) } else if i < 2 * w { (i - w, h - 1) } else if i < 2 * w + h { (0u32, i - 2 * w) } else { (w - 1, i - 2 * w - h) }
+        let c = p.at(x, y)
+        all += 1
+        if c[3] < 128 {
+            clear += 1
+            continue
+        }
+        let key = (c[0].to_u32() >> 5 << 10) + (c[1].to_u32() >> 5 << 5) + (c[2].to_u32() >> 5)
+        let s = sums.get(key) ?? [0u64, 0, 0, 0]
+        for k in 0..3u64 { s[k] += c[k].to_u64() }
+        s[3] += 1
+        sums.insert(key, s)
+    }
+    let best = [0u64, 0, 0, 0]
+    for (_, s) in sums.entries() { if s[3] > best[3] { best = s } }
+    let n = std.num.max(best[3], 1)
+    (Ink { rgba: [(best[0] / n).to_u8(), (best[1] / n).to_u8(), (best[2] / n).to_u8(), 255] }, 2 * clear > all)
+}
+
+/// How different two colours look, about 0 to 1. Brightness counts less, so that a shadow on paper is still paper.
+fn difference(a: [u8; 4], b: [u8; 4]) -> f32 {
+    let (dr, dg, db) = (a[0].to_f32() - b[0].to_f32(), a[1].to_f32() - b[1].to_f32(), a[2].to_f32() - b[2].to_f32())
+    let light = 0.299 * dr + 0.587 * dg + 0.114 * db
+    let (cr, cb) = (dr - light, db - light)
+    std.f32.sqrt(0.2 * light * light + 0.5 * cr * cr + 0.32 * cb * cb) / 128.0
+}
+
+/// Makes everything clear that looks like `paper` and hangs together with an edge, or lies anywhere.
+fn clear_paper(mut p: pulse.Pixels, paper: Ink, reach: f32, everywhere: bool) {
+    let (w, h) = (p.width(), p.height())
+    let limit = 0.02 + reach * reach
+    let waiting: Vec<(u32, u32)> = []
+    if everywhere { for y in 0..h { for x in 0..w { if difference(p.at(x, y), paper.rgba) <= limit { p.set(x, y, CLEAR.rgba) } } } }
+    let seen: Vec<bool> = Vec.filled(w.to_u64() * h.to_u64(), false)
+    for x in 0..w { for y in [0u32, h - 1] { waiting.push((x, y)) } }
+    for y in 0..h { for x in [0u32, w - 1] { waiting.push((x, y)) } }
+    while !waiting.is_empty() {
+        let (x, y) = waiting.pop() catch { _ => return }
+        let at = y.to_u64() * w.to_u64() + x.to_u64()
+        if seen[at] { continue }
+        seen[at] = true
+        let c = p.at(x, y)
+        if c[3] >= 128 && difference(c, paper.rgba) > limit { continue }
+        p.set(x, y, CLEAR.rgba)
+        if x > 0 { waiting.push((x - 1, y)) }
+        if y > 0 { waiting.push((x, y - 1)) }
+        if x + 1 < w { waiting.push((x + 1, y)) }
+        if y + 1 < h { waiting.push((x, y + 1)) }
+    }
+}
+
+/// The smallest area with everything that can be seen, if there is anything.
+fn drawn_area(p: pulse.Pixels) -> Option<Area> {
+    let (left, top, right, bottom) = (p.width(), p.height(), 0u32, 0u32)
+    for y in 0..p.height() { for x in 0..p.width() {
+        if p.at(x, y)[3] < 128 { continue }
+        left = std.num.min(left, x)
+        top = std.num.min(top, y)
+        right = std.num.max(right, x + 1)
+        bottom = std.num.max(bottom, y + 1)
+    } }
+    if right <= left { return .None }
+    .Some(Area { x: left.to_i32(), y: top.to_i32(), w: (right - left).to_i32(), h: (bottom - top).to_i32() })
+}
+
+/// The same picture with fewer pixels. Each is the average of what it covers.
+fn shrink(p: pulse.Pixels, w: u32, h: u32) -> pulse.Pixels {
+    let out = pulse.Pixels.new(w, h)
+    for y in 0..h {
+        let (y0, y1) = span(y, h, p.height())
+        for x in 0..w {
+            let (x0, x1) = span(x, w, p.width())
+            let sum = [0u64, 0, 0, 0]
+            for j in y0..y1 { for i in x0..x1 {
+                let c = p.at(i, j)
+                // What is clear has no colour to give.
+                for k in 0..3u64 { sum[k] += c[k].to_u64() * c[3].to_u64() }
+                sum[3] += c[3].to_u64()
+            } }
+            let n = (y1 - y0).to_u64() * (x1 - x0).to_u64()
+            let a = std.num.max(sum[3], 1)
+            out.set(x, y, [((sum[0] + a / 2) / a).to_u8(), ((sum[1] + a / 2) / a).to_u8(), ((sum[2] + a / 2) / a).to_u8(), (sum[3] / n).to_u8()])
+        }
+    }
+    out
+}
+
+/// Which of `from` pixels the `i`th of `n` covers. At least one.
+priv fn span(i: u32, n: u32, r#from: u32) -> (u32, u32) {
+    let a = (i.to_u64() * r#from.to_u64() / n.to_u64()).to_u32()
+    let b = ((i.to_u64() + 1) * r#from.to_u64() / n.to_u64()).to_u32()
+    (a, std.num.max(b, a + 1))
+}
+
+/// Not larger than `side`, in the same proportions.
+fn fit(p: pulse.Pixels, side: u32) -> pulse.Pixels {
+    let (w, h) = fitted(p.width(), p.height(), side)
+    if (w, h) == (p.width(), p.height()) { p.clone() } else { shrink(p, w, h) }
+}
+
+priv fn fitted(w: u32, h: u32, side: u32) -> (u32, u32) {
+    let longest = std.num.max(w, h)
+    if side == 0 || longest <= side { return (w, h) }
+    (std.num.max((w * side + longest / 2) / longest, 1), std.num.max((h * side + longest / 2) / longest, 1))
+}
+
+/// Every pixel is there or not.
+priv fn harden(mut p: pulse.Pixels) {
+    for y in 0..p.height() { for x in 0..p.width() {
+        let c = p.at(x, y)
+        if c[3] < 110 { p.set(x, y, CLEAR.rgba) } else if c[3] < 255 { p.set(x, y, [c[0], c[1], c[2], 255]) }
+    } }
+}
+
+@derive(Copy)
+priv struct Shade { c: [u32; 3], n: u64 }
+
+/// At most `most` colours that stand for all that are in it.
+fn few_inks(p: pulse.Pixels, most: u32) -> Vec<Ink> {
+    let counts: Map<u32, u64> = Map.new()
+    let all = p.as_rgba()
+    for i in 0..all.len() / 4 {
+        if all[4 * i + 3] == 0 { continue }
+        let key = std.bytes.load_u32_le(all, 4 * i) & 0xffffff
+        counts.insert(key, (counts.get(key) ?? 0) + 1)
+    }
+    // Far more than can be told apart: near ones go together.
+    if counts.len() > 20_000 {
+        let fewer: Map<u32, u64> = Map.new()
+        for (key, n) in counts.entries() { fewer.insert(key & 0xf8f8f8, (fewer.get(key & 0xf8f8f8) ?? 0) + n) }
+        counts = move fewer
+    }
+    let shades: Vec<Shade> = [Shade { c: [k & 255, k >> 8 & 255, k >> 16 & 255], n } for (k, n) in counts.entries()]
+    // A map has no order, and the same picture should give the same sprite.
+    shades.sort_by { a, b => a.c.cmp(b.c) }
+    if shades.is_empty() { return [] }
+    let boxes: Vec<Vec<Shade>> = [move shades]
+    while boxes.len() < most.to_u64() {
+        let (best, channel, worth) = (0u64, 0u64, 0.0f64)
+        for i in 0..boxes.len() {
+            let (k, wide) = widest(boxes[i])
+            let n = 0u64
+            for s in boxes[i] { n += s.n }
+            // Small things with a colour of their own, such as an eye, should keep it.
+            let w = wide.to_f64() * wide.to_f64() * std.f64.sqrt(n.to_f64())
+            if w > worth { best = i; channel = k; worth = w }
+        }
+        if worth == 0.0 { break }
+        let b = std.mem.replace(mut boxes[best], [])
+        b.sort_by { x, y => x.c[channel].cmp(y.c[channel]) }
+        let (low, high) = (b[0].c[channel], b[b.len() - 1].c[channel])
+        let middle = (low + high) / 2
+        let first: Vec<Shade> = [s for s in b if s.c[channel] <= middle]
+        let second: Vec<Shade> = [s for s in b if s.c[channel] > middle]
+        boxes[best] = move first
+        boxes.push(move second)
+    }
+    let inks: Vec<Ink> = [average(b) for b in boxes]
+    // Then each goes to the middle of what is nearest to it.
+    let every: Vec<Shade> = []
+    for b in boxes { for s in b { every.push(s) } }
+    for _round in 0..4u32 {
+        let groups: Vec<Vec<Shade>> = [[] for _i in 0..inks.len()]
+        for s in every { groups[nearest(inks, [s.c[0].to_u8(), s.c[1].to_u8(), s.c[2].to_u8(), 255])].push(s) }
+        for i in 0..inks.len() { if !groups[i].is_empty() { inks[i] = average(groups[i]) } }
+    }
+    inks
+}
+
+/// The channel in which they differ most, and by how much.
+priv fn widest(b: [Shade]) -> (u64, u32) {
+    let (channel, wide) = (0u64, 0u32)
+    for k in 0..3u64 {
+        let (low, high) = (255u32, 0u32)
+        for s in b {
+            low = std.num.min(low, s.c[k])
+            high = std.num.max(high, s.c[k])
+        }
+        if high > low && high - low > wide { channel = k; wide = high - low }
+    }
+    (channel, wide)
+}
+
+priv fn average(b: [Shade]) -> Ink {
+    let sum = [0u64, 0, 0]
+    let n = 0u64
+    for s in b {
+        for k in 0..3u64 { sum[k] += s.c[k].to_u64() * s.n }
+        n += s.n
+    }
+    n = std.num.max(n, 1)
+    Ink { rgba: [((sum[0] + n / 2) / n).to_u8(), ((sum[1] + n / 2) / n).to_u8(), ((sum[2] + n / 2) / n).to_u8(), 255] }
+}
+
+/// The place of the one that looks most like it.
+fn nearest(inks: [Ink], c: [u8; 4]) -> u64 {
+    let (best, least) = (0u64, 0xffffffffu32)
+    for i in 0..inks.len() {
+        let d = 0u32
+        let o = inks[i].rgba
+        for k in 0..3u64 {
+            let by = if o[k] > c[k] { (o[k] - c[k]).to_u32() } else { (c[k] - o[k]).to_u32() }
+            d += [2u32, 4, 3][k] * by * by
+        }
+        if d < least { best = i; least = d }
+    }
+    best
+}
+
+fn recolour(mut p: pulse.Pixels, inks: [Ink]) {
+    if inks.is_empty() { return }
+    for y in 0..p.height() { for x in 0..p.width() {
+        let c = p.at(x, y)
+        if c[3] > 0 { p.set(x, y, inks[nearest(inks, c)].rgba) }
+    } }
+}
+
+/// Draws `ink` on every clear pixel beside one that is not, within the picture.
+fn outline_pixels(mut p: pulse.Pixels, ink: Ink) {
+    let before = p.clone()
+    for y in 0..p.height() { for x in 0..p.width() {
+        if before.at(x, y)[3] > 0 { continue }
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+            if ink_at(before, Spot { x: x.to_i32() + dx, y: y.to_i32() + dy }) is .Some(o) && o.rgba[3] > 0 { p.set(x, y, ink.rgba) }
+        }
+    } }
+}
+
+/// The darkest, if it is dark enough for an outline.
+priv fn outline_ink(inks: [Ink]) -> Ink {
+    let (best, least) = (opaque(PALETTE[0]), 200u32)
+    for i in inks {
+        let sum = i.rgba[0].to_u32() + i.rgba[1].to_u32() + i.rgba[2].to_u32()
+        if sum < least { best = i; least = sum }
+    }
+    best
+}
+
+/// A frame as it will be.
+fn Import.frame_size(i: Import) -> (u32, u32) {
+    let .Some(r) = i.result else { return (0, 0) }
+    (r.width() / i.count, r.height())
+}
+
+/// What the panel asks for.
+enum Setting {
+    Name(str), Sheet(bool), Columns(i32), Rows(i32), Clears(bool), Paper(Ink), Reach(f32), Everywhere(bool)
+    Side(u32), Trims(bool), Outlines(bool), Colours(u32), Game(bool)
+}
+
+fn Import.apply(mut i: Import, move s: Setting) {
+    match move s {
+        .Name(name) => {
+            // The sprite stays the same.
+            i.name = move name
+            i.refused = ""
+            return
+        }
+        .Sheet(yes) => {
+            i.is_sheet = yes
+            if yes && i.columns == 1 && i.rows == 1 { i.guess_cells() }
+        }
+        .Columns(by) => { i.columns = stepped(i.columns, by) }
+        .Rows(by) => { i.rows = stepped(i.rows, by) }
+        .Clears(yes) => { i.clears = yes }
+        .Paper(ink) => {
+            i.paper = ink
+            i.clears = true
+        }
+        .Reach(r) => { i.reach = std.f32.clamp(r, 0.0, 1.0) }
+        .Everywhere(yes) => { i.everywhere = yes }
+        .Side(n) => { i.side = n }
+        .Trims(yes) => { i.trims = yes }
+        .Outlines(yes) => { i.outlines = yes }
+        .Colours(n) => { i.colours = n }
+        .Game(yes) => { i.uses_game = yes }
+    }
+    i.rev += 1
+}
+
+priv fn stepped(n: u32, by: i32) -> u32 { std.num.clamp(n.to_i32() + by, 1, MOST_CELLS.to_i32()).to_u32() }
+
+/// The frame that is shown after so many seconds.
+fn Import.shown(i: Import, seconds: f64) -> u32 { ((seconds * 10.0).to_u64() % i.count.to_u64()).to_u32() }
+fn Import.frame(i: Import, k: u32) -> Option<pulse.Pixels> {
+    let .Some(r) = i.result else { return .None }
+    let w = r.width() / i.count
+    .Some(r.crop(k * w, 0, w, r.height()))
+}
+
+/// Makes the sprite, if anything has changed since the last time. True if it has.
+fn Import.work(mut i: Import) -> bool {
+    if i.made_of == i.rev { return false }
+    i.made_of = i.rev
+    i.trouble = ""
+    i.result = .None
+    i.inks = []
+    if i.side == 0 && i.source.width() != i.width {
+        i.trouble = "${i.width} × ${i.height} pixels are too many to take as they are."
+        return true
+    }
+    let frames: Vec<pulse.Pixels> = if i.is_sheet { i.cells() } else { [i.single()] }
+    let is_empty = true
+    for f in frames { if drawn_area(f) is .Some(_) { is_empty = false } }
+    if is_empty {
+        i.trouble = "Nothing is left. Take less of the background away."
+        return true
+    }
+    let (w, h) = (frames[0].width(), frames[0].height())
+    if w > MAX_SIDE || h > MAX_SIDE {
+        i.trouble = "That is $w × $h pixels, and a frame can have $MAX_SIDE on a side."
+        return true
+    }
+    if w.to_u64() * frames.len() > pulse.MAX_TEXTURE_SIDE.to_u64() {
+        i.trouble = "${frames.len()} frames of $w pixels do not fit in one picture."
+        return true
+    }
+    let sheet = pulse.Pixels.new(w * frames.len().to_u32(), h)
+    for k in 0..frames.len() { put(mut sheet, frames[k], (k.to_u32() * w).to_i32(), 0, false) }
+    if i.uses_game && !i.game.is_empty() { recolour(mut sheet, i.game) } else if i.colours > 0 { recolour(mut sheet, few_inks(sheet, i.colours)) }
+    if i.outlines {
+        let ink = outline_ink(inks_of(sheet, 64))
+        for k in 0..frames.len() {
+            // One frame at a time, or the outline would go over into the next.
+            let f = sheet.crop(k.to_u32() * w, 0, w, h)
+            outline_pixels(mut f, ink)
+            put(mut sheet, f, (k.to_u32() * w).to_i32(), 0, false)
+        }
+    }
+    i.count = frames.len().to_u32()
+    i.inks = inks_of(sheet, 65)
+    i.result = .Some(move sheet)
+    true
+}
+
+priv fn Import.single(i: Import) -> pulse.Pixels {
+    // As large as it is, it has to be the real one.
+    let p = if i.side == 0 { i.source.clone() } else { i.small.clone() }
+    if i.clears { clear_paper(mut p, i.paper, i.reach, i.everywhere) }
+    if i.trims { if drawn_area(p) is .Some(a) { p = p.crop(a.x.to_u32(), a.y.to_u32(), a.w.to_u32(), a.h.to_u32()) } }
+    i.finish(p)
+}
+
+/// To its size, with room for an outline.
+priv fn Import.finish(i: Import, p: pulse.Pixels) -> pulse.Pixels {
+    let edge: u32 = if i.outlines && !i.is_sheet { 1 } else { 0 }
+    let out = fit(p, if i.side == 0 { 0 } else { i.side - 2 * edge })
+    harden(mut out)
+    if edge == 0 { return out }
+    let wide = pulse.Pixels.new(out.width() + 2, out.height() + 2)
+    put(mut wide, out, 1, 1, false)
+    wide
+}
+
+/// The frames of a sheet, row after row. Clear ones at the end are left out.
+priv fn Import.cells(i: Import) -> Vec<pulse.Pixels> {
+    let p = i.source.clone()
+    let (w, h) = (p.width() / i.columns, p.height() / i.rows)
+    if w == 0 || h == 0 { return [] }
+    if i.side == 0 && std.num.max(w, h) > MAX_SIDE { return [pulse.Pixels.filled(w, h, [0, 0, 0, 255])] }
+    if i.clears { clear_paper(mut p, i.paper, i.reach, i.everywhere) }
+    let out: Vec<pulse.Pixels> = []
+    for r in 0..i.rows { for c in 0..i.columns { out.push(i.finish(p.crop(c * w, r * h, w, h))) } }
+    while out.len() > 1 && drawn_area(out[out.len() - 1]) is .None { let _ = try out.pop() }
+    out
+}
+
+/// What a sheet of this shape probably is: square frames side by side.
+fn Import.guess_cells(mut i: Import) {
+    let (w, h) = (i.source.width(), i.source.height())
+    if w > h && w % h == 0 { i.columns = std.num.min(w / h, MOST_CELLS) }
+    if h > w && h % w == 0 { i.rows = std.num.min(h / w, MOST_CELLS) }
+}
+
+/// The animations that the sprite begins with.
+fn Import.animations(i: Import) -> Vec<pulse.Animation> { if i.count > 1 { [pulse.Animation { name: "play", frames: [f for f in 0..i.count] }] } else { [] } }
+
+/// A picture's own name as one for a sprite.
+fn plain_name(file: str) -> str {
+    let out = ""
+    for c in without_ending(base_name(file)).chars() {
+        let n: u32 = c
+        if n >= 97 && n <= 122 || n >= 65 && n <= 90 || n >= 48 && n <= 57 { out.push_char(c) } else if out != "" && !out.ends_with("_") { out.push("_") }
+    }
+    let end = if out.ends_with("_") { out.len() - 1 } else { out.len() }
+    if end == 0 { "picture" } else { out[0..end].lower() }
+}
+
+/// How a photo has to be turned, from 1 to 8: phones write that into a JPEG instead of turning it.
+fn orientation_of(bytes: [u8]) -> u32 {
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 { return 1 }
+    let at = 2u64
+    while at + 4 <= bytes.len() && bytes[at] == 0xff {
+        let len = std.bytes.load_u16_be(bytes, at + 2).to_u64()
+        if bytes[at + 1] == 0xda || len < 2 { return 1 }
+        if bytes[at + 1] == 0xe1 && len >= 16 && at + 2 + len <= bytes.len() && bytes[at + 4] == 'E' && bytes[at + 5] == 'x' {
+            return tiff_orientation(bytes[at + 10..at + 2 + len])
+        }
+        at += 2 + len
+    }
+    1
+}
+
+priv fn tiff_orientation(t: [u8]) -> u32 {
+    if t.len() < 8 { return 1 }
+    let big = t[0] == 'M'
+    let start = if big { std.bytes.load_u32_be(t, 4) } else { std.bytes.load_u32_le(t, 4) }
+    if start.to_u64() + 2 > t.len() { return 1 }
+    let n = two(t, start.to_u64(), big)
+    for k in 0..n.to_u64() {
+        let at = start.to_u64() + 2 + 12 * k
+        if at + 12 > t.len() { return 1 }
+        if two(t, at, big) == 0x112 {
+            let v = two(t, at + 8, big)
+            return if v >= 1 && v <= 8 { v } else { 1 }
+        }
+    }
+    1
+}
+
+priv fn two(t: [u8], at: u64, big: bool) -> u32 { if big { std.bytes.load_u16_be(t, at).to_u32() } else { std.bytes.load_u16_le(t, at).to_u32() } }
+
+/// Turned and mirrored as `orientation_of` says.
+fn turned(p: pulse.Pixels, how: u32) -> pulse.Pixels {
+    let (w, h) = (p.width(), p.height())
+    let out = if how >= 5 { pulse.Pixels.new(h, w) } else { pulse.Pixels.new(w, h) }
+    for y in 0..h { for x in 0..w {
+        let (a, b) = match how {
+            2 => (w - 1 - x, y)
+            3 => (w - 1 - x, h - 1 - y)
+            4 => (x, h - 1 - y)
+            5 => (y, x)
+            6 => (h - 1 - y, x)
+            7 => (h - 1 - y, w - 1 - x)
+            8 => (y, w - 1 - x)
+            _ => (x, y)
+        }
+        out.set(a, b, p.at(x, y))
+    } }
+    out
+}
+
+/// The colour at a place in the square that shows the picture, from 0 to 1.
+fn Import.paper_at(i: Import, x: f32, y: f32) -> Option<Ink> {
+    let (w, h) = (i.small.width(), i.small.height())
+    let a = picture_rect(w, h, 1.0)
+    let (px, py) = ((x - a.x) / a.w * w.to_f32(), (y - a.y) / a.h * h.to_f32())
+    if px < 0.0 || py < 0.0 || px >= w.to_f32() || py >= h.to_f32() { return .None }
+    let c = i.small.at(px.to_u32(), py.to_u32())
+    if c[3] < 128 { .None } else { .Some(Ink { rgba: [c[0], c[1], c[2], 255] }) }
+}
+
+/// What becomes of the picture, in a line.
+fn Import.line(i: Import) -> str {
+    let (w, h) = i.frame_size()
+    let made = if i.result is .None { i.trouble.clone() } else { "${i.count} of $w × $h pixels, ${if i.inks.len() > 64 { "more than 64" } else { "${i.inks.len()}" }} colours" }
+    "${i.file}, ${i.width} × ${i.height}, will be ${i.name}.sprite: $made${if i.refused == "" { "" } else { "\nnot added: ${i.refused}" }}"
+}

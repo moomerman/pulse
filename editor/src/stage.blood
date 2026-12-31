@@ -53,7 +53,7 @@ fn wait(stage: u64) -> bool needs { std.sys.Clock, std.sys.Stdio, ui.WindowHost,
 }
 
 /// Draws, after what the sprites need.
-fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Fs, ui.WindowHost } {
+fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let changed = st.workshop.turn(mut st.e, st.desk.window)
     let size = st.desk.scene.draft.vp()
     let scale = st.desk.window.pixel_size().w.to_f32() / std.f32.max(size.w, 1.0)
@@ -64,7 +64,7 @@ fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Fs, ui.Windo
 }
 
 /// The rest of a turn: the game's part if there is one, and drawing.
-fn Stage.work(mut st: Stage) needs { std.sys.Fs, std.sys.Process, wire.Posix, ui.WindowHost } {
+fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, wire.Posix, ui.WindowHost } {
     let .Some(s) = std.hot.try_box_take<supervisor.Session>(st.session) else {
         st.show(true, false)
         return

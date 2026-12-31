@@ -16,16 +16,29 @@ struct Workshop {
     /// Of `inks`.
     inks_of: Seen = Seen {}
     previewed: u64 = 0
+    /// The system's window to choose a file, while it is open.
+    chooser: Option<Chooser> = .None
+    /// Another number for each picture that is imported.
+    imports: u64 = 0
+    /// What the images of the import show.
+    source: str = ""
+    made: str = ""
+    beside: str = ""
     began: u64 = 0
 }
 
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns() } }
 
+fn Workshop.close(move w: Workshop) needs { std.sys.Process } {
+    let Workshop { chooser, .. } = move w
+    if move chooser is .Some(c) { c.close() }
+}
+
 /// Does what has been asked for, and saves. True if the window has to be drawn again.
-fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
-    let new = false
+fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost } {
+    let new = w.turn_import(mut e)
     if e.to_clipboard.take() is .Some(text) { let _ = window.clipboard_write(text) }
-    let made = false
+    let made = new
     if e.creating {
         e.creating = false
         new = true
@@ -61,7 +74,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
         }
     }
     e.seconds = (std.perf.now_ns() - w.began).to_f64() / 1.0e9
-    let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else { 0 }
+    let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else if e.import_front && e.importing is .Some(i) { i.shown(e.seconds).to_u64() } else { 0 }
     if k != w.previewed {
         w.previewed = k
         new = true
@@ -76,12 +89,86 @@ priv fn Workshop.add_tab(mut w: Workshop, mut e: Editor, move d: Doc) needs { st
     e.go_to_tab(.Some(e.docs.len() - 1))
 }
 
+/// The part of a sprite from a picture. True if the window has to be drawn again.
+priv fn Workshop.turn_import(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let new = false
+    let asked = std.mem.replace(mut e.choosing, false)
+    let kept: Option<Chooser> = match move w.chooser.take() {
+        // Another click while it is open does nothing.
+        .Some(c) => match move c.turn() {
+            .Open => .Some(move c)
+            .Chosen(path) => {
+                c.close()
+                e.wanted_picture = .Some(move path)
+                .None
+            }
+            .Nothing => {
+                c.close()
+                .None
+            }
+            .Missing => {
+                c.close()
+                e.say_no_chooser()
+                new = true
+                .None
+            }
+        }
+        .None => {
+            let c: Option<Chooser> = if asked { Chooser.start("Choose a picture for a sprite", "public.image", PICTURE_ENDINGS) } else { .None }
+            if asked && c is .None {
+                e.say_no_chooser()
+                new = true
+            }
+            move c
+        }
+    }
+    if move std.mem.replace(mut w.chooser, move kept) is .Some(old) { old.close() }
+    if e.wanted_picture.take() is .Some(typed) {
+        new = true
+        let path = whole_path(typed, std.sys.Env.var("HOME") ?? "/", w.library.folder)
+        try {
+            let p = read_picture(path)?
+            let i = Import.new(base_name(path), w.library.free_name(plain_name(path)), move p, w.library.inks())
+            w.imports += 1
+            e.refused = ""
+            e.importing = .Some(move i)
+            e.go_to_import()
+        } catch { NoDoc { why } => e.complain(why) }
+    }
+    if e.importing.take() is .Some(i) {
+        if i.work() { new = true }
+        if e.adding && i.result is .Some(sheet) {
+            new = true
+            try {
+                w.add_tab(mut e, w.library.add(i.name, sheet.clone(), i.count, i.animations())?)
+                e.studio.tool = .Pencil
+            } catch { NoDoc { why } => {
+                i.refused = why
+                e.importing = .Some(move i)
+            } }
+        } else {
+            if e.adding { i.refused = "There is no sprite to add yet." }
+            e.importing = .Some(move i)
+        }
+    }
+    e.adding = false
+    new
+}
+
+/// Beside the form, if it is there.
+priv fn Editor.complain(mut e: Editor, why: str) {
+    if e.new_sprite.take() is .Some(n) { e.new_sprite = .Some(NewSprite { trouble: why.clone(), ..n }) } else { e.refused = why.clone() }
+}
+
+priv fn Editor.say_no_chooser(mut e: Editor) { e.complain("This system has no window to choose a file (zenity or kdialog). Paste its path instead.") }
+
 /// Brings the images up to what is to be drawn.
 fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost } {
     if e.pictures.icons.is_empty() {
         for i in 0..icon_count() { e.pictures.icons.push(upload(mut window, .none(), thumbnail(icon_pixels(i), ICON_SIDE * icon_zoom(e.scale)))) }
     }
     w.paint_items(mut e, mut window)
+    if e.import_front { w.paint_import(mut e, mut window, middle) }
     let .Some(i) = e.front else { return }
     let of = Seen { name: e.docs[i].name.clone(), rev: e.docs[i].rev }
     if w.inks_of != of && e.docs[i].stroke is .None {
@@ -101,6 +188,44 @@ fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle:
     let behind: Option<pulse.Pixels> = if before is .Some(b) { .Some(art.pixels(b)) } else { .None }
     let bytes = canvas_pixels(art.pixels(strip[at]), behind, cell, e.studio.grid)
     e.pictures.canvas = window.replace_image(e.pictures.canvas, bytes, (art.width() * cell).to_u64(), (art.height() * cell).to_u64())
+}
+
+/// The picture for a square of that side, which the window stretches the rest of the way. Pixel art keeps its edges.
+priv fn source_pixels(p: pulse.Pixels, side: u32) -> pulse.Pixels {
+    let k = side / std.num.max(p.width(), p.height())
+    if k >= 2 && std.num.max(p.width(), p.height()) <= 256 { enlarged(p, k) } else { fit(p, side) }
+}
+
+priv fn Workshop.paint_import(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost } {
+    let .Some(i) = e.importing else { return }
+    let side = std.num.max((import_side(middle) * e.scale).to_u32(), 1)
+    let source = "${w.imports} $side"
+    if w.source != source {
+        w.source = move source
+        e.pictures.source = upload(mut window, e.pictures.source, source_pixels(i.source, side))
+    }
+    let k = i.shown(e.seconds)
+    let .Some(p) = i.frame(k) else { return }
+    let made = "${w.imports} ${i.rev} $k $side"
+    if w.made != made {
+        w.made = move made
+        let cell = made_cell(side, p.width(), p.height())
+        e.pictures.made = window.replace_image(e.pictures.made, canvas_pixels(p, .None, cell, true), (p.width() * cell).to_u64(), (p.height() * cell).to_u64())
+    }
+    let beside_now = "${w.imports} ${i.rev} $side ${e.items.len()}"
+    if w.beside != beside_now {
+        w.beside = move beside_now
+        let others: Vec<pulse.Pixels> = []
+        for item in e.items { if others.len() < 4 && item.first is .Some(f) { others.push(f.clone()) } }
+        let first = i.frame(0) ?? p.clone()
+        let row = beside(others, first)
+        let (width, height) = (2.0 * import_side(middle) * e.scale - 90.0 * e.scale, BESIDE * e.scale)
+        let zoom = std.f32.min(std.f32.min(width / row.width().to_f32(), height / row.height().to_f32()), 4.0 * e.scale)
+        let image = if zoom >= 1.0 { enlarged(row, zoom.to_u32()) } else { shrink(row, std.f32.max(row.width().to_f32() * zoom, 1.0).to_u32(), std.f32.max(row.height().to_f32() * zoom, 1.0).to_u32()) }
+        e.pictures.beside = upload(mut window, e.pictures.beside, image)
+        e.pictures.beside_w = image.width()
+        e.pictures.beside_h = image.height()
+    }
 }
 
 priv fn upload(mut window: ui.Window, id: ui.ImageId, p: pulse.Pixels) -> ui.ImageId needs { ui.WindowHost } {

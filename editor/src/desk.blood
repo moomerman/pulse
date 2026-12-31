@@ -134,6 +134,12 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             e.new_sprite = .Some(NewSprite { name, side })
             e.creating = true
         }
+        .Import(path) => { e.wanted_picture = .Some(path) }
+        .Setting(s) => { if e.importing.take() is .Some(i) {
+            i.apply(s.clone())
+            e.importing = .Some(move i)
+        } }
+        .AddImport => { e.adding = true }
         .Do(what) => e.carry_out(what)
         .Size { w, h } => {
             e.type_in(.Width, w)

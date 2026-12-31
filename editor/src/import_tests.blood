@@ -1,0 +1,224 @@
+namespace editor
+
+const PAPER: [u8; 4] = [230, 220, 190, 255]
+const RED: [u8; 4] = [200, 30, 30, 255]
+
+/// Paper of 80 by 60 that is a little darker below, with a red box of 40 by 20 at 20, 30, and a hole of 8 by 8 in it.
+priv fn photo() -> pulse.Pixels {
+    let p = pulse.Pixels.new(80, 60)
+    for y in 0..60u32 { for x in 0..80u32 {
+        let shade = (y / 6).to_u8()
+        let in_box = x >= 20 && x < 60 && y >= 30 && y < 50
+        let in_hole = x >= 36 && x < 44 && y >= 36 && y < 44
+        p.set(x, y, if in_box && !in_hole { RED } else { [PAPER[0] - shade, PAPER[1] - shade, PAPER[2] - shade, 255] })
+    } }
+    p
+}
+
+priv fn importing(move p: pulse.Pixels) -> Import {
+    let i = Import.new("box.jpg", "box", move p, [opaque(0xff0000), opaque(0x0000ff)])
+    let _ = i.work()
+    i
+}
+
+priv fn remade(i: Import, all: [Setting]) -> Import {
+    let out = i.clone()
+    for s in all { out.apply(s.clone()) }
+    let _ = out.work()
+    out
+}
+
+test "paper goes, what is on it is trimmed, and it has the size that was asked for" {
+    let i = importing(photo())
+    assert i.trouble == "" && i.frame_size() == (24, 12) && i.count == 1 && i.animations().is_empty()
+    let .Some(p) = i.frame(0) else { assert false }
+    assert p.at(0, 0) == RED && p.at(23, 11) == RED
+    // The hole is not connected to the edges.
+    assert p.at(12, 6)[3] == 255
+    let j = remade(i, [.Everywhere(true)])
+    assert j.frame(0) is .Some(q) && q.at(12, 6)[3] == 0 && q.at(0, 0) == RED
+    let j = remade(i, [.Trims(false)])
+    assert j.frame_size() == (24, 18) && j.frame(0) is .Some(q) && q.at(0, 0)[3] == 0
+    let j = remade(i, [.Clears(false)])
+    assert j.frame_size() == (24, 18) && j.frame(0) is .Some(q) && q.at(0, 0)[3] == 255
+}
+
+test "work is done once for every change, and a name is none" {
+    let i = importing(photo())
+    assert !i.work()
+    i.apply(.Name("crate"))
+    assert !i.work() && i.name == "crate"
+    i.apply(.Reach(0.4))
+    assert i.work() && !i.work()
+}
+
+test "a line says what it will be" {
+    assert importing(photo()).line().starts_with("box.jpg, 80 × 60, will be box.sprite: 1 of 24 × 12 pixels, ")
+}
+
+test "when nothing is left, it says so" {
+    let i = remade(importing(photo()), [.Reach(1.0), .Everywhere(true), .Paper(Ink { rgba: RED })])
+    assert i.result is .None && i.trouble.contains("Nothing is left")
+    let j = remade(i, [.Reach(0.1)])
+    assert j.trouble == "" && j.result is .Some(_)
+}
+
+test "an outline is inside the size, and only on what was clear" {
+    let i = remade(importing(photo()), [.Outlines(true)])
+    let .Some(p) = i.frame(0) else { assert false }
+    assert (p.width(), p.height()) == (24, 13)
+    assert p.at(0, 0)[3] == 0 && p.at(1, 1) == RED && p.at(1, 0)[3] == 255 && p.at(1, 0) != RED
+}
+
+test "colours are few, or those of the sprites" {
+    let p = pulse.Pixels.new(32, 32)
+    for y in 0..32u32 { for x in 0..32u32 { p.set(x, y, [(8 * x).to_u8(), (8 * y).to_u8(), 90, 255]) } }
+    for n in [2u32, 5, 9] {
+        let inks = few_inks(p, n)
+        assert inks.len() == n.to_u64() && few_inks(p, n) == inks
+    }
+    // No more than there are.
+    assert few_inks(pulse.Pixels.filled(4, 4, RED), 8) == [Ink { rgba: RED }]
+    let i = importing(photo())
+    assert remade(i, [.Colours(1), .Everywhere(true)]).inks == [Ink { rgba: RED }]
+    assert remade(i, [.Game(true), .Everywhere(true)]).inks == [opaque(0xff0000)]
+}
+
+test "a few pixels of another colour keep it" {
+    let p = pulse.Pixels.filled(40, 40, RED)
+    p.set(3, 3, [255, 255, 255, 255])
+    for x in 0..20u32 { for y in 0..40u32 { p.set(x + 20, y, [190, 40, 35, 255]) } }
+    assert few_inks(p, 2).contains(Ink { rgba: [255, 255, 255, 255] })
+}
+
+test "a sheet is cut into frames, without the empty ones at the end" {
+    // Two rows of three, the last one empty.
+    let p = pulse.Pixels.filled(30, 20, [255, 0, 255, 255])
+    for k in 0..5u32 { for y in 2..8u32 { for x in 3..7u32 { p.set(k % 3 * 10 + x, k / 3 * 10 + y, [(40 * k).to_u8(), 200, 0, 255]) } } }
+    let i = importing(move p)
+    assert i.side == 0 && i.colours == 0
+    let i = remade(i, [.Sheet(true), .Columns(2), .Rows(1)])
+    assert i.count == 5 && i.frame_size() == (10, 10)
+    for k in 0..5u32 { assert i.frame(k) is .Some(f) && f.at(0, 0)[3] == 0 && f.at(3, 2) == [(40 * k).to_u8(), 200u8, 0, 255] }
+    let all = i.animations()
+    assert all.len() == 1 && all[0].frames == [0u32, 1, 2, 3, 4]
+    assert i.shown(0.25) == 2 && i.shown(0.5) == 0
+    // Squares are the first guess.
+    assert remade(importing(pulse.Pixels.filled(64, 16, RED)), [.Clears(false), .Sheet(true)]).count == 4
+}
+
+test "what is too large as it is says so" {
+    let i = remade(importing(pulse.Pixels.filled(300, 10, RED)), [.Side(0), .Clears(false)])
+    assert i.result is .None && i.trouble.contains("300")
+    let j = remade(importing(pulse.Pixels.filled(3000, 10, RED)), [.Side(0), .Clears(false)])
+    assert j.result is .None && j.trouble.contains("3000 × 10")
+    assert remade(j, [.Side(32)]).frame_size() == (32, 1)
+}
+
+test "a click takes the colour under it" {
+    let i = importing(photo())
+    // The picture is wider than high, so there is nothing at the top.
+    assert i.paper_at(0.5, 0.05) is .None
+    assert i.paper_at(0.3, 0.6) == .Some(Ink { rgba: RED })
+}
+
+test "names come from files, and paths as people paste them" {
+    assert plain_name("My Photo (3).JPG") == "my_photo_3" && plain_name("été.png") == "t" && plain_name("...") == "picture"
+    let all = [("  /a/b c.png\n", "/a/b c.png"), ("'/a/b.png'", "/a/b.png"), ("file:///a/b%20c.png", "/a/b c.png"), ("~/x.png", "/me/x.png"), ("/a/b\\ c.png", "/a/b c.png"), ("sky.png", "/game/assets/sky.png")]
+    for (typed, path) in all { assert whole_path(typed, "/me", "/game/assets") == path }
+}
+
+test "a photo is turned as its camera says" {
+    let p = pulse.Pixels.new(3, 2)
+    p.set(2, 0, RED)
+    // The upper right corner goes to the lower right when turned clockwise.
+    let t = turned(p, 6)
+    assert (t.width(), t.height()) == (2, 3) && t.at(1, 2) == RED
+    let t = turned(p, 8)
+    assert t.at(0, 0) == RED
+    assert turned(p, 3).at(0, 1) == RED && turned(p, 2).at(0, 0) == RED
+    let little: [u8; 38] = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
+    let big: [u8; 38] = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 'E', 'x', 'i', 'f', 0, 0, 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 8, 0, 0, 0, 0, 0, 0]
+    assert orientation_of(little) == 6 && orientation_of(big) == 8
+    // Cut short anywhere, it is just upright.
+    for n in 0..30u64 { assert orientation_of(little[0..n]) == 1 }
+}
+
+priv fn why_not(b: [u8]) -> str { match try decode_picture("a.x", b) { .Ok(_) => "", .Err(e) => e.why } }
+
+test "other formats are read, and what cannot be is told" {
+    let ppm = b"P6\n2 1\n255\n\xc8\x1e\x1e\x00\x00\xff"
+    let p = decode_picture("a.ppm", ppm)?
+    assert (p.width(), p.height()) == (2, 1) && p.at(0, 0) == RED
+    assert why_not(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00").contains("HEIC") && why_not(b"hello").contains("no picture")
+}
+
+test "it goes into the project under a free name, and the pixel editor opens it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-import")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = Library { folder: "${dir.path()}/assets", staging: "${dir.path()}/out" }
+        let i = importing(photo())
+        assert l.free_name("box") == "box"
+        let .Some(sheet) = i.result else { assert false }
+        let d = l.add("box", sheet.clone(), 1, [])?
+        assert d.art.count() == 1 && l.open("box.sprite")?.art.sheet == sheet && l.free_name("box") == "box_2"
+        let _ = l.look(true)
+        assert l.inks().len() >= 1
+        let two = l.add("two", pulse.Pixels.filled(8, 4, RED), 2, [pulse.Animation { name: "play", frames: [0, 1] }])?
+        assert two.art.count() == 2 && two.art.width() == 4
+        assert (try l.add("two", pulse.Pixels.new(1, 1), 1, [])) is .Err(_)
+        assert read_picture(l.path("two.png"))?.width() == 8 && (try read_picture(l.path("none.png"))) is .Err(_)
+    }
+}
+
+test "the program that chooses a file is told what for" {
+    let mac = chooser_words(true, "Choose", "public.image", ["png"])
+    assert mac[3].contains("public.image") && mac[3].contains("Choose")
+    assert chooser_words(false, "Choose", "public.image", ["png", "jpg"])[1].contains("*.png *.PNG *.jpg *.JPG")
+}
+
+priv fn panel() -> ui.Id { ui.key("root").child("body").child("importing") }
+
+test "the screen has the picture and the sprite in every window, and its buttons work" {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 }, importing: .Some(importing(photo())) }
+    e.go_to_import()
+    assert e.import_front && !e.shows_game()
+    for (w, h) in [(1344.0f32, 754.0f32), (700.0, 500.0), (2400.0, 1300.0), (300.0, 200.0)] {
+        let scene = ui.Scene.open<Msg>(1024, w, h)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+        let .Some(a) = scene.rect_of(source_id()) else { assert false }
+        let .Some(b) = scene.rect_of(import_id().child("both").child("sprite").child("made")) else { assert false }
+        assert a.w == a.h && a.w == b.w && a.y == b.y && a.x + a.w < b.x && scene.rect_of(game_id()) is .None
+        if w < 700.0 { continue }
+        let .Some(add) = scene.rect_of(panel().child("end").child("add")) else { assert false }
+        assert add.y + add.h <= h
+        scene.input_with(mut e, .Activate { id: panel().child("end").child("add") }, draw, on)
+        assert e.adding
+        e.adding = false
+        // Further down it has to be scrolled to.
+        if h < 700.0 { continue }
+        let was = if e.importing is .Some(i) { i.outlines } else { false }
+        scene.input_with(mut e, .Activate { id: panel().child("panel").child("outlines").child("action") }, draw, on)
+        assert e.importing is .Some(i) && i.outlines != was
+    }
+    // The game's tab leaves it as it is.
+    e.go_to_tab(.None)
+    assert e.importing is .Some(_) && e.shows_game()
+    e.go_to_import()
+    e.close_import()
+    assert e.importing is .None && e.shows_game()
+}
+
+test "the plus also leads to a picture" {
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 }, new_sprite: .Some(NewSprite { path: "~/a.png" }) }
+    let scene = ui.Scene.open<Msg>(1024, 1344.0, 754.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let form = ui.key("root").child("body").child("list").child("new")
+    scene.input_with(mut e, .Activate { id: form.child("choose") }, draw, on)
+    assert e.choosing
+    let _ = on(mut e, .TakePath, ui.Cmds.new<Msg>())
+    assert e.wanted_picture == .Some("~/a.png")
+}

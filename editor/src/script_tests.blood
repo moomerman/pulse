@@ -24,6 +24,15 @@ test "keys can have others held, and sprites have words of their own" {
     assert complaint("tap hyper+z").contains("hyper") && complaint("colour red").contains("red")
 }
 
+test "a sprite from a picture has words too" {
+    let s = parse_script("import /tmp/a b.png; sheet 4 2; pixels 32; reach 40; paper ffffff; outline on; colours 8; add")?
+    assert s[0] is .Import(path) && path == "/tmp/a b.png" && s[s.len() - 1] is .AddImport
+    let i = Import.new("a.png", "a", pulse.Pixels.filled(40, 20, [9, 9, 9, 255]), [])
+    for a in s { if a is .Setting(x) { i.apply(x.clone()) } }
+    assert i.is_sheet && i.columns == 4 && i.rows == 2 && i.side == 32 && i.outlines && i.colours == 8 && i.paper == opaque(0xffffff)
+    assert complaint("trim maybe").contains("maybe")
+}
+
 test "what it does not know is told" {
     assert complaint("dance").contains("dance") && complaint("dance").contains("until running")
     assert complaint("wait long").contains("long") && complaint("until dawn").contains("dawn") && complaint("tap f13").contains("f13")

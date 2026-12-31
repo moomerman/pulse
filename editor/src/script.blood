@@ -14,6 +14,9 @@ enum Action {
     /// The tab of the game, or of a sprite, which is opened if it is not yet.
     Tab(Option<str>)
     NewSprite { name: str, side: u32 }
+    Import(str)
+    Setting(Setting)
+    AddImport
     Do(Do)
     Size { w: str, h: str }
     /// In the game's points, or in pixels of the sprite in front.
@@ -59,6 +62,12 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   press [right], release [right] the left button, or the right one
   open NAME, game                the tab of a sprite or a picture, such as bee.sprite, and of the game
   new NAME [N]                   a new sprite of N by N pixels, 16 without N
+  import PATH                    makes a sprite from a picture; then, as often as you like:
+  sheet C R, one                 its columns and rows, or one frame
+  pixels N, colours N            of the longer side, and at most; 0 leaves them as they are
+  reach N, paper RRGGBB, keep    how much background goes, from 0 to 100, which colour, and none
+  outline on|off, trim on|off
+  add                            to the project
   colour RRGGBB, size W H        of the brush, and of the frames of the sprite in front
   scroll N                       steps of the wheel, positive away from the user
   leave, return                  another program's window takes over, and gives back
@@ -103,6 +112,25 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 let .Some(ink) = Ink.from_hex(words[1]) else { fail BadScript { why: "--do: \"${words[1]}\" is no colour" } }
                 out.push(.Do(.Ink(ink)))
             }
+            "import" if n >= 2 => out.push(.Import(raw.trim()["import".len()..raw.trim().len()].trim()))
+            "sheet" if n == 3 => {
+                out.push(.Setting(.Sheet(true)))
+                // From wherever they are.
+                let (c, r) = (std.num.min(count(words[1])?, 64).to_i32(), std.num.min(count(words[2])?, 64).to_i32())
+                for step in [Setting.Columns(-64), .Columns(c - 1), .Rows(-64), .Rows(r - 1)] { out.push(.Setting(step.clone())) }
+            }
+            "one" if n == 1 => out.push(.Setting(.Sheet(false)))
+            "pixels" if n == 2 => out.push(.Setting(.Side(std.num.min(count(words[1])?, MAX_SIDE.to_u64()).to_u32())))
+            "colours" if n == 2 => out.push(.Setting(.Colours(std.num.min(count(words[1])?, 256).to_u32())))
+            "reach" if n == 2 => out.push(.Setting(.Reach(number(words[1])? / 100.0)))
+            "keep" if n == 1 => out.push(.Setting(.Clears(false)))
+            "paper" if n == 2 => {
+                let .Some(ink) = Ink.from_hex(words[1]) else { fail BadScript { why: "--do: \"${words[1]}\" is no colour" } }
+                out.push(.Setting(.Paper(ink)))
+            }
+            "outline" if n == 2 => out.push(.Setting(.Outlines(is_on(words[1])?)))
+            "trim" if n == 2 => out.push(.Setting(.Trims(is_on(words[1])?)))
+            "add" if n == 1 => out.push(.AddImport)
             "size" if n == 3 => {
                 out.push(.Size { w: words[1].clone(), h: words[2].clone() })
             }
@@ -129,6 +157,7 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
     out
 }
 
+priv fn is_on(s: str) -> bool fails { BadScript } { if s == "on" { true } else if s == "off" { false } else { fail BadScript { why: "--do: \"$s\" is neither on nor off" } } }
 priv fn count(s: str) -> u64 fails { BadScript } { std.num.parse_u64(s) catch { _ => fail BadScript { why: "--do: \"$s\" is no whole number" } } }
 priv fn number(s: str) -> f32 fails { BadScript } { (std.num.parse_f64(s) catch { _ => fail BadScript { why: "--do: \"$s\" is no number" } }).to_f32() }
 
