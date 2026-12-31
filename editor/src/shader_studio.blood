@@ -1,0 +1,236 @@
+/// The shaders that a project has, and what a click does with them. Nothing here draws, or touches a file.
+namespace editor
+
+/// One of the project's, or one of Pulse's own.
+struct ShaderItem {
+    /// Among the assets, such as `art/frost.wgsl`, or of Pulse's own without an ending.
+    name: str
+    stamp: str = ""
+    /// The last version that was right, or nothing if there was none yet.
+    text: str = ""
+    file: pulse.ShaderFile = pulse.ShaderFile {}
+    /// What is wrong with the file as it is now, with its name and line.
+    trouble: str = ""
+}
+
+/// What a new file is to be: a copy of one of Pulse's own, or something to begin with.
+struct NewShader { of: Option<str>, folder: str, put_on: bool }
+
+const FIRST_SHADER: str = r#"// Gives it another colour.
+// for: sprite
+struct Settings {
+    color: vec4f,  // colour = #ff8040
+    amount: f32,   // 0 to 1 = 0.5
+}
+
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    return vec4f(mix(here.rgb, s.color.rgb, s.amount), here.a);
+}
+"#
+
+fn is_shader(name: str) -> bool { name.ends_with(".wgsl") }
+
+fn ShaderItem.is_own(s: ShaderItem) -> bool { is_shader(s.name) }
+
+/// Where the file says that it is for other things only, it is not offered for a sprite.
+fn ShaderItem.suits_sprites(s: ShaderItem) -> bool { s.file.suits.is_empty() || s.file.suits.contains("sprite") }
+
+/// Those that every project has.
+fn pulses_shaders() -> Vec<ShaderItem> {
+    let out: Vec<ShaderItem> = []
+    for name in pulse.built_in_shaders() {
+        let text = pulse.built_in_shader(name) ?? ""
+        out.push(ShaderItem { name: name.clone(), file: pulse.ShaderFile.parse(text) ?? pulse.ShaderFile {}, text })
+    }
+    out
+}
+
+/// What a scene says about the shader of a sprite. The settings are those of `file` that differ from its own, the rest is left out.
+fn choice_text(name: str, file: pulse.ShaderFile, settings: [(str, pulse.ShaderValue)]) -> str {
+    let fields: Vec<str> = ["\"use\": ${std.json.encode(name)}"]
+    for s in file.settings { for (key, value) in settings {
+        if key != s.name { continue }
+        if s.kind is .Number { start, .. } && value is .Number(x) { if x != start { fields.push("${std.json.encode(key)}: ${setting_text(x)}") } }
+        if s.kind is .Color { start } && value is .Color(c) { if ink_of(c) != ink_of(start) { fields.push("${std.json.encode(key)}: \"${ink_of(c).hex()}\"") } }
+    } }
+    "{ ${std.text.join(fields, ", ")} }"
+}
+
+fn ink_of(c: pulse.Color) -> Ink { Ink { rgba: [byte_of(c.r), byte_of(c.g), byte_of(c.b), byte_of(c.a)] } }
+priv fn byte_of(x: f32) -> u8 { std.f32.round(std.f32.clamp(x, 0.0, 1.0) * 255.0).to_u8() }
+priv fn color_in(ink: Ink) -> pulse.Color {
+    let part = [ink.rgba[0].to_f32() / 255.0, ink.rgba[1].to_f32() / 255.0, ink.rgba[2].to_f32() / 255.0, ink.rgba[3].to_f32() / 255.0]
+    pulse.Color { r: part[0], g: part[1], b: part[2], a: part[3] }
+}
+
+/// A number with three decimals at most.
+fn setting_text(x: f32) -> str { number_text(std.f64.round(x.to_f64() * 1000.0) / 1000.0) }
+
+/// The value for a place of the slider, from 0 to 1, in steps that are easy to read.
+fn slid(low: f32, high: f32, place: f32) -> f32 {
+    let steps = if high - low <= 2.0 { 100.0f32 } else if high - low <= 20.0 { 10.0 } else { 1.0 }
+    std.f32.clamp(std.f32.round((low + (high - low) * std.f32.clamp(place, 0.0, 1.0)) * steps) / steps, low, high)
+}
+
+/// Of the chosen sprite, by its name among the assets.
+struct Worn { name: str, choice: pulse.ShaderChoice }
+
+fn Editor.worn(e: Editor) -> Option<Worn> {
+    let d = e.scene()?
+    d.worn_by(d.chosen()?)
+}
+
+/// `.None` for a map or a sound, without a shader, and if what the file says cannot be read.
+fn SceneDoc.worn_by(d: SceneDoc, t: Thing) -> Option<Worn> {
+    if t.entry is .Sprite { sprite: s } {
+        if s.shader == "" { return .None }
+        let choice = pulse.ShaderChoice.parse(s.shader) catch { _ => return .None }
+        return .Some(Worn { name: if is_shader(choice.name) { d.asset_of(choice.name) } else { choice.name.clone() }, choice })
+    }
+    .None
+}
+
+fn Editor.has_sprite_chosen(e: Editor) -> bool { e.scene() is .Some(d) && d.chosen() is .Some(t) && t.entry is .Sprite { .. } }
+
+/// Whether the shaders are below the game now, and not what can be placed.
+fn Editor.shows_shaders(e: Editor) -> bool { e.is_arranging() && e.arranging.dressing && e.has_sprite_chosen() }
+
+fn Editor.shader_named(e: Editor, name: str) -> Option<view ShaderItem> {
+    for i in 0..e.shaders.len() { if e.shaders[i].name == name { return .Some(e.shaders[i]) } }
+    .None
+}
+
+/// Those for the chosen sprite, by their places in the list: the project's first. Of these only what the scene can name.
+fn Editor.shaders_to_wear(e: Editor) -> Vec<u64> {
+    let .Some(d) = e.scene() else { return [] }
+    let folder = d.asset_of("")
+    let now = if e.worn() is .Some(w) { w.name.clone() } else { "" }
+    [i for i in 0..e.shaders.len() if e.shaders[i].name == now || e.shaders[i].suits_sprites() && (!e.shaders[i].is_own() || e.shaders[i].name.starts_with(folder))]
+}
+
+/// The value of a setting of the chosen sprite's shader: its own, or what the shader begins with.
+fn value_of(s: pulse.ShaderSetting, choice: pulse.ShaderChoice) -> pulse.ShaderValue {
+    for (key, value) in choice.settings { if key == s.name {
+        if s.kind is .Number { .. } && value is .Number(_) || s.kind is .Color { .. } && value is .Color(_) { return value }
+    } }
+    match s.kind { .Number { start, .. } => .Number(start), .Color { start } => .Color(start) }
+}
+
+fn value_text(v: pulse.ShaderValue) -> str { match v { .Number(x) => setting_text(x), .Color(c) => ink_of(c).hex() } }
+
+/// Puts a shader on the chosen sprite, by its name among the assets, or takes it off with `""`.
+fn Editor.wear(mut e: Editor, name: str) {
+    e.apply_typed(true)
+    let .Some(i) = e.arranging.front else { return }
+    // The settings that somebody has given it stay.
+    if e.worn() is .Some(w) && w.name == name { return }
+    let text = if name == "" { "" } else {
+        let file = if e.shader_named(name) is .Some(s) { s.file.clone() } else {
+            e.arranging.trouble = "There is no shader called $name."
+            return
+        }
+        let folder = folder_of(e.arranging.scenes[i].name)
+        if is_shader(name) && !name.starts_with(folder) {
+            e.arranging.trouble = "${e.arranging.scenes[i].name} can have what is in the folder $folder only."
+            return
+        }
+        choice_text(if is_shader(name) { name[folder.len()..name.len()].clone() } else { name.clone() }, file, [])
+    }
+    e.arranging.trouble = e.arranging.scenes[i].arrange(.Shader(text))
+    if e.arranging.trouble == "" { e.arranging.dressing = true }
+}
+
+/// Changes setting number `k` of the shader that the chosen sprite has. While a slider is dragged, `now` makes one step to undo of it.
+fn Editor.set_shader(mut e: Editor, k: u64, value: pulse.ShaderValue, now: u64) -> str {
+    let .Some(i) = e.arranging.front else { return "Nothing is chosen." }
+    let .Some(w) = e.worn() else { return "Nothing with a shader is chosen." }
+    let file = if e.shader_named(w.name) is .Some(s) { s.file.clone() } else { return "There is no shader called ${w.name}." }
+    if k >= file.settings.len() { return "" }
+    let settings = [(key.clone(), v) for (key, v) in w.choice.settings if key != file.settings[k].name]
+    settings.push((file.settings[k].name.clone(), value))
+    e.arranging.scenes[i].turn_shader(choice_text(w.choice.name, file, settings), file.settings[k].name, now)
+    ""
+}
+
+/// The same from what is typed.
+fn Editor.type_shader(mut e: Editor, k: u64, text: str) -> str {
+    let .Some(w) = e.worn() else { return "" }
+    let kind = if e.shader_named(w.name) is .Some(s) && k < s.file.settings.len() { s.file.settings[k].kind } else { return "" }
+    let value: pulse.ShaderValue = match kind {
+        .Number { .. } => if number_in(text) is .Some(x) { .Number(x) } else { return "\"$text\" is no number." }
+        .Color { .. } => if Ink.from_hex(text) is .Some(ink) { .Color(color_in(ink)) } else { return "A colour looks like #ff8000." }
+    }
+    e.set_shader(k, value, 0)
+}
+
+/// What its settings are, as they are typed.
+fn Editor.shader_texts(e: Editor) -> Vec<str> {
+    let .Some(w) = e.worn() else { return [] }
+    let .Some(s) = e.shader_named(w.name) else { return [] }
+    [value_text(value_of(x, w.choice)) for x in s.file.settings]
+}
+
+/// A slider that is moved.
+fn Editor.slide_shader(mut e: Editor, k: u64, place: f32, now: u64) {
+    let .Some(w) = e.worn() else { return }
+    let kind = if e.shader_named(w.name) is .Some(s) && k < s.file.settings.len() { s.file.settings[k].kind } else { return }
+    if kind is .Number { low, high, .. } { e.arranging.trouble = e.set_shader(k, .Number(slid(low, high, place)), now) }
+}
+
+/// The things of the open scenes that have it: the number of the scene, and that of the thing.
+fn Editor.wearers(e: Editor, name: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..e.arranging.scenes.len() {
+        let d = e.arranging.scenes[i]
+        for k in 0..d.now.things.len() { if d.worn_by(d.now.things[k]) is .Some(w) && w.name == name { out.push((i, k)) } }
+    }
+    out
+}
+
+/// Chooses the next thing that has it.
+fn Editor.find_wearer(mut e: Editor, name: str) {
+    let all = e.wearers(name)
+    if all.is_empty() {
+        e.arranging.trouble = "Nothing in this scene has $name yet. Choose a sprite, and then the shader below the game."
+        return
+    }
+    let next = 0u64
+    if e.arranging.front is .Some(i) { for k in 0..all.len() { if all[k].0 == i && e.arranging.scenes[i].now.chosen == .Some(all[k].1) { next = (k + 1) % all.len() } } }
+    e.arranging.front = .Some(all[next].0)
+    e.do_in_scene(.Choose(.Some(all[next].1)))
+    e.arranging.dressing = true
+}
+
+/// For the loop: a file that somebody can change. With a sprite chosen that has one of Pulse's own, it is a copy of that.
+fn Editor.ask_shader_file(mut e: Editor, copy: bool) {
+    e.apply_typed(true)
+    let folder = if e.scene() is .Some(d) { folder_of(d.name) } else { "" }
+    let of: Option<str> = if copy && e.worn() is .Some(w) && !is_shader(w.name) { .Some(w.name.clone()) } else { .None }
+    e.new_shader = .Some(NewShader { of, folder, put_on: e.is_arranging() && e.has_sprite_chosen() })
+}
+
+/// The new file has this name. The sprite keeps the settings that it had.
+fn Editor.wear_new(mut e: Editor, name: str, asked: NewShader) {
+    if !asked.put_on { return }
+    let settings: Vec<(str, pulse.ShaderValue)> = if asked.of is .Some(of) && e.worn() is .Some(w) && w.name == of { w.choice.settings.clone() } else { [] }
+    e.wear(name)
+    if settings.is_empty() || e.arranging.trouble != "" { return }
+    let .Some(i) = e.arranging.front else { return }
+    let .Some(w) = e.worn() else { return }
+    let file = if e.shader_named(name) is .Some(s) { s.file.clone() } else { return }
+    e.arranging.scenes[i].turn_shader(choice_text(w.choice.name, file, settings), "", 0)
+}
+
+/// What to read below the game: of the game itself, and of shaders that are wrong.
+fn Editor.problems(e: Editor) -> Vec<Problem> {
+    let out = e.facts.problems(e.seen)
+    if !(e.facts.player is .Ready) { return out }
+    for s in e.shaders {
+        // The player may have found it as well.
+        if s.trouble == "" || (std.slice.any(out) { p => p.text.contains(s.trouble) }) { continue }
+        let still = if s.text == "" { "Until it is right, the game draws without it." } else { "The game goes on with the version before." }
+        out.push(Problem { title: "The shader ${base_name(s.name)} has a mistake", text: s.trouble.clone(), advice: "$still Saving a change tries it again." })
+    }
+    out
+}

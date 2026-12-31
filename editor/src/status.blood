@@ -147,7 +147,7 @@ fn Editor.words(e: Editor) -> str {
     if e.sharing.report() != "" { out.push("\n${e.sharing.report()}") }
     if e.refused != "" { out.push("\ncannot open ${e.refused}") }
     if e.new_sprite is .Some(n) && n.trouble != "" { out.push("\ncannot make \"${n.name}\": ${n.trouble}") }
-    for p in f.problems(e.seen) { out.push("\n${p.title}: ${p.text}\n${p.advice}") }
+    for p in e.problems() { out.push("\n${p.title}: ${p.text}\n${p.advice}") }
     out
 }
 

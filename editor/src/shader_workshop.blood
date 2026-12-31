@@ -1,0 +1,221 @@
+/// The part of a turn that shaders need: their files, whether the graphics device takes them, and how a sprite looks with each of them.
+namespace editor
+
+/// Of a picture below the game, in points.
+const LOOK_W: f32 = 58.0
+const LOOK_H: f32 = 46.0
+/// The pictures move, but so slowly that an editor has time for the rest.
+priv const LOOK_NS: u64 = 66_000_000
+
+/// A graphics device for pictures of sprites, from the first that is needed on.
+struct ShaderBench {
+    painter: Option<pulse.Painter> = .None
+    /// There is none.
+    missing: bool = false
+    game: Option<pulse.Headless<Looks>> = .None
+    /// What `game` shows.
+    of: str = ""
+    painted: u64 = 0
+    /// It is time for the next pictures.
+    due: bool = false
+}
+
+/// A sprite again and again, one below the other: as it is, and with each shader.
+struct Looks {
+    picture: pulse.Texture
+    shaders: Vec<Option<pulse.Shader>>
+    /// Pixels of the window that each has.
+    width: f32
+    height: f32
+    /// How large it is there.
+    zoom: f32
+    time: f64 = 0.0
+}
+
+impl pulse.Game for Looks {
+    fn draw(g: Looks, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x26262b))
+        let (w, h) = (g.picture.width().to_f32() * g.zoom, g.picture.height().to_f32() * g.zoom)
+        for i in 0..g.shaders.len() {
+            let top = i.to_f32() * g.height
+            let area = pulse.Rect { x: std.f32.round((g.width - w) / 2.0), y: top + std.f32.round((g.height - h) / 2.0), w, h }
+            // What sways or has a border does not reach into the next.
+            c.clip(.{ x: 0.0, y: top, w: g.width, h: g.height }) { mut c =>
+                if g.shaders[i] is .Some(s) { c.shade(s, time: g.time) { mut c => c.image(g.picture, area) } } else { c.image(g.picture, area) }
+            }
+        }
+    }
+}
+
+fn ShaderBench.close(move b: ShaderBench) needs { pulse.Offscreen } {
+    let ShaderBench { painter, .. } = move b
+    match move painter { .Some(p) => pulse.Painter.release(move p), .None => {} }
+}
+
+/// A picture of the game. `.None` if there is no graphics device for it, or none that works.
+priv fn ShaderBench.picture(mut b: ShaderBench, h: pulse.Headless<Looks>) -> Option<Result<pulse.Pixels, pulse.Error>> needs { pulse.Offscreen, std.Unsafe } {
+    if b.missing { return .None }
+    let opened: Option<pulse.Painter> = b.painter.take()
+    let p = match move opened {
+        .Some(p) => move p
+        .None => match move (try pulse.Painter.new()) {
+            .Ok(p) => move p
+            .Err(_) => {
+                b.missing = true
+                return .None
+            }
+        }
+    }
+    let made = try p.picture(h)
+    if made is .Err(e) { if e.kind == .Gpu {
+        pulse.Painter.release(move p)
+        b.missing = true
+        return .None
+    } }
+    match move std.mem.replace(mut b.painter, .Some(move p)) { .Some(old) => pulse.Painter.release(move old), .None => {} }
+    .Some(move made)
+}
+
+/// What the comments of a shader say, or why it is none, also according to the graphics device.
+fn ShaderBench.read(mut b: ShaderBench, name: str, text: str) -> Result<pulse.ShaderFile, str> needs { pulse.Offscreen, std.Unsafe } {
+    let file = pulse.ShaderFile.parse(text) catch { pulse.Error { message, .. } => return .Err(if message.starts_with("line ") { "$name, $message" } else { "$name: $message" }) }
+    let bundle = pulse.AssetBundle.new()
+    bundle.insert(name, std.bytes.of_str(text))
+    let h = looks_of(bundle, pulse.Pixels.new(1, 1), [name.clone()], .None, 1.0, 1.0, 1.0) catch { pulse.Error { message, .. } => return .Err(message) }
+    if b.picture(h) is .Some(made) { if made is .Err(e) { if e.kind == .Shader { return .Err(e.message.clone()) } } }
+    .Ok(file)
+}
+
+priv fn looks_of(bundle: pulse.AssetBundle, picture: pulse.Pixels, names: [str], worn: Option<Worn>, width: f32, height: f32, zoom: f32) -> pulse.Headless<Looks> fails { pulse.Error } {
+    let assets = bundle.clone()
+    assets.insert("a thing", picture.to_png()?)
+    let count = std.num.max(names.len(), 1).to_f32()
+    pulse.Headless.new({ mut a =>
+        let shaders: Vec<Option<pulse.Shader>> = []
+        for name in names {
+            if name == "" {
+                shaders.push(.None)
+                continue
+            }
+            let s = a.shader(name)?
+            if worn is .Some(w) { if w.name == name { for x in s.about().settings.clone() {
+                match value_of(x, w.choice) { .Number(n) => s.set(x.name, n), .Color(c) => s.set_color(x.name, c) }
+            } } }
+            shaders.push(.Some(move s))
+        }
+        Looks { picture: a.texture("a thing")?, shaders: move shaders, width, height, zoom }
+    }, .{ width, height: height * count, assets })?
+}
+
+/// Reads what is new, and makes what has been asked for. True if the window has to be drawn again.
+fn Workshop.turn_shaders(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs, pulse.Offscreen, std.Unsafe } {
+    let new = false
+    let asked = e.new_shader.take()
+    if asked is .Some(n) {
+        new = true
+        let text = if n.of is .Some(of) { pulse.built_in_shader(of) ?? FIRST_SHADER } else { FIRST_SHADER }
+        // Two of the same name would be hard to tell apart.
+        let wanted = if n.of is .Some(of) { "${n.folder}my_$of" } else { "${n.folder}shader" }
+        let name = "$wanted.wgsl"
+        for i in 2..1000u32 {
+            if !(std.sys.Fs.exists(w.library.path(name)) ?? false) { break }
+            name = "${wanted}_$i.wgsl"
+        }
+        if w.library.write(name, std.bytes.of_str(text)) {
+            let _ = w.library.look(true)
+            w.read_shaders(mut e)
+            e.wear_new(name, n)
+            e.show_settings()
+        } else { e.arranging.trouble = "cannot write $name" }
+    }
+    if looked || e.shaders.is_empty() { if w.read_shaders(mut e) {
+        new = true
+        e.show_settings()
+    } }
+    let now = std.perf.now_ns()
+    if e.shows_shaders() && now - w.shades.painted >= LOOK_NS {
+        w.shades.due = true
+        new = true
+    }
+    new
+}
+
+/// True if any of them is another one now.
+priv fn Workshop.read_shaders(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs, pulse.Offscreen, std.Unsafe } {
+    let own: Vec<(str, str)> = [(s.name.clone(), s.stamp.clone()) for s in e.shaders if s.is_own()]
+    if !e.shaders.is_empty() && own == w.library.shaders { return false }
+    let before = std.mem.take(mut e.shaders)
+    for (name, stamp) in w.library.shaders.clone() {
+        let old: Option<ShaderItem> = .None
+        for s in before { if s.name == name { old = .Some(s.clone()) } }
+        if old is .Some(s) && s.stamp == stamp {
+            e.shaders.push(s.clone())
+            continue
+        }
+        // One that is wrong now is shown as it was before.
+        let next = old ?? ShaderItem { name: name.clone() }
+        next.stamp = stamp.clone()
+        match move (try w.library.read(name)) {
+            .Err(NoDoc { why }) => { next.trouble = why.clone() }
+            .Ok(bytes) => {
+                let text = std.text.from_utf8_lossy(bytes)
+                match move w.shades.read(name, text) {
+                    .Ok(file) => {
+                        next.file = move file
+                        next.text = move text
+                        next.trouble = ""
+                    }
+                    .Err(why) => { next.trouble = move why }
+                }
+            }
+        }
+        e.shaders.push(move next)
+    }
+    e.shaders.append_move(if before.is_empty() { pulses_shaders() } else { [s.clone() for s in before if !s.is_own()] })
+    true
+}
+
+/// Brings the pictures below the game up to now.
+fn Workshop.paint_shaders(mut w: Workshop, mut e: Editor, mut window: ui.Window) needs { ui.WindowHost, pulse.Offscreen, std.Unsafe } {
+    if !w.shades.due { return }
+    w.shades.due = false
+    w.shades.painted = std.perf.now_ns()
+    let item: Option<u64> = if e.scene() is .Some(d) && d.chosen() is .Some(t) { e.item_of(d, t) } else { .None }
+    let picture: Option<pulse.Pixels> = if item is .Some(i) { if e.items[i].first is .Some(p) { .Some(p.clone()) } else { e.items[i].thumbnail.clone() } } else { .None }
+    let .Some(picture) = move picture else {
+        e.pictures.shaders.clear()
+        return
+    }
+    let worn = e.worn()
+    let shown = e.shaders_to_wear()
+    let what = "${item ?? 0} ${e.items[item ?? 0].stamp} ${e.scale} "
+    if worn is .Some(x) { what.push("${x.name} ${choice_text(x.name, if e.shader_named(x.name) is .Some(s) { s.file.clone() } else { pulse.ShaderFile {} }, x.choice.settings)}") }
+    for i in shown { what.push(" ${e.shaders[i].name} ${e.shaders[i].stamp}") }
+    let (width, height) = (std.f32.round(LOOK_W * e.scale), std.f32.round(LOOK_H * e.scale))
+    if w.shades.of != what {
+        let bundle = pulse.AssetBundle.new()
+        // The first is without any. One that has never been right looks like that, too.
+        let names: Vec<str> = [""]
+        for i in shown {
+            let s = e.shaders[i]
+            names.push(if s.text == "" { "" } else { s.name.clone() })
+            if s.is_own() && s.text != "" { bundle.insert(s.name, std.bytes.of_str(s.text)) }
+        }
+        // With a little room, for a border.
+        let zoom = std.f32.min(width / (picture.width() + 4).to_f32(), height / (picture.height() + 4).to_f32())
+        if zoom >= 1.0 { zoom = std.f32.floor(zoom) }
+        w.shades.game = match move (try looks_of(bundle, picture, names, worn, width, height, zoom)) { .Ok(h) => .Some(move h), .Err(_) => .None }
+        w.shades.of = move what
+    }
+    let .Some(h) = w.shades.game.take() else { return }
+    h.game.time = e.seconds
+    let made = w.shades.picture(h)
+    w.shades.game = .Some(move h)
+    let .Some(.Ok(all)) = move made else { return }
+    let row = width.to_u64() * 4 * height.to_u64()
+    let bytes = all.as_rgba()
+    for i in 0..shown.len() + 1 {
+        let part = bytes[i * row..(i + 1) * row]
+        if i < e.pictures.shaders.len() { e.pictures.shaders[i] = window.replace_image(e.pictures.shaders[i], part, width.to_u64(), height.to_u64()) } else { e.pictures.shaders.push(window.replace_image(.none(), part, width.to_u64(), height.to_u64())) }
+    }
+}

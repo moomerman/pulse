@@ -209,6 +209,15 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             e.carry_out(.Show(k))
         }
         .Set(field, text) => e.type_setting(field, text.clone())
+        .Shade(name, text) => {
+            let k: Option<u64> = .None
+            if e.worn() is .Some(w) { if e.shader_named(w.name) is .Some(s) { for i in 0..s.file.settings.len() { if s.file.settings[i].name == name { k = .Some(i) } } } }
+            let .Some(i) = k else {
+                d.trouble = "the chosen thing has no shader with a \"$name\""
+                return false
+            }
+            e.type_setting(.Shader(i), text)
+        }
         .Panel(panel) => e.show_panel(panel)
         .Study(what) => e.do_study(what.clone())
         .Share => e.do_share(.Begin)

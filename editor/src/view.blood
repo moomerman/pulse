@@ -10,7 +10,7 @@ enum Msg {
     /// While a frame is taken apart.
     Study(StudyDo)
     /// The scene: what a button asks for, the pointer on the paused game, and a setting as it is typed.
-    Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str)
+    Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str), Slide(u64, f32)
     Ask(Ask), Input(ui.InputEvent), Dismiss, Share(ShareDo)
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
@@ -75,6 +75,9 @@ struct Editor {
     creating_sound: bool = false
     import_front: bool = false
     arranging: Arranging = Arranging {}
+    /// The project's shaders and then Pulse's own, and one that the loop is to make.
+    shaders: Vec<ShaderItem> = []
+    new_shader: Option<NewShader> = .None
     sharing: Sharing = Sharing {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.
     choosing: bool = false
@@ -168,7 +171,7 @@ fn Editor.look(mut e: Editor, facts: Facts, log: [str]) -> bool {
 }
 
 /// The problems as text, for the clipboard.
-fn Editor.report(e: Editor) -> str { std.text.join(["${p.title}\n\n${p.text}" for p in e.facts.problems(e.seen)], "\n\n") }
+fn Editor.report(e: Editor) -> str { std.text.join(["${p.title}\n\n${p.text}" for p in e.problems()], "\n\n") }
 
 fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
@@ -189,6 +192,11 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .ScenePoint(event) => e.point_at_scene(event)
         .Setting(field, text) => e.type_setting(field, move text)
+        .Slide(k, x) => {
+            e.apply_typed(true)
+            e.slide_shader(k, x, std.perf.now_ns())
+            e.show_settings()
+        }
         .Input(event) => e.pad.take(event)
         .Graph(event) => e.point_at_graph(event)
         .Dismiss => {
@@ -298,7 +306,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn draw(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    let problems = e.facts.problems(e.seen)
+    let problems = e.problems()
     let window = v.vp()
     let shares = share(ui.Size { w: window.w, h: window.h - e.top }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty(), e.shows_game())
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
@@ -432,6 +440,7 @@ priv fn list(e: Editor, mut v: ui.View<Msg>) {
                 v.describe_click_label("Open ${item.name}")
             }
             scenes_part(e, mut v)
+            shader_list(e, mut v)
             sound_list(e, mut v)
         }
     }

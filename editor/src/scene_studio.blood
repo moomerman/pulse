@@ -28,6 +28,8 @@ struct Arranging {
     /// The chosen sound is played as it is heard where the pointer is, in the game's points. Without that, right beside it.
     listening: bool = false
     ear: Option<pulse.Vec2> = .None
+    /// Below the game are shaders for the chosen sprite, and not what can be placed.
+    dressing: bool = true
     /// Each `SceneField` as it is typed, and as it is.
     typed: Vec<str> = []
     shown: Vec<str> = []
@@ -38,11 +40,16 @@ struct Arranging {
 
 /// A setting that is typed in.
 @derive(Copy, Eq, Show)
-enum SceneField { Name, X, Y, Scale, Turn, Tint, Tags, Columns, Rows, Near, Far, Volume }
+enum SceneField { Name, X, Y, Scale, Turn, Tint, Tags, Columns, Rows, Near, Far, Volume
+    /// One of the shader's own, in its order.
+    Shader(u64)
+}
 
 const SCENE_FIELDS: [SceneField; 12] = [.Name, .X, .Y, .Scale, .Turn, .Tint, .Tags, .Columns, .Rows, .Near, .Far, .Volume]
 
 fn SceneField.place(f: SceneField) -> u64 {
+    // After them is what tells one thing from another.
+    if f is .Shader(k) { return SCENE_FIELDS.len() + 1 + k }
     for i in 0..SCENE_FIELDS.len() { if SCENE_FIELDS[i] == f { return i } }
     0
 }
@@ -69,6 +76,10 @@ enum SceneDo {
     /// The sprite or sound of the chosen thing, in a tab.
     Draw
     Make
+    /// Whether shaders are below the game, one for the chosen sprite or none with "", and the next thing that has it.
+    Dress(bool), Wear(str), Wearer(str)
+    /// A new file, or a copy of the one from Pulse that the sprite has.
+    ShaderFile(bool)
 }
 
 fn Editor.is_arranging(e: Editor) -> bool { e.arranging.on && e.shows_game() }
@@ -119,7 +130,7 @@ fn Editor.open_scene(mut e: Editor, name: str) {
 }
 
 /// The folder of a file among the assets, with a slash, or nothing.
-priv fn folder_of(name: str) -> str { name[0..name.len() - base_name(name).len()].clone() }
+fn folder_of(name: str) -> str { name[0..name.len() - base_name(name).len()].clone() }
 
 /// A sprite that a scene names, as the assets have it.
 fn SceneDoc.asset_of(d: SceneDoc, file: str) -> str { "${folder_of(d.name)}$file" }
@@ -459,6 +470,10 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .NewMap(name) => e.new_map(name)
         .Grow(edge) => { if e.map_tile() is .Some(s) { e.do_in_scene(.Change(.Grow(edge, pulse.Vec2 { x: s.width, y: s.height }))) } }
         .Make => { e.arranging.making = true }
+        .Dress(on) => { e.arranging.dressing = on }
+        .Wear(name) => e.wear(name)
+        .Wearer(name) => e.find_wearer(name)
+        .ShaderFile(copy) => e.ask_shader_file(copy)
         .Draw => {
             let name = if e.scene() is .Some(d) { if d.chosen() is .Some(t) { d.asset_of(t.file()) } else { "" } } else { "" }
             if name != "" {
@@ -495,6 +510,8 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
 priv fn Editor.place(mut e: Editor, name: str) {
     let .Some(i) = e.arranging.front else { return }
     e.apply_typed(true)
+    // The next one may follow.
+    e.arranging.dressing = false
     let folder = folder_of(e.arranging.scenes[i].name)
     if !name.starts_with(folder) {
         e.arranging.trouble = "${e.arranging.scenes[i].name} can have what is in the folder $folder only."
@@ -559,6 +576,7 @@ fn Editor.show_settings(mut e: Editor) {
         for text in if t.entry is .Sound { sound: s } { [short(s.near), short(s.far), short(s.volume)] } else { ["", "", ""] } { now.push(text.clone()) }
         // For another thing the same words are other ones.
         now.push("${d.name} ${d.now.chosen ?? 0}")
+        for text in e.shader_texts() { now.push(text.clone()) }
     } }
     if now != e.arranging.shown {
         e.arranging.typed = now.clone()
@@ -605,6 +623,7 @@ fn Editor.apply_typed(mut e: Editor, quietly: bool) {
             .None => if field == .Tint { "A colour looks like #ff8000." } else { "\"$text\" is no number." }
         }
     }
+    for k in SceneField.Shader(0).place()..typed.len() { if why == "" && typed[k] != e.arranging.shown[k] { why = e.type_shader(k - SceneField.Shader(0).place(), typed[k].trim()) } }
     e.arranging.trouble = if quietly { "" } else { why.clone() }
     if why != "" && !quietly { return }
     // Also if it comes to the same, such as 3.0 for 3.
@@ -612,7 +631,7 @@ fn Editor.apply_typed(mut e: Editor, quietly: bool) {
     e.show_settings()
 }
 
-priv fn number_in(text: str) -> Option<f32> {
+fn number_in(text: str) -> Option<f32> {
     let x = std.num.parse_f64(text.trim()) catch { _ => return .None }
     if std.f64.abs(x) < 1.0e6 { .Some(x.to_f32()) } else { .None }
 }
@@ -651,11 +670,21 @@ fn Editor.scene_code(e: Editor) -> Vec<str> {
         out.push("}")
     } else {
         out.push("g.$field.edit(\"$name\") { mut it =>")
-        out.push("    it.at.x += 20.0 * dt")
+        out.push(if e.shader_example() is .Some(line) { "    $line" } else { "    it.at.x += 20.0 * dt" })
         out.push("}")
     }
     out
 }
+
+/// How a game changes the shader of the chosen sprite.
+priv fn Editor.shader_example(e: Editor) -> Option<str> {
+    let w = e.worn()?
+    let s = e.shader_named(w.name)?
+    for x in s.file.settings { if x.kind is .Number { .. } { return .Some("it.set(\"${x.name}\", ${decimal(value_text(value_of(x, w.choice)))})") } }
+    .None
+}
+
+priv fn decimal(n: str) -> str { if n.contains(".") { n.clone() } else { "$n.0" } }
 
 /// The scene in a line, for somebody who does not see the window.
 fn Editor.scene_line(e: Editor) -> str {
@@ -665,6 +694,7 @@ fn Editor.scene_line(e: Editor) -> str {
         out.push(", \"${t.name()}\" (${t.file()}) chosen at ${short(t.at().x)}, ${short(t.at().y)}")
         if e.chosen_corners() is .Some(c) { out.push(", shown from ${short(c[0].x)}, ${short(c[0].y)} to ${short(c[2].x)}, ${short(c[2].y)}") }
     }
+    if e.worn() is .Some(w) { out.push("; shader ${w.name}") }
     if e.listened() is .Some((_, o)) { out.push("; heard at ${short(o.volume * 100.0)}%, ${short(o.pan * 100.0)}% to the right") }
     if e.brush() is .Some(tool) { out.push("; ${tool.words().0} with \"${e.tile()}\"${if e.arranging.under is .Some(c) { " at ${c.column}, ${c.row}" } else { "" }}") }
     out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })

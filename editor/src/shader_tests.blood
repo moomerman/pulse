@@ -1,0 +1,154 @@
+namespace editor
+
+priv const GLADE: str = r#"{ "things": [
+    { "kind": "map", "name": "ground", "tiles": "ground.sprite", "rows": ["gg"] },
+    { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "shader": { "use": "frost.wgsl", "amount": 0.25 } },
+    { "kind": "sprite", "name": "egg", "sprite": "egg.sprite" }
+] }"#
+
+priv const FROST: str = """
+    // Turns it to ice.
+    // for: sprite
+    struct Settings {
+        color: vec4f,  // colour = #bfe8ff
+        amount: f32,   // 0 to 1 = 0.6
+        drops: f32,    // 0 to 30 = 10, how many
+    }
+    fn shade(at: vec2f, s: Settings) -> vec4f { return mix(pixel(at), s.color, s.amount); }
+    """
+
+priv fn glade() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "farm", pad: Pad { width: 400.0, height: 300.0 }, facts: running() }
+    e.shaders = [
+        ShaderItem { name: "land/frost.wgsl", text: FROST, file: pulse.ShaderFile.parse(FROST)? }
+        ShaderItem { name: "sea/foam.wgsl", text: FROST, file: pulse.ShaderFile.parse(FROST)? }
+        ShaderItem { name: "land/waves.wgsl", file: pulse.ShaderFile { suits: ["map"] } }
+    ]
+    e.shaders.append_move(pulses_shaders())
+    e.arranging.files = ["land/glade.scene"]
+    e.arranging.scenes = [SceneDoc.open("land/glade.scene", GLADE)?]
+    e.arranging.front = .Some(0)
+    e.arranging.views = [pulse.SceneView { file: "land/glade.scene", transform: pulse.Transform.IDENTITY, moved: [] }]
+    e.do_in_scene(.Toggle)
+    e.do_in_scene(.Choose(.Some(1)))
+    e
+}
+
+/// What the file has for a thing.
+priv fn has_shader(e: Editor, thing: u64) -> str {
+    if e.scene() is .Some(d) { if d.now.things[thing].entry is .Sprite { sprite } { return sprite.shader.clone() } }
+    "?"
+}
+
+priv fn steps(e: Editor) -> u64 { if e.scene() is .Some(d) { d.undo.len() } else { 0 } }
+
+test "a sprite is given a shader, another one, and none" {
+    let e = glade()?
+    assert e.shows_shaders() && e.worn() is .Some(w) && w.name == "land/frost.wgsl"
+    // Neither what is for maps, nor what the scene cannot name.
+    let names = [e.shaders[i].name.clone() for i in e.shaders_to_wear()]
+    assert names[0] == "land/frost.wgsl" && names[1] == "outline" && names.len() == 1 + pulse.built_in_shaders().len()
+    // The one that it has keeps its settings.
+    e.do_in_scene(.Wear("land/frost.wgsl"))
+    assert steps(e) == 0 && has_shader(e, 1).contains("0.25")
+    e.do_in_scene(.Wear("ghost"))
+    assert has_shader(e, 1) == "{ \"use\": \"ghost\" }"
+    e.do_in_scene(.Wear(""))
+    assert has_shader(e, 1) == "" && e.worn() is .None
+    e.do_in_scene(.Undo)
+    e.do_in_scene(.Undo)
+    assert has_shader(e, 1).contains("0.25")
+    e.do_in_scene(.Wear("sea/foam.wgsl"))
+    assert e.arranging.trouble == "land/glade.scene can have what is in the folder land/ only."
+    e.do_in_scene(.Wear("fog"))
+    assert e.arranging.trouble != "" && has_shader(e, 1).contains("0.25")
+    e.do_in_scene(.Choose(.Some(0)))
+    assert !e.shows_shaders()
+}
+
+test "a slider is one step to undo, and what is typed another" {
+    let e = glade()?
+    let second = 1_000_000_000u64
+    for i in 1..5u32 { e.slide_shader(1, i.to_f32() / 8.0, second + i.to_u64() * 20_000_000) }
+    assert has_shader(e, 1) == "{ \"use\": \"frost.wgsl\", \"amount\": 0.5 }" && steps(e) == 1
+    e.slide_shader(2, 0.5, second + 100_000_000)
+    assert has_shader(e, 1) == "{ \"use\": \"frost.wgsl\", \"amount\": 0.5, \"drops\": 15 }" && steps(e) == 2
+    e.slide_shader(2, 0.7, 9 * second)
+    assert steps(e) == 3
+    e.show_settings()
+    assert e.typed_setting(.Shader(0)) == "#bfe8ff" && e.typed_setting(.Shader(2)) == "21"
+    e.type_setting(.Shader(0), "ff8000")
+    // Beyond the slider, as a game may.
+    e.type_setting(.Shader(1), "1.5")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble == "" && has_shader(e, 1) == "{ \"use\": \"frost.wgsl\", \"color\": \"#ff8000\", \"amount\": 1.5, \"drops\": 21 }"
+    // What the shader begins with needs no place in the file.
+    e.type_setting(.Shader(2), "10")
+    e.do_in_scene(.Apply)
+    assert has_shader(e, 1) == "{ \"use\": \"frost.wgsl\", \"color\": \"#ff8000\", \"amount\": 1.5 }"
+    e.type_setting(.Shader(1), "much")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble == "\"much\" is no number."
+    assert e.scene_code().contains("    it.set(\"amount\", 1.5)")
+}
+
+test "whoever looks for a shader finds the things that have it" {
+    let e = glade()?
+    e.do_in_scene(.Choose(.Some(2)))
+    e.do_in_scene(.Wear("land/frost.wgsl"))
+    assert e.wearers("land/frost.wgsl") == [(0u64, 1u64), (0, 2)]
+    e.do_in_scene(.Wearer("land/frost.wgsl"))
+    assert e.scene() is .Some(d) && d.now.chosen == .Some(1)
+    e.do_in_scene(.Wearer("land/frost.wgsl"))
+    assert e.scene() is .Some(d) && d.now.chosen == .Some(2)
+    e.do_in_scene(.Wearer("land/waves.wgsl"))
+    assert e.arranging.trouble != ""
+}
+
+test "a shader with a mistake is told once" {
+    let e = glade()?
+    assert e.problems().is_empty()
+    e.shaders[0].trouble = "land/frost.wgsl, line 9: no definition in scope"
+    let found = e.problems()
+    assert found.len() == 1 && found[0].title == "The shader frost.wgsl has a mistake" && found[0].advice.starts_with("The game goes on")
+    e.facts.build = .Failed { text: "land/frost.wgsl, line 9: no definition in scope" }
+    assert e.problems().len() == 1
+}
+
+test "every shader of pulse's can be shown, and its slider says what is easy to read" {
+    for s in pulses_shaders() { assert s.file.about != "" && !s.is_own() && s.text != "" }
+    assert pulse.ShaderFile.parse(FIRST_SHADER)?.settings.len() == 2
+    assert slid(0.0, 1.0, 0.333) == 0.33 && slid(0.0, 6.0, 0.333) == 2.0 && slid(1.0, 100.0, 0.5) == 51.0 && slid(0.0, 1.0, 2.0) == 1.0
+}
+
+test "files are read when they change, and a copy of pulse's own has the settings of the sprite" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-shaders")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = Library { folder: "${dir.path()}/assets", staging: "${dir.path()}/out" }
+        std.sys.Fs.make_dir_all("${l.folder}/land")?
+        std.sys.Fs.write(l.path("land/frost.wgsl"), std.bytes.of_str(FROST))?
+        let e = glade()?
+        let w = Workshop { library: move l }
+        defer w.close()
+        e.shaders.clear()
+        assert w.library.look(true) && w.turn_shaders(mut e, true)
+        assert e.shaders[0].name == "land/frost.wgsl" && e.shaders[0].trouble == "" && e.shaders.len() == 1 + pulse.built_in_shaders().len()
+        // Its comments are wrong, which needs no graphics device to be found.
+        std.sys.Fs.write(w.library.path("land/frost.wgsl"), std.bytes.of_str(FROST.replace("0 to 1 = 0.6", "a little")))?
+        assert w.library.look(true) && w.turn_shaders(mut e, true)
+        assert e.shaders[0].trouble.starts_with("land/frost.wgsl, line 5: ") && e.shaders[0].text == FROST && e.shaders[0].file.settings.len() == 3
+        std.sys.Fs.write(w.library.path("land/frost.wgsl"), std.bytes.of_str(FROST))?
+        assert w.library.look(true) && w.turn_shaders(mut e, true) && e.shaders[0].trouble == ""
+
+        e.do_in_scene(.Wear("outline"))
+        e.type_setting(.Shader(1), "2")
+        e.do_in_scene(.ShaderFile(true))
+        assert w.turn_shaders(mut e, false)
+        assert e.worn() is .Some(x) && x.name == "land/my_outline.wgsl" && has_shader(e, 1) == "{ \"use\": \"my_outline.wgsl\", \"width\": 2 }"
+        e.do_in_scene(.ShaderFile(false))
+        assert w.turn_shaders(mut e, false) && has_shader(e, 1) == "{ \"use\": \"shader.wgsl\" }"
+        e.do_in_scene(.ShaderFile(false))
+        assert w.turn_shaders(mut e, false) && has_shader(e, 1) == "{ \"use\": \"shader_2.wgsl\" }"
+    }
+}
