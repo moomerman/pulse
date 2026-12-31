@@ -122,6 +122,8 @@ struct Pictures {
     likes: Vec<ui.ImageId> = []
     /// Of the screen in front.
     screen: ui.ImageId = ui.ImageId.none()
+    /// Of the look.
+    look: ui.ImageId = ui.ImageId.none()
 }
 
 /// How many frames have one.

@@ -1,0 +1,310 @@
+/// A `.look` file that is open: how everything looks on the screens of a game. Nothing here draws in the window, or touches a file.
+namespace editor
+
+/// What is changed at once: one kind of thing.
+@derive(Copy, Eq, Show)
+enum LookPart { Button, Paper, Text, Slider, Bar, Switch }
+const LOOK_PARTS: [LookPart; 6] = [.Button, .Paper, .Text, .Slider, .Bar, .Switch]
+const LOOK_PART_WORDS: [str; 6] = ["Buttons", "Paper", "Texts", "Sliders", "Bars", "Switches"]
+
+struct LookDoc {
+    name: str
+    now: pulse.Look
+    part: LookPart = .Button
+    /// What the file has besides, which is none of pulse's.
+    others: Vec<str> = []
+    undo: Vec<pulse.Look> = []
+    redo: Vec<pulse.Look> = []
+    unsaved: bool = false
+    written: str = ""
+    stamp: str = ""
+    saves: u64 = 0
+    /// Another one for each change.
+    rev: u64 = 0
+    trouble: str = ""
+}
+
+/// The keys of the file that are typed in, in its order.
+const LOOK_KEYS: [str; 20] = [
+    "like", "font", "ink", "paper", "paper_shade", "button", "button_shade", "chosen", "chosen_shade", "chosen_ink", "ring", "full", "light", "outline", "edge"
+    "line", "lip", "round", "choose_sound", "press_sound"
+]
+/// Where the colours begin, and where the numbers do and end.
+const FIRST_COLOR: u64 = 2
+const FIRST_NUMBER: u64 = 15
+const FIRST_LOOK_SOUND: u64 = 18
+
+fn is_look(name: str) -> bool { name.ends_with(".look") }
+
+fn LookDoc.open(name: str, text: str) -> LookDoc fails { pulse.Error } {
+    let now = pulse.Look.parse(std.bytes.of_str(text))?
+    // What it is like has to be there, or there would be nothing to show.
+    let _ = now.whole()?
+    let others: Vec<str> = []
+    let all = std.json.decode<std.json.Value>(text) catch { _ => std.json.Value.Null }
+    let known: Vec<str> = LOOK_KEYS[..].to_vec()
+    known.push("pictures")
+    add_others(mut others, .Some(move all), known)
+    LookDoc { name: name.clone(), now: move now, others: move others, written: text.clone() }
+}
+
+/// What goes in the file: only what is not as in the look that it is like.
+fn LookDoc.text(d: LookDoc) -> str {
+    let lines: Vec<str> = []
+    for i in 0..LOOK_KEYS.len() {
+        let value = look_value(d.now, LOOK_KEYS[i])
+        if value != "" { lines.push("\"${LOOK_KEYS[i]}\": ${if i >= FIRST_NUMBER && i < FIRST_LOOK_SOUND { value } else { std.json.encode(value) }}") }
+    }
+    let pictures: Vec<str> = ["        { \"of\": \"${picture_word(p.of)}\", \"sprite\": ${std.json.encode(p.sprite)}, \"corner\": ${p.corner}, \"scale\": ${short(p.scale)} }" for p in d.now.pictures]
+    if !pictures.is_empty() { lines.push("\"pictures\": [\n${std.text.join(pictures, ",\n")}\n    ]") }
+    for o in d.others { lines.push(o.clone()) }
+    if lines.is_empty() { "{}\n" } else { "{\n    ${std.text.join(lines, ",\n    ")}\n}\n" }
+}
+
+const LOOK_PICTURES: [pulse.LookPicture.Of; 6] = [.Button, .Panel, .Slider, .Bar, .Switch, .Knob]
+fn picture_word(of: pulse.LookPicture.Of) -> str {
+    match of { .Button => "button", .Panel => "panel", .Slider => "slider", .Bar => "bar", .Switch => "switch", .Knob => "knob" }
+}
+
+priv fn number_or_none(x: Option<f32>) -> str { if x is .Some(n) { short(n) } else { "" } }
+
+/// What the file says for a key. `""` if it leaves that to the look that it is like.
+fn look_value(l: pulse.Look, key: str) -> str {
+    match key {
+        "like" => l.like.clone(), "font" => l.font.clone(), "ink" => l.ink.clone(), "paper" => l.paper.clone(), "paper_shade" => l.paper_shade.clone()
+        "button" => l.button.clone(), "button_shade" => l.button_shade.clone(), "chosen" => l.chosen.clone(), "chosen_shade" => l.chosen_shade.clone()
+        "chosen_ink" => l.chosen_ink.clone(), "ring" => l.ring.clone(), "full" => l.full.clone(), "light" => l.light.clone(), "outline" => l.outline.clone()
+        "edge" => l.edge.clone(), "line" => number_or_none(l.line), "lip" => number_or_none(l.lip), "round" => number_or_none(l.round)
+        "choose_sound" => l.choose_sound.clone(), "press_sound" => l.press_sound.clone()
+        _ => ""
+    }
+}
+
+/// Says why not.
+priv fn set_look_value(mut l: pulse.Look, key: str, typed: str) -> str {
+    let k = 0u64
+    while k < LOOK_KEYS.len() && LOOK_KEYS[k] != key { k += 1 }
+    if k == LOOK_KEYS.len() { return "A look has no \"$key\"." }
+    let text = typed.trim().clone()
+    let number: Option<f32> = .None
+    if k >= FIRST_COLOR && k < FIRST_NUMBER {
+        let why = to_color(mut text)
+        if why != "" { return why }
+    } else if k >= FIRST_NUMBER && k < FIRST_LOOK_SOUND && text != "" {
+        number = number_in(text)
+        if !(number is .Some(x) && x >= 0.0 && x <= 100.0) { return "It is a number from 0 to 100." }
+    } else if key == "like" && text != "" && pulse.Look.named(text) is .None { return "There is no look called \"$text\"." }
+    match key {
+        "like" => { l.like = move text }, "font" => { l.font = move text }, "ink" => { l.ink = move text }, "paper" => { l.paper = move text }
+        "paper_shade" => { l.paper_shade = move text }, "button" => { l.button = move text }, "button_shade" => { l.button_shade = move text }
+        "chosen" => { l.chosen = move text }, "chosen_shade" => { l.chosen_shade = move text }, "chosen_ink" => { l.chosen_ink = move text }
+        "ring" => { l.ring = move text }, "full" => { l.full = move text }, "light" => { l.light = move text }, "outline" => { l.outline = move text }
+        "edge" => { l.edge = move text }, "line" => { l.line = number }, "lip" => { l.lip = number }, "round" => { l.round = number }
+        "choose_sound" => { l.choose_sound = move text }
+        _ => { l.press_sound = move text }
+    }
+    ""
+}
+
+enum LookChange {
+    Set(str, str)
+    /// Everything as in the look that it is like, but for the font, the sounds and the pictures.
+    Plain
+    /// The sprite of a kind of thing. `""` is none.
+    Picture(pulse.LookPicture.Of, str)
+    Corner(pulse.LookPicture.Of, str)
+    Scale(pulse.LookPicture.Of, str)
+}
+
+/// Says why not.
+fn LookDoc.change(mut d: LookDoc, what: LookChange) -> str {
+    let next = d.now.clone()
+    let why = match what {
+        .Set(key, text) => set_look_value(mut next, key, text)
+        .Plain => {
+            for k in FIRST_COLOR..FIRST_LOOK_SOUND { let _ = set_look_value(mut next, LOOK_KEYS[k], "") }
+            ""
+        }
+        .Picture(of, sprite) => {
+            let before: Option<pulse.LookPicture> = .None
+            for p in next.pictures { if p.of == of { before = .Some(p.clone()) } }
+            next.pictures.retain { p => p.of != of }
+            if sprite != "" {
+                let p = if before is .Some(p) { p.clone() } else { pulse.LookPicture { of, sprite: "" } }
+                p.sprite = sprite.clone()
+                next.pictures.push(move p)
+            }
+            ""
+        }
+        .Corner(of, text) => {
+            let n = number_in(text) ?? -1.0
+            if n >= 0.0 && n <= 64.0 && n == std.f32.floor(n) {
+                for p in mut next.pictures { if p.of == of { p.corner = n.to_u32() } }
+                ""
+            } else { "A corner is so many whole pixels, 64 at most." }
+        }
+        .Scale(of, text) => {
+            let n = number_in(text) ?? 0.0
+            if n > 0.0 && n <= 64.0 {
+                for p in mut next.pictures { if p.of == of { p.scale = n } }
+                ""
+            } else { "It should be more than 0." }
+        }
+    }
+    if why == "" { d.done(move next) }
+    why
+}
+
+priv fn LookDoc.done(mut d: LookDoc, move next: pulse.Look) {
+    if next == d.now { return }
+    d.undo.push(std.mem.replace(mut d.now, move next))
+    if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
+    d.redo.clear()
+    d.unsaved = true
+    d.rev += 1
+}
+
+fn LookDoc.step(mut d: LookDoc, back: bool) {
+    let popped = if back { try d.undo.pop() } else { try d.redo.pop() }
+    let .Ok(l) = move popped else { return }
+    let before = std.mem.replace(mut d.now, move l)
+    if back { d.redo.push(move before) } else { d.undo.push(move before) }
+    d.unsaved = true
+    d.rev += 1
+}
+
+/// Another program has written the file. That is one step to undo, too.
+fn LookDoc.reload(mut d: LookDoc, move newer: LookDoc) {
+    let LookDoc { now, others, written, .. } = move newer
+    d.done(move now)
+    d.others = move others
+    d.written = move written
+    d.unsaved = false
+    d.trouble = ""
+    d.rev += 1
+}
+
+fn LookDoc.picture(d: LookDoc, of: pulse.LookPicture.Of) -> Option<view pulse.LookPicture> {
+    for p in d.now.pictures { if p.of == of { return .Some(p) } }
+    .None
+}
+
+/// Which pictures a kind of thing has.
+fn LookPart.pictures(p: LookPart) -> Vec<pulse.LookPicture.Of> {
+    match p { .Button => [.Button], .Paper => [.Panel], .Text => [], .Slider => [.Slider, .Knob], .Bar => [.Bar], .Switch => [.Switch] }
+}
+
+/// How large the picture of a look is, in points.
+const SAMPLE_W: f32 = 640.0
+const SAMPLE_H: f32 = 480.0
+
+/// A screen with everything that there is on it. The name of each thing begins with that of its kind, as `LOOK_PART_WORDS` has it.
+fn look_sample(look: str) -> pulse.ScreenFile {
+    let things: Vec<pulse.ScreenThing> = [
+        pulse.ScreenThing { kind: .Text, name: "Texts title", text: "A title", hold: .Top, at: pulse.Vec2 { x: 0.0, y: 26.0 }, size: 60.0, outline: true }
+        pulse.ScreenThing { kind: .Panel, name: "Paper", at: pulse.Vec2 { x: -150.0, y: 44.0 }, w: 270.0, h: 316.0 }
+        pulse.ScreenThing { kind: .Text, name: "Texts paper", text: "On paper", at: pulse.Vec2 { x: -150.0, y: -76.0 }, size: 30.0 }
+        pulse.ScreenThing { kind: .Slider, name: "Sliders", setting: "a number", value: 0.6, at: pulse.Vec2 { x: -150.0, y: -10.0 }, w: 200.0, h: 40.0 }
+        pulse.ScreenThing { kind: .Bar, name: "Bars", value: 0.4, at: pulse.Vec2 { x: -150.0, y: 60.0 }, w: 200.0, h: 22.0 }
+        pulse.ScreenThing { kind: .Switch, name: "Switches off", setting: "off", at: pulse.Vec2 { x: -205.0, y: 132.0 }, w: 66.0, h: 32.0 }
+        pulse.ScreenThing { kind: .Switch, name: "Switches on", setting: "on", value: 1.0, at: pulse.Vec2 { x: -95.0, y: 132.0 }, w: 66.0, h: 32.0 }
+    ]
+    for i in 0..SAMPLE_STATES.len() {
+        things.push(pulse.ScreenThing { kind: .Button, name: sample_name(i), text: SAMPLE_STATES[i].0.clone(), at: pulse.Vec2 { x: 160.0, y: -76.0 + 80.0 * i.to_f32() }, w: 220.0, h: 50.0 })
+    }
+    pulse.ScreenFile { look: look.clone(), grow: 1.0, things: move things }
+}
+
+const SAMPLE_STATES: [(str, pulse.ThingState); 4] = [("At rest", .Rest), ("Chosen", .Chosen), ("Pressed", .Pressed), ("Off", .Off)]
+fn sample_name(i: u64) -> str { "Buttons $i" }
+
+/// The part that a thing of the sample belongs to.
+fn part_of_sample(name: str) -> Option<LookPart> {
+    for i in 0..LOOK_PARTS.len() { if name.starts_with(LOOK_PART_WORDS[i]) { return .Some(LOOK_PARTS[i]) } }
+    .None
+}
+
+/// What is under a point of the sample, the highest first.
+fn sample_part_at(at: pulse.Vec2, layout: pulse.ScreenLayout) -> Option<LookPart> {
+    let things = look_sample("").things
+    let k = std.num.min(things.len(), layout.spots.len())
+    while k > 0 {
+        k -= 1
+        if layout.spots[k].area.inset(-4.0).contains(at) { return part_of_sample(things[k].name) }
+    }
+    .None
+}
+
+/// A picture to begin with, as the look draws such a thing now, and the animations of its frames.
+struct DrawnPicture { sheet: pulse.Pixels, count: u32, animations: Vec<pulse.Animation>, corner: u32 }
+
+/// Points in each pixel of such a picture.
+const DRAWN_SCALE: f32 = 3.0
+
+fn draw_look(look: pulse.Look, of: pulse.LookPicture.Of) -> DrawnPicture fails { pulse.Error } {
+    let l = look.whole()?
+    let (line, lip, round) = (pixels_for(l.line), pixels_for(l.lip), pixels_for(l.round))
+    let edge = ink_in(l.edge)
+    let corner = std.num.max(line + std.num.max(lip, round), 2)
+    let faces: Vec<DrawnFace> = match of {
+        .Button => [
+            DrawnFace { name: "rest", face: ink_in(l.button), shade: ink_in(l.button_shade) }
+            DrawnFace { name: "chosen", face: ink_in(l.chosen), shade: ink_in(l.chosen_shade) }
+            DrawnFace { name: "pressed", face: ink_in(l.chosen), shade: ink_in(l.chosen_shade), down: true }
+            DrawnFace { name: "off", face: ink_in(l.button), shade: ink_in(l.button_shade) }
+        ]
+        .Panel => [DrawnFace { name: "rest", face: ink_in(l.paper), shade: ink_in(l.paper_shade) }]
+        .Slider | .Bar => [DrawnFace { name: "rest", face: ink_in(l.paper_shade), shade: ink_in(l.paper_shade) }, DrawnFace { name: "full", face: ink_in(l.full), shade: ink_in(l.full) }]
+        .Switch => [DrawnFace { name: "off", face: ink_in(l.paper_shade), shade: ink_in(l.paper_shade) }, DrawnFace { name: "on", face: ink_in(l.chosen), shade: ink_in(l.chosen) }]
+        .Knob => [DrawnFace { name: "rest", face: ink_in(l.button), shade: ink_in(l.button) }, DrawnFace { name: "chosen", face: ink_in(l.chosen), shade: ink_in(l.chosen) }]
+    }
+    let flat = !(of is .Button | .Panel)
+    let (w, h) = match of { .Button | .Panel => (2 * corner + 6, 2 * corner + 6), .Slider | .Bar => (12u32, 6u32), .Switch => (22u32, 11u32), .Knob => (9u32, 9u32) }
+    let sheet = pulse.Pixels.new(w * faces.len().to_u32(), h)
+    let animations: Vec<pulse.Animation> = []
+    for i in 0..faces.len() {
+        let f = faces[i]
+        let left = i.to_u32() * w
+        let top = if f.down { lip } else { 0u32 }
+        let below = if flat || f.down { 0u32 } else { lip }
+        let bend = if of == .Knob { 4u32 } else { round }
+        draw_box(mut sheet, left, top, w, h - top, bend, edge)
+        draw_box(mut sheet, left + line, top + line, w - 2 * line, h - top - 2 * line, bend - std.num.min(bend, line), f.shade)
+        draw_box(mut sheet, left + line, top + line, w - 2 * line, h - top - 2 * line - below, bend - std.num.min(bend, line), f.face)
+        // The grip of a switch.
+        if of == .Switch {
+            let x = if f.name == "on" { left + w / 2 } else { left }
+            draw_box(mut sheet, x, 0, w / 2, h, bend, edge)
+            draw_box(mut sheet, x + line, line, w / 2 - 2 * line, h - 2 * line, bend - std.num.min(bend, line), ink_in(if f.name == "on" && l.light == l.chosen { l.chosen_ink } else { l.light }))
+        }
+        animations.push(pulse.Animation { name: f.name.clone(), frames: [i.to_u32()] })
+    }
+    DrawnPicture { sheet: move sheet, count: faces.len().to_u32(), animations: move animations, corner: if flat { std.num.min(std.num.max(line + 1, 2), 4) } else { corner } }
+}
+
+priv struct DrawnFace { name: str, face: [u8; 4], shade: [u8; 4], down: bool = false }
+
+/// Of so many points. What is there at all is a pixel at least.
+priv fn pixels_for(points: Option<f32>) -> u32 {
+    let n = points ?? 0.0
+    if n <= 0.0 { 0 } else { std.f32.clamp(std.f32.round(n / DRAWN_SCALE), 1.0, 12.0).to_u32() }
+}
+priv fn ink_in(text: str) -> [u8; 4] { if Ink.from_hex(text) is .Some(i) { i.rgba } else { [0u8; 4] } }
+
+priv fn draw_box(mut p: pulse.Pixels, x: u32, y: u32, w: u32, h: u32, round: u32, ink: [u8; 4]) {
+    let r = std.num.min(round, std.num.min(w, h) / 2).to_f32()
+    for j in 0..h { for i in 0..w {
+        // How far the middle of the pixel is into a corner.
+        let dx = std.f32.max(r - std.f32.min(i.to_f32() + 0.5, (w - i).to_f32() - 0.5), 0.0)
+        let dy = std.f32.max(r - std.f32.min(j.to_f32() + 0.5, (h - j).to_f32() - 0.5), 0.0)
+        if dx * dx + dy * dy <= r * r || r == 0.0 { p.set(x + i, y + j, ink) }
+    } }
+}
+
+fn LookDoc.line(d: LookDoc) -> str {
+    let own = 0u64
+    for k in FIRST_COLOR..FIRST_LOOK_SOUND { if look_value(d.now, LOOK_KEYS[k]) != "" { own += 1 } }
+    let out = "${d.name}: like ${if d.now.like == "" { pulse.LOOKS[0] } else { d.now.like }}, $own of its own, ${d.now.pictures.len()} pictures"
+    if d.trouble != "" { out.push(", ${d.trouble}") }
+    out
+}

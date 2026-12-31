@@ -220,6 +220,30 @@ pub fn Canvas.circle(mut c: Canvas, center: Vec2, radius: f32, color: Color) {
     }
 }
 
+/// A rectangle with round corners.
+priv fn round_rect(mut c: Canvas, r: Rect, round: f32, color: Color) {
+    let radius = std.f32.min(round, std.f32.min(r.w, r.h) / 2.0)
+    if radius <= 0.0 {
+        c.rect(r, color)
+        return
+    }
+    if !begin_plain(mut c) { return }
+    let steps = std.f32.clamp(std.f32.sqrt(radius) * 3.0, 3.0, 24.0).to_u32()
+    let count = 4 * (steps + 1)
+    let hub = plain_vertex(mut c, r.center(), color)
+    for q in 0..4u32 {
+        // From the lower right corner on, as the angle grows.
+        let x = if q == 0 || q == 3 { r.x + r.w - radius } else { r.x + radius }
+        let y = if q < 2 { r.y + r.h - radius } else { r.y + radius }
+        for i in 0..steps + 1 {
+            let (sin, cos) = std.f32.sin_cos((q.to_f32() + i.to_f32() / steps.to_f32()) * std.f32.TAU / 4.0)
+            let _ = plain_vertex(mut c, Vec2 { x: x + cos * radius, y: y + sin * radius }, color)
+            let n = q * (steps + 1) + i
+            face(mut c, hub, hub + 1 + n, hub + 1 + (n + 1) % count)
+        }
+    }
+}
+
 /// A straight segment with square ends. Draws nothing when `p == q`.
 pub fn Canvas.line(mut c: Canvas, p: Vec2, q: Vec2, thickness: f32, color: Color) {
     let d = q.sub(p)

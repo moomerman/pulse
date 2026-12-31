@@ -62,13 +62,14 @@ priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8])
     }
 }
 
-/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `scene`, `look` and `font` in JSON text, of `use` if that is a `.wgsl` file, and the screens that `open` names. Without `std.json`, which would make every game's
+/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `choose_sound`, `press_sound`, `scene` and `font` in JSON text, of `use` and `look` if those are files, and the screens that `open` names. Without `std.json`, which would make every game's
 /// module for a browser 120 KB larger. What is no JSON is found out later.
 priv fn named_files(bytes: [u8]) -> Vec<str> {
     let out: Vec<str> = []
     let is_file = false
     let is_screen = false
-    let is_shader = false
+    // What a name has to end with to be a file.
+    let ending = ""
     let i = 0u64
     while i < bytes.len() {
         if bytes[i] != '"' {
@@ -83,13 +84,13 @@ priv fn named_files(bytes: [u8]) -> Vec<str> {
         if i >= bytes.len() { break }
         let text = std.text.from_utf8_lossy(bytes[start..i])
         i += 1
-        // Pulse's own shaders have no ending, and are no files.
-        if is_file && text != "" && !text.contains("\\") && (!is_shader || text.ends_with(".wgsl")) {
+        // Pulse's own shaders and looks have no ending, and are no files.
+        if is_file && text != "" && !text.contains("\\") && text.ends_with(ending) {
             out.push(if is_screen { "$text.screen" } else { text.clone() })
         }
         is_screen = text == "open"
-        is_shader = text == "use"
-        is_file = !is_file && (is_screen || is_shader || std.slice.any(["sprite", "tiles", "image", "file", "sound", "scene", "look", "font"]) { key => key == text })
+        ending = if text == "use" { ".wgsl" } else if text == "look" { ".look" } else { "" }
+        is_file = !is_file && (is_screen || ending != "" || std.slice.any(["sprite", "tiles", "image", "file", "sound", "choose_sound", "press_sound", "scene", "font"]) { key => key == text })
     }
     out
 }

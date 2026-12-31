@@ -61,6 +61,7 @@ enum Action {
     /// A setting of the chosen thing's shader, by its name.
     Shade(str, str)
     Screen(ScreenDo)
+    Look(LookDo)
     Quit
 }
 
@@ -135,6 +136,12 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   screen hold top-left|top|...   to what the chosen thing holds on, middle for example
   screen flip hidden|outline|back|quit|first|off|on-top|plays|goes-on|slides
   screen new NAME                another one, with a button that leads back
+  look new                       a file for the look of the screens; "open game.look" opens one
+  look set KEY VALUE             such as chosen #50a846, round 8 or like night sky; without VALUE as in what it is like
+  look part buttons|paper|texts|sliders|bars|switches
+  look draw|edit button|panel|slider|bar|switch|knob    a sprite for it, new or as it is
+  look picture button|... SPRITE one that is there, and none without SPRITE
+  look undo
   hear                           plays the chosen sound as it is heard where the pointer is, or stops that
   new-map NAME                   an empty map of the tiles of a sprite
   tile NAME                      of the chosen map, for the brush; NAME as the sprite calls it
@@ -313,6 +320,20 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                         let field = SCREEN_FIELDS[one_of(SCREEN_WORDS[..].to_vec(), words[2])?]
                         out.push(.Screen(.Change(.Set(field, rest(text, words[2])))))
                     }
+                    _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
+                }
+            }
+            "look" if n >= 2 => {
+                let text = rest(rest(raw, words[0]), words[1])
+                let of = if n >= 3 && (words[1] == "draw" || words[1] == "edit" || words[1] == "picture") { LOOK_PICTURES[one_of([picture_word(o) for o in LOOK_PICTURES], words[2])?] } else { LOOK_PICTURES[0] }
+                match words[1] {
+                    "new" if n == 2 => out.push(.Look(.Create))
+                    "undo" if n == 2 => out.push(.Look(.Undo))
+                    "part" if n == 3 => out.push(.Look(.Part(LOOK_PARTS[one_of(["buttons", "paper", "texts", "sliders", "bars", "switches"], words[2])?])))
+                    "set" if n >= 3 => out.push(.Look(.Change(.Set(words[2].clone(), rest(text, words[2])))))
+                    "draw" if n == 3 => out.push(.Look(.Draw(of)))
+                    "edit" if n == 3 => out.push(.Look(.Edit(of)))
+                    "picture" if n >= 3 => out.push(.Look(.Change(.Picture(of, rest(text, words[2])))))
                     _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
                 }
             }

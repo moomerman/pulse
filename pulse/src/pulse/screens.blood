@@ -18,6 +18,12 @@ pub struct Screens {
     priv screens: Vec<Screen>
     priv paints: Paints
     priv font: Option<Font>
+    priv choose_sound: Option<Sound>
+    priv press_sound: Option<Sound>
+    /// Whether an arrow key has moved a slider in this update.
+    priv stepped: bool
+    /// By `pose`.
+    priv posed: Vec<(str, ThingState)>
     /// From the lowest to the highest. Never empty.
     priv open: Vec<OpenScreen>
     priv settings: Vec<(str, f32)>
@@ -89,17 +95,11 @@ pub fn Assets.screens(mut a: Assets, first: str) -> Screens fails { Error } {
         for k in screens[i].file.keys { if k.open != "" && !known.contains(k.open) { fail asset_error("${names[i]}: a key opens \"${k.open}\", which is not there") } }
         for p in screens[i].things { if p.thing.open != "" && !known.contains(p.thing.open) { fail asset_error("${names[i]}: ${name_of(p.thing)} opens \"${p.thing.open}\", which is not there") } }
     }
-    let look = Look {}
-    let look_name = screens[0].file.look.clone()
-    if look_name != "" {
-        let path = in_folder(folder, look_name)
-        let bytes = a.read(path)?
-        look = Look.parse(bytes) catch { Error { kind, message } => fail Error { kind, message: "$path: $message" } }
-    }
-    let paints = paints_of(look) catch { Error { kind, message } => fail Error { kind, message: "$look_name: $message" } }
-    let font: Option<Font> = if look.font == "" { .None } else { .Some(a.font(in_folder(folder, look.font))?) }
+    let look = ""
+    for x in screens { if look == "" { look = x.file.look.clone() } }
+    let Dress { paints, font, choose, press } = dress_named(mut a, folder, look)?
     let s = Screens {
-        screens: move screens, paints, font: move font, open: [], settings: [], said: [], pressed: [], held: .None, way: Vec2.ZERO, again: 0.0
+        screens: move screens, paints: move paints, font: move font, choose_sound: move choose, press_sound: move press, stepped: false, posed: [], open: [], settings: [], said: [], pressed: [], held: .None, way: Vec2.ZERO, again: 0.0
         controls: .Keyboard, on_web: std.os.target() is .Wasm, bounds: Rect { x: 0.0, y: 0.0, w: 640.0, h: 480.0 }, time: 0.0, started: false
     }
     add_settings(mut s, a.kept)
@@ -349,8 +349,14 @@ pub fn Screens.update(mut s: Screens, mut w: Window) {
     let way = way_of(w)
     let turned = way != s.way
     s.way = way
+    let before = (s.top_index(), s.open[s.open.len() - 1].chosen)
+    s.stepped = false
     // Only one of these does something, or one press could go through two screens.
-    let _ = s.take_presses(mut w) || s.take_keys(mut w) || s.take_pointers(mut w) || s.take_choice(mut w, turned)
+    let pressed = s.take_presses(mut w) || s.take_keys(mut w) || s.take_pointers(mut w) || s.take_choice(mut w, turned)
+    // Not for somebody who has gone to another window.
+    if pressed { if s.press_sound is .Some(sound) && !w.lost_focus() { w.sounds.play(sound) } } else if s.choose_sound is .Some(sound) {
+        if s.stepped || (before.0 == s.top_index() && before.1 != s.open[s.open.len() - 1].chosen) { w.sounds.play(sound) }
+    }
     if s.screens[s.open[0].screen].scene is .Some(scene) { w.sounds.scene(scene, s.screens[s.open[0].screen].file.view) }
 }
 
@@ -478,6 +484,7 @@ priv fn Screens.choose(mut s: Screens, mut w: Window, way: Vec2) {
     if s.open[top].chosen is .Some(k) {
         let t = s.screens[i].things[k].thing.clone()
         if way.x != 0.0 && t.kind == .Slider {
+            s.stepped = true
             let steps = std.f32.round((s.setting(t.setting) - t.low) / t.step) + sign_of(way.x)
             s.change(mut w, t.setting, std.f32.clamp(t.low + steps * t.step, t.low, t.high))
             return

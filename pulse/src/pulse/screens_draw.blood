@@ -3,9 +3,6 @@ namespace pulse
 
 /// Seconds in which a screen slides in.
 priv const SLIDE: f64 = 0.22
-/// Of the lines around everything, and of the shade at the lower edge.
-priv const EDGE_WIDTH: f32 = 3.0
-priv const LIP: f32 = 5.0
 
 /// Draws all open screens, from the lowest to the highest. Last, over the game and outside every `transform`.
 pub fn Canvas.screens(mut c: Canvas, s: Screens) {
@@ -25,7 +22,11 @@ pub fn Canvas.screens(mut c: Canvas, s: Screens) {
             let p = x.things[n]
             if !is_shown(p.thing, s.controls, s.on_web) { continue }
             let is_held = if held is .Some(h) { h.thing == n } else { false }
-            draw_thing(mut c, s, p, place_thing(p, s.font, width, height), width, height, chosen == .Some(n), is_held)
+            let state = if p.thing.off { ThingState.Off } else if is_held { ThingState.Pressed } else if chosen == .Some(n) { ThingState.Chosen } else { ThingState.Rest }
+            for (name, other) in s.posed { if name == p.thing.name { state = other } }
+            // What is pressed is chosen too, unless it is a finger that does it.
+            let lit = state == .Chosen || (state == .Pressed && s.controls != .Touch)
+            draw_thing(mut c, s, p, place_thing(p, s.font, width, height), width, height, state, lit)
         } }
     }
 }
@@ -49,75 +50,124 @@ priv fn scene_view(f: ScreenFile, s: Scene, bounds: Rect) -> Transform {
     Transform.from_translation(.{ x: bounds.w / 2.0 - at.x * k, y: bounds.h / 2.0 - at.y * k }).scaled(k)
 }
 
-priv fn draw_thing(mut c: Canvas, s: Screens, p: Placement, area: Rect, width: f32, height: f32, chosen: bool, held: bool) {
+/// How round something is that goes so far beyond the edge of a thing.
+priv fn around(l: Paints, beyond: f32) -> f32 { if l.round > 0.0 { l.round + beyond } else { 0.0 } }
+
+/// An area with a line around it and a shade at its lower edge.
+priv fn paper(mut c: Canvas, l: Paints, r: Rect, face: Color, shade: Color, lip: f32) {
+    round_rect(mut c, r.inset(-l.line), around(l, l.line), l.edge)
+    if lip <= 0.0 {
+        round_rect(mut c, r, l.round, face)
+    } else if l.round <= 0.0 {
+        c.rect(r, face)
+        c.rect(.{ y: r.y + r.h - lip, h: lip, ..r }, shade)
+    } else {
+        round_rect(mut c, r, l.round, shade)
+        round_rect(mut c, .{ h: r.h - lip, ..r }, l.round, face)
+    }
+}
+
+priv fn picture_frame(mut c: Canvas, p: view (LookPicture, Sprite), area: Rect, play: str, time: f64, tint: Color) {
+    c.frame(p.1, area, corner: p.0.corner, scale: p.0.scale, play: if p.1.has(play) { play } else { "" }, time: time, tint: tint)
+}
+
+/// A line of a slider or a bar that is full up to `part`, with a picture.
+priv fn picture_line(mut c: Canvas, l: Paints, p: view (LookPicture, Sprite), area: Rect, part: f32, time: f64) {
+    picture_frame(mut c, p, area, "", time, Color.WHITE)
+    let full = Rect { w: area.w * part, ..area }
+    if full.w <= 0.0 { return }
+    if p.1.has("full") {
+        c.clip(full) { mut c => picture_frame(mut c, p, area, "full", time, Color.WHITE) }
+    } else {
+        let inner = area.inset(std.f32.min(p.0.corner.to_f32() * p.0.scale, area.h / 3.0))
+        c.rect(.{ w: inner.w * part, ..inner }, l.full)
+    }
+}
+
+priv fn draw_thing(mut c: Canvas, s: Screens, p: Placement, area: Rect, width: f32, height: f32, state: ThingState, chosen: bool) {
     let t = p.thing
-    let paints = s.paints
-    if chosen && t.kind != .Slider { c.rect(area.inset(-EDGE_WIDTH - 4.0), paints.ring) }
+    let l = s.paints
+    let ring = -l.line - 4.0
     match t.kind {
         .Text => {
             let (x, y) = corner_of(t.hold)
             let at = Vec2 { x: width * x + t.at.x, y: height * y + t.at.y }
-            write(mut c, t.text, at, t.size, p.color ?? (if t.outline { paints.light } else { paints.ink }), if t.outline { .Some(paints.outline) } else { .None }, text_options(t, s.font))
+            write(mut c, t.text, at, t.size, p.color ?? (if t.outline { l.light } else { l.ink }), if t.outline { .Some(l.outline) } else { .None }, text_options(t, s.font))
         }
         .Button => {
             // One that is held goes down on its shade.
-            let lip = if held { 0.0f32 } else { LIP }
-            let top = if held { area.y + LIP } else { area.y }
-            let face = Rect { x: area.x, y: top, w: area.w, h: area.h - LIP + (if held { 0.0 } else { LIP }) }
-            c.rect(.{ y: face.y - EDGE_WIDTH, h: face.h + 2.0 * EDGE_WIDTH, x: face.x - EDGE_WIDTH, w: face.w + 2.0 * EDGE_WIDTH }, paints.edge)
-            c.rect(face, if chosen { paints.chosen } else { paints.button })
-            if lip > 0.0 { c.rect(.{ y: face.y + face.h - lip, h: lip, ..face }, if chosen { paints.chosen_shade } else { paints.button_shade }) }
-            let ink = if chosen { paints.chosen_ink } else if t.off { Color.mix(paints.ink, paints.button, 0.6) } else { p.color ?? paints.ink }
+            let down = if state == .Pressed { l.lip } else { 0.0f32 }
+            let lip = l.lip - down
+            let face = Rect { x: area.x, y: area.y + down, w: area.w, h: area.h - down }
+            if picture_for(l, .Button) is .Some(picture) {
+                let play = match state { .Rest => "", .Chosen => "chosen", .Pressed => "pressed", .Off => "off" }
+                let has = picture.1.has(play)
+                if chosen && !has && !picture.1.has("chosen") { round_rect(mut c, area.inset(-4.0), around(l, 4.0), l.ring) }
+                // One that has no picture for this goes down as a whole.
+                let place = if has { area } else { Rect { y: area.y + down, ..area } }
+                picture_frame(mut c, picture, place, if state == .Pressed && !has { "chosen" } else { play }, s.time, if state == .Off && !has { Color.WHITE.with_alpha(0.5) } else { Color.WHITE })
+            } else {
+                if chosen { round_rect(mut c, area.inset(ring), around(l, -ring), l.ring) }
+                paper(mut c, l, face, if chosen { l.chosen } else { l.button }, if chosen { l.chosen_shade } else { l.button_shade }, lip)
+            }
+            let ink = if chosen { l.chosen_ink } else if state == .Off { Color.mix(l.ink, l.button, 0.6) } else { p.color ?? l.ink }
             write(mut c, t.text, .{ x: face.x + face.w / 2.0, y: face.y + (face.h - lip) / 2.0 }, t.size, ink, .None, .{ align: .Center, vertical: .Middle, font: if s.font is .Some(f) { .Some(f) } else { .None } })
         }
         .Slider => {
             let part = std.f32.clamp((s.setting(t.setting) - t.low) / (t.high - t.low), 0.0, 1.0)
             // The area is as high as a finger needs, and the line in it is thin.
-            let line = Rect { x: area.x, y: area.y + area.h / 2.0 - 5.0, w: area.w, h: 10.0 }
-            if chosen { c.rect(line.inset(-EDGE_WIDTH - 4.0), paints.ring) }
-            c.rect(line.inset(-EDGE_WIDTH), paints.edge)
-            c.rect(line, paints.paper_shade)
-            c.rect(.{ w: line.w * part, ..line }, paints.full)
+            let high = if picture_for(l, .Slider) is .Some(picture) { picture.1.height.to_f32() * picture.0.scale } else { 10.0 }
+            let line = Rect { x: area.x, y: area.y + (area.h - high) / 2.0, w: area.w, h: high }
+            if chosen { round_rect(mut c, line.inset(ring), around(l, -ring), l.ring) }
+            if picture_for(l, .Slider) is .Some(picture) { picture_line(mut c, l, picture, line, part, s.time) } else {
+                round_rect(mut c, line.inset(-l.line), around(l, l.line), l.edge)
+                round_rect(mut c, line, l.round, l.paper_shade)
+                round_rect(mut c, .{ w: line.w * part, ..line }, l.round, l.full)
+            }
             let at = Vec2 { x: line.x + line.w * part, y: line.y + line.h / 2.0 }
-            if p.sprite is .Some(sprite) { knob(mut c, sprite, t, at, s.time) } else {
-                c.circle(at, 13.0, paints.edge)
-                c.circle(at, 10.0, if chosen { paints.ring } else { paints.button })
+            if p.sprite is .Some(sprite) { knob(mut c, sprite, t.play, t.scale, at, s.time) } else if picture_for(l, .Knob) is .Some(picture) {
+                knob(mut c, picture.1, if chosen && picture.1.has("chosen") { "chosen" } else { "" }, picture.0.scale, at, s.time)
+            } else {
+                c.circle(at, 10.0 + l.line, l.edge)
+                c.circle(at, 10.0, if chosen { l.chosen } else { l.button })
             }
         }
         .Switch => {
             let on = s.is_on(t.setting)
-            let half = Rect { w: area.w / 2.0, ..area }
-            c.rect(area.inset(-EDGE_WIDTH), paints.edge)
-            c.rect(area, if on { paints.chosen } else { paints.paper_shade })
-            c.rect(.{ x: if on { area.x + half.w } else { area.x }, ..half }, paints.edge)
-            c.rect(Rect { x: if on { area.x + half.w } else { area.x }, ..half }.inset(1.5), paints.paper)
+            if chosen { round_rect(mut c, area.inset(ring), around(l, -ring), l.ring) }
+            if picture_for(l, .Switch) is .Some(picture) { picture_frame(mut c, picture, area, if on { "on" } else { "" }, s.time, Color.WHITE) } else {
+                round_rect(mut c, area.inset(-l.line), around(l, l.line), l.edge)
+                round_rect(mut c, area, l.round, if on { l.chosen } else { l.paper_shade })
+                let half = Rect { x: if on { area.x + area.w / 2.0 } else { area.x }, w: area.w / 2.0, ..area }
+                round_rect(mut c, half, l.round, l.edge)
+                // It would be lost in a ground of its own colour.
+                round_rect(mut c, half.inset(1.5), l.round - 1.5, if on && l.light == l.chosen { l.chosen_ink } else { l.light })
+            }
         }
         .Picture => { if p.sprite is .Some(sprite) {
             let middle = sprite.bounds(Vec2.ZERO, scale: t.scale)
             c.sprite(sprite, .{ x: area.x - middle.x, y: area.y - middle.y }, play: t.play, time: s.time, scale: t.scale, tint: p.color ?? Color.WHITE)
         } }
-        .Panel => {
-            c.rect(area.inset(-EDGE_WIDTH), paints.edge)
-            c.rect(area, p.color ?? paints.paper)
-            c.rect(.{ y: area.y + area.h - LIP, h: LIP, ..area }, paints.paper_shade)
-        }
+        .Panel => { if picture_for(l, .Panel) is .Some(picture) { picture_frame(mut c, picture, area, "", s.time, p.color ?? Color.WHITE) } else { paper(mut c, l, area, p.color ?? l.paper, l.paper_shade, l.lip) } }
         .Bar => {
             let part = std.f32.clamp((t.value - t.low) / (t.high - t.low), 0.0, 1.0)
-            c.rect(area.inset(-EDGE_WIDTH + 1.0), paints.edge)
-            let from = p.color ?? paints.full
-            // With something that moves along it all of it is seen, and otherwise only as much as there is.
-            if p.sprite is .None { c.rect(area, paints.paper_shade) }
-            let seen = if p.sprite is .None { Rect { w: area.w * part, ..area } } else { area }
-            c.gradient_quad(.{ x: seen.x, y: seen.y + seen.h }, .{ x: seen.x, y: seen.y }, .{ x: seen.x + seen.w, y: seen.y }, .{ x: seen.x + seen.w, y: seen.y + seen.h }, from, p.color_to ?? from)
-            if p.sprite is .Some(sprite) { knob(mut c, sprite, t, .{ x: area.x + area.w * part, y: area.y + area.h / 2.0 }, s.time) }
+            let from = p.color ?? l.full
+            if picture_for(l, .Bar) is .Some(picture) && p.color is .None { picture_line(mut c, l, picture, area, part, s.time) } else {
+                c.rect(area.inset(1.0 - l.line), l.edge)
+                // With something that moves along it all of it is seen, and otherwise only as much as there is.
+                if p.sprite is .None { c.rect(area, l.paper_shade) }
+                let seen = if p.sprite is .None { Rect { w: area.w * part, ..area } } else { area }
+                c.gradient_quad(.{ x: seen.x, y: seen.y + seen.h }, .{ x: seen.x, y: seen.y }, .{ x: seen.x + seen.w, y: seen.y }, .{ x: seen.x + seen.w, y: seen.y + seen.h }, from, p.color_to ?? from)
+            }
+            if p.sprite is .Some(sprite) { knob(mut c, sprite, t.play, t.scale, .{ x: area.x + area.w * part, y: area.y + area.h / 2.0 }, s.time) }
         }
     }
 }
 
 /// With its middle at `at`.
-priv fn knob(mut c: Canvas, s: Sprite, t: ScreenThing, at: Vec2, time: f64) {
-    let middle = s.bounds(Vec2.ZERO, scale: t.scale).center()
-    c.sprite(s, at.sub(middle), play: t.play, time: time, scale: t.scale)
+priv fn knob(mut c: Canvas, s: Sprite, play: str, scale: f32, at: Vec2, time: f64) {
+    let middle = s.bounds(Vec2.ZERO, scale: scale).center()
+    c.sprite(s, at.sub(middle), play: play, time: time, scale: scale)
 }
 
 priv fn write(mut c: Canvas, text: str, at: Vec2, size: f32, color: Color, outline: Option<Color>, options: TextOptions) {

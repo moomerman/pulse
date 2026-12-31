@@ -1,0 +1,197 @@
+/// The window while the look is in front: everything that is on screens, and beside it the settings of the kind that is chosen.
+namespace editor
+
+fn look_id() -> ui.Id { ui.key("root").child("body").child("look").child("stage").child("picture") }
+
+fn look_keys(mut v: ui.View<Msg>) {
+    let mods = ui.Mods { cmd: true }
+    v.key(.Char { ch: 122 }, mods, .Look(.Undo))
+    v.key(.Char { ch: 121 }, mods, .Look(.Redo))
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Look(.Redo))
+}
+
+fn look_view(e: Editor, d: LookDoc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("look", ui.Box { h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { h: fixed_pt(SCREEN_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            let bad = e.looking.trouble != "" || d.trouble != ""
+            let what = if e.looking.trouble != "" { e.looking.trouble.clone() } else if d.trouble != "" { d.trouble.clone() } else { "Click a thing to change all of its kind, on every screen." }
+            v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if bad { tone_color(.Bad) } else { t.muted }) }))
+            small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Look(.Undo))
+            small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Look(.Redo))
+        }
+        v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            sample_picture(e, d, screen_room(ui.Size { w: shares.middle.w, h: shares.middle.h + shares.strip }, SAMPLE_W, SAMPLE_H), mut v)
+        }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge7", .Dark)
+        look_side(e, d, mut v)
+    }
+}
+
+priv fn sample_picture(e: Editor, d: LookDoc, size: ui.Size, mut v: ui.View<Msg>) {
+    v.stack("picture", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.image("image", size, e.pictures.look)
+        let .Some(l) = e.looking.layout else { return }
+        let k = size.w / l.width
+        let things = look_sample("").things
+        let areas: Vec<pulse.Rect> = [l.spots[i].area.inset(-9.0) for i in 0..std.num.min(things.len(), l.spots.len()) if part_of_sample(things[i].name) == .Some(d.part)]
+        let accent = ui.Theme.dark().accent
+        v.canvas("frames", size) { mut c, _t => for a in areas {
+            let at = [ui.canvas.Pt.new(p.x * k, p.y * k) for p in a.corners()]
+            for n in 0..4u64 { c.line(at[n], at[(n + 1) % 4], ui.canvas.StrokeStyle { width: 1.5, ink: accent }) }
+        } }
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { .. } => .Send(.LookHand(ev))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn look_side(e: Editor, d: LookDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let whole = d.now.whole() catch { _ => pulse.Look {} }
+    let base = if d.now.like == "" { pulse.LOOKS[0].clone() } else { d.now.like.clone() }
+    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+        head(mut v, "title", base_name(d.name))
+        word_row(mut v, "like", "Like", pulse.LOOKS, pulse.LOOKS, base) { x => .Look(.Change(.Set("like", x.clone()))) }
+        v.text_box("rest", "What is empty below is as in $base.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+        ui.kit.divider_h(mut v, "h1", .Dark)
+        word_row(mut v, "part", "Change", LOOK_PART_WORDS, LOOK_PART_WORDS, LOOK_PART_WORDS[look_part_place(d.part)]) { x =>
+            let part = LookPart.Button
+            for i in 0..LOOK_PARTS.len() { if LOOK_PART_WORDS[i] == x { part = LOOK_PARTS[i] } }
+            .Look(.Part(part))
+        }
+        for (key, word) in part_colors(d.part) { look_color(mut v, e, whole, key, word) }
+        if d.part == .Text {
+            let fonts = "a .ttf file, or dots"
+            v.row("font", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                label(mut v, "Font")
+                look_field(mut v, e, "f", fonts, look_place("font"))
+            }
+        }
+        let pictures = d.part.pictures()
+        for i in 0..pictures.len() { v.col_ix(i, ui.Box { h: .Hug, gap: 9.0 }) { mut v => picture_part(e, d, pictures[i], LOOK_KEYS.len() + 2 * i, mut v) } }
+        ui.kit.divider_h(mut v, "h2", .Dark)
+        head(mut v, "every", "Everything")
+        look_color(mut v, e, whole, "edge", "Edge")
+        for (key, word) in [("line", "Edge width"), ("lip", "Shade"), ("round", "Round")] {
+            v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                label(mut v, word)
+                look_field(mut v, e, "f", look_value(whole, key), look_place(key))
+            }
+        }
+        if e.is_typing_look() { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Look(.Apply)) }
+        ui.kit.button(mut v, "plain", "All colours as in $base", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Look(.Change(.Plain)))
+        ui.kit.divider_h(mut v, "h3", .Dark)
+        head(mut v, "heard", "What is heard")
+        let folder = folder_of(d.name)
+        let values: Vec<str> = [""]
+        let shown: Vec<str> = ["nothing"]
+        for s in e.sound_items { if folder_of(s.name) == folder && s.name.ends_with(".sound") {
+            values.push(base_name(s.name))
+            shown.push(without_ending(base_name(s.name)))
+        } }
+        word_row(mut v, "choose", "Choosing", values, shown, d.now.choose_sound) { x => .Look(.Change(.Set("choose_sound", x.clone()))) }
+        word_row(mut v, "press", "Pressing", values, shown, d.now.press_sound) { x => .Look(.Change(.Set("press_sound", x.clone()))) }
+    }
+}
+
+/// The colours of a kind of thing, and how they are called for it.
+fn part_colors(p: LookPart) -> Vec<(str, str)> {
+    match p {
+        .Button => [("button", "At rest"), ("button_shade", "its shade"), ("ink", "Letters"), ("chosen", "Chosen"), ("chosen_shade", "its shade"), ("chosen_ink", "Letters"), ("ring", "Ring")]
+        .Paper => [("paper", "Paper"), ("paper_shade", "its shade")]
+        .Text => [("ink", "On paper"), ("light", "With edge"), ("outline", "that edge")]
+        .Slider => [("full", "Full"), ("paper_shade", "Empty"), ("button", "Knob"), ("chosen", "Chosen")]
+        .Bar => [("full", "Full"), ("paper_shade", "Empty")]
+        .Switch => [("chosen", "On"), ("paper_shade", "Off"), ("light", "Grip")]
+    }
+}
+
+priv fn look_field(mut v: ui.View<Msg>, e: Editor, key: str, hint: str, k: u64) {
+    v.field(key, hint, e.typed_look(k), field_spec(mut v, .Fill)) { move s => .LookType(k, move s) }
+    v.on_key(.Enter, ui.Mods {}, .Look(.Apply))
+}
+
+priv fn look_color(mut v: ui.View<Msg>, e: Editor, whole: pulse.Look, key: str, word: str) {
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, word)
+        let typed = e.typed_look(look_place(key))
+        let ink = Ink.from_hex(if typed == "" { look_value(whole, key) } else { typed })
+        v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(if ink is .Some(i) { color_of(i) } else { ui.Color.clear() }), radius: 4.0, border_w: 1.0, border: .Some(ui.Theme.dark().subtle) }) })
+        look_field(mut v, e, "hex", look_value(whole, key), look_place(key))
+    }
+}
+
+/// The sprite for a kind of thing. `k` is the place of its corner among what is typed.
+priv fn picture_part(e: Editor, d: LookDoc, of: pulse.LookPicture.Of, k: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    ui.kit.divider_h(mut v, "h", .Dark)
+    head(mut v, "title", if of == .Knob { "A picture for the knob" } else { "A picture instead" })
+    let folder = folder_of(d.name)
+    let values: Vec<str> = [""]
+    let shown: Vec<str> = ["none"]
+    for item in e.items { if item.shape is .Some(_) && folder_of(item.name) == folder {
+        values.push(base_name(item.name))
+        shown.push(without_ending(base_name(item.name)))
+    } }
+    let now = if d.picture(of) is .Some(p) { p.sprite.clone() } else { "" }
+    word_row(mut v, "sprite", "Sprite", values, shown, now) { x => .Look(.Change(.Picture(of, x.clone()))) }
+    if now == "" {
+        ui.kit.button(mut v, "draw", "Draw one, from how it looks now", ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, .Look(.Draw(of)))
+        return
+    }
+    v.row("numbers", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, if of == .Knob { "Scale" } else { "Corner, scale" })
+        if of != .Knob { look_field(mut v, e, "corner", "4", k) }
+        look_field(mut v, e, "scale", "3", k + 1)
+        ui.kit.button(mut v, "edit", "Edit pixels", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Look(.Edit(of)))
+    }
+    let about = match of {
+        .Button => "Its animations chosen, pressed and off are for that. So many pixels at its corners keep their shape."
+        .Slider | .Bar => "Its animation full is for as much as there is."
+        .Switch => "Its animation on is for one that is on."
+        .Knob => "Its animation chosen is for that."
+        .Panel => "So many pixels at its corners keep their shape."
+    }
+    v.text_box("about", about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+}
+
+priv fn row_back(lit: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let t = ui.Theme.dark()
+    v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+}
+
+/// Below the list of screens: the look that they have.
+fn look_part(e: Editor, mut v: ui.View<Msg>) {
+    if e.screening.files.is_empty() { return }
+    let t = ui.Theme.dark()
+    let used = e.look_in_use()
+    // One that no screen has yet can be opened, too.
+    let files = e.looking.files.clone()
+    v.col("looks", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
+        if !is_look(used) {
+            v.row("own", ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(false, mut v) }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Fill, 0.7) }
+                v.text_box("name", "The look", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+                words(mut v, "note", used, 11.0, ui.FACE_REGULAR, t.subtle)
+            }
+            v.on_click(.Look(.Create))
+            v.describe_click_label("Change the look")
+        }
+        for i in 0..files.len() {
+            let lit = e.look_doc() is .Some(d) && d.name == files[i]
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(lit, mut v) }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Fill, 0.7) }
+                v.text_box("name", base_name(files[i]), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+                words(mut v, "note", if base_name(files[i]) == used { "look" } else { "not used" }, 11.0, ui.FACE_REGULAR, t.subtle)
+            }
+            v.on_click(.Open(files[i].clone()))
+            v.describe_click_label("Open ${files[i]}")
+        }
+    }
+}
