@@ -44,6 +44,8 @@ pub enum ToPlayer {
     Step
     /// Shows the game from elsewhere: `pulse.Painter.look`. A new player starts with what the game has.
     Look { view: pulse.Transform }
+    /// The game is not heard, but goes on: `pulse.Speaker.mute`. A new player is heard.
+    Mute { on: bool }
     /// The picture has been copied, and the memory is the player's again. Without it there is no other picture, and as in a window, no
     /// update either unless there is a picture to follow. This is what paces the player.
     Release

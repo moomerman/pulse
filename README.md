@@ -1009,7 +1009,7 @@ A song is made of patterns. "Plays" has them in the order in which they are play
 | Alt and ← → | The pattern before and the next one |
 | Space, Shift+Space | Plays from the pattern in front, or from the cursor, and stops. "Pattern" instead of "Song" plays only that one, over and over |
 
-What is changed while it plays is heard at once, and the song goes on where it is. "Add" beside "Instruments" has nine to begin with, and every `.sound` and WAV file beside the song can be one. "One pitch, a drum" is for those that are not to be higher or lower, and "Held until the next" for those that go on, such as a flute. Any instrument can play on any track: the notes have its colour.
+The game is silent while a song is in front, and goes on. What is changed while it plays is heard at once, and the song goes on where it is. "Add" beside "Instruments" has nine to begin with, and every `.sound` and WAV file beside the song can be one. "One pitch, a drum" is for those that are not to be higher or lower, and "Held until the next" for those that go on, such as a flute. Any instrument can play on any track: the notes have its colour.
 
 ```sh
 editor/editor examples/garden --offscreen --do "open meadow.song; at 0 2; tap z; pattern copy; listen; wait 60; print"

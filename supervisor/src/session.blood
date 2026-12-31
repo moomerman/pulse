@@ -118,6 +118,7 @@ pub linear struct Session {
     priv picture: Option<wire.Picture> = .None
     priv scenes: Vec<pulse.SceneView> = []
     priv view: pulse.Transform = pulse.Transform.IDENTITY
+    priv muted: bool = false
     priv loaded: Option<Loaded> = .None
     priv failure: Option<Failure> = .None
     priv failures: u64 = 0
@@ -182,6 +183,13 @@ pub fn Session.look(mut s: Session, view: pulse.Transform) {
     if view == s.view { return }
     s.view = view
     s.say(.Look { view })
+}
+
+/// Whether the game is not to be heard, though it goes on.
+pub fn Session.mute(mut s: Session, on: bool) {
+    if on == s.muted { return }
+    s.muted = on
+    s.say(.Mute { on })
 }
 
 /// One update, after pausing.
@@ -278,6 +286,7 @@ priv fn Session.start(mut s: Session) needs { std.sys.Process, wire.Posix } {
             s.to_say.clear()
             s.ended = false
             s.put_link(move l)
+            if s.muted { s.say(.Mute { on: true }) }
             if s.view != pulse.Transform.IDENTITY { s.say(.Look { view: s.view }) }
         }
         .Err(p) => {

@@ -60,7 +60,15 @@ extern service Audio {
 
 /// The system's sound device, or none: whoever has no loudspeaker can play all the same. It is opened for the first sound, since many games
 /// have none.
-linear struct AudioDevice { handle: u64, silent: bool, paused: bool = false }
+linear struct AudioDevice {
+    handle: u64
+    silent: bool
+    paused: bool = false
+    /// Nothing is heard, but all of it goes on.
+    muted: bool = false
+    /// Of the groups, as the game wants them.
+    volumes: [f32; 3] = [1.0, 1.0, 1.0]
+}
 
 fn AudioDevice.new() -> AudioDevice { AudioDevice { handle: 0, silent: false } }
 /// For `AudioDevice.render`, in a test.
@@ -79,12 +87,28 @@ fn AudioDevice.run(mut d: AudioDevice, s: pulse.Sounds, anew: bool) needs { Audi
         d.handle = Audio.open(if d.silent { 0 } else { 1 })
         if d.paused { Audio.pause(d.handle, 1) }
     }
-    if anew { Audio.reset(d.handle) }
+    if anew {
+        Audio.reset(d.handle)
+        d.volumes = [1.0, 1.0, 1.0]
+    }
+    for c in s.commands { if c.op == SoundCommand.GROUP && c.group < 3 { d.volumes[c.group.to_u64()] = c.volume } }
     if !s.commands.is_empty() { Audio.run(d.handle, s.commands, s.bytes) }
+    if d.muted { d.set_groups() }
     if anew { Audio.settle(d.handle) }
 }
 
 /// Everything stops where it is, or goes on.
+fn AudioDevice.mute(mut d: AudioDevice, muted: bool) needs { Audio } {
+    if d.muted == muted { return }
+    d.muted = muted
+    if d.handle != 0 { d.set_groups() }
+}
+
+/// After the game's own commands, so that these win.
+priv fn AudioDevice.set_groups(d: AudioDevice) needs { Audio } {
+    Audio.run(d.handle, [SoundCommand { op: SoundCommand.GROUP, group: i.to_u32(), volume: if d.muted { 0.0 } else { d.volumes[i] }, fade: 0.05 } for i in 0..3u64], [])
+}
+
 fn AudioDevice.pause(mut d: AudioDevice, paused: bool) needs { Audio } {
     if d.paused == paused { return }
     d.paused = paused

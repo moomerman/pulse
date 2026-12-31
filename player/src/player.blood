@@ -28,6 +28,7 @@ struct Player {
     other_game: bool = false
     /// What the speaker was told last.
     hushed: bool = false
+    muted: bool = false
     /// Pictures that the graphics device has failed to make since the last that it did make.
     gpu_failures: u32 = 0
     /// It has said why there is no picture.
@@ -135,6 +136,7 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
         }
         .Pause => { p.playing = false }
         .Step => { p.singles += 1 }
+        .Mute { on } => { p.muted = on }
         .Look { view } => {
             p.view = view
             p.dirty = p.dirty || (if p.game is .Some(i) { i.frame() > 0 } else { false })
@@ -275,6 +277,7 @@ priv fn Player.sound(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, puls
         let hushed = !p.playing || p.ended
         if hushed != p.hushed { speaker.pause(hushed) }
         p.hushed = hushed
+        speaker.mute(p.muted)
     }
     p.game = .Some(move i)
 }
