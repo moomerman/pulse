@@ -5,7 +5,7 @@ The start of a 2D game library in Blood, `pulse`, with three examples: a [demo](
 ## Setup
 
 ```sh
-sh tools/fetch_native.sh .   # puts wgpu-native v29.0.1.1 and GLFW 3.5.1 in vendor/ (not committed)
+sh pulse/tools/fetch_native.sh pulse   # puts wgpu-native v29.0.1.1 and GLFW 3.5.1 in pulse/vendor/ (not committed)
 ```
 
 `blood` itself fetches the one package that `pulse` needs, Blood's own `image`, which reads and writes PNG files. `package.lock` says which version.
@@ -29,11 +29,11 @@ apt install mesa-vulkan-drivers                                                 
 
 GLFW chooses Wayland or X11 when the program starts. Without a display, the demo's `--snapshot` still works; run the tests with `xvfb-run blood test`.
 
-**Windows.** Cross-compiling with `blood build --target windows-x64` works up to linking, which needs the Windows SDK. The system libraries in `package.blood` were checked by linking against MinGW's import libraries, with the C runtime's start-up code stubbed out.
+**Windows.** Cross-compiling with `blood build --target windows-x64` works up to linking, which needs the Windows SDK. The system libraries in `pulse/package.blood` were checked by linking against MinGW's import libraries, with the C runtime's start-up code stubbed out.
 
 ## The examples
 
-The library is the package at the root, which has no program of its own. The examples are packages that use only `pulse` and `std`, as [a game elsewhere](#in-a-package-of-its-own) would. Run everything from the root of the repository:
+The library is the package in `pulse/`, which has no program of its own. The examples are packages that use only `pulse` and `std`, as [a game elsewhere](#in-a-package-of-its-own) would. Run everything from the root of the repository:
 
 ```sh
 blood check                     # the library and the examples
@@ -79,7 +79,7 @@ blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst` or `sprites`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst` or `sprites`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -128,7 +128,7 @@ pub fn main() fails { pulse.Error } {
 }
 ```
 
-`run` makes the game before it opens the window. The function for that gets the game's `pulse.Assets`: textures, and [files](#asset-files). This game needs none, so it is a closure that ignores them. `run` returns the game as its last update left it, also when the user closed the window. That is what the `let _` lets go of. `src/pulse/readme_tests.blood` keeps this example and those below compiling, and `examples/demo/src/demo.blood` is another.
+`run` makes the game before it opens the window. The function for that gets the game's `pulse.Assets`: textures, and [files](#asset-files). This game needs none, so it is a closure that ignores them. `run` returns the game as its last update left it, also when the user closed the window. That is what the `let _` lets go of. `pulse/src/pulse/readme_tests.blood` keeps this example and those below compiling, and `examples/demo/src/demo.blood` is another.
 
 **`update` changes the game, `draw` only reads it.** The loop calls `update` once and then `draw`, over and over. `draw` also runs on its own, whenever the picture is needed again: while the user drags an edge of the window, for instance. So anything `draw` needs, such as where the mouse is, `update` puts in the struct.
 
@@ -453,7 +453,7 @@ A game is a package, in one workspace with `pulse`:
 
 ```
 workspace.blood
-pulse/                this repository
+pulse/                the folder `pulse` of this repository
 bat/
   package.blood
   src/bat.blood       the game and its `main`
@@ -532,7 +532,7 @@ python3 -m http.server 8000 --bind 127.0.0.1   # then open http://127.0.0.1:8000
 
 The build needs `wasm-ld` (`brew install lld`, or `apt install lld`), but not GLFW, wgpu-native or Emscripten. To publish the game, put `index.html`, `bat.wasm`, the folder `assets` if there is one, and a copy of `host.js` in one folder of any static site, and change the `import`.
 
-`play` fills the page with the game, and shows a message when it quits or cannot run. It takes options for a page that has more on it: `play('bat.wasm', { assets, canvas, title, onQuit, onError })`, described in `web/host.js`.
+`play` fills the page with the game, and shows a message when it quits or cannot run. It takes options for a page that has more on it: `play('bat.wasm', { assets, canvas, title, onQuit, onError })`, described in `pulse/web/host.js`.
 
 ### Random numbers
 
@@ -553,13 +553,13 @@ pulse.web.handle(mut call, [], { _, seed => cave.Cave.new(seed) }, cave.Cave.upd
 
 Add `?seed=7` to a page's address for the same random numbers every time, as with `--seed 7` in Thirst, and `?t=1.5` to freeze the time at 1.5 seconds.
 
-wgpu-native does not run in a browser, so `web/host.js` takes the place of `run.blood` and `renderer.blood` in `src/pulse/internal`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `package.blood` needs no wasm-only linker flags, which would break the native link.
+wgpu-native does not run in a browser, so `pulse/web/host.js` takes the place of `run.blood` and `renderer.blood` in `pulse/src/pulse/internal`. It passes the page's keyboard, mouse, wheel and focus events to the module, updates the game once per animation frame, and has it drawn then and whenever the size changes. The module gives it the shader, vertex layout, blend modes, and for each picture [a frame](#a-frame), and it makes the WebGPU calls. The module imports nothing: `host.js` calls its `web_*` exports, which copy each picture into buffers that `host.js` allocated. So `pulse/package.blood` needs no wasm-only linker flags, which would break the native link.
 
-A module has fourteen of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to load, open, update, draw or close. `load` comes first: then `web_asset_name` tells the page which files to fetch, `web_asset` takes each, and `open` makes the game with them. If that fails, `web_message` says why. The others are the same for every game and stay in `src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
+A module has fourteen of those exports. An export cannot be generic, so what depends on the game's type goes through `web_game`, which the game writes; its argument says whether to load, open, update, draw or close. `load` comes first: then `web_asset_name` tells the page which files to fetch, `web_asset` takes each, and `open` makes the game with them. If that fails, `web_message` says why. The others are the same for every game and stay in `pulse/src/web/web.blood`. A build exports only the namespace that it is given, but also what that calls as C functions, and `handle` calls each of them through the `extern service` that `Browser` is. If one were missing, the build would fail to link.
 
 An export cannot declare `needs { std.sys.Random }`, but it can `provide` a layer in its body, next to `pulse.web.Browser`, for an `update` that has such `needs`. Only layers written in Blood will do: `std.sys.Random.Live` calls the system's `getentropy`, which a page does not have, so the module does not link. That is why the page passes a seed.
 
-If you change `Op`, `Call`, `Setup` or `FrameInfo` in `src/web/web.blood`, or `Draw`, `TextureCommand` or the numbers in `Blend` in `src/pulse/internal/frame.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
+If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`, or `Draw`, `TextureCommand` or the numbers in `Blend` in `pulse/src/pulse/internal/frame.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
 
 ## A frame
 
@@ -581,34 +581,34 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 
 | Path | Contents |
 |---|---|
-| `src/pulse/game.blood`, `clock.blood` | `Game`, `Window` and `Error`: what a game sees besides the canvas. `Clock` |
-| `src/pulse/canvas.blood`, `geometry.blood`, `transform.blood` | `Canvas`: collects shapes as triangles, on the CPU. `Vec2`, `Rect`, `Color`. `Transform` |
-| `src/pulse/text.blood`, `font.blood` | `Canvas.text` and `text_bounds`, and the dots of the built-in font |
-| `src/pulse/input.blood`, `key.blood` | `Keys`, `Mouse` and `Event`: what is held and what changed |
-| `src/pulse/run.blood` | `Config`, `run` and the layers it needs |
-| `src/pulse/headless.blood` | `Headless`: games without a window |
-| `src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
-| `src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
-| `src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
-| `src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
-| `tools/embed_assets.py` | A folder of files as Blood source |
-| `tools/gen_png_tests.py`, `src/pulse/internal/png_tests_assets.blood` | PNG files of every kind for the tests, and how they were made |
-| `src/pulse/internal/` | `pulse.internal`: what `pulse`, `pulse.web` and `pulse.debug` share, and [no game uses](#what-is-public) |
+| `pulse/src/pulse/game.blood`, `clock.blood` | `Game`, `Window` and `Error`: what a game sees besides the canvas. `Clock` |
+| `pulse/src/pulse/canvas.blood`, `geometry.blood`, `transform.blood` | `Canvas`: collects shapes as triangles, on the CPU. `Vec2`, `Rect`, `Color`. `Transform` |
+| `pulse/src/pulse/text.blood`, `font.blood` | `Canvas.text` and `text_bounds`, and the dots of the built-in font |
+| `pulse/src/pulse/input.blood`, `key.blood` | `Keys`, `Mouse` and `Event`: what is held and what changed |
+| `pulse/src/pulse/run.blood` | `Config`, `run` and the layers it needs |
+| `pulse/src/pulse/headless.blood` | `Headless`: games without a window |
+| `pulse/src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
+| `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
+| `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
+| `pulse/src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
+| `pulse/tools/embed_assets.py` | A folder of files as Blood source |
+| `pulse/tools/gen_png_tests.py`, `pulse/src/pulse/internal/png_tests_assets.blood` | PNG files of every kind for the tests, and how they were made |
+| `pulse/src/pulse/internal/` | `pulse.internal`: what `pulse`, `pulse.web` and `pulse.debug` share, and [no game uses](#what-is-public) |
 | `… frame.blood` | [A frame](#a-frame) as data: vertices, draws, texture commands, blend modes and the WGSL shader, shared by both renderers |
 | `… step.blood`, `run.blood` | One update and one picture, for every host. The loop of a window, and GLFW's callbacks |
 | `… renderer.blood` | `Renderer`: draws a canvas into a window's surface or an offscreen texture |
 | `… key_codes.blood` | What GLFW and browsers call the keys and buttons |
-| `… access.blood` | How the namespaces beside `pulse` write its private fields. The other halves are `src/pulse/access.blood` and `src/web/access.blood` |
-| `src/web/` | `pulse.web`: a `pulse` game as a WebAssembly module |
-| `web/host.js` | The page's half of that: feeds the module input and draws its frames with WebGPU |
+| `… access.blood` | How the namespaces beside `pulse` write its private fields. The other halves are `pulse/src/pulse/access.blood` and `pulse/src/web/access.blood` |
+| `pulse/src/web/` | `pulse.web`: a `pulse` game as a WebAssembly module |
+| `pulse/web/host.js` | The page's half of that: feeds the module input and draws its frames with WebGPU |
 | `examples/demo/` | The demo: command line, the game, its scene, its export and page |
 | `examples/thirst/` | Thirst, the same way |
 | `examples/sprites/` | The page of textures. Files in `assets/`, and in the program in `src/embedded_assets.blood`; what is made in code is in `src/art.blood` |
-| `src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
-| `src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
-| `src/wgpu/gpu.blood`, `surface.blood` | Typed helpers over the raw API |
-| `src/wgpu/mem.blood`, `callbacks.blood` | C memory for descriptors to point to, and C callbacks |
-| `src/wgpu/sys.blood`, `layout_tests.blood` | Generated; do not edit |
+| `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
+| `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
+| `pulse/src/wgpu/gpu.blood`, `surface.blood` | Typed helpers over the raw API |
+| `pulse/src/wgpu/mem.blood`, `callbacks.blood` | C memory for descriptors to point to, and C callbacks |
+| `pulse/src/wgpu/sys.blood`, `layout_tests.blood` | Generated; do not edit |
 
 ### What is public
 
@@ -620,22 +620,22 @@ What is marked `pub` in `pulse`, `pulse.web` and `pulse.debug`: `blood map --sig
 
 ## Platform-specific code
 
-Mark an `extern service` with `@target(os: "macos")` (or `linux`, `windows`) and call it only inside the matching branch of `match std.os.target()`. The compiler drops the other branches, so the other systems never see its symbols. Libraries go in the `macos`, `linux` or `windows` part of `ffi` in `package.blood`. To add a kind of window: a `NativeWindow` case in `src/glfw/native.blood`, a `surface_from_*` in `src/wgpu/surface.blood`, and a line in `surface_for` in `src/pulse/internal/run.blood`.
+Mark an `extern service` with `@target(os: "macos")` (or `linux`, `windows`) and call it only inside the matching branch of `match std.os.target()`. The compiler drops the other branches, so the other systems never see its symbols. Libraries go in the `macos`, `linux` or `windows` part of `ffi` in `pulse/package.blood`. To add a kind of window: a `NativeWindow` case in `pulse/src/glfw/native.blood`, a `surface_from_*` in `pulse/src/wgpu/surface.blood`, and a line in `surface_for` in `pulse/src/pulse/internal/run.blood`.
 
 ## Regenerate the bindings
 
-To bind another function or struct, add its name to the lists at the top of `tools/gen_sys.py`, then:
+To bind another function or struct, add its name to the lists at the top of `pulse/tools/gen_sys.py`, then:
 
 ```sh
-python3 -I tools/gen_sys.py vendor/include/webgpu src/wgpu/sys.blood
-python3 -I tools/gen_layout_tests.py tools/gen_sys.py "$PWD/vendor/include/webgpu" "$(mktemp -d)" src/wgpu/layout_tests.blood
+python3 -I pulse/tools/gen_sys.py pulse/vendor/include/webgpu pulse/src/wgpu/sys.blood
+python3 -I pulse/tools/gen_layout_tests.py pulse/tools/gen_sys.py "$PWD/pulse/vendor/include/webgpu" "$(mktemp -d)" pulse/src/wgpu/layout_tests.blood
 ```
 
-The second needs `clang`, and also checks that every size and offset is the same on macOS, Linux and Windows. A new version of wgpu-native or GLFW needs its URL and checksums changed in `tools/fetch_native.sh`.
+The second needs `clang`, and also checks that every size and offset is the same on macOS, Linux and Windows. A new version of wgpu-native or GLFW needs its URL and checksums changed in `pulse/tools/fetch_native.sh`.
 
 ## Limitations
 
-- `vendor/<os>/lib` holds one architecture at a time: fetch again to switch.
+- `pulse/vendor/<os>/lib` holds one architecture at a time: fetch again to switch.
 - One window per process, and one after another does not work reliably either: on macOS, GLFW can hang when it starts a second time.
 - Drawing while a window edge is dragged has been checked on macOS with resizes made by the program, including an animated one that blocks GLFW as a drag does. It has not been checked by hand, nor at all on Windows.
 - One built-in font, with printable ASCII only.

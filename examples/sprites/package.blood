@@ -7,5 +7,5 @@ Package {
     version: "0.1.0"
     // The exports in src/web.blood. `std.Unsafe` takes an `ffi` too, if only an empty one.
     ffi: Ffi { symbols: ["web_*"] }
-    deps: [Dep { name: "pulse", source: .Path { path: "../.." }, allow_ffi: true }]
+    deps: [Dep { name: "pulse", source: .Path { path: "../../pulse" }, allow_ffi: true }]
 }

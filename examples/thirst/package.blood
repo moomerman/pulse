@@ -7,5 +7,5 @@ Package {
         // The export in src/web.blood. `std.Unsafe`, which `pulse.run` needs, takes an `ffi` too, if only an empty one.
         symbols: ["web_*"]
     }
-    deps: [Dep { name: "pulse", source: .Path { path: "../.." }, allow_ffi: true }]
+    deps: [Dep { name: "pulse", source: .Path { path: "../../pulse" }, allow_ffi: true }]
 }

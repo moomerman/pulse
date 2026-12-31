@@ -64,7 +64,7 @@ test "and so does the one with the files inside" {
 test "what is embedded is what is in the files" {
     provide { std.sys.Host } {
         assert sprites.embedded.ASSETS.len() == ASSETS.len()
-        // Fails if tools/embed_assets.py has to be run again.
+        // Fails if pulse/tools/embed_assets.py has to be run again.
         for a in sprites.embedded.ASSETS {
             assert a.base64 == .Some(std.enc.base64_str(std.sys.Fs.read("examples/sprites/assets/${a.name}")?, .Standard))
         }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes small PNG files of every kind, and the pixels that each must decode to, for src/pulse/pixels_tests.blood.
 
-usage: python3 -I tools/gen_png_tests.py FOLDER
-       python3 -I tools/embed_assets.py FOLDER pulse.internal.png_tests src/pulse/internal/png_tests_assets.blood
+usage: python3 -I pulse/tools/gen_png_tests.py FOLDER
+       python3 -I pulse/tools/embed_assets.py FOLDER pulse.internal.png_tests pulse/src/pulse/internal/png_tests_assets.blood
 
 They are embedded because tests run in the folder of the workspace, which is not this one for whoever uses `pulse`.
 

@@ -12,7 +12,7 @@
 /examples/sprites/sprites
 /examples/sprites/sprites-embedded
 /examples/*/web/*.wasm
-# wgpu-native and GLFW; fetch with tools/fetch_native.sh
-/vendor/
+# wgpu-native and GLFW; fetch with pulse/tools/fetch_native.sh
+/pulse/vendor/
 # rendered snapshots
 *.ppm
