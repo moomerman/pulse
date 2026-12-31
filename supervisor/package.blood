@@ -1,0 +1,10 @@
+/// The half of a game editor that has no window: it builds a game, runs it in a player, a process of its own, and starts it again when
+/// it dies. An editor draws what it says.
+Package {
+    name: "supervisor"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "pulse", source: .Path { path: "../pulse" }, allow_ffi: true }
+        Dep { name: "wire", source: .Path { path: "../wire" }, allow_ffi: true }
+    ]
+}

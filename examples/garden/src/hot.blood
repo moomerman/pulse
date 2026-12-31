@@ -1,0 +1,14 @@
+/// The garden for an editor's player: the one export that it needs. See src/hot/hot.blood of pulse.
+///
+///     blood build garden.hot.game --release --emit dylib --state-type garden.Garden -o garden.dylib
+namespace garden.hot
+
+@export("hot_game")
+pub fn game(mut call: pulse.hot.Call) -> bool {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        pulse.hot.handle(mut call, garden.ASSETS, garden.Garden.new, garden.Garden.update, garden.Garden.save, garden.Garden.load) catch {
+            pulse.Error { message, .. } => call.refuse(message)
+            std.json.Bad { field, expected, .. } => call.refuse("the saved state cannot be loaded: ${field ?? "it"} should be $expected")
+        }
+    }
+}

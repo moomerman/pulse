@@ -1,0 +1,46 @@
+namespace wire
+
+test "messages arrive as they were sent, however they are cut up" {
+    let sent: Vec<pulse.Event> = [
+        .Key { key: .F12, down: true }, .Button { button: .Forward, down: false }, .MouseMove { to: .{ x: 1.5, y: -2.0 } }
+        .Scroll { by: .{ x: 0.0, y: 0.25 } }, .Char { char: 0x1F40D }, .FocusLost, .FocusGained
+    ]
+    let bytes = std.bytes.Bytes.new()
+    for event in sent { put(mut bytes, ToPlayer.Input { event }) }
+    let inbox = Inbox.new()
+    let got: Vec<pulse.Event> = []
+    for b in bytes.view_of() {
+        inbox.bytes.push_byte(b)
+        while inbox.next<ToPlayer>()? is .Some(m) { if m is .Input { event } { got.push(event) } }
+    }
+    assert got == sent && inbox.bytes.is_empty()
+}
+
+test "a message that is none is refused" {
+    let inbox = Inbox.new()
+    inbox.bytes.push_u32_le(2)
+    inbox.bytes.push_bytes([250, 7])
+    assert (try inbox.next<ToEditor>()) is .Err(_)
+    let long = Inbox.new()
+    long.bytes.push_u32_le(std.u32.MAX)
+    assert (try long.next<ToEditor>()) is .Err(_)
+}
+
+test "memory of one name is the same for both sides, and there is only one" {
+    provide { std.sys.Host, Posix } {
+        if std.os.target() is .Windows { return }
+        // At most 31 bytes on macOS.
+        let name = "/wire-test.${std.sys.Process.pid()}"
+        let .Some(ours) = Shared.create(name, 100_000) else { assert false }
+        assert Shared.create(name, 100_000) is .None
+        let .Some(theirs) = Shared.open(name, 100_000) else { assert false }
+        unlink(name)
+        assert Shared.open(name, 100_000) is .None
+        theirs.write([1, 2, 3])
+        let out: [u8; 4] = [9; 4]
+        ours.read(mut out)
+        assert out == [1, 2, 3, 0]
+        theirs.close()
+        ours.close()
+    }
+}

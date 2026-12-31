@@ -1,0 +1,158 @@
+/// Runs a `pulse` game whose code is replaced while it runs, for an editor. The game is built as a library, which a
+/// player loads, and loads again after every build. It is the counterpart of `pulse.web`, and as there, a game writes one
+/// export, in a namespace of its own that the library is built from:
+///
+///     @export("hot_game")
+///     pub fn game(mut call: pulse.hot.Call) -> bool {
+///         provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+///             pulse.hot.handle(mut call, bat.ASSETS, bat.Bat.new, bat.Bat.update, bat.Bat.save, bat.Bat.load) catch {
+///                 pulse.Error { message, .. } => call.refuse(message)
+///                 std.json.Bad { expected, .. } => call.refuse("the saved state has no $expected where there should be one")
+///             }
+///         }
+///     }
+///
+///     blood build bat.hot.game --release --emit dylib --state-type bat.Bat -o bat.dylib
+///
+/// Between two calls the game is in a box of `std.hot`, in the memory of the player, which has to be built with
+/// `--export-rt`. So the code of the next build finds it there, unless the build has changed what its fields are; then
+/// `std.hot` refuses it, and it goes on as text: the old code saves it and the new code loads it.
+///
+/// The other side of the calls is `Instance`. It gets the export as a closure, so nothing here loads a library, and a
+/// test can use a game's export as it is.
+namespace pulse.hot
+
+/// What `hot_game` is to do. A player that was built before the game knows these by number, so new ones go at the end.
+@repr(u32) @derive(Copy, Eq, Show)
+priv enum Op {
+    /// Makes the game from the `Making` in `input`, and sets `game`.
+    Make
+    /// One update, `dt` after the last. `output` is 1, or 0 if the game has quit.
+    Step
+    /// Draws with the `pulse.Painter` in `input`, which stays there. `output` is a box of `pulse.Pixels`.
+    Picture
+    /// Queues the `Vec<pulse.Event>` in `input` for the next update.
+    Send
+    /// `output` is a box of a `str`: the snapshot.
+    Save
+    /// Whether this build can use `game` as it is. `output` is 1 or 0.
+    Fits
+    Free
+}
+
+/// The argument of `hot_game`. The handles are of boxes in `std.hot`, and 0 is none.
+@repr(C) @derive(Eq, Show)
+pub struct Call {
+    priv op: Op
+    /// A `pulse.Headless` of the game's type.
+    priv game: u64 = 0
+    priv input: u64 = 0
+    /// If `hot_game` returns false it is a box of a `str` that says why, or 0, and `kind` says what kind of failure it is.
+    priv output: u64 = 0
+    priv kind: Error.Kind = .Refused
+    priv dt: f64 = 0.0
+    /// `Window.frame` of the next update and `Window.time` of the last one, after every call that leaves a game.
+    priv frame: u64 = 0
+    priv time: f64 = 0.0
+}
+
+/// What `Op.Make` needs.
+priv struct Making { config: Config, snapshot: Option<str> }
+
+/// A game's state and, beside it, what the library knows of its run. `game` is what the game's `save` returned.
+@derive(std.Json)
+priv struct Snapshot { time: f64, frame: u64, game: str }
+
+/// Does what `call` says with a game that `new` makes from its assets, and `update` moves on as in `pulse.run`.
+///
+/// `save` returns the state as text, and `load` puts such text into a game that `new` has just made. With `std.json` each
+/// is one line, if the state is a struct of its own, apart from the textures and whatever else `new` has loaded:
+///
+///     fn Bat.save(b: Bat) -> str { std.json.encode(b.state) }
+///     fn Bat.load(mut b: Bat, text: str) fails { std.json.Bad } { b.state = std.json.decode<State>(text)? }
+///
+/// A field that is new in `State` needs a default, which it gets when an older state is loaded. A game that has been
+/// loaded may be drawn before its next `update`.
+///
+/// The assets that are not embedded are read from the player's folder each time that the game is made. If `new` or `load`
+/// fails, so does this, and `Call.refuse` tells the player why.
+pub fn handle<G: pulse.Game + std.Storable>(
+    mut call: Call, assets: [pulse.Asset],
+    new: |mut pulse.Assets| -> G fails E, update: |mut G, mut pulse.Window, f32| -> (),
+    save: |G| -> str, load: |mut G, str| -> () fails E
+) -> bool needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails E {
+    let (input, op) = (call.input, call.op)
+    call.input = 0
+    call.output = 0
+    call.kind = .Refused
+    if op == .Make {
+        let .Some(making) = std.hot.try_box_into_inner<Making>(input) else { return call.refuse(OTHER_VERSION) }
+        let Making { config, snapshot } = move making
+        let saved: Option<Snapshot> = .None
+        if snapshot is .Some(text) {
+            saved = .Some(std.json.decode<Snapshot>(text) catch { _ => return call.refuse("this is not a snapshot") })
+        }
+        let files = pulse.AssetBundle.open_in(config.folder, assets) catch { e => return call.refuse("$e") }
+        let (start, frame) = if saved is .Some(s) { (s.time, s.frame) } else { (0.0f64, 0u64) }
+        let h = pulse.Headless.new(new, .{ width: config.width, height: config.height, scale: config.scale, start, frame, assets: files })?
+        if saved is .Some(s) { load(mut h.game, s.game)? }
+        call.note(h)
+        call.game = boxed(move h)
+        return call.game != 0
+    }
+    if op == .Free { return std.hot.try_box_drop<pulse.Headless<G>>(call.game) }
+    let .Some(h) = std.hot.try_box_take<pulse.Headless<G>>(call.game) else {
+        // Asked, that is an answer.
+        return op == .Fits || call.refuse("the state is of another build")
+    }
+    // The box is empty until the end: nothing may leave this function before.
+    let done = true
+    match op {
+        .Step => { call.output = if h.step_by(call.dt, update) { 1 } else { 0 } }
+        .Picture => {
+            match move std.hot.try_box_take<pulse.Painter>(input) {
+                .Some(painter) => {
+                    let made = try painter.picture(h)
+                    std.hot.box_put(input, move painter)
+                    match move made {
+                        .Ok(pixels) => { call.output = boxed(move pixels) }
+                        .Err(e) => {
+                            call.kind = if e.kind == .Gpu { .Gpu } else { .Image }
+                            done = call.refuse(e.message)
+                        }
+                    }
+                }
+                .None => { done = call.refuse(OTHER_VERSION) }
+            }
+        }
+        .Send => {
+            match move std.hot.try_box_into_inner<Vec<pulse.Event>>(input) {
+                .Some(events) => { for e in events { h.send(e) } }
+                .None => { done = call.refuse(OTHER_VERSION) }
+            }
+        }
+        .Save => { call.output = boxed(std.json.encode(Snapshot { time: h.window.time, frame: h.window.frame, game: save(h.game) })) }
+        .Fits => { call.output = 1 }
+        .Make | .Free => {}
+    }
+    call.note(h)
+    std.hot.box_put(call.game, move h)
+    done
+}
+
+priv const OTHER_VERSION: str = "the player was built with another version of pulse than the game: build both again"
+
+priv fn Call.note<G>(mut call: Call, h: pulse.Headless<G>) {
+    call.frame = h.window.frame
+    call.time = h.window.time
+}
+
+/// Tells the player that it cannot be done, and why. For an error of `handle`. Always false, which is then what
+/// `hot_game` returns.
+pub fn Call.refuse(mut call: Call, why: str) -> bool {
+    call.output = boxed(why.clone())
+    false
+}
+
+/// 0 if there is no room.
+priv fn boxed<T: std.Storable>(move value: T) -> u64 { match move std.hot.try_box_new(move value) { .Ok(handle) => handle, .Err(_) => 0 } }

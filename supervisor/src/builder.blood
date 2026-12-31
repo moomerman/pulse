@@ -1,0 +1,111 @@
+/// Watches a game's sources and builds them.
+namespace supervisor
+
+/// How often it looks for a change.
+priv const LOOK_NS: u64 = 50_000_000
+
+/// What a turn of the builder may bring.
+enum Built { Nothing, Began, Done { took_ns: u64 }, Failed { text: str } }
+
+linear struct Builder {
+    config: Config
+    /// Where the compiler writes. Only a whole library gets the name in `library`, since a player may be loading that at any moment.
+    staged: str
+    library: str
+    child: Option<std.sys.IoChild> = .None
+    said: std.bytes.Bytes
+    began: u64 = 0
+    looked: u64 = 0
+    /// The sources that the last build began with.
+    seen: str = ""
+}
+
+/// `output` is an absolute path, since the compiler runs in another folder.
+fn Builder.new(config: Config, output: str) -> Builder {
+    Builder {
+        config: config.clone(), said: std.bytes.Bytes.new()
+        staged: std.path.join(output, "${config.name}.next.dylib"), library: std.path.join(output, "${config.name}.dylib")
+    }
+}
+
+/// The name, time and size of every source: any difference is a change.
+priv fn stamps(c: Config) -> str needs { std.sys.Fs } {
+    let all = ""
+    add_file(mut all, std.path.join(c.folder, "package.blood"))
+    add_folder(mut all, std.path.join(c.folder, "src"))
+    for folder in c.watch { add_folder(mut all, folder) }
+    all
+}
+
+priv fn add_folder(mut all: str, folder: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) catch { _ => return }
+    for e in entries {
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir { add_folder(mut all, path) } else if e.name.ends_with(".blood") { add_file(mut all, path) }
+    }
+}
+
+priv fn add_file(mut all: str, path: str) needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(st) { all.push("$path ${st.modified.ns} ${st.len}\n") }
+}
+
+/// Games are built with `--release`: with `--dev` they draw half as many pictures, and take as long to build.
+priv fn Builder.command(b: Builder) -> std.sys.Command {
+    let c = std.sys.command(b.config.blood)
+    for a in ["--no-color", "build", "${b.config.name}.hot.game", "--release", "--emit", "dylib", "--state-type", b.config.state.clone(), "-o", b.staged.clone()] { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, b.config.workspace)
+    c
+}
+
+/// Puts it in a place that is empty.
+priv fn keep(mut place: Option<std.sys.IoChild>, move child: std.sys.IoChild) needs { std.sys.Process } {
+    match move std.mem.replace(mut place, .Some(move child)) { .Some(old) => old.abort(), .None => {} }
+}
+
+/// Never waits.
+fn Builder.turn(mut b: Builder) -> Built needs { std.sys.Fs, std.sys.Process } {
+    let now = std.perf.now_ns()
+    if b.child is .None {
+        if now - b.looked < LOOK_NS { return .Nothing }
+        b.looked = now
+        let there = stamps(b.config)
+        if there == b.seen { return .Nothing }
+        b.seen = move there
+        b.said.clear()
+        b.began = now
+        let options = std.sys.SpawnOptions { stderr: std.sys.Stream.MergeStdout, stdin: std.sys.StdinMode.Null, ..std.sys.SpawnOptions.piped() }
+        let child = std.sys.spawn_io(b.command(), options) catch { _ => return .Failed { text: "cannot start ${b.config.blood}" } }
+        keep(mut b.child, move child)
+        return .Began
+    }
+    let .Some(child) = move std.mem.replace(mut b.child, .None) else { return .Nothing }
+    // Until its output is at the end, and then until it has exited.
+    let open = true
+    while open {
+        let n = child.read_stdout_within(mut b.said, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => {
+                keep(mut b.child, move child)
+                return .Nothing
+            }
+            _ => 0
+        }
+        open = n > 0
+    }
+    let exit = child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) }
+    if exit is .None {
+        keep(mut b.child, move child)
+        return .Nothing
+    }
+    child.abort()
+    if exit is .Some(.Code { code: 0 }) {
+        std.sys.Fs.rename(b.staged, b.library) catch { _ => return .Failed { text: "cannot write ${b.library}" } }
+        return .Done { took_ns: std.perf.now_ns() - b.began }
+    }
+    let text = std.text.from_utf8_lossy(b.said.view_of()).trim()
+    .Failed { text: if text == "" { "${b.config.blood} failed and did not say why" } else { text } }
+}
+
+fn Builder.close(move b: Builder) needs { std.sys.Process } {
+    let Builder { child, .. } = move b
+    match move child { .Some(c) => c.abort(), .None => {} }
+}

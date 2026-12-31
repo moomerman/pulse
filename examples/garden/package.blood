@@ -1,0 +1,10 @@
+/// A small game in the layout that an editor expects: the game, one file for each place where it runs, and assets/.
+///
+/// No `entry`, because of `garden.hot`: an `entry` would be the only one that may provide `std.Unsafe`, which drawing needs.
+Package {
+    name: "garden"
+    version: "0.1.0"
+    // The exports in src/web.blood and src/hot.blood.
+    ffi: Ffi { symbols: ["web_*", "hot_game"] }
+    deps: [Dep { name: "pulse", source: .Path { path: "../../pulse" }, allow_ffi: true }]
+}

@@ -1,0 +1,30 @@
+/// Loading a game's code: the library that `blood build GAME.hot.game --emit dylib` makes.
+namespace player
+
+extern service Loader {
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn dlerror() -> Option<std.ffi.CStr> = "dlerror"
+    @indirect fn game(export: u64, mut call: pulse.hot.Call) -> bool
+}
+
+struct LoadError { why: str }
+
+/// The address of the export of a copy of `library`, which is deleted at once: macOS does not load a path twice, and the
+/// build that is in use must not change. `count` is another one each time.
+///
+/// It is never unloaded. The state may point to constants in it, and the graphics device to its callbacks.
+fn load(library: str, count: u32) -> u64 needs { std.sys.Fs, std.sys.Process, Loader } fails { LoadError } {
+    let copy = "$library.${std.sys.Process.pid()}.$count"
+    let _ = std.sys.Fs.copy_file(library, copy) catch { _ => fail LoadError { why: "cannot copy $library" } }
+    defer { std.sys.Fs.remove(copy) ?? () }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(copy) catch { _ => fail LoadError { why: "a NUL in the path" } }
+        // RTLD_NOW: a function that is missing is noticed here, and not when the game calls it.
+        let image = Loader.dlopen(path, 2)
+        if image == 0 { fail LoadError { why: if Loader.dlerror() is .Some(e) { e.to_str() ?? "dlopen failed" } else { "dlopen failed" } } }
+        let export = Loader.dlsym(image, c"hot_game")
+        if export == 0 { fail LoadError { why: "$library does not export hot_game" } }
+        export
+    }
+}

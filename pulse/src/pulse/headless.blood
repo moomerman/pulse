@@ -35,7 +35,10 @@ pub struct Headless.Config {
     pub scale: f32 = 1.0
     /// `Window.time` in the first update, unless `step_by` runs that.
     pub start: f64 = 0.0
-    /// For every update but the first, whose `dt` is 0. Not limited to `MAX_DT`. An `f64`, since the time is their sum.
+    /// `Window.frame` in the first update. More than 0 for a game that goes on from a saved state: then `start` is the time
+    /// of the update before, and the first one here has a `dt` like the rest.
+    pub frame: u64 = 0
+    /// For every update but that of frame 0, whose `dt` is 0. Not limited to `MAX_DT`. An `f64`, since the time is their sum.
     pub dt: f64 = SIXTIETH
     /// The files that the game is made with, as in `Config`.
     pub assets: AssetBundle = AssetBundle.new()
@@ -48,6 +51,7 @@ pub fn Headless.new<G: Game>(new: |mut Assets| -> G fails E, config: Headless.Co
         game: move game, width: config.width, height: config.height, scale: config.scale, dt: config.dt
         window: new_window(config.start, true, move textures), events: [], kept: []
     }
+    h.window.frame = config.frame
     h.run_commands()
     h
 }
@@ -90,7 +94,7 @@ pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64, update: |mut G, mut Win
     n
 }
 
-/// Updates run so far.
+/// Updates run so far, `Config.frame` included.
 pub fn Headless.frame<G>(h: Headless<G>) -> u64 { h.window.frame }
 
 /// What `internal.Renderer.run_commands` does, without a GPU.

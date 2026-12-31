@@ -1,0 +1,13 @@
+/// The process that a game runs in for an editor. It has no window, and is told what to do over stdin: see wire/.
+///
+/// It is built with `--export-rt`, so that the game's library shares its memory, and with `--release`.
+Package {
+    name: "player"
+    version: "0.1.0"
+    entry: "player.main"
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "dlerror", "@indirect"] }
+    deps: [
+        Dep { name: "pulse", source: .Path { path: "../pulse" }, allow_ffi: true }
+        Dep { name: "wire", source: .Path { path: "../wire" }, allow_ffi: true }
+    ]
+}

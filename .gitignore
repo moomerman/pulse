@@ -16,3 +16,7 @@
 /pulse/vendor/
 # rendered snapshots
 *.ppm
+# the editor's half without a window, and the player that it starts
+/player/player
+/supervisor/supervisor
+/examples/garden/garden

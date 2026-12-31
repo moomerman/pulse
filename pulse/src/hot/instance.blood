@@ -1,0 +1,134 @@
+/// The player's side of `hot_game`: a game that it runs, whatever build has the code.
+///
+/// Each function takes `entry`, which calls the export of the build to use: `{ mut call => bat.hot.game(mut call) }`, or
+/// the same through the address that `dlsym` found. `@inline`, since only then may a test call an export in a closure.
+namespace pulse.hot
+
+/// How a game is made.
+pub struct Config {
+    /// In points.
+    pub width: f32 = 800.0
+    pub height: f32 = 600.0
+    /// Pixels per point.
+    pub scale: f32 = 1.0
+    /// The folder with the assets that are not embedded in the game.
+    pub folder: str = "assets"
+}
+
+/// A game that is made. It lasts until `close`.
+pub struct Instance { priv game: u64, priv frame: u64, priv time: f64 }
+
+/// A `pulse.Painter`, where the code of every build finds it. One is enough for all the games and builds of a player, since they all use
+/// the player's own wgpu-native. The game's code draws with it, because only that knows the game's type.
+pub struct PainterBox { priv handle: u64 }
+
+pub fn PainterBox.open() -> PainterBox needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    match move std.hot.try_box_new(pulse.Painter.new()?) {
+        .Ok(handle) => PainterBox { handle }
+        .Err(painter) => {
+            pulse.Painter.release(move painter)
+            fail pulse.Error { kind: .Gpu, message: "no room for a painter" }
+        }
+    }
+}
+
+pub fn PainterBox.close(move b: PainterBox) needs { pulse.Offscreen } {
+    match move std.hot.try_box_into_inner<pulse.Painter>(b.handle) { .Some(painter) => pulse.Painter.release(move painter), .None => {} }
+}
+
+/// Why a build did not do what it was asked. `Show` writes the message.
+@derive(Eq)
+pub struct Error { pub kind: Error.Kind, pub message: str }
+
+@repr(u32) @derive(Copy, Eq, Show)
+pub enum Error.Kind {
+    /// The game's own `new` or `load` failed, or a file is missing, or the two are of different versions of pulse.
+    Refused
+    /// There is no picture of a game of this size. The next one may work.
+    Image
+    /// The graphics device failed. `PainterBox.close` it and open another.
+    Gpu
+    /// It returned nothing that can be read, and no reason.
+    Broken
+}
+
+impl Show for Error { fn show(e: Error, mut s: str) { s.push(e.message) } }
+
+/// Makes a game: a new one or, with a snapshot of `Instance.save`, one that goes on from there. The time goes on, too.
+@inline
+pub fn Instance.open(config: Config, snapshot: Option<str>, entry: |mut Call| -> bool) -> Instance fails { Error } {
+    let call = Call { op: .Make, input: boxed(Making { config: config.clone(), snapshot: snapshot.clone() }) }
+    if !entry(mut call) { fail call.error() }
+    Instance { game: call.game, frame: call.frame, time: call.time }
+}
+
+/// One update, `dt` after the last: `pulse.Headless.step_by`. A window passes 0 to the first, and later at most `pulse.MAX_DT`. False,
+/// running nothing, once the game has quit.
+@inline
+pub fn Instance.step(mut i: Instance, dt: f64, entry: |mut Call| -> bool) -> bool fails { Error } {
+    let call = Call { op: .Step, game: i.game, dt }
+    if !entry(mut call) { fail call.error() }
+    i.note(call)
+    call.output != 0
+}
+
+/// Queues input for the next update.
+@inline
+pub fn Instance.send(mut i: Instance, move events: Vec<pulse.Event>, entry: |mut Call| -> bool) fails { Error } {
+    let call = Call { op: .Send, game: i.game, input: boxed(move events) }
+    if !entry(mut call) { fail call.error() }
+    i.note(call)
+}
+
+/// The game as it is. Not before its first update: `Instance.frame` is 0 until then.
+@inline
+pub fn Instance.picture(mut i: Instance, painter: PainterBox, entry: |mut Call| -> bool) -> pulse.Pixels fails { Error } {
+    if i.frame == 0 { fail Error { kind: .Refused, message: "a game is not drawn before its first update" } }
+    let call = Call { op: .Picture, game: i.game, input: painter.handle }
+    if !entry(mut call) { fail call.error() }
+    i.note(call)
+    std.hot.try_box_into_inner<pulse.Pixels>(call.output) ?? broken()?
+}
+
+/// Its state as text, for `Instance.open`.
+@inline
+pub fn Instance.save(mut i: Instance, entry: |mut Call| -> bool) -> str fails { Error } {
+    let call = Call { op: .Save, game: i.game }
+    if !entry(mut call) { fail call.error() }
+    i.note(call)
+    std.hot.try_box_into_inner<str>(call.output) ?? broken()?
+}
+
+/// Whether the code of `entry` can go on with this game as it is. If not, that takes `save` with the old code and
+/// `open` with the new.
+@inline
+pub fn Instance.fits(i: Instance, entry: |mut Call| -> bool) -> bool {
+    let call = Call { op: .Fits, game: i.game }
+    entry(mut call) && call.output != 0
+}
+
+/// `entry` is of a build that it fits.
+@inline
+pub fn Instance.close(move i: Instance, entry: |mut Call| -> bool) {
+    let call = Call { op: .Free, game: i.game }
+    let _ = entry(mut call)
+}
+
+/// Updates so far, also those before a snapshot that it was made from.
+pub fn Instance.frame(i: Instance) -> u64 { i.frame }
+/// `Window.time` of the last update.
+pub fn Instance.time(i: Instance) -> f64 { i.time }
+
+priv fn Instance.note(mut i: Instance, call: Call) {
+    i.frame = call.frame
+    i.time = call.time
+}
+
+priv fn Call.error(call: Call) -> Error {
+    match move std.hot.try_box_into_inner<str>(call.output) {
+        .Some(message) => Error { kind: call.kind, message }
+        .None => Error { kind: .Broken, message: "the game's library did not do what it was asked, and gave no reason" }
+    }
+}
+
+priv fn broken<T>() -> T fails { Error } { fail Error { kind: .Broken, message: "the game's library returned something else than it was asked for" } }

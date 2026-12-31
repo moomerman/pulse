@@ -5,7 +5,7 @@ namespace pulse
 ///
 ///     g.clock.tick(w.time())
 ///     if w.keys.pressed(.Space) { g.clock.toggle() }
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Clock { priv now: f64, priv paused_at: Option<f64>, priv time_paused: f64 }
 
 /// Running. Before the first `tick` its time is 0, and after it the same as `Window.time`.

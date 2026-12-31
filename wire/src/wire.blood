@@ -1,0 +1,147 @@
+/// Messages over the player's stdin and stdout: four bytes of length, little-endian, and a `bind.Pack` of one of the two
+/// enums. Both programs have to be built from the same source, so there are no versions. A message has at most 16 MiB.
+///
+/// The player says `Ready`, gets `Start`, and says `Loaded` or `Refused`, and from then on both talk whenever they have
+/// something to say. Pictures go through shared memory: see shared.blood.
+namespace wire
+
+/// How a player is to run a game. It cannot be changed later: another size takes another player.
+@derive(bind.Pack)
+pub struct Setup {
+    /// The name of the shared memory, and its size.
+    pub memory: str
+    pub memory_bytes: u64
+    /// The folder with the game's assets.
+    pub assets: str
+    /// In points.
+    pub width: f32
+    pub height: f32
+    /// Pixels per point.
+    pub scale: f32
+    /// Seconds that `Step` moves the game on.
+    pub step: f64
+    pub playing: bool
+}
+
+/// A library to load. The number is the editor's own, and comes back with every picture.
+@derive(bind.Pack)
+pub struct Build { pub library: str, pub number: u32 }
+
+@derive(bind.Pack)
+pub enum ToPlayer {
+    /// First of all, and once. Makes the game, from a snapshot if there is one.
+    Start { setup: Setup, build: Build, snapshot: Option<str> }
+    /// Goes on with this build. With `anew`, the game is made again from its own snapshot even if the build could go on with it as it
+    /// is, so that its assets are read again.
+    Load { build: Build, anew: bool }
+    Input { event: pulse.Event }
+    Play
+    Pause
+    /// One update, when paused.
+    Step
+    /// The picture has been copied, and the memory is the player's again. Without it there is no other picture, and as in a window, no
+    /// update either unless there is a picture to follow. This is what paces the player.
+    Release
+    Quit
+}
+
+@derive(bind.Pack)
+pub enum ToEditor {
+    /// Ready for `Start`.
+    Ready
+    /// The shared memory is mapped, so its name can go.
+    Mapped
+    /// It may say nothing for a while now, because it loads a build or opens the graphics device. Until `Loaded`, `Refused` or
+    /// `Picture`.
+    Busy
+    Loaded { number: u32, state: State, took_ns: u64 }
+    /// The build cannot be used. If there is a game already, that goes on.
+    Refused { number: u32, why: str }
+    Picture(Picture)
+    /// Sent about once a second while the game moves on, and when it is paused.
+    Snapshot { text: str }
+    /// The game has quit by itself. Its last picture stays.
+    Ended
+    /// Sent if there has been nothing else to say for a while. A player that says nothing hangs.
+    Alive
+}
+
+/// What became of a game's state when a build was loaded.
+@derive(Eq, Show, bind.Pack)
+pub enum State {
+    /// A new game.
+    New
+    /// It goes on from the snapshot that came with `Start`.
+    Restored
+    /// The new code goes on with it as it was.
+    Kept
+    /// Its fields are others now, so it went through its `save` and `load`.
+    Carried
+    /// It could not be loaded, so this is a new game.
+    Lost { why: str }
+}
+
+/// A picture that is in the shared memory.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Picture {
+    /// In pixels.
+    pub width: u32
+    pub height: u32
+    /// Of the build that drew it.
+    pub build: u32
+    /// Updates that the game has had, and `Window.time` of the last one. A snapshot takes them along.
+    pub frame: u64
+    pub time: f64
+    /// How long the last update took, and this picture, and copying it.
+    pub update_ns: u64
+    pub picture_ns: u64
+    pub copy_ns: u64
+}
+
+/// A player says something at least this often, unless it is `Busy`, or the game hangs.
+pub const ALIVE_NS: u64 = 100_000_000
+
+/// Adds a message to what is to be sent.
+pub fn put<T: bind.Pack>(mut out: std.bytes.Bytes, message: T) {
+    let packed: buf<u8> = std.buf.new<u8>()
+    message.pack(mut packed)
+    let body = std.buf.view_of(packed)
+    out.push_u32_le(body.len().to_u32())
+    out.push_bytes(body)
+}
+
+/// Bytes that have come in, and how far they have been read.
+pub struct Inbox { pub bytes: std.bytes.Bytes, priv at: u64 }
+
+pub fn Inbox.new() -> Inbox { Inbox { bytes: std.bytes.Bytes.new(), at: 0 } }
+
+/// The next message, if all of it is here. After a failure nothing that follows makes sense.
+pub fn Inbox.next<T: bind.Pack>(mut b: Inbox) -> Option<T> fails { std.Malformed } {
+    let all = b.bytes.view_of()
+    let waiting = all.len() - b.at
+    if waiting < 4 {
+        b.tidy()
+        return .None
+    }
+    let length = std.bytes.load_u32_le(all, b.at).to_u64()
+    if length > bind.MAX_PACK_BYTES { fail std.Malformed { at: b.at } }
+    if waiting < 4 + length {
+        b.tidy()
+        return .None
+    }
+    let body = all[b.at + 4..b.at + 4 + length]
+    let r = bind.reader(body) catch { _ => fail std.Malformed { at: b.at } }
+    let message = bind.Pack.unpack<T>(body, mut r)?
+    bind.finished(body, r)?
+    b.at += 4 + length
+    .Some(move message)
+}
+
+/// Drops what has been read.
+priv fn Inbox.tidy(mut b: Inbox) {
+    if b.at == 0 { return }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(b.bytes.view_of()[b.at..b.bytes.len()])
+    b.bytes = move rest
+    b.at = 0
+}

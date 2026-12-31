@@ -6,7 +6,7 @@
 namespace pulse
 
 /// A position, a movement or a direction, in points: x to the right, y down.
-@repr(C) @derive(Copy, Eq, Show)
+@repr(C) @derive(Copy, Eq, Show, bind.Pack, std.Json)
 pub struct Vec2 { pub x: f32, pub y: f32 }
 
 pub const Vec2.ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 }
@@ -44,7 +44,7 @@ pub fn Vec2.rotated(a: Vec2, radians: f32) -> Vec2 {
 pub fn Vec2.perp(a: Vec2) -> Vec2 { Vec2 { x: -a.y, y: a.x } }
 
 /// `x`, `y` is the top left corner.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 
 pub fn Rect.from_center(center: Vec2, w: f32, h: f32) -> Rect { Rect { x: center.x - w / 2.0, y: center.y - h / 2.0, w, h } }
@@ -65,7 +65,7 @@ pub fn Rect.corners(r: Rect) -> [Vec2; 4] {
 }
 
 /// sRGB-encoded with straight (not premultiplied) alpha; channels are 0 to 1, as in CSS.
-@repr(C) @derive(Copy, Eq, Show)
+@repr(C) @derive(Copy, Eq, Show, std.Json)
 pub struct Color { pub r: f32, pub g: f32, pub b: f32, pub a: f32 = 1.0 }
 
 pub const Color.BLACK: Color = Color { r: 0.0, g: 0.0, b: 0.0 }

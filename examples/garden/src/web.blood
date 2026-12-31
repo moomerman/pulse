@@ -1,0 +1,11 @@
+/// The garden in a browser: the one export that pulse's web/host.js needs from it.
+///
+///     blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples/garden/web/garden.wasm
+namespace garden.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, garden.ASSETS, { mut assets, _seed => garden.Garden.new(mut assets)? }, garden.Garden.update) catch { e => call.refuse("$e") }
+    }
+}

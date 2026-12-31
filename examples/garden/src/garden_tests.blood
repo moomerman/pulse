@@ -1,0 +1,74 @@
+namespace garden
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "examples/garden/assets"
+
+priv fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in(FOLDER, ASSETS)? }
+
+priv fn played() -> pulse.Headless<Garden> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = files()?
+    let h = pulse.Headless.new(Garden.new, .{ width: 400.0, height: 300.0, dt: 0.1, assets })?
+    h.send(.MouseMove { to: .{ x: 200.0, y: 100.0 } })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(Garden.update)
+    h.send(.Key { key: .Right, down: true })
+    let _ = h.run(35, Garden.update)
+    h
+}
+
+test "a flower that is planted grows, and the bee collects its nectar" {
+    provide { std.sys.Host } {
+        let h = played()?
+        assert h.game.state.flowers.len() == 1 && h.game.state.flowers[0].blooms()
+        assert h.game.state.bee == pulse.Vec2 { x: 400.0, y: 100.0 } && h.game.state.nectar == 0
+        h.send(.Key { key: .Right, down: false })
+        h.send(.Key { key: .Left, down: true })
+        let _ = h.run(10, Garden.update)
+        assert h.game.state.nectar == 1 && !h.game.state.flowers[0].blooms() && h.game.state.goes_left
+    }
+}
+
+test "what is saved is all there is to it" {
+    provide { std.sys.Host } {
+        let h = played()?
+        let assets = files()?
+        let again = pulse.Headless.new(Garden.new, .{ width: 400.0, height: 300.0, assets })?
+        assert again.game.state != h.game.state
+        again.game.load(h.game.save())?
+        assert again.game.state == h.game.state
+        assert pulse.debug.vertices(again.draw()) == pulse.debug.vertices(h.draw())
+    }
+}
+
+test "the browser's export shows the same picture" {
+    provide { std.sys.Host } {
+        let assets = files()?
+        let h = pulse.Headless.new(Garden.new, .{ width: 400.0, height: 300.0, start: 1.5, assets })?
+        let _ = h.step(Garden.update)
+        let c = pulse.debug.web_canvas(.{ width: 400.0, height: 300.0, start: 1.5, assets: files()? }, 0) { mut call => garden.web.game(mut call) }
+        assert pulse.debug.vertices(c) == pulse.debug.vertices(h.draw())
+    }
+}
+
+test "the player's export shows the same picture, and again after going through a snapshot" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let assets = files()?
+        let h = pulse.Headless.new(Garden.new, .{ width: 400.0, height: 300.0, assets })?
+        let painter = pulse.hot.PainterBox.open()?
+        let config = pulse.hot.Config { width: 400.0, height: 300.0, folder: FOLDER }
+        let i = pulse.hot.Instance.open(config, .None) { mut call => garden.hot.game(mut call) }?
+        for n in 0..3u32 {
+            let dt = if n == 0 { 0.0f64 } else { 0.1 }
+            let _ = h.step_by(dt, Garden.update)
+            let _ = i.step(dt) { mut call => garden.hot.game(mut call) }?
+        }
+        let expected = h.picture()?
+        assert i.picture(painter) { mut call => garden.hot.game(mut call) }? == expected
+        let text = i.save() { mut call => garden.hot.game(mut call) }?
+        i.close() { mut call => garden.hot.game(mut call) }
+        let j = pulse.hot.Instance.open(config, .Some(text)) { mut call => garden.hot.game(mut call) }?
+        assert j.picture(painter) { mut call => garden.hot.game(mut call) }? == expected
+        j.close() { mut call => garden.hot.game(mut call) }
+        painter.close()
+    }
+}

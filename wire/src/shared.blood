@@ -1,0 +1,136 @@
+/// POSIX: memory that both processes map, and the player's end of the pipes.
+///
+/// Windows has none of this. `Shared.create` and `Shared.open` return `.None` there, and the player says so and ends, so
+/// that nothing else here is called. (See the rule for platform code in AGENTS.md: these are calls in a branch of a
+/// `match` that the compiler prunes.)
+namespace wire
+
+@target(os: "macos", os: "linux")
+pub extern service Posix {
+    // Not variadic on Linux, where the call is the same.
+    priv fn shm_open(name: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 = "shm_open"
+    priv fn shm_unlink(name: std.ffi.CStr) -> i32 = "shm_unlink"
+    priv fn ftruncate(fd: i32, bytes: i64) -> i32 = "ftruncate"
+    // `std.os.mmap_ro_fd` maps privately, so it would not see what the other process writes.
+    priv fn mmap(hint: u64, bytes: u64, prot: i32, flags: i32, fd: i32, off: u64) -> u64 = "mmap"
+    priv fn munmap(addr: u64, bytes: u64) -> i32 = "munmap"
+    priv fn close(fd: i32) -> i32 = "close"
+    priv fn copy_in(to: u64, @ptr from: [u8], bytes: u64) -> u64 = "memcpy"
+    priv fn copy_out(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn poll(mut fds: std.os.PollFd, count: std.ffi.CNfds, timeout_ms: i32) -> i32 = "poll"
+    priv fn read(fd: i32, mut into: [u8]) -> i64 = "read"
+    priv fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    priv fn dup(fd: i32) -> i32 = "dup"
+    priv fn dup2(fd: i32, to: i32) -> i32 = "dup2"
+    /// The process ends by itself after so many seconds, unless it asks again. 0 is never.
+    pub fn alarm(seconds: u32) -> u32 = "alarm"
+}
+
+priv const MAP_FAILED: u64 = std.u64.MAX
+
+/// Room for one picture. Whoever has it by the messages is the only one to touch it: first the player, which hands it over with
+/// `Picture`, and gets it back with `Release`.
+///
+/// One is enough: the editor copies a picture out as soon as it sees it, and the next is ready before the display wants it.
+pub struct Shared { priv addr: u64, priv bytes: u64 }
+
+/// Makes the memory, for the editor. `.None` if there is some of that name already, or none to be had. No byte of it takes
+/// real memory before it is written.
+pub fn Shared.create(name: str, bytes: u64) -> Option<Shared> needs { Posix } { map(name, bytes, true) }
+
+/// Maps what the editor made, for the player.
+pub fn Shared.open(name: str, bytes: u64) -> Option<Shared> needs { Posix } { map(name, bytes, false) }
+
+priv fn map(name: str, bytes: u64, create: bool) -> Option<Shared> needs { Posix } {
+    match std.os.target() {
+        .MacOs | .Linux => provide { std.mem.Arena } {
+            let c_name = std.ffi.CStr.from_str(name) catch { _ => return .None }
+            // O_RDWR, and O_CREAT and O_EXCL, which Linux has other numbers for.
+            let flags = if !create { 2i32 } else if std.os.target() is .MacOs { 0xA02i32 } else { 0xC2i32 }
+            let fd = Posix.shm_open(c_name, flags, 0o600u32)
+            if fd < 0 { return .None }
+            defer { let _ = Posix.close(fd) }
+            if create && Posix.ftruncate(fd, bytes.to_i64()) != 0 {
+                let _ = Posix.shm_unlink(c_name)
+                return .None
+            }
+            // PROT_READ | PROT_WRITE, MAP_SHARED
+            let addr = Posix.mmap(0, bytes, 3, 1, fd, 0)
+            if addr == MAP_FAILED {
+                if create { let _ = Posix.shm_unlink(c_name) }
+                return .None
+            }
+            .Some(Shared { addr, bytes })
+        }
+        .Windows | .Wasm => .None
+    }
+}
+
+/// Takes the name away. The memory lasts until neither side has it mapped, but nobody can find it any more.
+pub fn unlink(name: str) needs { Posix } {
+    match std.os.target() {
+        .MacOs | .Linux => provide { std.mem.Arena } {
+            let c_name = std.ffi.CStr.from_str(name) catch { _ => return }
+            let _ = Posix.shm_unlink(c_name)
+        }
+        .Windows | .Wasm => {}
+    }
+}
+
+/// Nothing may use it after this.
+pub fn Shared.close(s: Shared) needs { Posix } {
+    match std.os.target() {
+        .MacOs | .Linux => { let _ = Posix.munmap(s.addr, s.bytes) }
+        .Windows | .Wasm => {}
+    }
+}
+
+/// Its size in bytes.
+pub fn Shared.len(s: Shared) -> u64 { s.bytes }
+
+pub fn Shared.write(s: Shared, pixels: [u8]) needs { Posix } requires pixels.len <= s.bytes {
+    match std.os.target() {
+        .MacOs | .Linux => { if pixels.len > 0 { let _ = Posix.copy_in(s.addr, pixels, pixels.len) } }
+        .Windows | .Wasm => {}
+    }
+}
+
+pub fn Shared.read(s: Shared, mut pixels: [u8]) needs { Posix } requires pixels.len <= s.bytes {
+    match std.os.target() {
+        .MacOs | .Linux => { if pixels.len > 0 { let _ = Posix.copy_out(mut pixels, s.addr, pixels.len) } }
+        .Windows | .Wasm => {}
+    }
+}
+
+/// Keeps stdout for messages: from now on, what the game prints goes to stderr. Returns the descriptor to write to.
+pub fn take_stdout() -> i32 needs { Posix } {
+    let fd = Posix.dup(1)
+    let _ = Posix.dup2(2, 1)
+    fd
+}
+
+/// Waits up to `timeout_ms` for bytes on stdin, and takes all that have come. False at its end: the other side is gone.
+pub fn read_stdin(mut inbox: Inbox, timeout_ms: i32) -> bool needs { Posix } {
+    let wait = timeout_ms
+    while true {
+        let fds = std.os.PollFd { fd: 0, events: std.os.POLLIN, revents: 0 }
+        if Posix.poll(mut fds, std.ffi.CNfds.from_u64(1), wait) <= 0 { return true }
+        let chunk: [u8; 16384] = [0u8; 16384]
+        let n = Posix.read(0, mut chunk)
+        if n <= 0 { return false }
+        inbox.bytes.push_bytes(chunk[0..n.to_u64()])
+        wait = 0
+    }
+    true
+}
+
+/// Writes all of it, however long the other side takes. False if it is gone.
+pub fn write_fd(fd: i32, bytes: [u8]) -> bool needs { Posix } {
+    let at = 0u64
+    while at < bytes.len {
+        let n = Posix.write(fd, bytes[at..bytes.len])
+        if n <= 0 { return false }
+        at += n.to_u64()
+    }
+    true
+}

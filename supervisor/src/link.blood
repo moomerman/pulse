@@ -1,0 +1,125 @@
+/// The editor's end of a player. Nothing here waits for it.
+namespace supervisor
+
+/// At most this long, a turn takes in what the player has said. It is never that much.
+priv const RECEIVE_NS: u64 = 4_000_000
+
+linear struct Link {
+    child: std.sys.IoChild
+    pid: u32
+    inbox: wire.Inbox
+    outbox: std.bytes.Bytes
+    shared: wire.Shared
+    memory: str
+    /// What it wrote to stderr that is not a whole line yet.
+    stderr: std.bytes.Bytes
+    stderr_open: bool = true
+    started: u64
+    /// When it last said something.
+    heard: u64
+    /// It loads a build and makes a game, which takes a while.
+    busy: bool = true
+    /// There has been a picture.
+    up: bool = false
+    /// When its stdout came to its end: it has died, or is about to.
+    ended: Option<u64> = .None
+}
+
+/// Starts a player, whose first words are `start`; that gets the name and the size of the memory.
+fn Link.start(player: str, memory_bytes: u64, mut setup: wire.Setup, build: wire.Build, snapshot: Option<str>) -> Link needs { std.sys.Process, wire.Posix } fails { Problem } {
+    let now = std.perf.now_ns()
+    // At most 31 bytes on macOS. The time tells the players of one editor apart.
+    let memory = "/pulse.${std.sys.Process.pid()}.${now / 1000 % 1_000_000_000_000}"
+    let .Some(shared) = wire.Shared.create(memory, memory_bytes) else { fail Problem { message: "no shared memory for the pictures" } }
+    setup.memory = memory.clone()
+    setup.memory_bytes = memory_bytes
+    let child = std.sys.spawn_io(std.sys.command(player), std.sys.SpawnOptions.piped()) catch { _ => {
+        wire.unlink(memory)
+        shared.close()
+        fail Problem { message: "cannot start $player" }
+    } }
+    let l = Link {
+        pid: child.pid(), child: move child, inbox: wire.Inbox.new(), outbox: std.bytes.Bytes.new(), shared, memory
+        stderr: std.bytes.Bytes.new(), started: now, heard: now
+    }
+    l.say(.Start { setup: setup.clone(), build: build.clone(), snapshot: snapshot.clone() })
+    move l
+}
+
+struct Problem { message: str }
+
+fn Link.say(mut l: Link, m: wire.ToPlayer) { wire.put(mut l.outbox, m) }
+
+/// Sends what the pipe takes. A player that does not read cannot hold up the editor.
+fn Link.flush(mut l: Link) {
+    let sent = 0u64
+    while sent < l.outbox.len() && l.ended is .None {
+        let n = l.child.write_some(l.outbox.view_of()[sent..l.outbox.len()]) catch { _ => 0 }
+        if n == 0 { break }
+        sent += n
+    }
+    if sent == 0 { return }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(l.outbox.view_of()[sent..l.outbox.len()])
+    l.outbox = move rest
+}
+
+/// Takes in what has come: messages in `inbox`, and whole lines that the game printed in `log`.
+fn Link.receive(mut l: Link, mut log: Vec<str>) {
+    let start = std.perf.now_ns()
+    while l.ended is .None && std.perf.now_ns() - start < RECEIVE_NS {
+        let n = l.child.read_stdout_within(mut l.inbox.bytes, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => break
+            _ => 0
+        }
+        l.heard = std.perf.now_ns()
+        if n == 0 { l.ended = .Some(l.heard) }
+    }
+    while l.stderr_open && std.perf.now_ns() - start < 2 * RECEIVE_NS {
+        let n = l.child.read_stderr_within(mut l.stderr, 0) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => break
+            _ => 0
+        }
+        if n == 0 { l.stderr_open = false }
+    }
+    let all = l.stderr.view_of()
+    let done = all.len()
+    // The last line may go on.
+    while l.stderr_open && done > 0 && all[done - 1] != 10 { done -= 1 }
+    if done == 0 { return }
+    for line in std.text.from_utf8_lossy(all[0..done]).lines() { log.push(line.clone()) }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(all[done..all.len()])
+    l.stderr = move rest
+}
+
+/// The next message. A `Picture` is in `pixels` by then, and the player may draw the next one.
+fn Link.next(mut l: Link, mut pixels: Vec<u8>) -> Option<wire.ToEditor> needs { wire.Posix } fails { std.Malformed } {
+    let m = l.inbox.next<wire.ToEditor>()?
+    if m is .Some(.Mapped) { wire.unlink(l.memory) }
+    if m is .Some(.Picture(p)) {
+        let bytes = p.width.to_u64() * p.height.to_u64() * 4
+        if bytes > l.shared.len() { fail std.Malformed { at: 0 } }
+        if pixels.len() != bytes { pixels = Vec.zeroed_u8(bytes) }
+        l.shared.read(mut pixels)
+        l.say(.Release)
+    }
+    m
+}
+
+/// Whether it is gone, and has said all that it had to say.
+fn Link.is_over(mut l: Link) -> Option<std.sys.Exit> {
+    let .Some(since) = l.ended else { return .None }
+    let exit = l.child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) }
+    let late = std.perf.now_ns() - since > 300_000_000
+    // Something that the game started may keep stderr open.
+    if exit is .Some(_) && !l.stderr_open || late { .Some(exit ?? std.sys.Exit.Unknown) } else { .None }
+}
+
+/// Kills it, unless it is gone already.
+fn Link.close(move l: Link) needs { std.sys.Process, wire.Posix } {
+    let Link { child, shared, memory, .. } = move l
+    child.abort()
+    wire.unlink(memory)
+    shared.close()
+}

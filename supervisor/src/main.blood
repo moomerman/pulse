@@ -1,0 +1,125 @@
+/// A session without an editor, to try a game or a change to this package, and to measure: it prints what an editor would draw.
+///
+///     blood build supervisor.main -o supervisor/supervisor
+///     supervisor/supervisor --name garden --state garden.Garden --folder examples/garden --output build --player player/player
+namespace supervisor
+
+/// Builds a game and plays it without a window, and says what becomes of it
+@derive(cli.Command)
+@cli.Command(name: "supervisor")
+pub struct Options {
+    /// The game's package
+    @cli.Command(value_name: "NAME")
+    name: str
+    /// The type of its state
+    @cli.Command(value_name: "NAME.TYPE")
+    state: str
+    /// The folder of the package
+    @cli.Command(value_name: "DIR")
+    folder: str
+    /// The folder with its workspace.blood
+    @cli.Command(value_name: "DIR", default: ".")
+    workspace: str
+    /// Where the builds go
+    @cli.Command(value_name: "DIR")
+    output: str
+    /// The player program
+    @cli.Command(value_name: "PATH")
+    player: str
+    /// Points
+    @cli.Command(value_name: "N", default: "960")
+    width: u32
+    /// Points
+    @cli.Command(value_name: "N", default: "540")
+    height: u32
+    /// Stop after so many seconds
+    @cli.Command(value_name: "N", default: "10")
+    seconds: u64
+    /// Write the last picture as a PNG file
+    @cli.Command(value_name: "PATH")
+    snapshot: Option<str>
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, wire.Posix } {
+        cli.run<Options> { o =>
+            try { watch(o)? } catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("supervisor: cannot use $path")
+                    1
+                }
+                pulse.Error { message, .. } => {
+                    std.sys.Stdio.eprintln("supervisor: $message")
+                    1
+                }
+            }
+        }
+    }
+}
+
+/// What is printed when it changes.
+@derive(Eq)
+priv struct Seen { status: Status, build: Build, pid: Option<u32>, failures: u64, loaded: Option<Loaded> }
+
+priv fn see(s: Session) -> Seen {
+    Seen { status: s.status(), build: s.build.clone(), pid: s.pid(), failures: s.failures, loaded: s.loaded.clone() }
+}
+
+priv fn watch(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix } fails { std.sys.IoError, pulse.Error } {
+    let config = Config {
+        name: o.name.clone(), state: o.state.clone(), folder: o.folder.clone(), workspace: o.workspace.clone(), output: o.output.clone(), player: o.player.clone()
+        width: o.width.to_f32(), height: o.height.to_f32()
+    }
+    let s = Session.open(config)?
+    defer s.close()
+    let start = std.perf.now_ns()
+    let last = see(s)
+    // Between pictures, updates, picture and copy.
+    let times: [Vec<u64>; 4] = [[], [], [], []]
+    let (drawn, longest_turn) = (start, 0u64)
+    while std.perf.now_ns() - start < o.seconds * 1_000_000_000 {
+        let before = std.perf.now_ns()
+        let fresh = s.turn()
+        let now = std.perf.now_ns()
+        longest_turn = std.num.max(longest_turn, now - before)
+        if fresh { if s.picture is .Some(p) {
+            times[0].push(now - drawn)
+            times[1].push(p.update_ns)
+            times[2].push(p.picture_ns)
+            times[3].push(p.copy_ns)
+            drawn = now
+        } }
+        let seen = see(s)
+        if seen != last {
+            let ms = (now - start) / 1_000_000
+            std.sys.Stdio.write_out("$ms ms: ${seen.status}, build ${show_build(seen.build)}, player ${show_pid(seen.pid)}, ${show_loaded(seen.loaded)}\n")?
+            if seen.failures != last.failures { if s.failure is .Some(f) { std.sys.Stdio.write_out("  ${f.kind}: ${f.message}\n")? } }
+            last = move seen
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 })
+    }
+    let names = ["between pictures", "updates", "picture", "copy"]
+    for i in 0..4u64 { std.sys.Stdio.write_out("${names[i]}: ${median_us(times[i])} us\n")? }
+    std.sys.Stdio.write_out("${times[0].len()} pictures; the longest turn took ${longest_turn / 1000} us\n")?
+    if o.snapshot is .Some(path) {
+        if s.picture is .Some(p) { std.sys.Fs.write(path, pulse.Pixels.from_rgba(p.width, p.height, s.pixels.clone())?.to_png()?)? }
+    }
+    0
+}
+
+priv fn show_build(b: Build) -> str {
+    match b {
+        .Building => "going on"
+        .Ready { number, took_ns } => "$number in ${took_ns / 1_000_000} ms"
+        .Failed { text } => "failed: $text"
+    }
+}
+priv fn show_pid(p: Option<u32>) -> str { if p is .Some(n) { "$n" } else { "none" } }
+priv fn show_loaded(l: Option<Loaded>) -> str { if l is .Some(x) { "${x.state} with build ${x.number} in ${x.took_ns / 1_000_000} ms" } else { "nothing loaded" } }
+
+priv fn median_us(ns: [u64]) -> u64 {
+    if ns.is_empty() { return 0 }
+    let sorted = ns.to_vec()
+    sorted.sort()
+    sorted[sorted.len() / 2] / 1000
+}

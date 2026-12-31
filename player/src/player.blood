@@ -1,0 +1,271 @@
+/// Runs one game for an editor. As in a window, there is one update for each picture, with the time that has really passed. The next
+/// comes when the editor has taken the last picture.
+///
+/// It ends when stdin does, so an editor that is killed takes it along. While a game hangs nobody reads stdin; then `alarm`
+/// ends it. A trap in the game ends it too, with exit code 101 and the message on stderr. Both are the editor's to deal with.
+namespace player
+
+priv const SNAPSHOT_NS: u64 = 1_000_000_000
+/// Graphics devices that may fail one after another.
+priv const TRIES: u32 = 3
+/// More than an editor waits for anything, or it would not get to say that the game hangs.
+priv const ALARM_SECONDS: u32 = 15
+
+struct Player {
+    out: i32
+    inbox: wire.Inbox
+    shared: Option<wire.Shared> = .None
+    config: pulse.hot.Config = pulse.hot.Config {}
+    /// The address of the export of the build in use, and the build's number.
+    export: u64 = 0
+    number: u32 = 0
+    game: Option<pulse.hot.Instance> = .None
+    /// Opened for the first picture, and kept for all builds.
+    painter: Option<pulse.hot.PainterBox> = .None
+    /// Pictures that the graphics device has failed to make since the last that it did make.
+    gpu_failures: u32 = 0
+    /// It has said why there is no picture.
+    complained: bool = false
+    /// Of `Start`, until there is a game.
+    snapshot: Option<str> = .None
+    /// Libraries loaded so far.
+    loads: u32 = 0
+    playing: bool = true
+    /// The game has quit.
+    ended: bool = false
+    /// Updates to run although it is paused.
+    singles: u64 = 0
+    events: Vec<pulse.Event> = []
+    /// There has been an update, or a new build, since the last picture.
+    dirty: bool = false
+    /// The shared memory is the player's.
+    free: bool = true
+    /// When the game was updated last, or began to play.
+    updated: u64 = 0
+    /// Seconds that a single update takes in the game.
+    step: f64 = 0.0
+    update_ns: u64 = 0
+    snapped: u64 = 0
+    /// The frame of the last snapshot.
+    snapped_frame: Option<u64> = .None
+    spoke: u64 = 0
+}
+
+/// Why the player ends. With an empty message, because the editor is gone or has said so.
+struct Over { message: str = "" }
+
+fn play() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, Loader, std.Unsafe, pulse.Offscreen } {
+    let p = Player { out: wire.take_stdout(), inbox: wire.Inbox.new() }
+    try {
+        p.say(.Ready)?
+        while true { p.turn()? }
+        0
+    } catch {
+        Over { message } => if message == "" { 0 } else {
+            std.sys.Stdio.eprintln("player: $message")
+            1
+        }
+    }
+}
+
+priv fn failed(e: pulse.hot.Error) -> Over { Over { message: "$e" } }
+
+/// The editor may take as long as it likes to read this.
+priv fn Player.say(mut p: Player, m: wire.ToEditor) needs { wire.Posix } fails { Over } {
+    let bytes = std.bytes.Bytes.new()
+    wire.put(mut bytes, m)
+    let _ = wire.Posix.alarm(0)
+    if !wire.write_fd(p.out, bytes.view_of()) { fail Over {} }
+    let _ = wire.Posix.alarm(ALARM_SECONDS)
+    p.spoke = std.perf.now_ns()
+}
+
+priv fn Player.turn(mut p: Player) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, Loader, std.Unsafe, pulse.Offscreen } fails { Over } {
+    let _ = wire.Posix.alarm(ALARM_SECONDS)
+    if !wire.read_stdin(mut p.inbox, p.idle_ms()) { fail Over {} }
+    while true {
+        let next = p.inbox.next<wire.ToPlayer>() catch { _ => fail Over { message: "a message from the editor that is none: build both again" } }
+        let .Some(m) = next else { break }
+        p.take(move m)?
+    }
+    p.update()?
+    if p.dirty && p.free { p.draw()? }
+    p.save()?
+    if std.perf.now_ns() - p.spoke >= wire.ALIVE_NS { p.say(.Alive)? }
+}
+
+/// How long it may wait for a message: not at all if there is something to do, and otherwise half of `ALIVE_NS`.
+priv fn Player.idle_ms(p: Player) -> i32 {
+    if p.game is .None || !p.is_due() && !(p.dirty && p.free) { return 50 }
+    // Without pictures the editor does not pace it.
+    if p.complained { 16 } else { 0 }
+}
+
+/// Whether there is to be an update now.
+priv fn Player.is_due(p: Player) -> bool { !p.ended && (p.singles > 0 || p.playing && p.free) }
+
+priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, std.sys.Process, wire.Posix, Loader, std.Unsafe } fails { Over } {
+    match move m {
+        .Start { setup, build, snapshot } => {
+            p.shared = wire.Shared.open(setup.memory, setup.memory_bytes)
+            if p.shared is .None { fail Over { message: "no shared memory ${setup.memory}" } }
+            p.config = pulse.hot.Config { width: setup.width, height: setup.height, scale: setup.scale, folder: setup.assets.clone() }
+            p.step = setup.step
+            p.playing = setup.playing
+            p.snapshot = move snapshot
+            p.say(.Mapped)?
+            p.load(build, false)?
+        }
+        .Load { build, anew } => p.load(build, anew)?
+        .Input { event } => p.events.push(event)
+        .Play => {
+            p.playing = true
+            p.updated = std.perf.now_ns()
+        }
+        .Pause => { p.playing = false }
+        .Step => { p.singles += 1 }
+        .Release => { p.free = true }
+        .Quit => fail Over {}
+    }
+}
+
+/// Goes on with another build, and says what became of the game.
+priv fn Player.load(mut p: Player, build: wire.Build, anew: bool) needs { std.sys.Fs, std.sys.Process, wire.Posix, Loader, std.Unsafe } fails { Over } {
+    p.say(.Busy)?
+    let start = std.perf.now_ns()
+    let number = build.number
+    p.loads += 1
+    let export = load(build.library, p.loads) catch { LoadError { why } => {
+        p.say(.Refused { number, why })?
+        return
+    } }
+    let state = p.change(export, anew) catch { pulse.hot.Error { message, .. } => {
+        p.say(.Refused { number, why: message })?
+        return
+    } }
+    p.export = export
+    p.number = number
+    p.dirty = true
+    if !(state is .Kept) {
+        p.ended = false
+        // A game that is new cannot be drawn before its first update. So it has that even when it is paused.
+        if p.game is .Some(i) { if i.frame() == 0 { p.singles = std.num.max(p.singles, 1) } }
+    }
+    let now = std.perf.now_ns()
+    p.updated = now
+    p.say(.Loaded { number, state, took_ns: now - start })?
+}
+
+/// Puts the game, or a new one, in the hands of the code at `export`. If it fails, the old code still has the old game.
+priv fn Player.change(mut p: Player, export: u64, anew: bool) -> wire.State needs { Loader, std.Unsafe } fails { pulse.hot.Error } {
+    let old = p.export
+    let running = p.game is .Some(_)
+    let text: Option<str> = .None
+    if p.game is .Some(i) {
+        if !anew && i.fits({ mut call => Loader.game(export, mut call) }) { return .Kept }
+    }
+    if running {
+        text = .Some(p.save_with(old)?)
+    } else { text = p.snapshot.clone() }
+    let state: wire.State = .New
+    let made: Option<pulse.hot.Instance> = .None
+    if text is .Some(_) {
+        match move (try pulse.hot.Instance.open(p.config, text) { mut call => Loader.game(export, mut call) }) {
+            .Ok(i) => {
+                made = .Some(move i)
+                state = if running { .Carried } else { .Restored }
+            }
+            .Err(e) => { state = .Lost { why: "$e" } }
+        }
+    }
+    if made is .None { made = .Some(pulse.hot.Instance.open(p.config, .None) { mut call => Loader.game(export, mut call) }?) }
+    if move std.mem.replace(mut p.game, move made) is .Some(i) { i.close() { mut call => Loader.game(old, mut call) } }
+    p.snapshot = .None
+    state
+}
+
+/// The game's snapshot. Whatever happens, the game stays.
+priv fn Player.save_with(mut p: Player, export: u64) -> str needs { Loader, std.Unsafe } fails { pulse.hot.Error } {
+    // Out and in again, since what is in an `Option` cannot be written to.
+    let .Some(i) = p.game.take() else { return "" }
+    let text = try i.save() { mut call => Loader.game(export, mut call) }
+    p.game = .Some(move i)
+    text?
+}
+
+/// The update that is due, if any. While it is paused, input waits for the next one.
+priv fn Player.update(mut p: Player) needs { wire.Posix, Loader, std.Unsafe } fails { Over } {
+    if p.ended { p.events.clear() }
+    if !p.is_due() { return }
+    let export = p.export
+    let .Some(i) = p.game.take() else { return }
+    let start = std.perf.now_ns()
+    // As `pulse.run` has it: a time of 0 for the first, and never so much that the game jumps.
+    let dt = if i.frame() == 0 { 0.0f64 } else if p.singles > 0 { p.step } else { std.f64.clamp((start - p.updated).to_f64() / 1.0e9, 0.0, pulse.MAX_DT) }
+    if !p.events.is_empty() { i.send(std.mem.take(mut p.events)) { mut call => Loader.game(export, mut call) } catch { e => fail failed(e) } }
+    let ran = i.step(dt) { mut call => Loader.game(export, mut call) } catch { e => fail failed(e) }
+    p.game = .Some(move i)
+    if p.singles > 0 { p.singles -= 1 }
+    p.updated = start
+    p.update_ns = std.perf.now_ns() - start
+    if ran { p.dirty = true } else {
+        p.ended = true
+        p.singles = 0
+        p.say(.Ended)?
+    }
+}
+
+priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.sys.Stdio, pulse.Offscreen } fails { Over } {
+    let export = p.export
+    let .Some(shared) = p.shared else { return }
+    if p.game is .None { return }
+    if p.painter is .None {
+        p.say(.Busy)?
+        p.painter = .Some(pulse.hot.PainterBox.open() catch { e => fail Over { message: "$e" } })
+    }
+    let .Some(painter) = p.painter else { return }
+    let .Some(i) = p.game.take() else { return }
+    let start = std.perf.now_ns()
+    let drawn = try i.picture(painter) { mut call => Loader.game(export, mut call) }
+    let made = std.perf.now_ns()
+    let (frame, time) = (i.frame(), i.time())
+    p.game = .Some(move i)
+    let .Ok(pixels) = drawn else {
+        let .Err(e) = drawn else { return }
+        if e.kind == .Gpu && p.gpu_failures + 1 < TRIES {
+            // Another one, and the same picture again.
+            p.gpu_failures += 1
+            if p.painter.take() is .Some(broken) { pulse.hot.PainterBox.close(move broken) }
+            return
+        }
+        if e.kind != .Image { fail failed(e) }
+        // The game goes on without this picture.
+        if !p.complained { std.sys.Stdio.eprintln("player: $e") }
+        p.complained = true
+        p.dirty = false
+        return
+    }
+    let (width, height) = (pixels.width(), pixels.height())
+    let bytes = pixels.as_rgba()
+    if bytes.len() > shared.len() { fail Over { message: "a picture of $width by $height pixels is too large for an editor" } }
+    shared.write(bytes)
+    let copied = std.perf.now_ns()
+    let picture = wire.Picture { width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made }
+    p.gpu_failures = 0
+    p.complained = false
+    p.dirty = false
+    p.free = false
+    p.say(.Picture(picture))?
+}
+
+/// Now and then, and at once when it is paused.
+priv fn Player.save(mut p: Player) needs { wire.Posix, Loader, std.Unsafe } fails { Over } {
+    let .Some(i) = p.game else { return }
+    let frame = i.frame()
+    let now = std.perf.now_ns()
+    if frame == 0 || p.snapped_frame == .Some(frame) || p.playing && now - p.snapped < SNAPSHOT_NS { return }
+    let text = p.save_with(p.export) catch { e => fail failed(e) }
+    p.snapped = now
+    p.snapped_frame = .Some(frame)
+    p.say(.Snapshot { text })?
+}

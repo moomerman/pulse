@@ -1,0 +1,8 @@
+/// What an editor and the player that runs its game say to each other, and the memory that pictures go through.
+Package {
+    name: "wire"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["shm_open", "shm_unlink", "ftruncate", "mmap", "munmap", "close", "memcpy", "poll", "read", "write", "dup", "dup2", "alarm"] }
+    // For `pulse.Event`.
+    deps: [Dep { name: "pulse", source: .Path { path: "../pulse" }, allow_ffi: true }]
+}

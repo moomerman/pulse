@@ -3,7 +3,7 @@ namespace pulse
 
 /// A place on the keyboard, named after what a US layout prints there: `.A` is left of `.S` on every
 /// layout. For what was typed, use `Keys.text`. The numeric keypad is not covered.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub enum Key {
     A, B, C, D, E, F, G, H, I, J, K, L, M,
     N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
@@ -16,5 +16,5 @@ pub enum Key {
     LeftControl, LeftAlt, LeftSuper, RightShift, RightControl, RightAlt, RightSuper,
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub enum MouseButton { Left, Right, Middle, Back, Forward }

@@ -1,0 +1,364 @@
+/// Runs a game for an editor: builds it whenever its source changes, in the background, plays it in a process of its own, and has it
+/// go on from its last snapshot after it has died or hung. An editor calls `turn` once in every turn of its loop, and then draws
+/// what the other functions tell:
+///
+///     let s = supervisor.Session.open(.{ name: "bat", state: "bat.Bat", folder: "games/bat", output: "build", player: "player/player" })?
+///     defer s.close()
+///     while editor.is_open() {
+///         for e in editor.input() { s.send(e) }
+///         if s.turn() { editor.upload(s.pixels(), s.picture()) }
+///         editor.draw(s.status(), s.build(), s.failure())
+///     }
+///
+/// Nothing in here waits for the game or for the compiler, apart from `close`, which gives a player a tenth of a second to
+/// leave.
+namespace supervisor
+
+/// What to run, and how. Paths are relative to the current folder.
+pub struct Config {
+    /// The game's package, whose `NAME.hot.game` is built.
+    pub name: str
+    /// The type of its state: `NAME.TYPE`.
+    pub state: str
+    /// The folder of the package: `package.blood`, `src/`, and `assets/`, which the game reads.
+    pub folder: str
+    /// Folders whose `.blood` files are the game's too, for instance of a library that it is developed with.
+    pub watch: Vec<str> = []
+    /// The folder with the game's `workspace.blood`, or that of its package if it has none.
+    pub workspace: str = "."
+    /// Where the libraries go. Of one session at a time.
+    pub output: str
+    /// The program `player.main`, built with `--release --export-rt`.
+    pub player: str
+    /// The compiler, of the version that built the player.
+    pub blood: str = "blood"
+    /// The game's size in points.
+    pub width: f32 = 800.0
+    pub height: f32 = 600.0
+    /// Pixels per point.
+    pub scale: f32 = 2.0
+    /// Seconds that `Session.step` moves the game on.
+    pub step: f64 = SIXTIETH
+    pub playing: bool = true
+    /// A game that does not come back for so long hangs.
+    pub timeout_ns: u64 = 1_000_000_000
+}
+
+priv const SIXTIETH: f64 = 1.0 / 60.0
+/// Loading a build and making the game say nothing. Less than a player's `alarm`.
+priv const BUSY_TIMEOUT_NS: u64 = 10_000_000_000
+/// A player that dies so soon after it has been started, so often in a row, is not started again.
+priv const SOON_NS: u64 = 3_000_000_000
+priv const TRIES: u64 = 3
+/// Lines of `log`.
+priv const LOG_LINES: u64 = 500
+/// Room for a game that makes its window larger. It takes no real memory until then.
+priv const LARGE_PICTURE: u64 = 67_108_864
+
+@derive(Copy, Eq, Show)
+pub enum Status {
+    /// There is no game yet, because there is no build of it that works: see `Session.build`.
+    Waiting
+    /// The player is being started, for the first time or after a failure. The last picture is still there.
+    Starting
+    Running
+    Paused
+    /// The game has quit by itself. `Session.restart` starts another.
+    Quit
+    /// It has died so often that it is left alone: until there is a new build, or `Session.reload` or `Session.restart`.
+    GaveUp
+}
+
+@derive(Eq, Show)
+pub enum Build {
+    Building
+    Ready { number: u32, took_ns: u64 }
+    /// What the compiler said, or why the player cannot use the build. If there was a game, it goes on with the build before.
+    Failed { text: str }
+}
+
+/// Why a player ended that should not have.
+@derive(Eq, Show)
+pub struct Failure { pub kind: Failure.Kind, pub message: str }
+
+@derive(Copy, Eq, Show)
+pub enum Failure.Kind {
+    /// The game trapped, or the player could not go on. `message` is the trap's own, with file and line.
+    Died
+    /// An update or a picture did not come to an end.
+    Hung
+    /// The player could not be started.
+    NotStarted
+}
+
+/// The last build that the player has taken, and what became of the state.
+@derive(Eq, Show)
+pub struct Loaded { pub number: u32, pub state: wire.State, pub took_ns: u64 }
+
+pub linear struct Session {
+    priv config: Config
+    /// Absolute.
+    priv assets: str
+    priv builder: Builder
+    priv build: Build = Build.Building
+    /// The number of the last build that worked, and 0 before the first.
+    priv number: u32 = 0
+    priv link: Option<Link> = .None
+    /// Messages for the player in `link`.
+    priv to_say: Vec<wire.ToPlayer> = []
+    priv playing: bool
+    priv ended: bool = false
+    priv gave_up: bool = false
+    priv snapshot: Option<str> = .None
+    priv pixels: Vec<u8> = []
+    priv picture: Option<wire.Picture> = .None
+    priv loaded: Option<Loaded> = .None
+    priv failure: Option<Failure> = .None
+    priv failures: u64 = 0
+    /// Failures that followed soon after a start, in a row.
+    priv quick: u64 = 0
+    priv log: Vec<str> = []
+}
+
+/// Begins with a build. Fails if `Config.output` cannot be made, or `Config.folder` is not there.
+pub fn Session.open(config: Config) -> Session needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(config.output)?
+    let output = std.sys.Fs.resolve(config.output)?
+    let assets = std.path.join(std.sys.Fs.resolve(config.folder)?, "assets")
+    Session { builder: Builder.new(config, output), assets, playing: config.playing, config: config.clone() }
+}
+
+/// Everything that is to be done now. True if there is a new picture. The game has one update for each picture, and the player
+/// makes the next one when this has taken the last. So the game is as fast as this is called, and stands still if it is not.
+pub fn Session.turn(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Process, wire.Posix } {
+    s.take_build()
+    if s.link is .None && s.number > 0 && !s.gave_up { s.start() }
+    s.tend()
+}
+
+/// Ends the player.
+pub fn Session.close(move s: Session) needs { std.sys.Process, wire.Posix } {
+    let Session { builder, link, .. } = move s
+    builder.close()
+    match move link {
+        .Some(l) => {
+            l.say(.Quit)
+            l.flush()
+            let _ = l.child.wait_within(100_000_000) catch { _ => .None }
+            l.close()
+        }
+        .None => {}
+    }
+}
+
+/// Gives the game input, which it gets with its next update. There is nobody to take it while the game is not there.
+pub fn Session.send(mut s: Session, event: pulse.Event) { s.say(.Input { event }) }
+
+pub fn Session.play(mut s: Session) {
+    s.playing = true
+    s.say(.Play)
+}
+
+/// Stops the time. The game's input waits.
+pub fn Session.pause(mut s: Session) {
+    s.playing = false
+    s.say(.Pause)
+}
+
+/// One update, after pausing.
+pub fn Session.step(mut s: Session) {
+    if s.playing { s.pause() }
+    s.say(.Step)
+}
+
+/// Makes the game again from its state as it is, which reads its assets again. Also gives a game another try that has been
+/// given up.
+pub fn Session.reload(mut s: Session) {
+    s.ended = false
+    s.say(.Load { build: s.latest(), anew: true })
+    s.gave_up = false
+    s.quick = 0
+}
+
+/// Starts a new game, in another player.
+pub fn Session.restart(mut s: Session) needs { std.sys.Process, wire.Posix } {
+    s.stop()
+    s.snapshot = .None
+    s.gave_up = false
+    s.quick = 0
+}
+
+pub fn Session.status(s: Session) -> Status {
+    if s.gave_up { return .GaveUp }
+    if s.ended { return .Quit }
+    if s.number == 0 { return .Waiting }
+    let .Some(l) = s.link else { return .Starting }
+    if l.up { if s.playing { .Running } else { .Paused } } else if s.build is .Failed { .. } && !l.busy { .Waiting } else { .Starting }
+}
+
+pub fn Session.is_playing(s: Session) -> bool { s.playing }
+
+pub fn Session.build(s: Session) -> view Build { s.build }
+
+/// The last picture: `None` before the first. It stays when the game dies.
+pub fn Session.picture(s: Session) -> Option<wire.Picture> { s.picture }
+/// Its pixels, sRGB with straight alpha, row after row from the top left.
+pub fn Session.pixels(s: Session) -> [u8] { s.pixels }
+
+pub fn Session.loaded(s: Session) -> Option<view Loaded> { if s.loaded is .Some(l) { .Some(l) } else { .None } }
+
+/// The last one. It stays when the game goes on.
+pub fn Session.failure(s: Session) -> Option<view Failure> { if s.failure is .Some(f) { .Some(f) } else { .None } }
+/// How many there have been, to notice another.
+pub fn Session.failures(s: Session) -> u64 { s.failures }
+
+/// The last lines that the game has printed, and what the player said when it ended.
+pub fn Session.log(s: Session) -> [str] { s.log }
+
+/// The last snapshot of the game's state.
+pub fn Session.snapshot(s: Session) -> Option<view str> { if s.snapshot is .Some(t) { .Some(t) } else { .None } }
+
+/// The player's process, if there is one.
+pub fn Session.pid(s: Session) -> Option<u32> { if s.link is .Some(l) { .Some(l.pid) } else { .None } }
+
+priv fn Session.latest(s: Session) -> wire.Build { wire.Build { library: s.builder.library.clone(), number: s.number } }
+
+/// With the next turn.
+priv fn Session.say(mut s: Session, move m: wire.ToPlayer) { if s.link is .Some(_) { s.to_say.push(move m) } }
+
+priv fn Session.take_build(mut s: Session) needs { std.sys.Fs, std.sys.Process } {
+    match s.builder.turn() {
+        .Nothing => {}
+        .Began => { s.build = .Building }
+        .Failed { text } => { s.build = .Failed { text: text.clone() } }
+        .Done { took_ns } => {
+            s.number += 1
+            s.build = .Ready { number: s.number, took_ns }
+            s.gave_up = false
+            s.quick = 0
+            s.say(.Load { build: s.latest(), anew: false })
+        }
+    }
+}
+
+priv fn Session.start(mut s: Session) needs { std.sys.Process, wire.Posix } {
+    let c = s.config
+    let setup = wire.Setup {
+        memory: "", memory_bytes: 0, assets: s.assets.clone(), width: c.width, height: c.height, scale: c.scale, step: c.step, playing: s.playing
+    }
+    let bytes = (c.width * c.scale + 1.0).to_u64() * (c.height * c.scale + 1.0).to_u64() * 4
+    let player = c.player.clone()
+    match move (try Link.start(player, std.num.max(bytes, LARGE_PICTURE), mut setup, s.latest(), s.snapshot)) {
+        .Ok(l) => {
+            s.log.push("$STARTED, process ${l.pid}")
+            s.to_say.clear()
+            s.ended = false
+            s.put_link(move l)
+        }
+        .Err(p) => {
+            // Trying again would not help.
+            s.gave_up = true
+            s.fail_with(.NotStarted, p.message)
+        }
+    }
+}
+
+/// `link` is empty.
+priv fn Session.put_link(mut s: Session, move l: Link) needs { std.sys.Process, wire.Posix } {
+    match move std.mem.replace(mut s.link, .Some(move l)) { .Some(old) => old.close(), .None => {} }
+}
+
+priv fn Session.stop(mut s: Session) needs { std.sys.Process, wire.Posix } {
+    s.ended = false
+    match move std.mem.replace(mut s.link, .None) { .Some(l) => l.close(), .None => {} }
+}
+
+priv fn Session.fail_with(mut s: Session, kind: Failure.Kind, message: str) {
+    s.failure = .Some(Failure { kind, message: message.clone() })
+    s.failures += 1
+}
+
+/// Talks to the player. True if it has sent a picture. If it has died or hangs, the next turn starts another, unless that
+/// has been tried enough.
+priv fn Session.tend(mut s: Session) -> bool needs { std.sys.Process, wire.Posix } {
+    // Out and in again, since what is in an `Option` cannot be written to.
+    let .Some(l) = move std.mem.replace(mut s.link, .None) else { return false }
+    for m in s.to_say { l.say(m) }
+    s.to_say.clear()
+    l.flush()
+    l.receive(mut s.log)
+    if s.log.len() > LOG_LINES { s.log = s.log.slice(s.log.len() - LOG_LINES, s.log.len()) }
+    let fresh = false
+    while true {
+        let next = l.next(mut s.pixels) catch { _ => {
+            s.log.push("player: a message that is none: build both again")
+            l.ended = .Some(0)
+            break
+        } }
+        let .Some(m) = next else { break }
+        fresh = s.hear(mut l, m) || fresh
+    }
+    // The memory, at once: the next picture can be made while this one is shown.
+    l.flush()
+
+    let now = std.perf.now_ns()
+    let over = l.is_over()
+    let quiet = now - std.num.min(l.heard, now)
+    let hung = l.ended is .None && quiet > if l.busy { BUSY_TIMEOUT_NS } else { s.config.timeout_ns }
+    if over is .None && !hung {
+        s.put_link(move l)
+        return fresh
+    }
+    let soon = now - l.started < SOON_NS
+    l.close()
+    if over is .Some(exit) { s.fail_with(.Died, last_words(s.log, exit)) } else { s.fail_with(.Hung, "the game did not come back for ${quiet / 1_000_000} ms") }
+    s.quick = if soon { s.quick + 1 } else { 0 }
+    s.gave_up = s.quick >= TRIES
+    s.ended = false
+    fresh
+}
+
+/// True for a picture.
+priv fn Session.hear(mut s: Session, mut l: Link, m: wire.ToEditor) -> bool {
+    match m {
+        .Ready | .Mapped | .Alive => {}
+        .Busy => { l.busy = true }
+        .Loaded { number, state, took_ns } => {
+            l.busy = false
+            s.loaded = .Some(Loaded { number, state: state.clone(), took_ns })
+        }
+        .Refused { number, why } => {
+            l.busy = false
+            if number == s.number { s.build = .Failed { text: why.clone() } }
+        }
+        .Picture(p) => {
+            l.up = true
+            l.busy = false
+            s.picture = .Some(p)
+            return true
+        }
+        .Snapshot { text } => { s.snapshot = .Some(text.clone()) }
+        .Ended => { s.ended = true }
+    }
+    false
+}
+
+priv const STARTED: str = "supervisor: player started"
+
+/// What the last player said last, from the line on which a trap or its own message begins.
+priv fn last_words(log: [str], exit: std.sys.Exit) -> str {
+    let from = log.len()
+    while from > 0 && log.len() - from < 40 {
+        from -= 1
+        let line = log[from]
+        if line.starts_with(STARTED) { break }
+        if line.starts_with("blood trap") || line.starts_with("blood failure") || line.starts_with("player: ") {
+            return std.text.join([l.clone() for l in log[from..log.len()]], "\n").trim()
+        }
+    }
+    match exit {
+        .Code { code } => "the player ended with exit code $code"
+        .Signal { number } => "the player was ended by signal $number"
+        .Unknown => "the player ended"
+    }
+}

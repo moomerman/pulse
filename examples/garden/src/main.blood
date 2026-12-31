@@ -1,0 +1,26 @@
+/// The garden in a window.
+namespace garden
+
+/// A bee in a garden
+@derive(cli.Command)
+@cli.Command(name: "garden", after_help: "Arrow keys or WASD fly, a click plants a flower, Escape quits.")
+pub struct Options {
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        cli.run<Options> { o =>
+            try {
+                let assets = pulse.AssetBundle.open(ASSETS)?
+                let _ = pulse.run(.{ title: "Garden", max_frames: o.frames, assets }, Garden.new, Garden.update)?
+                0
+            } catch { e => {
+                std.sys.Stdio.eprintln("garden: $e")
+                1
+            } }
+        }
+    }
+}

@@ -1,0 +1,158 @@
+/// Games as a player runs them, but without a library: the export's code is called directly.
+namespace pulse.hot
+
+/// Counts, and has a texture that is made anew each time.
+priv struct Counter { mark: pulse.Texture, state: State }
+@derive(std.Json)
+priv struct State { ticks: u64 = 0, taps: u64 = 0, time: f64 = 0.0, dts: Vec<f32> = [], at: pulse.Vec2 = pulse.Vec2 { x: 10.0, y: 10.0 } }
+
+/// As the next build might have it: a field more, and one that is gone.
+priv struct Wider { mark: pulse.Texture, state: WiderState, extra: u64 = 7 }
+@derive(std.Json)
+priv struct WiderState { ticks: u64 = 0, taps: u64 = 0, more: u64 = 5 }
+
+priv const GREEN: [u8; 4] = [0, 255, 0, 255]
+priv const ASSETS: [pulse.Asset; 1] = [pulse.Asset { name: "note.txt" }]
+
+priv fn Counter.new(mut assets: pulse.Assets) -> Counter fails { pulse.Error } {
+    if assets.read("note.txt")?.len() == 0 { fail pulse.Error { kind: .Asset, message: "an empty note" } }
+    Counter { mark: assets.textures.create(pulse.Pixels.filled(2, 2, GREEN)), state: State {} }
+}
+
+priv fn Counter.update(mut c: Counter, mut w: pulse.Window, dt: f32) {
+    c.state.ticks += 1
+    c.state.time = w.time()
+    c.state.dts.push(dt)
+    if w.keys.pressed(.Space) { c.state.taps += 1 }
+    if w.keys.pressed(.Escape) { w.quit() }
+}
+
+priv fn Counter.save(c: Counter) -> str { std.json.encode(c.state) }
+priv fn Counter.load(mut c: Counter, text: str) fails { std.json.Bad } { c.state = std.json.decode<State>(text)? }
+
+impl pulse.Game for Counter {
+    fn draw(g: Counter, mut c: pulse.Canvas) { c.image(g.mark, .{ x: g.state.at.x, y: g.state.at.y, w: 8.0, h: 8.0 }) }
+}
+
+priv fn Wider.new(mut assets: pulse.Assets) -> Wider {
+    Wider { mark: assets.textures.create(pulse.Pixels.filled(2, 2, GREEN)), state: WiderState {} }
+}
+priv fn Wider.update(mut c: Wider, mut _w: pulse.Window, _dt: f32) { c.state.ticks += 100 }
+priv fn Wider.save(c: Wider) -> str { std.json.encode(c.state) }
+priv fn Wider.load(mut c: Wider, text: str) fails { std.json.Bad } { c.state = std.json.decode<WiderState>(text)? }
+
+impl pulse.Game for Wider {
+    fn draw(g: Wider, mut c: pulse.Canvas) { c.image(g.mark, .{ x: 0.0, y: 0.0, w: 8.0, h: 8.0 }) }
+}
+
+/// What a game's `hot_game` does.
+priv fn counter(mut call: Call) -> bool needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } {
+    handle(mut call, ASSETS, Counter.new, Counter.update, Counter.save, Counter.load) catch {
+        pulse.Error { message, .. } => call.refuse(message)
+        std.json.Bad { expected, .. } => call.refuse("no $expected")
+    }
+}
+
+priv fn wider(mut call: Call) -> bool needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } {
+    handle(mut call, [], Wider.new, Wider.update, Wider.save, Wider.load) catch { e => call.refuse("$e") }
+}
+
+priv fn small() -> Config { Config { width: 40.0, height: 30.0, folder: "files" } }
+
+priv fn put_note() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("files")?
+    std.sys.write_text("files/note.txt", "hello")?
+}
+
+priv fn state_of(mut i: Instance) -> State needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { Error, std.json.Bad } {
+    std.json.decode<State>(std.json.decode<Snapshot>(i.save(counter)?)?.game)?
+}
+
+test "a game is made, updated with input, and quits" {
+    provide { std.sys.MemFs, std.Unsafe, pulse.Offscreen } {
+        put_note()?
+        let i = Instance.open(small(), .None, counter)?
+        assert i.frame() == 0 && i.time() == 0.0
+        assert i.step(0.0, counter)? && i.step(0.25, counter)?
+        i.send([.Key { key: .Space, down: true }], counter)?
+        assert i.step(0.25, counter)?
+        assert i.frame() == 3 && i.time() == 0.5
+        let s = state_of(mut i)?
+        assert s.ticks == 3 && s.taps == 1 && s.dts == [0.0, 0.25, 0.25]
+        i.send([.Key { key: .Escape, down: true }], counter)?
+        assert i.step(0.25, counter)?
+        assert !i.step(0.25, counter)?
+        assert i.frame() == 4
+        i.close(counter)
+    }
+}
+
+test "a snapshot goes on with the state, the time and the frame, and a texture of its own" {
+    provide { std.sys.MemFs, std.Unsafe, pulse.Offscreen } {
+        put_note()?
+        let i = Instance.open(small(), .None, counter)?
+        for n in 0..5u32 { assert i.step(if n == 0 { 0.0 } else { 0.25 }, counter)? }
+        let text = i.save(counter)?
+        let painter = PainterBox.open()?
+        let picture = i.picture(painter, counter)?
+        i.close(counter)
+        let j = Instance.open(small(), .Some(text), counter)?
+        assert j.frame() == 5 && j.time() == 1.0
+        // Before any update.
+        assert j.picture(painter, counter)? == picture && picture.at(12, 12) == GREEN
+        assert j.step(0.25, counter)?
+        assert j.frame() == 6 && j.time() == 1.25
+        let s = state_of(mut j)?
+        assert s.ticks == 6 && s.time == 1.25 && s.dts == [0.0, 0.25, 0.25, 0.25, 0.25, 0.25]
+        j.close(counter)
+        painter.close()
+    }
+}
+
+test "other code goes on with the same state only if its layout is the same, and otherwise through the text" {
+    provide { std.sys.MemFs, std.Unsafe, pulse.Offscreen } {
+        put_note()?
+        let i = Instance.open(small(), .None, counter)?
+        assert i.step(0.25, counter)?
+        assert i.fits(counter) && !i.fits(wider)
+        // Nothing has happened to it.
+        assert i.step(0.25, counter)?
+        let j = Instance.open(small(), .Some(i.save(counter)?), wider)?
+        i.close(counter)
+        assert j.step(0.25, wider)?
+        assert j.frame() == 3
+        let s = std.json.decode<WiderState>(std.json.decode<Snapshot>(j.save(wider)?)?.game)?
+        assert s.ticks == 102 && s.more == 5
+        j.close(wider)
+    }
+}
+
+test "why a game cannot be made reaches the player" {
+    provide { std.sys.MemFs, std.Unsafe, pulse.Offscreen } {
+        let missing = try Instance.open(small(), .None, counter)
+        assert missing is .Err(e) && e.kind == .Refused && e.message.contains("note.txt: no such file")
+        put_note()?
+        let garbage = try Instance.open(small(), .Some("[]"), counter)
+        assert garbage is .Err(e) && e.message == "this is not a snapshot"
+        let other = try Instance.open(small(), .Some(std.json.encode(Snapshot { time: 1.0, frame: 2, game: "{\"ticks\": true}" })), counter)
+        assert other is .Err(e) && e.message.starts_with("no ")
+        let i = Instance.open(small(), .None, counter)?
+        let early = try i.picture(PainterBox { handle: 0 }, counter)
+        assert early is .Err(e) && e.message.contains("first update")
+        let _ = i.step(0.0, counter)?
+        let bare = try i.picture(PainterBox { handle: 0 }, counter)
+        assert bare is .Err(e) && e.message == OTHER_VERSION
+        i.close(counter)
+        // A picture that cannot be made does not harm the painter.
+        let painter = PainterBox.open()?
+        let flat = Instance.open(.{ width: 40.0, height: 0.0, folder: "files" }, .None, counter)?
+        let _ = flat.step(0.0, counter)?
+        let none = try flat.picture(painter, counter)
+        assert none is .Err(e) && e.kind == .Image
+        flat.close(counter)
+        painter.close()
+        // Nor can one that is closed do anything.
+        let gone = Instance { game: 0, frame: 1, time: 0.0 }
+        assert (try gone.step(0.25, counter)) is .Err(_)
+    }
+}

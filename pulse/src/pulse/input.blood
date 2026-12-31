@@ -3,7 +3,7 @@
 namespace pulse
 
 /// Positions are points from the top left of the window.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub enum Event {
     /// Not sent again while a held key repeats.
     Key { key: Key, down: bool }

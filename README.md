@@ -1,6 +1,6 @@
 # wgpu
 
-The start of a 2D game library in Blood, `pulse`, with three examples: a [demo](#the-examples), a game, Thirst, and a page of [textures](#textures). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window. The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU.
+The start of a 2D game library in Blood, `pulse`, with four examples: a [demo](#the-examples), a game, Thirst, a page of [textures](#textures), and Garden, a small game to [change while it runs](#changing-a-game-while-it-runs). It draws with [wgpu-native](https://github.com/gfx-rs/wgpu-native) in a GLFW window. The same game also runs [in a browser](#in-a-browser), as WebAssembly on the browser's own WebGPU.
 
 ## Setup
 
@@ -69,6 +69,13 @@ blood build sprites.embedded.main -o examples/sprites/sprites-embedded   # the s
 
 `python3 -I tools/draw_sprites.py examples/sprites/assets` draws the files again, from the text in that script. After that, embed them again too: see [asset files](#asset-files).
 
+**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. `python3 -I tools/draw_garden.py examples/garden/assets` draws its picture.
+
+```sh
+blood build garden.main -o examples/garden/garden
+examples/garden/garden
+```
+
 **In a browser**, all at once:
 
 ```sh
@@ -76,10 +83,11 @@ blood build demo.web --target wasm32-unknown-unknown --emit cdylib -o examples/d
 blood build thirst.web --target wasm32-unknown-unknown --emit cdylib -o examples/thirst/web/thirst.wasm
 blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites.wasm
 blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites-embedded.wasm
+blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples/garden/web/garden.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst` or `sprites`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites` or `garden`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -579,6 +587,58 @@ An export cannot declare `needs { std.sys.Random }`, but it can `provide` a laye
 
 If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`, or `Draw`, `TextureCommand` or the numbers in `Blend` in `pulse/src/pulse/internal/frame.blood`, change the numbers in `host.js` too. Tests pin them on the Blood side.
 
+## Changing a game while it runs
+
+This is the half of an editor that has no window: `supervisor/` builds a game whenever its source is saved, and plays it in a process of its own, the player. The game goes on with the new code where it was. After a change to `pulse` itself, build the player again too. If it traps or hangs, another player goes on from the last snapshot of its state, at most about a second old. It works on macOS; Linux is compiled only, and Windows is not supported.
+
+```sh
+blood build player.main --release --export-rt -o player/player
+blood build supervisor.main --release -o supervisor/supervisor
+supervisor/supervisor --name garden --state garden.Garden --folder examples/garden --output /tmp/garden --player player/player --seconds 60
+```
+
+That prints what an editor would draw. Change a colour in `examples/garden/src/game.blood` meanwhile.
+
+**A game** needs a file for it, `hot.blood`, and two functions that turn its state into text and back:
+
+```blood
+pub fn Garden.save(g: Garden) -> str { std.json.encode(g.state) }
+pub fn Garden.load(mut g: Garden, text: str) fails { std.json.Bad } { g.state = std.json.decode<State>(text)? }
+```
+
+```blood
+namespace garden.hot
+
+@export("hot_game")
+pub fn game(mut call: pulse.hot.Call) -> bool {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        pulse.hot.handle(mut call, garden.ASSETS, garden.Garden.new, garden.Garden.update, garden.Garden.save, garden.Garden.load) catch {
+            pulse.Error { message, .. } => call.refuse(message)
+            std.json.Bad { expected, .. } => call.refuse("the saved state has no $expected where it should")
+        }
+    }
+}
+```
+
+Keep what is saved in a struct of its own, `State`, apart from textures and whatever else `new` loads: `load` gets a game that `new` has just made, with all of that in it. `@derive(std.Json)` writes and reads `State`; `Vec2`, `Rect`, `Color` and `Clock` have it too. Give every field a default, so that a state from before it was there still loads. `package.blood` needs `hot_game` among its `symbols`.
+
+**What becomes of the state.** If a build has not changed what the fields of the game are, its state stays where it is. If it has, or another player takes over, the state goes through `save` and `load`. `Window.time` and `Window.frame` go along; keys that are held do not. If `load` fails, a new game begins, and `Session.loaded` says why.
+
+**An editor** calls `supervisor.Session.turn` once in every turn of its loop. It never waits for the game or the compiler, and returns true if there is a new picture:
+
+| `supervisor.Session` | |
+|---|---|
+| `open(config)`, `turn`, `close` | |
+| `send(event)`, `play`, `pause`, `step`, `reload`, `restart` | `reload` also reads the assets again. `restart` begins a new game |
+| `status` | `.Waiting` for a build that works, `.Starting`, `.Running`, `.Paused`, `.Quit`, or `.GaveUp` after three failures in a row that each came within three seconds of a start |
+| `build` | `.Building`, `.Ready`, or `.Failed` with what the compiler said |
+| `picture`, `pixels` | The last picture, which stays when the game dies |
+| `failure`, `failures`, `loaded`, `log`, `snapshot`, `pid` | The last trap or hang, what became of the state, what the game printed |
+
+The player makes one update for each picture, as a window does, and starts on the next when `turn` has taken the last. So the game runs as fast as the editor's loop.
+
+`blood test` also goes through all of this with a copy of Garden in a temporary folder, which takes half a minute. `blood test --skip-tag build` leaves that out.
+
 ## A frame
 
 `Canvas` is the only front end. It records a picture as data, and `renderer.blood` and `host.js` carry it out, in the same steps and without deciding anything:
@@ -623,6 +683,11 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 | `examples/demo/` | The demo: command line, the game, its scene, its export and page |
 | `examples/thirst/` | Thirst, the same way |
 | `examples/sprites/` | The page of textures. Files in `assets/`, and in the program in `src/embedded_assets.blood`; what is made in code is in `src/art.blood` |
+| `examples/garden/` | A small game with every file that a game can have. The tests of `supervisor` change a copy of it |
+| `pulse/src/hot/` | `pulse.hot`: a `pulse` game as a library that is loaded again after each build. `hot.blood` is the game's side, `instance.blood` the player's |
+| `wire/` | The messages between an editor and a player, and the shared memory for pictures |
+| `player/` | The program that runs a game for an editor |
+| `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
 | `pulse/src/wgpu/gpu.blood`, `surface.blood` | Typed helpers over the raw API |
@@ -631,7 +696,7 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 
 ### What is public
 
-What is marked `pub` in `pulse`, `pulse.web` and `pulse.debug`: `blood map --sig 'pulse.*' | grep pub` lists it. The rest is `priv` where one namespace is enough for it, and Blood then lets no other package name it. What several namespaces share has to be open to all in Blood today, so it is in `pulse.internal`, without a `pub`, and may change at any time. `glfw` and `wgpu` are bindings for this library's own use. In `pulse.web`, a game uses `Call`, `Browser`, `handle` and `Call.refuse`.
+What is marked `pub` in `pulse`, `pulse.web`, `pulse.hot` and `pulse.debug`: `blood map --sig 'pulse.*' | grep pub` lists it. The rest is `priv` where one namespace is enough for it, and Blood then lets no other package name it. What several namespaces share has to be open to all in Blood today, so it is in `pulse.internal`, without a `pub`, and may change at any time. `glfw` and `wgpu` are bindings for this library's own use. In `pulse.web`, a game uses `Call`, `Browser`, `handle` and `Call.refuse`, and in `pulse.hot` the same without `Browser`; the rest of that is for a player.
 
 **Coordinates** are points, with the origin at the top left and y down. The canvas is the window's logical size and is stretched to the framebuffer, so shapes keep their size on a high-density screen and are drawn at its full resolution. GLFW itself counts pixels on Windows and X11; `glfw.WindowPtr.size` and `resize` convert, and so does the mouse position. A snapshot has one pixel per point.
 
