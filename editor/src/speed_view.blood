@@ -1,0 +1,146 @@
+/// The graph under the game, the small one in the corner, and the panel with the numbers.
+namespace editor
+
+/// Of the graph under the game with what is above and below it.
+const GRAPH_PART: f32 = 144.0
+priv const SPEED_GRAPH: f32 = 84.0
+priv const CORNER: ui.Size = ui.Size { w: 90.0, h: 16.0 }
+
+priv fn strip_look(width: f32, scale: f32) -> Look {
+    let px = std.f32.max(std.f32.round(scale), 1.0).to_u32()
+    Look { width: std.f32.max((width - 2.0 * PAD) * scale, 1.0).to_u32(), height: (SPEED_GRAPH * scale).to_u32(), bar: 3 * px + px / 2, gap: 1, line: px, marks: true }
+}
+
+priv fn corner_look(scale: f32) -> Look {
+    let px = std.f32.max(std.f32.round(scale), 1.0).to_u32()
+    Look { width: (CORNER.w * scale).to_u32(), height: (CORNER.h * scale).to_u32(), bar: 2 * px, gap: 0, line: 1, marks: false }
+}
+
+/// Puts the graphs into the window, if there are more frames than it shows. `middle` is how wide the game's part is, and 0 without a
+/// graph there.
+fn Editor.paint_speed(mut e: Editor, mut window: ui.Window, middle: f32) needs { ui.WindowHost } {
+    let look = strip_look(middle, e.scale)
+    let width = if middle > 0.0 { look.width } else { 0 }
+    if !e.speed.strip.is_none() && e.speed.painted == e.speed.count && e.speed.painted_width == width { return }
+    e.speed.painted = e.speed.count
+    e.speed.painted_width = width
+    if middle > 0.0 { e.speed.strip = put_graph(mut window, e.speed.strip, e.speed.last(look.room()), look) }
+    let small = corner_look(e.scale)
+    e.speed.corner = put_graph(mut window, e.speed.corner, e.speed.last(small.room()), small)
+}
+
+priv fn put_graph(mut window: ui.Window, id: ui.ImageId, bars: [Bar], l: Look) -> ui.ImageId needs { ui.WindowHost } {
+    let (w, h) = (l.width.to_u64(), l.height.to_u64())
+    if id.is_none() { window.upload_image(graph_pixels(bars, l), w, h) } else { window.replace_image(id, graph_pixels(bars, l), w, h) }
+}
+
+priv fn rate_tone(rate: f64) -> Tone { if rate >= 55.0 { .Good } else if rate >= 30.0 { .Notice } else { .Bad } }
+
+fn speed_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let look = strip_look(width, e.scale)
+    let wide = width - 2.0 * PAD
+    v.col("strip", ui.Box { h: fixed_pt(GRAPH_PART), gap: 5.0, pad: ui.Insets.xy(PAD, 6.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), gap: 6.0, align: .Center }) { mut v =>
+            if e.facts.status is .Running {
+                words(mut v, "rate", fixed(e.rates.pictures, 0), 23.0, ui.FACE_REGULAR, tone_color(rate_tone(e.rates.pictures)))
+                words(mut v, "unit", "fps", 13.0, ui.FACE_REGULAR, t.muted)
+            } else { words(mut v, "rate", e.facts.headline().0, 15.0, ui.FACE_REGULAR, t.muted) }
+            v.text_box("sum", e.speed.sum_up(look.room()), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets { left: 8.0 } }))
+            if wide >= 560.0 {
+                let parts = [(UPDATE, "update"), (DRAW, "draw"), (GRAPHICS, "graphics"), (EDITOR, "editor"), (0x3a3d43u32, "waiting")]
+                for i in 0..parts.len() {
+                    let (color, name) = parts[i]
+                    v.row_ix(i, ui.Box { w: .Hug, gap: 5.0, align: .Center, pad: ui.Insets { left: 6.0 } }) { mut v =>
+                        swatch_dot(mut v, color)
+                        words(mut v, "name", name, 11.5, ui.FACE_REGULAR, t.muted)
+                    }
+                }
+            }
+        }
+        v.image("graph", ui.Size { w: look.width.to_f32() / e.scale, h: look.height.to_f32() / e.scale }, e.speed.strip)
+        v.row("builds", ui.Box { h: fixed_pt(14.0) }) { mut v =>
+            if e.speed.newest_mark(look.room()) is .Some(i) {
+                let from_right = (e.speed.last(look.room()).len() - i).to_f32() * look.bar.to_f32() / e.scale
+                // Right of the mark, and left of it where there is no room.
+                let left = std.f32.clamp(if from_right < 60.0 { wide - from_right - 56.0 } else { wide - from_right + 2.0 }, 0.0, std.f32.max(wide - 56.0, 0.0))
+                v.spacer("to", fixed_pt(left), .Hug)
+                words(mut v, "name", "build ${e.speed.bars[e.speed.bars.len() - 1].build}", 11.0, ui.FACE_REGULAR, ui.Color.from_rgb(0x7ccd8e, 1.0))
+            }
+        }
+    }
+}
+
+priv fn swatch_dot(mut v: ui.View<Msg>, color: u32) {
+    v.rect("dot", ui.Box { w: fixed_pt(9.0), h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)), radius: 2.0 }) })
+}
+
+/// At the end of the line at the bottom, whichever tab is in front.
+fn speed_corner(e: Editor, mut v: ui.View<Msg>) {
+    if !(e.facts.status is .Running) { return }
+    words(mut v, "rate", "${fixed(e.rates.pictures, 0)} fps", 11.5, ui.FACE_MEDIUM, tone_color(rate_tone(e.rates.pictures)))
+    v.image("graph", CORNER, e.speed.corner)
+}
+
+/// What the game takes of a frame, part by part, beside the build before.
+fn speed_panel(e: Editor, mut v: ui.View<Msg>) {
+    let .Some(now) = e.speed.now else {
+        speed_note(mut v, "none", if e.speed.bars.is_empty() { "The numbers come with the first frames." } else { "Measuring this build." })
+        return
+    }
+    let old = e.speed.before
+    v.text("total", "Your game takes ${ms(now.game())}", v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), pad: ui.Insets { top: 6.0, bottom: 2.0 } }))
+    let wide = SIDE - 2.0 * PAD
+    v.row("meter", ui.Box { h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x3a3d43, 1.0)), radius: 3.0, clip_children: true }) }) { mut v =>
+        let left = wide
+        let parts = [(now.update, UPDATE), (now.draw, DRAW), (now.graphics, GRAPHICS)]
+        for i in 0..parts.len() {
+            let (ns, color) = parts[i]
+            let w = std.f32.min((ns.to_f64() / BUDGET_NS.to_f64()).to_f32() * wide, left)
+            left -= w
+            v.row_ix(i, ui.Box { w: fixed_pt(w), h: fixed_pt(9.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(color, 1.0)) }) }) { mut _v => }
+        }
+    }
+    speed_note(mut v, "budget", if now.game() > BUDGET_NS { "That is more than the 16.7 ms of a frame at 60 fps." } else { "of the 16.7 ms that a frame has at 60 fps." })
+    titles(mut v, "where", "Where it goes", old)
+    let parts = [("Update", UPDATE, now.update, if old is .Some(o) { o.update } else { 0 }), ("Draw", DRAW, now.draw, if old is .Some(o) { o.draw } else { 0 }), ("Graphics", GRAPHICS, now.graphics, if old is .Some(o) { o.graphics } else { 0 })]
+    for (name, color, ns, was) in parts { number_row(mut v, name, .Some(color), name, if old is .Some(_) { ms(was) } else { "" }, ms(ns), if old is .Some(_) { compared(was, ns) } else { .Plain }) }
+    ui.kit.divider_h(mut v, "own", .Dark)
+    number_row(mut v, "Editor", .Some(EDITOR), "Editor", if old is .Some(o) { ms(o.editor) } else { "" }, ms(now.editor), .Plain)
+    speed_note(mut v, "alone", "Getting the picture into this window. Your game does not pay for it when it runs alone.")
+    ui.kit.divider_h(mut v, "each", .Dark)
+    titles(mut v, "frame", "In each frame", old)
+    number_row(mut v, "calls", .None, "Draw calls", if old is .Some(o) { "${o.draw_calls}" } else { "" }, "${now.draw_calls}", .Plain)
+    number_row(mut v, "triangles", .None, "Triangles", if old is .Some(o) { "${o.triangles}" } else { "" }, "${now.triangles}", .Plain)
+    if e.facts.picture is .Some(p) { number_row(mut v, "size", .None, "Pixels", "", "${p.width} × ${p.height}", .Plain) }
+}
+
+priv fn speed_note(mut v: ui.View<Msg>, key: str, text: str) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted) }))
+}
+
+priv const COLUMN: f32 = 80.0
+
+priv fn titles(mut v: ui.View<Msg>, key: str, name: str, old: Option<Bar>) {
+    let small = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(ui.Theme.dark().subtle) })
+    v.row(key, ui.Box { h: fixed_pt(24.0), align: .Center }) { mut v =>
+        words(mut v, "name", name, 13.0, ui.FACE_SEMIBOLD, ui.Theme.dark().text)
+        v.space()
+        if old is .Some(o) {
+            v.text_box("before", "build ${o.build}", fixed_pt(COLUMN), .Hug, small)
+            v.text_box("now", "now", fixed_pt(COLUMN), .Hug, small)
+        }
+    }
+}
+
+priv fn number_row(mut v: ui.View<Msg>, key: str, color: Option<u32>, name: str, before: str, now: str, tone: Tone) {
+    let t = ui.Theme.dark()
+    v.row(key, ui.Box { h: fixed_pt(20.0), gap: 7.0, align: .Center }) { mut v =>
+        if color is .Some(c) { swatch_dot(mut v, c) }
+        words(mut v, "name", name, 12.0, ui.FACE_REGULAR, t.text)
+        v.space()
+        let right = ui.Font.aligned(11.5, ui.FACE_MONO, .Right)
+        if before != "" { v.text_box("before", before, fixed_pt(COLUMN - 7.0), .Hug, v.style(ui.Style { font: right, color: .Some(t.subtle) })) }
+        v.text_box("now", now, fixed_pt(if before == "" { 1.6 * COLUMN } else { COLUMN - 7.0 }), .Hug, v.style(ui.Style { font: right, color: .Some(tone_color(tone)) }))
+    }
+}

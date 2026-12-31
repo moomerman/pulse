@@ -900,16 +900,30 @@ The editor builds the player and the game itself, into `.editor/` in the project
 
 All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
-The line at the bottom has the last build and what became of the state, and the panel on the right the speed and what the game prints. On the left are the project's [sprites](#drawing-sprites) and [sounds](#sounds-in-the-editor), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
+The line at the bottom has the last build and what became of the state, and how fast the game is. The panel on the right has the [speed](#speed) and, in its other tab, what the game prints. On the left are the project's [sprites](#drawing-sprites) and [sounds](#sounds-in-the-editor), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
 
 **Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end (on Linux only with `--offscreen`), and `--do` carries out actions (`--do help` lists them):
 
 ```sh
 editor/editor examples/garden --offscreen --do "until running; down d; wait 30; up d; screenshot /tmp/a.png; print"
+editor/editor examples/garden --offscreen --do "until running; wait 60; speed"
 editor/editor examples/garden --offscreen --do "open bee.sprite; wait 3; colour d12f2e; click 4 9; wait 2; print"
 ```
 
-The second one changes `bee.png`.
+The last one changes `bee.png`.
+
+### Speed
+
+Under the game is a graph with a bar for each of its last frames, a few seconds of them. The line across it is 16.7 ms, what a frame has at 60 a second. A bar with a red top came late. A dashed line is where a new build begins, so you see at once whether what you have just saved made the game slower.
+
+| Colour | |
+|---|---|
+| Update, draw | Your game's own functions |
+| Graphics | From the end of `draw` until the graphics device is done |
+| Editor | Getting the picture into the editor's window. A game that runs alone does not pay this |
+| Waiting | The rest of the time until the next picture |
+
+The panel has the usual time of each, a median, beside that of the build before; one that ran for less than half a second is skipped. What has become more than a fifth slower is yellow, what is as much faster green. The graph is also in the corner at the bottom, small, while you draw a sprite. A pause and the loading of a build count as nothing.
 
 ### Drawing sprites
 

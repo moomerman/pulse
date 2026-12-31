@@ -1,0 +1,99 @@
+namespace editor
+
+priv const MS: u64 = 1_000_000
+
+priv fn shown(build: u32, update_ns: u64) -> wire.Picture {
+    wire.Picture { width: 800, height: 600, build, frame: 1, time: 0.0, update_ns, picture_ns: 5 * MS, copy_ns: MS, draw_ns: MS, graphics_ns: 2 * MS, draw_calls: 65, triangles: 2620 }
+}
+
+/// `n` more pictures, each `every` after the last. Returns when the next is due.
+priv fn run_on(mut s: Speed, build: u32, update_ns: u64, n: u64, start: u64, every: u64) -> u64 {
+    for i in 0..n { s.take(shown(build, update_ns), 3 * MS, start + i * every) }
+    start + n * every
+}
+
+test "a frame is as long as the time since the last, and its parts fit in there" {
+    let s = Speed {}
+    let _ = run_on(mut s, 1, MS, 2, 100 * MS, 16 * MS)
+    // The first follows nothing.
+    assert s.bars[0].whole == 0 && s.bars[0].total() == 4 * MS + 6 * MS && !s.bars[0].is_late()
+    // Reading back, the copy and the editor's own.
+    assert s.bars[1] == Bar { build: 1, update: MS, draw: MS, graphics: 2 * MS, editor: 6 * MS, whole: 16 * MS, draw_calls: 65, triangles: 2620 }
+    s.take(shown(1, 12 * MS), 3 * MS, 132 * MS)
+    assert s.bars[2].editor == MS && s.bars[2].total() == 16 * MS
+    s.take(shown(1, MS), 3 * MS, 165 * MS)
+    assert s.bars[3].is_late() && s.sum_up(240) == "1 slow frame in the last second"
+    s.interrupt()
+    s.take(shown(1, MS), 3 * MS, 9_000 * MS)
+    assert s.bars[4].whole == 0 && s.sum_up(1) == "no slow frames in the last second"
+    assert Speed {}.sum_up(240) == "no frames yet"
+}
+
+test "a build is compared with the last one that ran for a while" {
+    let s = Speed {}
+    let t = run_on(mut s, 13, 600_000, 100, 0, 16 * MS)
+    s.settle()
+    assert s.before is .None && s.now is .Some(n) && n.build == 13 && n.update == 600_000
+    // One that hardly ran is left out.
+    t = run_on(mut s, 14, 9 * MS, 5, t, 16 * MS)
+    s.settle()
+    assert s.now is .None && s.before is .Some(b) && b.build == 13
+    let mark = s.newest_mark(240)
+    assert mark == .Some(100) && s.newest_mark(5) is .None && s.newest_mark(6) == .Some(1)
+    let _ = run_on(mut s, 15, 2 * MS, 60, t, 16 * MS)
+    s.settle()
+    assert s.now is .Some(n) && n.build == 15 && s.before is .Some(b) && b.build == 13 && compared(b.update, n.update) == .Notice
+    assert compared(MS, MS + 40_000) == .Plain && compared(4 * MS, 4 * MS + 700_000) == .Plain && compared(4 * MS, 3 * MS) == .Good
+}
+
+test "only so many frames are kept" {
+    let s = Speed {}
+    let _ = run_on(mut s, 1, MS, 5000, 0, 16 * MS)
+    assert s.bars.len() >= BARS && s.bars.len() <= 2 * BARS && s.count == 5000 && s.last(240).len() == 240
+}
+
+/// The colour of a pixel in an image that is 12 wide.
+priv fn colour_at(p: Vec<u8>, x: u64, y: u64) -> u32 {
+    let i = (y * 12 + x) * 4
+    p[i].to_u32() << 16 | p[i + 1].to_u32() << 8 | p[i + 2].to_u32()
+}
+
+test "the graph has the newest frame at the right, a line at the budget, and a cap on what is late" {
+    let l = Look { width: 12, height: 40, bar: 4, gap: 1, line: 1, marks: true }
+    // Half the budget is 10 pixels.
+    let half = BUDGET_NS / 2
+    let p = graph_pixels([Bar { build: 1, update: half }, Bar { build: 2, draw: half, graphics: half / 2, whole: 2 * BUDGET_NS }], l)
+    assert p.len() == 12 * 40 * 4
+    let empty = colour_at(p, 0, 39)
+    assert colour_at(p, 4, 39) == UPDATE && colour_at(p, 4, 30) == UPDATE && colour_at(p, 4, 29) == WAITING && colour_at(p, 4, 19) == empty
+    assert colour_at(p, 8, 39) == DRAW && colour_at(p, 8, 29) == GRAPHICS && colour_at(p, 8, 24) == WAITING && colour_at(p, 8, 5) == WAITING
+    assert colour_at(p, 8, 0) != WAITING && colour_at(p, 8, 1) != WAITING && colour_at(p, 0, 20) != empty && colour_at(p, 8, 20) == colour_at(p, 0, 20)
+    // The mark of build 2 is in the gap before it.
+    assert colour_at(p, 7, 0) != empty && colour_at(p, 7, 3) == empty && colour_at(p, 11, 39) == empty
+    // A window with no room for a bar.
+    assert graph_pixels([Bar {}], Look { width: 3, ..l }).len() == 3 * 40 * 4
+}
+
+test "the graph is under the game where there is room, and the panel has a tab for what the game prints" {
+    let (window, game) = (ui.Size { w: 1344.0, h: 876.0 }, ui.Size { w: 800.0, h: 600.0 })
+    let s = share(window, game, false, true)
+    assert s.strip > 0.0 && s.game == game && s.middle.h + s.strip == share(window, game, false).middle.h
+    assert share(.{ w: 1344.0, h: 380.0 }, game, false, true).strip == 0.0
+    let e = Editor { name: "bat", facts: running(), pad: Pad { width: 800.0, height: 600.0 } }
+    let scene = ui.Scene.open<Msg>(256, window.w, window.h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let strip = ui.key("root").child("body").child("view").child("strip")
+    assert scene.rect_of(strip) is .Some(r) && r.h == s.strip && scene.rect_of(log_id()) is .None
+    let _ = on(mut e, .Panel(.Output), ui.Cmds.new<Msg>())
+    let _ = run_on(mut e.speed, 1, MS, 100, 0, 16 * MS)
+    let _ = run_on(mut e.speed, 2, 30 * MS, 100, 1600 * MS, 40 * MS)
+    e.speed.settle()
+    scene.invalidate()
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(log_id()) is .Some(_)
+    let _ = on(mut e, .Panel(.Speed), ui.Cmds.new<Msg>())
+    scene.invalidate()
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(ui.key("root").child("body").child("side").child("Update")) is .Some(_)
+}
