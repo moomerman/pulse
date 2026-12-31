@@ -99,6 +99,12 @@ pub struct Picture {
     pub update_ns: u64
     pub picture_ns: u64
     pub copy_ns: u64
+    /// The parts of `picture_ns` that the game would take in a window of its own too: its `draw`, and the graphics device. The rest is
+    /// reading the picture back.
+    pub draw_ns: u64
+    pub graphics_ns: u64
+    pub draw_calls: u32
+    pub triangles: u32
 }
 
 /// A player says something at least this often, unless it is `Busy`, or the game hangs.

@@ -6,6 +6,7 @@ namespace editor
 enum Ask { PlayPause, Step, Reload, Restart, Copy }
 
 enum Msg {
+    Panel(Panel)
     Ask(Ask), Input(ui.InputEvent), Dismiss
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
@@ -34,6 +35,8 @@ struct Editor {
     log: Vec<str> = []
     log_rev: u64 = 0
     rates: Rates = Rates {}
+    speed: Speed = Speed {}
+    panel: Panel = .Speed
     /// Failures that have been put away, or that a newer build has made old.
     seen: u64 = 0
     /// The build that was loaded when the last failure came.
@@ -83,7 +86,7 @@ priv const STATUS: f32 = 24.0
 /// The list on the left.
 priv const LIST: f32 = 200.0
 const SIDE: f32 = 320.0
-priv const PAD: f32 = 12.0
+const PAD: f32 = 12.0
 priv const GAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
 /// Lines of the log in the window.
 priv const LOG_LINES: u64 = 200
@@ -99,17 +102,21 @@ struct Shares {
     side: f32
     /// Of the panel with the problems, 0 without one.
     problems: f32
+    /// Of the graph under the game, 0 without one.
+    strip: f32 = 0.0
 }
 
 /// The game keeps its shape, and is never smaller than a point: its node has to stay, or the keyboard would be lost.
-fn share(window: ui.Size, game: ui.Size, has_problems: bool) -> Shares {
+/// `has_strip` if there is to be a graph under it, where there is room for both.
+fn share(window: ui.Size, game: ui.Size, has_problems: bool, has_strip: bool = false) -> Shares {
     let side = if window.w >= 2.0 * SIDE { SIDE } else { 0.0 }
     let list = if window.w >= 2.0 * SIDE + LIST { LIST } else { 0.0 }
     let below = std.f32.max(window.h - TOOLBAR - TABS - STATUS, 0.0)
     let problems = if has_problems { std.f32.min(std.f32.max(below * 0.45, 180.0), below) } else { 0.0 }
-    let middle = ui.Size { w: std.f32.max(window.w - side - list, 0.0), h: below - problems }
+    let strip = if has_strip && below - problems >= 2.0 * GRAPH_PART { GRAPH_PART } else { 0.0 }
+    let middle = ui.Size { w: std.f32.max(window.w - side - list, 0.0), h: below - problems - strip }
     let scale = std.f32.max(std.f32.min((middle.w - 2.0 * PAD) / game.w, (middle.h - 2.0 * PAD) / game.h), 0.0)
-    Shares { side, list, middle, problems, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
+    Shares { side, list, middle, problems, strip, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
 }
 
 /// What the system's title bar covers of the editor, at the top.
@@ -117,10 +124,10 @@ fn title_bar(offscreen: bool) -> f32 { if std.os.target() is .MacOs && !offscree
 
 /// So large that the game is shown as large as it is, if that is not too large for a laptop.
 fn window_size(game: ui.Size, top: f32) -> ui.Size {
-    ui.Size { w: std.f32.clamp(game.w + LIST + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + TABS + STATUS + 2.0 * PAD, 560.0, 900.0) }
+    ui.Size { w: std.f32.clamp(game.w + LIST + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + TABS + GRAPH_PART + STATUS + 2.0 * PAD, 560.0, 900.0) }
 }
 
-fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("game") }
+fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("stage").child("game") }
 fn log_id() -> ui.Id { ui.key("root").child("body").child("side").child("log") }
 
 /// Takes in what the session says now. True if the window has to be drawn again.
@@ -146,6 +153,10 @@ fn Editor.report(e: Editor) -> str { std.text.join(["${p.title}\n\n${p.text}" fo
 
 fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
+        .Panel(panel) => {
+            e.panel = panel
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
         .Input(event) => e.pad.take(event)
         .Dismiss => {
             e.seen = e.facts.failures
@@ -241,7 +252,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let problems = e.facts.problems(e.seen)
     let window = v.vp()
-    let shares = share(ui.Size { w: window.w, h: window.h - e.top }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty())
+    let shares = share(ui.Size { w: window.w, h: window.h - e.top }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty(), e.shows_game())
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
         v.key(.F { n: 5 }, ui.Mods {}, .Ask(.Reload))
         v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
@@ -255,11 +266,14 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
             if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else {
-                v.col("view", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                    if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
-                    let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
-                    v.image_styled("game", shares.game, e.image, faint)
-                    v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+                v.col("view", ui.Box { h: .Fill }) { mut v =>
+                    v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
+                        let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
+                        v.image_styled("game", shares.game, e.image, faint)
+                        v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+                    }
+                    if shares.strip > 0.0 { speed_strip(e, shares.middle.w, mut v) }
                 }
                 if shares.side > 0.0 { side(e, mut v) }
             }
@@ -403,7 +417,7 @@ priv fn status_line(e: Editor, mut v: ui.View<Msg>) {
         if e.facts.picture is .Some(p) { status_part(mut v, "update", "Update", "${p.frame}, at ${fixed(p.time, 1)} s", .Plain) }
         if e.refused != "" { words(mut v, "refused", e.refused, 11.5, ui.FACE_REGULAR, tone_color(.Bad)) }
         v.space()
-        words(mut v, "rate", "${fixed(e.rates.pictures, 0)} pictures a second", 11.5, ui.FACE_REGULAR, t.muted)
+        speed_corner(e, mut v)
     }
 }
 
@@ -441,22 +455,19 @@ fn tone_color(tone: Tone) -> ui.Color {
     }
 }
 
-/// How fast it is, and what it prints.
+/// How fast it is, or what it prints.
+@derive(Copy, Eq, Show)
+enum Panel { Speed, Output }
+
 priv fn side(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let panel = v.style(ui.Style { bg: .Some(t.surface), clip_children: true })
     v.col("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, gap: 5.0, pad: ui.Insets.all(PAD), style: panel }) { mut v =>
-        heading(mut v, "game", e.name)
-        if e.facts.picture is .Some(p) { line(mut v, "size", "Picture", ("${p.width} × ${p.height} pixels", .Plain)) }
-        heading(mut v, "speed", "Speed")
-        let r = e.rates
-        line(mut v, "pictures", "Game", ("${fixed(r.pictures, 1)} pictures a second", .Plain))
-        line(mut v, "turns", "Editor", ("${fixed(r.turns, 1)} turns a second", .Plain))
-        line(mut v, "update", "One update", (ms(r.update), .Plain))
-        line(mut v, "draw", "One picture", (ms(r.picture), .Plain))
-        line(mut v, "copy", "Copy, upload", ("${ms(r.copy)}, ${ms(r.upload)}", .Plain))
-        line(mut v, "ui", "Window", (ms(r.ui), .Plain))
-        heading(mut v, "output", "Output")
+        ui.kit.segments(mut v, "panels", ["Speed", "Output"], if e.panel == .Speed { 0 } else { 1 }, SIDE - 2.0 * PAD, .Dark) { i => .Panel(if i == 0 { .Speed } else { .Output }) }
+        if e.panel == .Speed {
+            speed_panel(e, mut v)
+            return
+        }
         v.scroll("log", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), radius: 4.0, pad: ui.Insets.all(6.0) }) }) { mut v =>
             v.col_rev("lines", e.log_rev, ui.Box { gap: 1.0 }) { mut v =>
                 let mono = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) })

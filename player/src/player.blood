@@ -302,12 +302,16 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
         p.dirty = false
         return
     }
+    let cost = painter.cost()
     let (width, height) = (pixels.width(), pixels.height())
     let bytes = pixels.as_rgba()
     if bytes.len() > shared.len() { fail Over { message: "a picture of $width by $height pixels is too large for an editor" } }
     shared.write(bytes)
     let copied = std.perf.now_ns()
-    let picture = wire.Picture { width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made }
+    let picture = wire.Picture {
+        width, height, build: p.number, frame, time, update_ns: p.update_ns, picture_ns: made - start, copy_ns: copied - made
+        draw_ns: cost.draw_ns, graphics_ns: cost.graphics_ns, draw_calls: cost.draw_calls, triangles: cost.triangles
+    }
     p.gpu_failures = 0
     p.complained = false
     p.dirty = false
