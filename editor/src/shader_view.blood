@@ -2,12 +2,13 @@
 /// and on the left the project's.
 namespace editor
 
-/// What is below the game, for a sprite: these, or what can be placed.
+/// What is below the game: the shaders for the chosen sprite or tile, or else what can be placed, or painted with.
 fn strip_title(e: Editor, mut v: ui.View<Msg>, placing: str) {
     let t = ui.Theme.dark()
-    let on = e.arranging.dressing
+    let on = e.shows_shaders()
+    let is_tile = e.dyed_tile() is .Some(_)
     v.row("title", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-        for (key, name, value) in [("shaders", "Shaders", true), ("place", "Place", false)] {
+        for (key, name, value) in [("shaders", "Shaders", true), ("place", if is_tile { "Tiles" } else { "Place" }, false)] {
             v.text(key, name, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(if value == on { t.text } else { t.subtle }) }))
             v.on_click(.Scene(.Dress(value)))
             v.describe_click_label(name)
@@ -54,18 +55,18 @@ fn shader_part(e: Editor, mut v: ui.View<Msg>) {
     ui.kit.divider_h(mut v, "h5", .Dark)
     let worn = e.worn()
     v.row("shader", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-        head(mut v, "title", "Shader")
+        head(mut v, "title", if e.dyed_tile() is .Some(_) { "Shader of ${e.tile()}" } else { "Shader" })
         if worn is .Some(w) {
             v.text_box("file", w.choice.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.muted) }))
             if !is_shader(w.name) { ui.kit.button(mut v, "copy", "Make it mine", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.ShaderFile(true))) }
             ui.kit.button(mut v, "none", "None", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Wear("")))
         } else {
             v.space()
-            if !e.arranging.dressing { ui.kit.button(mut v, "choose", "Choose", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Dress(true))) }
+            if !e.shows_shaders() { ui.kit.button(mut v, "choose", "Choose", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Dress(true))) }
         }
     }
     let .Some(w) = worn else {
-        v.text_box("why", "A shader makes it glow, sway, freeze or crumble. Choose one below the game.", .Fill, .Hug, quiet)
+        v.text_box("why", if e.dyed_tile() is .Some(_) { "With a shader, all places that have this tile move or shine, on every map. Another tile below the game has its own." } else { "A shader makes it glow, sway, freeze or crumble. Choose one below the game." }, .Fill, .Hug, quiet)
         return
     }
     let .Some(s) = e.shader_named(w.name) else {

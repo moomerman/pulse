@@ -133,7 +133,8 @@ test "all of Pulse's own shaders are right, and draw something" {
             h.game.time = 0.7
             let got = painter.picture(h)?
             assert got.at(20, 20) != DARK || name == "dissolve"
-            if name != "sway" && name != "wobble" { assert got.to_png()? != as_it_is }
+            // The last changes only what is blue.
+            if name != "sway" && name != "wobble" && name != "water" { assert got.to_png()? != as_it_is }
         }
         assert built_in_shader("outlines") is .None
     }
@@ -178,5 +179,5 @@ test "with other settings a shader is no change that a running game can take" {
 test "a missing shader is told, and which ones there are" {
     let files = AssetBundle.new()
     let a = Assets { textures: new_textures(), sounds: new_sounds(), bundle: files, kept: Kept.new() }
-    assert (match try a.shader("frost") { .Ok(_) => "", .Err(e) => e.message.clone() }).ends_with("outline, flash, sway, dissolve, shine, ghost, wobble")
+    assert (match try a.shader("frost") { .Ok(_) => "", .Err(e) => e.message.clone() }).ends_with("outline, flash, sway, dissolve, shine, ghost, wobble, water")
 }

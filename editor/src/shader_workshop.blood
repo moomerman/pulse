@@ -1,4 +1,4 @@
-/// The part of a turn that shaders need: their files, whether the graphics device takes them, and how a sprite looks with each of them.
+/// The part of a turn that shaders need: their files, whether the graphics device takes them, and how what is chosen looks with each of them.
 namespace editor
 
 /// Of a picture below the game, in points.
@@ -175,20 +175,27 @@ priv fn Workshop.read_shaders(mut w: Workshop, mut e: Editor) -> bool needs { st
     true
 }
 
+/// A tile looks like nothing by itself: three by two of them.
+priv fn some_tiles(p: pulse.Pixels) -> pulse.Pixels {
+    let out = pulse.Pixels.new(3 * p.width(), 2 * p.height())
+    for y in 0..out.height() { for x in 0..out.width() { out.set(x, y, p.at(x % p.width(), y % p.height())) } }
+    out
+}
+
 /// Brings the pictures below the game up to now.
 fn Workshop.paint_shaders(mut w: Workshop, mut e: Editor, mut window: ui.Window) needs { ui.WindowHost, pulse.Offscreen, std.Unsafe } {
     if !w.shades.due { return }
     w.shades.due = false
     w.shades.painted = std.perf.now_ns()
     let item: Option<u64> = if e.scene() is .Some(d) && d.chosen() is .Some(t) { e.item_of(d, t) } else { .None }
-    let picture: Option<pulse.Pixels> = if item is .Some(i) { if e.items[i].first is .Some(p) { .Some(p.clone()) } else { e.items[i].thumbnail.clone() } } else { .None }
+    let picture: Option<pulse.Pixels> = if e.dyed_tile() is .Some((i, k)) { if k < e.items[i].tiles.len() { .Some(some_tiles(e.items[i].tiles[k])) } else { .None } } else if item is .Some(i) { if e.items[i].first is .Some(p) { .Some(p.clone()) } else { e.items[i].thumbnail.clone() } } else { .None }
     let .Some(picture) = move picture else {
         e.pictures.shaders.clear()
         return
     }
     let worn = e.worn()
     let shown = e.shaders_to_wear()
-    let what = "${item ?? 0} ${e.items[item ?? 0].stamp} ${e.scale} "
+    let what = "${item ?? 0} ${if e.dyed_tile() is .Some((_, k)) { "tile $k" } else { "" }} ${e.items[item ?? 0].stamp} ${e.scale} "
     if worn is .Some(x) { what.push("${x.name} ${choice_text(x.name, if e.shader_named(x.name) is .Some(s) { s.file.clone() } else { pulse.ShaderFile {} }, x.choice.settings)}") }
     for i in shown { what.push(" ${e.shaders[i].name} ${e.shaders[i].stamp}") }
     let (width, height) = (std.f32.round(LOOK_W * e.scale), std.f32.round(LOOK_H * e.scale))

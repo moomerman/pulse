@@ -17,6 +17,8 @@ pub struct TileMap {
     priv cells: Vec<u32>
     /// The same, for all that shows through.
     priv base: u32
+    /// Those of `tiles`, until `shade` changes them.
+    priv shaders: Vec<TileShader>
 }
 
 priv const NO_TILE: u32 = 0xffffffff
@@ -47,7 +49,7 @@ priv fn new_map(f: SceneMap, tiles: Sprite) -> TileMap fails { Error } {
     for l in lines { columns = std.num.max(columns, l.len()) }
     let cells: Vec<u32> = []
     for l in lines { for x in 0..columns { cells.push(if x < l.len() { l[x] } else { NO_TILE }) } }
-    TileMap { name: f.name.clone(), at: f.at, scale: f.scale, tiles: tiles.clone(), columns: columns.to_u32(), rows: lines.len().to_u32(), cells: move cells, base }
+    TileMap { name: f.name.clone(), at: f.at, scale: f.scale, tiles: tiles.clone(), columns: columns.to_u32(), rows: lines.len().to_u32(), cells: move cells, base, shaders: tiles.shaders.clone() }
 }
 
 priv fn tile_called(tiles: Sprite, name: str) -> u32 fails { Error } {
@@ -100,6 +102,17 @@ pub fn TileMap.set(mut m: TileMap, at: Vec2, tile: str) -> bool {
         t.to_u32()
     }
     m.cells[i] = t
+    true
+}
+
+/// Gives all tiles of one kind on this map another shader than the `.sprite` file does, or none. False if there is no tile of this name.
+///
+///     g.village.edit_map("ground") { mut m => m.shade("water", .Some(g.ice)) }
+pub fn TileMap.shade(mut m: TileMap, tile: str, shader: Option<Shader>) -> bool {
+    let .Some(i) = find_animation(m.tiles, tile) else { return false }
+    let t = i.to_u32()
+    m.shaders.retain { s => s.tile != t }
+    if shader is .Some(s) { m.shaders.push(TileShader { tile: t, shader: s.clone() }) }
     true
 }
 
@@ -191,7 +204,7 @@ priv fn area_of(m: TileMap, x: u32, y: u32) -> Rect {
 /// `Canvas.scene` draws all that is in a scene.
 pub fn Canvas.map(mut c: Canvas, m: TileMap, time: f64 = 0.0) {
     let .Some(seen) = in_view(c) else { return }
-    // A tile may be drawn in quarters, which are no pictures.
+    // The tiles that have a shader have their own.
     let before = c.scope
     enter(mut c, .{ shade: .None, ..before })
     defer { enter(mut c, before) }
@@ -200,11 +213,54 @@ pub fn Canvas.map(mut c: Canvas, m: TileMap, time: f64 = 0.0) {
     let places: Vec<u64> = [nth_place(m.tiles, i, time) for i in 0..m.tiles.animations.len()]
     let left = up_to(std.f32.floor((seen.x - m.at.x) / size.x), m.columns)
     let right = up_to(std.f32.ceil((seen.x + seen.w - m.at.x) / size.x), m.columns)
-    for y in up_to(std.f32.floor((seen.y - m.at.y) / size.y), m.rows)..up_to(std.f32.ceil((seen.y + seen.h - m.at.y) / size.y), m.rows) {
-        for x in left..right {
+    let part = Spread { left, right, top: up_to(std.f32.floor((seen.y - m.at.y) / size.y), m.rows), bottom: up_to(std.f32.ceil((seen.y + seen.h - m.at.y) / size.y), m.rows) }
+    // Tiles are not above each other, but for the one that shows through. So those with the same shader can go together, and are one draw.
+    let is_plain = m.shaders.is_empty()
+    if is_plain || m.base == NO_TILE || shader_of(m, m.base) is .None { draw_tiles(mut c, m, part, places, .Plain) } else {
+        draw_with(mut c, m, part, places, m.base, .Base, time)
+        draw_tiles(mut c, m, part, places, .NoBase)
+    }
+    for s in m.shaders { draw_with(mut c, m, part, places, s.tile, .Only(s.tile), time) }
+}
+
+/// From the first to before the last.
+@derive(Copy)
+priv struct Spread { left: u32, right: u32, top: u32, bottom: u32 }
+
+/// Which tiles: all without a shader, the same without the one that shows through, that one alone below the others, and one that is not that.
+@derive(Copy)
+priv enum Tiles { Plain, NoBase, Base, Only(u32) }
+
+priv fn shader_of(m: TileMap, tile: u32) -> Option<view Shader> {
+    for i in 0..m.shaders.len() { if m.shaders[i].tile == tile { return .Some(m.shaders[i].shader) } }
+    .None
+}
+
+priv fn draw_with(mut c: Canvas, m: TileMap, part: Spread, places: [u64], tile: u32, kind: Tiles, time: f64) {
+    let .Some(s) = shader_of(m, tile) else { return }
+    // Without room around it, since other tiles are there.
+    let shade: Option<Shading> = if shading_of(mut c, s, time) is .Some(x) { .Some(Shading { room: 0.0, ..x }) } else { .None }
+    let before = c.scope
+    enter(mut c, .{ shade, ..before })
+    draw_tiles(mut c, m, part, places, kind)
+    enter(mut c, before)
+}
+
+priv fn draw_tiles(mut c: Canvas, m: TileMap, part: Spread, places: [u64], kind: Tiles) {
+    for y in part.top..part.bottom {
+        for x in part.left..part.right {
             let t = m.cells[cell(m, x, y)]
-            if m.base != NO_TILE && m.base != t { draw_tile(mut c, m, m.base, places, x, y) }
-            if t != NO_TILE { draw_tile(mut c, m, t, places, x, y) }
+            let own = t != NO_TILE && !m.shaders.is_empty() && shader_of(m, t) is .Some(_)
+            match kind {
+                .Plain => {
+                    if m.base != NO_TILE && m.base != t { draw_tile(mut c, m, m.base, places, x, y) }
+                    if t != NO_TILE && !own { draw_tile(mut c, m, t, places, x, y) }
+                }
+                .NoBase => { if t != NO_TILE && !own { draw_tile(mut c, m, t, places, x, y) } }
+                // Also where the map has it by a letter.
+                .Base => draw_tile(mut c, m, m.base, places, x, y)
+                .Only(tile) => { if t == tile && t != m.base { draw_tile(mut c, m, t, places, x, y) } }
+            }
         }
     }
 }
@@ -250,6 +306,7 @@ priv fn is_same(m: TileMap, tile: u32, x: u32, y: u32, dx: i32, dy: i32) -> bool
 
 priv fn draw_quarters(mut c: Canvas, m: TileMap, edges: [u32], within: u32, kinds: [u64; 4], x: u32, y: u32) {
     let all = corners_of(m, x, y)
+    let before = c.scope
     // In whole pixels of the tile, also if it has an odd number of them.
     let (w, h) = ((m.tiles.width / 2).to_f32(), (m.tiles.height / 2).to_f32())
     let middle = Vec2 { x: all[0].x + (all[2].x - all[0].x) * w / m.tiles.width.to_f32(), y: all[0].y + (all[2].y - all[0].y) * h / m.tiles.height.to_f32() }
@@ -260,8 +317,11 @@ priv fn draw_quarters(mut c: Canvas, m: TileMap, edges: [u32], within: u32, kind
         let (y0, y1) = if top { (all[0].y, middle.y) } else { (middle.y, all[2].y) }
         let part = Rect { x: if left { from.x } else { from.x + w }, y: if top { from.y } else { from.y + h }, w: if left { w } else { from.w - w }, h: if top { h } else { from.h - h } }
         if part.w <= 0.0 || part.h <= 0.0 { continue }
+        // For a shader too it is a part of that tile, and no small picture.
+        if before.shade is .Some(s) { enter(mut c, .{ shade: .Some(Shading { frame: .Some(from), ..s }), ..before }) }
         c.image_quad(m.tiles.sheet, [Vec2 { x: x0, y: y0 }, Vec2 { x: x1, y: y0 }, Vec2 { x: x1, y: y1 }, Vec2 { x: x0, y: y1 }], part.corners(), Color.WHITE)
     }
+    enter(mut c, before)
 }
 
 /// Each corner is worked out in the same way for all four tiles that meet there, so that no gap can be between them.

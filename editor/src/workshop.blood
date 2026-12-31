@@ -85,6 +85,10 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
         try { if is_screen(name) { w.add_screen(mut e, open_screen(w.library, name)?) } else if is_song(name) { w.add_song(mut e, open_song(w.library, name)?) } else if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
     }
     e.wanted.clear()
+    for y in std.mem.take(mut e.dyes) {
+        new = true
+        w.library.dye(y) catch { NoDoc { why } => { e.arranging.trouble = why } }
+    }
     for i in 0..e.docs.len() {
         let before = (e.docs[i].saves, e.docs[i].trouble.clone())
         w.library.save(mut e.docs[i])

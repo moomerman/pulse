@@ -80,6 +80,8 @@ struct Editor {
     /// The project's shaders and then Pulse's own, and one that the loop is to make.
     shaders: Vec<ShaderItem> = []
     new_shader: Option<NewShader> = .None
+    /// For the loop: shaders of tiles to write.
+    dyes: Vec<Dye> = []
     screening: Screening = Screening {}
     sharing: Sharing = Sharing {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.

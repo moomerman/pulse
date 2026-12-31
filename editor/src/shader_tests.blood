@@ -152,3 +152,63 @@ test "files are read when they change, and a copy of pulse's own has the setting
         assert w.turn_shaders(mut e, false) && has_shader(e, 1) == "{ \"use\": \"shader_2.wgsl\" }"
     }
 }
+
+const MARSH_TILES: str = r#"{
+    "image": "ground.png",
+    "width": 2,
+    "height": 2,
+    "animations": [
+        { "name": "g", "frames": [0] },
+        { "name": "water", "frames": [1], "fps": 2, "shader": {"use":"water","amount":0.5}, "mood": 3 }
+    ]
+}
+"#
+
+/// What the sprite's file has when the loop has turned.
+priv fn written(l: Library, mut e: Editor) -> str needs { std.sys.Fs } {
+    for y in std.mem.take(mut e.dyes) { l.dye(y) catch { NoDoc { why } => return why } }
+    std.text.from_utf8_lossy(l.read("land/ground.sprite") catch { NoDoc { why } => return why })
+}
+
+test "a tile is given a shader in its sprite's file, and undo brings back the one before" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-tiles")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let l = Library { folder: "${dir.path()}/assets", staging: "${dir.path()}/out" }
+        std.sys.Fs.make_dir_all("${l.folder}/land")?
+        std.sys.Fs.write(l.path("land/ground.sprite"), std.bytes.of_str(MARSH_TILES))?
+        std.sys.Fs.write(l.path("land/ground.png"), pulse.Pixels.filled(4, 2, [0, 0, 255, 255]).to_png()?)?
+        std.sys.Fs.write(l.path("land/frost.wgsl"), std.bytes.of_str(FROST.replace("for: sprite", "for: tile")))?
+        assert l.look(true)
+        let e = glade()?
+        e.shaders[0].file.suits = ["tile"]
+        e.items = l.items.clone()
+        e.do_in_scene(.Choose(.Some(0)))
+        // First there are the tiles to paint with.
+        assert !e.shows_shaders() && e.worn() is .None
+        e.do_in_scene(.Tile("water"))
+        assert e.worn() is .Some(w) && w.name == "water" && e.typed_setting(.Shader(1)) == "0.5" && e.wearers("water") == [(0u64, 0u64)]
+        let names = [e.shaders[i].name.clone() for i in e.shaders_to_wear()]
+        assert names[0] == "land/frost.wgsl" && names.contains("water") && !names.contains("sway")
+
+        for i in 1..5u64 { e.slide_shader(1, i.to_f32() / 5.0, 1_000_000_000 + i * 20_000_000) }
+        assert steps(e) == 1 && written(l, mut e).contains("\"shader\": { \"use\": \"water\", \"amount\": 0.8 }, \"mood\": 3 }")
+        e.do_in_scene(.Wear("land/frost.wgsl"))
+        assert e.shows_shaders() && steps(e) == 2 && written(l, mut e).contains("\"shader\": { \"use\": \"frost.wgsl\" }")
+        e.do_in_scene(.Undo)
+        e.do_in_scene(.Undo)
+        assert e.worn() is .Some(w) && w.name == "water" && written(l, mut e).contains("{\"use\":\"water\",\"amount\":0.5}")
+        e.do_in_scene(.Redo)
+        assert written(l, mut e).contains("0.8")
+        // The scene's own file has nothing of that.
+        assert e.scene() is .Some(d) && d.now.things[0].entry is .Map { .. }
+
+        // In a tab the sprite may have steps of its own, which are other ones.
+        e.docs.push(l.open("land/ground.sprite")?)
+        e.docs[0].change_speed(1.0)
+        e.do_in_scene(.Wear(""))
+        assert e.dyes.is_empty() && e.docs[0].unsaved_file && e.docs[0].art.file.animations[1].shader == ""
+        e.docs[0].step_back()
+        assert e.docs[0].art.file.animations[1].shader == "" && e.worn() is .None
+    }
+}

@@ -444,3 +444,40 @@ test "a mistake in a placed sound is found when the game is made" {
     assert bank_message("{ \"kind\": \"sound\", \"sound\": \"brook.sound\", \"volume\": 5 }").contains("volume is 5")
     assert bank_message("{ \"kind\": \"sound\", \"sound\": \"mill.sound\" }") == "yard/mill.sound: not in the game's list of assets"
 }
+
+priv const PAINTED: str = r#"{ "name": "water", "shader": { "use": "paint.wgsl", "amount": 0.5 }, "edges": [4, 4, 4, 4, 4, 4, 4, 4],"#
+
+priv fn painted_yard(ground: str, scene: str) -> Headless<Yard> fails { Error } {
+    let b = yard_files(scene)?
+    b.insert("yard/ground.sprite", std.bytes.of_str(ground))
+    b.insert("yard/paint.wgsl", std.bytes.of_str("""
+struct Settings {
+    amount: f32, // 0 to 1 = 1
+}
+fn shade(at: vec2f, s: Settings) -> vec4f { return vec4f(thing.size.x / 4.0 * s.amount, 1.0, 0.0, 1.0); }
+"""))
+    Headless.new(Yard.new, .{ width: 100.0, height: 80.0, assets: move b })?
+}
+
+test "all tiles of a kind have the shader of their sprite, in one draw, and a map can have another" {
+    let ground = GROUND.replace("{ \"name\": \"water\",", PAINTED)
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let h = painted_yard(ground, YARD)?
+        // The one is in quarters, since it has edges, and each of them is told of the whole tile. The other tiles are as they were.
+        let p = painter.picture(h)?
+        let plain = painter.picture(yard_of(YARD)?)?
+        for at in [(35u32, 45u32), (41, 45), (35, 51), (41, 51)] { assert p.at(at.0, at.1) == [128, 255, 0, 255] }
+        for at in [(12u32, 22u32), (22, 32), (50, 24), (90, 70)] { assert p.at(at.0, at.1) == plain.at(at.0, at.1) }
+        // As what shows through it is below all others.
+        let sea = painter.picture(painted_yard(ground, YARD.replace("\"base\": \"grass\"", "\"base\": \"water\""))?)?
+        assert sea.at(22, 32) == [128, 255, 0, 255] && sea.at(12, 22) == plain.at(12, 22)
+        h.game.yard.edit_map("ground") { mut m =>
+            assert m.shade("water", .None) && !m.shade("lava", .None)
+        }
+        assert painter.picture(h)?.at(35, 45) == plain.at(35, 45)
+    }
+    let wrong = match try painted_yard(ground.replace("amount", "sum"), YARD) { .Ok(_) => "", .Err(e) => e.message.clone() }
+    assert wrong.contains("yard/ground.sprite") && wrong.contains("no such setting: \"sum\"")
+}

@@ -22,6 +22,8 @@ struct Item {
     plays: Vec<str> = []
     /// How each of them begins, as far as they are small.
     tiles: Vec<pulse.Pixels> = []
+    /// The shader of each of them, as `pulse.Animation.shader`.
+    dyes: Vec<str> = []
 }
 
 struct Library {
@@ -139,8 +141,25 @@ priv fn Library.read_item(l: Library, name: str, stamp: str) -> Item needs { std
     if !d.plain && std.num.max(d.art.width(), d.art.height()) <= COMPARED_SIDE { for a in d.art.file.animations { if tiles.len() < MOST_THUMBNAILS && !a.frames.is_empty() { tiles.push(d.art.pixels(a.frames[0])) } } }
     Item {
         name: name.clone(), stamp: stamp.clone(), tiles: move tiles, note, thumbnail: .Some(thumbnail(frame, ITEM_SIDE)), first
-        image: d.image.clone(), shape, plays: [a.name.clone() for a in d.art.file.animations]
+        image: d.image.clone(), shape, plays: [a.name.clone() for a in d.art.file.animations], dyes: [a.shader.clone() for a in d.art.file.animations]
     }
+}
+
+/// Writes the shader of a tile into the file of a sprite that has no tab.
+fn Library.dye(l: Library, y: Dye) needs { std.sys.Fs } fails { NoDoc } {
+    let text = std.text.from_utf8_lossy(l.read(y.sprite)?)
+    let f = pulse.SpriteFile.parse(std.bytes.of_str(text)) catch { pulse.Error { message, .. } => fail NoDoc { why: "${y.sprite}: $message" } }
+    if !dye_file(mut f, y) { return }
+    if !l.write(y.sprite, std.bytes.of_str(sprite_text(f, text))) { fail NoDoc { why: "cannot write ${y.sprite}" } }
+}
+
+/// False if it is so already, or if there is no such tile.
+fn dye_file(mut f: pulse.SpriteFile, y: Dye) -> bool {
+    for a in mut f.animations { if a.name == y.tile && a.shader != y.text {
+        a.shader = y.text.clone()
+        return true
+    } }
+    false
 }
 
 struct NoDoc { why: str }
@@ -298,7 +317,8 @@ fn sprite_text(f: pulse.SpriteFile, before: str) -> str {
         if a.solid { fields.push("\"solid\": true") }
         if a.mix { fields.push("\"mix\": true") }
         if !a.edges.is_empty() { fields.push("\"edges\": [${std.text.join(["$n" for n in a.edges], ", ")}]") }
-        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops", "solid", "mix", "edges"])
+        if a.shader != "" { fields.push("\"shader\": ${a.shader}") }
+        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops", "solid", "mix", "edges", "shader"])
         parts.push("        { ${std.text.join(fields, ", ")} }")
     }
     if !parts.is_empty() { lines.push("\"animations\": [\n${std.text.join(parts, ",\n")}\n    ]") }

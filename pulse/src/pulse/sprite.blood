@@ -24,7 +24,12 @@ pub struct Sprite {
     priv hold: Vec2
     /// None of them has an empty list of frames.
     priv animations: Vec<Animation>
+    /// Those of the animations that have one.
+    priv shaders: Vec<TileShader> = []
 }
+
+/// All tiles of one kind are drawn with it. `tile` is the number of an animation.
+priv struct TileShader { tile: u32, shader: Shader }
 
 /// What is in a `.sprite` file. A game has no need of it: `Assets.sprite` reads one. It is for tools that write them. Keys that
 /// are not here are the tools' own, and skipped.
@@ -58,6 +63,10 @@ pub struct Animation {
     /// edge all around, the second at the left and right, the third at the top and bottom, and the fourth in the corners only. A
     /// place on the map takes each quarter of its tile from the one that goes with the tiles beside it.
     pub edges: Vec<u32> = []
+    /// For a tile too: what all places on all maps that have it are drawn with. The text of an object as `SceneSprite.shader` is one, or "" for none:
+    /// `{ "use": "water", "speed": 0.5 }`. A `.wgsl` file is seen from the folder that this file is in.
+    @std.Json(raw: true, omit_empty)
+    pub shader: str = ""
 }
 
 /// Fails if this is no such JSON. Whether it goes with its picture, `check` says.
@@ -106,8 +115,13 @@ pub fn Assets.sprite(mut a: Assets, name: str, options: TextureOptions = .{}) ->
         let w = file.width ?? sheet.width
         let h = file.height ?? sheet.height
         for a in mut file.animations { if a.frames.is_empty() { a.frames = [f for f in 0..(sheet.width / w) * (sheet.height / h)] } }
+        let shaders: Vec<TileShader> = []
+        let loaded: Vec<(str, Shader)> = []
+        for i in 0..file.animations.len() {
+            if placed_shader(mut a, file.animations[i].shader, std.path.parent_in(.Posix, name) ?? "", mut loaded)? is .Some(s) { shaders.push(TileShader { tile: i.to_u32(), shader: s.clone() }) }
+        }
         let SpriteFile { hold, animations, .. } = move file
-        Sprite { sheet, width: w, height: h, hold: hold ?? Vec2 { x: w.to_f32() / 2.0, y: h.to_f32() / 2.0 }, animations: move animations }
+        Sprite { sheet, width: w, height: h, hold: hold ?? Vec2 { x: w.to_f32() / 2.0, y: h.to_f32() / 2.0 }, animations: move animations, shaders: move shaders }
     } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
 }
 

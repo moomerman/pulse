@@ -583,7 +583,7 @@ The `.scene` file brings along the `.sprite` and `.sound` files that it names, a
 | `name`, `at`, `volume` | `volume` multiplies that of the sound: 1 |
 | `off`, `tags` | Silent until the game changes that. Words of your own |
 
-Three settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
+Four settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
 
 `edges` makes a tile round where it ends, like the shore of a lake. It has four more frames for each of `frames`, which [the editor](#drawing-sprites) draws for you. The first has an edge all around, the second at the left and right, the third at the top and bottom, and the fourth only in the corners:
 
@@ -592,6 +592,14 @@ Three settings of an animation in a `.sprite` file are for tiles. `"solid": true
 ```
 
 A map takes each quarter of a tile from the frame that goes with the tiles beside it, so these are enough for every shape, also after `set`. What is clear in them shows the `base`. Beyond the edge of the map a tile goes on. To `tile`, `is_solid` and `slide` a place is a whole square as before.
+
+`shader` is [a shader](#shaders) with its settings, for every place that has the tile, on all maps:
+
+```json
+{ "name": "water", "frames": [8, 9], "shader": { "use": "water", "speed": 0.5 } }
+```
+
+A pattern that is made of `thing.place`, as that of `water` is, runs on from tile to tile. No tile draws beyond its place, so `// room` does nothing here. All tiles of a kind in view are one draw call. A `.wgsl` file is looked for beside the `.sprite` file, and comes with it. `m.shade("water", .Some(g.ice))` in `edit_map` gives those of one map another shader, and `.None` takes it away.
 
 | `pulse.Scene` | |
 |---|---|
@@ -791,10 +799,11 @@ Pulse has a few of its own, whose names have no ending:
 | `shine` | A band of light runs over it now and then | `color`, `every`, `width` |
 | `ghost` | Pale, striped and drifting | `color`, `clear` |
 | `wobble` | As if seen through water or hot air | `reach`, `size`, `speed` |
+| `water` | Light moves over what is blue, on a whole lake of tiles without a seam | `light`, `amount`, `speed`, `grain` |
 
 `with(name, value)` and `with_color` return a copy with other settings, and `set` and `set_color` change one that the game keeps. A setting that the shader does not have is a pink box. In [a scene](#scenes-and-maps) a sprite has its shader in the file, and `g.farm.edit("duck") { mut duck => duck.set("amount", 0.8) }` changes it.
 
-Shapes, text and maps in the block are drawn as always. Sprites with the same picture, shader and settings are one draw call, also if their `time` differs.
+Shapes, text and maps in the block are drawn as always. A tile of a map has its shader in the `.sprite` file: see [Scenes and maps](#scenes-and-maps). Sprites with the same picture, shader and settings are one draw call, also if their `time` differs.
 
 A mistake in a shader is a `pulse.Error` with its line, in the same words for you and for whoever wrote it for you: ``frost.wgsl, line 12: no definition in scope for identifier: `gray` ``. What the comments say is checked when the game is made, and the rest before the first picture, since only the graphics device can. Textures cannot be read other than with `pixel`, because browsers refuse much of what a desktop would take. A shader that is right on one system can still be too slow on a small one, above all with loops: only a look at it on a phone tells.
 
@@ -1373,13 +1382,15 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 
 **A sprite gets a shader** with a click on one of the pictures below the game. They move, and show how this sprite looks with each: those of the project first, and then those that come with Pulse. The panel on the right has the settings of the one that it has, a slider for each number, and "None" takes it off. What a slider does is one step to undo.
 
-- "Make it mine" copies one of Pulse's into the project, as `my_shine.wgsl`, and "new" makes a small one to begin with. The sprite has it at once. Whoever writes in the file then, in another program, sees every version in the pictures and in the game as soon as it is saved, also while the game runs.
+- A tile gets one in the same way, such as `water`: choose the map, click the tile, and then "Shaders" above the tiles. All places that have this tile are drawn with it, on every map, since it is in the `.sprite` file. ⌘Z here undoes that too.
+- "Make it mine" copies one of Pulse's into the project, as `my_shine.wgsl`, and "new" makes a small one to begin with. The sprite or tile has it at once. Whoever writes in the file then, in another program, sees every version in the pictures and in the game as soon as it is saved, also while the game runs.
 - A version with a mistake is told below the game, with its line. The pictures and the game go on with the last one that was right.
 - The time stands still in the paused game, so there a shader that moves does not. The pictures do.
 
 **A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
 
 - The brush (B), the eraser (E), fill (G), a rectangle (R) and picking a tile from the map (I) are beside the tiles. The right button erases and Alt picks, whatever the tool. Esc puts the brush down, so that a drag moves the view again; with a brush the middle button does that, and a drag that begins outside the map.
+- "Shaders" above the tiles has those for the tile on the brush, and the panel on the right its settings: see below.
 - The panel on the right has how many tiles the map is across and down, adds a row or column at each edge, and says which tile shows where there is none (`base`).
 - With nothing chosen, the panel makes a new map from a sprite. It is as large as the game's picture, empty, and above the other maps.
 - In the file a tile is a letter, and a new tile gets one that is free, of its own name if possible.
@@ -1391,6 +1402,7 @@ What the game's code moves is elsewhere than in the file. The panel says how far
 ```sh
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; shader outline; shade width 2; wait 30; screenshot /tmp/a.png"
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; shaders on; shade amount 1; wait 30; screenshot /tmp/a.png"
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; click 420 400; wait 20; print"
 ```
 
