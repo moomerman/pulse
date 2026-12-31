@@ -1,0 +1,108 @@
+namespace village
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "examples/village/assets"
+
+priv fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in(FOLDER, ASSETS)? }
+
+priv fn opened() -> pulse.Headless<World> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = files()?
+    pulse.Headless.new(World.new, .{ width: 400.0, height: 300.0, dt: 0.05, assets })?
+}
+
+priv fn hold(mut h: pulse.Headless<World>, key: pulse.Key, updates: u64) {
+    h.send(.Key { key, down: true })
+    let _ = h.run(updates, World.update)
+    h.send(.Key { key, down: false })
+}
+
+priv fn put(mut g: World, x: f32, y: f32) { g.state.went = pulse.Vec2 { x, y }.sub(g.start) }
+
+test "walls, water and trees stop the gardener" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        // Up is the house, whose lowest row of tiles ends at 288.
+        hold(mut h, .Up, 60)
+        assert feet(h.game.start.add(h.game.state.went)).y == 288.0 && h.game.state.faces == "up" && h.game.state.walks
+        let _ = h.step(World.update)
+        assert !h.game.state.walks
+        // To the left are the trees.
+        hold(mut h, .Left, 200)
+        assert std.f32.abs(feet(h.game.start.add(h.game.state.went)).x - 48.0) < 0.01 && h.game.state.goes_left
+        // The pond.
+        put(mut h.game, 500.0, 340.0)
+        hold(mut h, .Right, 100)
+        let feet = feet(h.game.start.add(h.game.state.went))
+        assert std.f32.abs(feet.x + feet.w - 624.0) < 0.01
+    }
+}
+
+test "a path is faster than grass" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        put(mut h.game, 200.0, 516.0)
+        // The first update takes no time.
+        hold(mut h, .Right, 11)
+        assert std.f32.abs(h.game.start.add(h.game.state.went).x - 200.0 - SPEED_ON_A_PATH * 0.5) < 0.01
+    }
+}
+
+test "every apple can be found" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let apples: Vec<pulse.Vec2> = [s.at for s in h.game.village.sprites() if s.has_tag("apple")]
+        assert apples.len() == 5
+        for at in apples {
+            put(mut h.game, at.x, at.y + 10.0)
+            let _ = h.run(3, World.update)
+        }
+        assert h.game.state.found.len() == 5
+        for s in h.game.village.sprites() { assert s.hidden == s.has_tag("apple") }
+    }
+}
+
+test "every way to walk is an animation" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        for s in h.game.village.sprites() { if s.name == "gardener" {
+            for way in ["up", "down", "side"] { assert s.sprite.has("walk $way") && s.sprite.has("stand $way") }
+        } }
+    }
+}
+
+test "what is saved is all there is to it" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        hold(mut h, .Down, 10)
+        put(mut h.game, 120.0, 95.0)
+        hold(mut h, .Left, 2)
+        assert h.game.state.found.len() == 1
+        let again = opened()?
+        again.game.load(h.game.save())?
+        assert again.game.state == h.game.state
+        assert pulse.debug.vertices(again.draw()) == pulse.debug.vertices(h.draw())
+    }
+}
+
+test "the browser's export and the player's show the same picture" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let h = opened()?
+        let _ = h.step_by(0.0, World.update)
+        let c = pulse.debug.web_canvas(.{ width: 400.0, height: 300.0, assets: files()? }, 0) { mut call => village.web.game(mut call) }
+        assert pulse.debug.vertices(c) == pulse.debug.vertices(h.draw())
+        let painter = pulse.hot.PainterBox.open()?
+        let i = pulse.hot.Instance.open(.{ width: 400.0, height: 300.0, folder: FOLDER }, .None) { mut call => village.hot.game(mut call) }?
+        let _ = i.step(0.0) { mut call => village.hot.game(mut call) }?
+        assert i.picture(painter) { mut call => village.hot.game(mut call) }? == h.picture()?
+        i.close() { mut call => village.hot.game(mut call) }
+        painter.close()
+    }
+}
+
+test "all of the village is one draw for each map and each run of sprites" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        // The ground, the crowns, two apples or ducks at most, the gardener, and the text.
+        assert pulse.debug.draw_calls(h.draw()) <= 7
+    }
+}

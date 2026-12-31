@@ -1,0 +1,316 @@
+/// Scenes: what is placed where. Sprites and maps, in a small file, `village.scene`:
+///
+///     {
+///         "things": [
+///             { "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 3, "base": "grass",
+///                 "key": { "#": "wall", "~": "water" },
+///                 "rows": [
+///                     "########",
+///                     "#..~~..#",
+///                     "########"
+///                 ] },
+///             { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 96, "y": 84 }, "scale": 3, "tags": ["bird"] }
+///         ]
+///     }
+///
+/// What comes later in the list is drawn above what comes before.
+namespace pulse
+
+/// What is in a `.scene` file. A game has no need of it: `Assets.scene` reads one. It is for tools that write them. Keys that
+/// are not here are the tools' own, and skipped.
+@derive(Eq, std.Json)
+pub struct SceneFile { pub things: Vec<SceneEntry> = [] }
+
+/// One of a `SceneFile`. In JSON all is in one object, and `kind` says which it is.
+@derive(Eq, std.Json) @std.Json(tag: "kind", rename_all: "snake_case")
+pub enum SceneEntry {
+    Sprite { @std.Json(flatten) sprite: SceneSprite }
+    Map { @std.Json(flatten) map: SceneMap }
+}
+
+/// A sprite in a `SceneFile`.
+@derive(Eq, std.Json)
+pub struct SceneSprite {
+    /// No two things in a scene have the same, but any number may have none.
+    pub name: str = ""
+    /// The `.sprite` file, seen from the folder that the `.scene` file is in.
+    pub sprite: str
+    pub at: Vec2 = Vec2.ZERO
+    pub scale: f32 = 1.0
+    /// In degrees, clockwise.
+    pub turn: f32 = 0.0
+    pub flip_x: bool = false
+    pub flip_y: bool = false
+    pub play: str = ""
+    /// `#rrggbb`, or `#rrggbbaa`.
+    pub tint: str = "#ffffff"
+    pub hidden: bool = false
+    pub tags: Vec<str> = []
+}
+
+/// A map in a `SceneFile`.
+@derive(Eq, std.Json)
+pub struct SceneMap {
+    pub name: str = ""
+    /// The `.sprite` file whose animations are the tiles.
+    pub tiles: str
+    /// Of the top left corner.
+    pub at: Vec2 = Vec2.ZERO
+    pub scale: f32 = 1.0
+    /// The tile that shows through clear pixels of others, and where there is none.
+    pub base: str = ""
+    /// Which tile a letter stands for.
+    pub key: Map<str, str> = Map.new()
+    /// A letter for each tile. A dot or a space is none, unless the key has it.
+    pub rows: Vec<str> = []
+}
+
+/// Fails if this is no such JSON. Whether its sprites and tiles are there, `Assets.scene` finds out.
+pub fn SceneFile.parse(bytes: [u8]) -> SceneFile fails { Error } {
+    std.json.decode<SceneFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+}
+
+/// Made by `Assets.scene`. A game keeps it, moves what is in it, and `draw` draws it with `Canvas.scene`. None of that
+/// changes the file.
+pub struct Scene {
+    /// For errors.
+    priv file: str
+    priv sprites: Vec<PlacedSprite>
+    priv maps: Vec<TileMap>
+    /// From the lowest to the highest. All of them are here once.
+    priv order: Vec<Place>
+}
+
+@derive(Copy, Eq)
+priv enum Place { Sprite { i: u64 }, Map { i: u64 } }
+
+/// A sprite in a `Scene`. The fields are those of `SpriteOptions`, and a few more.
+pub struct PlacedSprite {
+    pub name: str = ""
+    pub sprite: Sprite
+    /// Of the point that it is held at.
+    pub at: Vec2
+    pub scale: f32 = 1.0
+    /// In radians, clockwise on screen, as for a `Transform`. In the file it is in degrees.
+    pub turn: f32 = 0.0
+    pub flip_x: bool = false
+    pub flip_y: bool = false
+    /// The name of an animation. `""` is the first.
+    pub play: str = ""
+    /// When that began, for one that starts later than the scene: it counts from there.
+    pub since: f64 = 0.0
+    pub tint: Color = Color.WHITE
+    /// It is not drawn, and stays where it is.
+    pub hidden: bool = false
+    /// Words of the game's own, to find those that have something in common.
+    pub tags: Vec<str> = []
+}
+
+/// Whether it has this tag.
+pub fn PlacedSprite.has_tag(p: PlacedSprite, tag: str) -> bool { std.slice.any(p.tags) { t => t == tag } }
+
+/// The area that it fills, before it is turned.
+pub fn PlacedSprite.bounds(p: PlacedSprite) -> Rect { p.sprite.bounds(p.at, scale: p.scale, flip_x: p.flip_x, flip_y: p.flip_y) }
+
+/// Makes a scene from a `.scene` file. That, the `.sprite` files that it names and their pictures all have to be in the game's
+/// list of assets.
+///
+///     Village { village: assets.scene("village.scene")? }
+pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> Scene fails { Error } {
+    let bytes = a.read(name)?
+    let file = SceneFile.parse(bytes) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    let s = Scene { file: name.clone(), sprites: [], maps: [], order: [] }
+    // Many things may be made of the same.
+    let names: Vec<str> = []
+    let loaded: Vec<Sprite> = []
+    for i in 0..file.things.len() {
+        let wanted = match file.things[i] { .Sprite { sprite } => sprite.sprite.clone(), .Map { map } => map.tiles.clone() }
+        let path = if folder == "" { move wanted } else { "$folder/$wanted" }
+        let k = 0u64
+        while k < names.len() && names[k] != path { k += 1 }
+        if k == names.len() {
+            loaded.push(a.sprite(path, options)?)
+            names.push(move path)
+        }
+        place(mut s, file.things[i], loaded[k]) catch {
+            Error { kind, message } => fail Error { kind, message: "$name: ${called(file.things[i], i)}: $message" }
+        }
+    }
+    s
+}
+
+priv fn called(e: SceneEntry, i: u64) -> str {
+    let name = match e { .Sprite { sprite } => sprite.name.clone(), .Map { map } => map.name.clone() }
+    if name == "" { "thing ${i + 1}" } else { "\"$name\"" }
+}
+
+priv fn place(mut s: Scene, e: SceneEntry, sprite: Sprite) fails { Error } {
+    match e {
+        .Sprite { sprite: f } => {
+            check_place(s, f.name, f.at, f.scale)?
+            if f.play != "" && !sprite.has(f.play) { fail asset_error("${f.sprite} has no animation called \"${f.play}\"") }
+            let .Some(tint) = tint_of(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
+            s.add(PlacedSprite {
+                name: f.name.clone(), sprite: sprite.clone(), at: f.at, scale: f.scale, turn: f.turn * std.f32.PI / 180.0
+                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, tags: f.tags.clone()
+            })
+        }
+        .Map { map: f } => {
+            check_place(s, f.name, f.at, f.scale)?
+            s.maps.push(new_map(f, sprite)?)
+            s.order.push(.Map { i: s.maps.len() - 1 })
+        }
+    }
+}
+
+priv fn check_place(s: Scene, name: str, at: Vec2, scale: f32) fails { Error } {
+    if name != "" && s.has(name) { fail asset_error("two things have this name") }
+    if !(scale > 0.0 && std.f32.is_finite(scale)) { fail asset_error("the scale should be more than 0") }
+    if !std.f32.is_finite(at.x) || !std.f32.is_finite(at.y) { fail asset_error("it is too far away") }
+}
+
+/// `#rrggbb` or `#rrggbbaa`.
+priv fn tint_of(text: str) -> Option<Color> {
+    let digits: Vec<u32> = []
+    for c in std.text.chars(text) {
+        digits.push(if c >= '0' && c <= '9' { c - 48 } else if c >= 'a' && c <= 'f' { c - 87 } else if c >= 'A' && c <= 'F' { c - 55 } else { 99 })
+    }
+    if (digits.len() != 7 && digits.len() != 9) || !text.starts_with("#") { return .None }
+    let parts: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+    for i in 0..digits.len() / 2 {
+        let high = digits[2 * i + 1]
+        let low = digits[2 * i + 2]
+        if high > 15 || low > 15 { return .None }
+        parts[i] = (high * 16 + low).to_f32() / 255.0
+    }
+    .Some(Color { r: parts[0], g: parts[1], b: parts[2], a: parts[3] })
+}
+
+/// Whether there is something of this name, of either kind.
+pub fn Scene.has(s: Scene, name: str) -> bool { find_place(s, name) is .Some(_) }
+
+priv fn find_place(s: Scene, name: str) -> Option<u64> {
+    if name == "" { return .None }
+    for k in 0..s.order.len() {
+        let here = match s.order[k] { .Sprite { i } => s.sprites[i].name == name, .Map { i } => s.maps[i].name == name }
+        if here { return .Some(k) }
+    }
+    .None
+}
+
+/// Fails if something with one of these names is missing, and says which. A game that calls this when it is made finds out at once
+/// if a name in the file is not what it is in the code.
+///
+///     let village = assets.scene("village.scene")?
+///     village.need(["ground", "hen"])?
+pub fn Scene.need(s: Scene, names: [str]) fails { Error } {
+    for name in names { if !s.has(name) { fail asset_error("${s.file} has nothing called \"$name\"") } }
+}
+
+/// The sprite of this name, if there is one.
+///
+///     if g.village.get("hen") is .Some(hen) { near = hen.at.distance(g.at) < 40.0 }
+pub fn Scene.get(s: Scene, name: str) -> Option<view PlacedSprite> {
+    for p in s.sprites { if p.name == name && name != "" { return .Some(p) } }
+    .None
+}
+
+/// Changes the sprite of this name. If there is none, `body` does not run.
+///
+///     g.village.edit("hen") { mut hen => hen.at.x += 20.0 * dt }
+pub fn Scene.edit(mut s: Scene, name: str, body: |mut PlacedSprite| -> ()) {
+    for p in mut s.sprites { if p.name == name && name != "" {
+        body(mut p)
+        return
+    } }
+}
+
+/// All of the sprites, in no particular order, to look for tags for instance.
+///
+///     for s in g.village.sprites() { if s.has_tag("apple") { ... } }
+pub fn Scene.sprites(s: Scene) -> [PlacedSprite] { s.sprites }
+
+/// The map of this name, if there is one.
+///
+///     let slow = g.village.map("ground") is .Some(m) && m.tile(g.at) == "sand"
+pub fn Scene.map(s: Scene, name: str) -> Option<view TileMap> {
+    for m in s.maps { if m.name == name && name != "" { return .Some(m) } }
+    .None
+}
+
+/// Changes the map of this name: see `TileMap.set`. If there is none, `body` does not run.
+pub fn Scene.edit_map(mut s: Scene, name: str, body: |mut TileMap| -> ()) {
+    for m in mut s.maps { if m.name == name && name != "" {
+        body(mut m)
+        return
+    } }
+}
+
+/// Adds a sprite above all others. Nothing hinders two from having the same name; then only the first is found.
+///
+///     g.village.add(.{ sprite: g.arrow.clone(), at: g.at, turn: g.aim })
+pub fn Scene.add(mut s: Scene, move p: PlacedSprite) {
+    s.sprites.push(move p)
+    s.order.push(.Sprite { i: s.sprites.len() - 1 })
+}
+
+/// Takes the sprite or the map of this name away. False if there is none.
+pub fn Scene.remove(mut s: Scene, name: str) -> bool {
+    let .Some(k) = find_place(s, name) else { return false }
+    let gone = s.order[k]
+    let _ = try s.order.remove(k)
+    match gone {
+        .Sprite { i } => {
+            let _ = try s.sprites.remove(i)
+            for o in mut s.order { if o is .Sprite { i: j } { if j > i { o = .Sprite { i: j - 1 } } } }
+        }
+        .Map { i } => {
+            let _ = try s.maps.remove(i)
+            for o in mut s.order { if o is .Map { i: j } { if j > i { o = .Map { i: j - 1 } } } }
+        }
+    }
+    true
+}
+
+/// `TileMap.slide` with all of its maps: how far `box` gets if it wants to move `by`.
+pub fn Scene.slide(s: Scene, box: Rect, by: Vec2) -> Vec2 {
+    let x = by.x
+    for m in s.maps { x = across(m, box, x) }
+    let beside = box.translated(.{ x, y: 0.0 })
+    let y = by.y
+    for m in s.maps { y = down(m, beside, y) }
+    Vec2 { x, y }
+}
+
+pub struct SceneOptions {
+    /// Seconds since the scene began, for all of its animations: `Window.time`, for instance.
+    pub time: f64 = 0.0
+    /// Only what is below the sprite or the map of this name, without that.
+    pub below: view str = ""
+    /// Only what is above it. With one after the other a game can draw something of its own in between.
+    pub above: view str = ""
+}
+
+/// Draws all that is in a scene, from the first to the last.
+///
+///     c.transform(g.camera(c)) { mut c => c.scene(g.village, time: g.time) }
+pub fn Canvas.scene(mut c: Canvas, s: Scene, options: SceneOptions = .{}) {
+    // If there is no such thing, all is below it, so that nothing is lost or there twice.
+    let first = if options.above == "" { 0u64 } else if find_place(s, options.above) is .Some(k) { k + 1 } else { s.order.len() }
+    let end = if find_place(s, options.below) is .Some(k) { k } else { s.order.len() }
+    for k in first..end {
+        match s.order[k] { .Sprite { i } => c.placed(s.sprites[i], options.time), .Map { i } => c.map(s.maps[i], options.time) }
+    }
+}
+
+/// Draws a sprite as it is placed.
+pub fn Canvas.placed(mut c: Canvas, p: PlacedSprite, time: f64 = 0.0) {
+    if p.hidden { return }
+    let options = SpriteOptions { play: p.play, time: time - p.since, scale: p.scale, tint: p.tint, flip_x: p.flip_x, flip_y: p.flip_y }
+    if p.turn == 0.0 {
+        c.sprite(p.sprite, p.at, options)
+        return
+    }
+    c.transform(Transform.from_translation(p.at).rotated(p.turn)) { mut c => c.sprite(p.sprite, Vec2.ZERO, options) }
+}
