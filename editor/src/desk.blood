@@ -7,7 +7,6 @@ namespace editor
 struct Desk {
     window: ui.Window
     scene: ui.Scene<Msg>
-    events: Vec<ui.engine.HostEvent>
     offscreen: bool
     /// Stop after so many turns.
     limit: Option<u64>
@@ -51,7 +50,6 @@ fn Desk.open(title: str, size: ui.Size, offscreen: bool, limit: Option<u64>, mov
     }
     .Some(Desk {
         window: move window, scene: ui.Scene.open<Msg>(256, size.w, size.h), offscreen, limit, script
-        events: Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     })
 }
 
@@ -61,12 +59,12 @@ fn Editor.window_event(mut e: Editor, ev: ui.engine.HostEvent) {
     if ev.kind == ui.engine.EV_FOCUS { e.pad.set_focus(e.pad.picture, true) }
 }
 
-/// Input. False if the program is to end.
-fn Desk.begin(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Clock, std.sys.Stdio, ui.WindowHost } {
-    if d.limit is .Some(n) && d.turns >= n { return false }
+/// Before the wait for input: how long that may take in milliseconds, or nothing if the program is to end.
+fn Desk.ready(mut d: Desk) -> Option<u64> needs { std.sys.Clock } {
+    if d.limit is .Some(n) && d.turns >= n { return .None }
     d.turns += 1
     let now = std.perf.now_ns()
-    // The display wakes `poll` for each picture, but not while other windows cover this one. Then a turn takes as long as this,
+    // The display wakes the wait for each picture, but not while other windows cover this one. Then a turn takes as long as this,
     // its work included.
     let wait_ms = if d.offscreen { 0 } else { (std.num.max(d.due_ns + LONGEST_NS, now) - now) / 1_000_000 }
     if d.offscreen {
@@ -74,17 +72,27 @@ fn Desk.begin(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Clock, std.sys
         d.due_ns = std.num.max(d.due_ns + FRAME_NS, now)
         if d.due_ns > now { std.sys.Clock.sleep(std.time.Duration { ns: (d.due_ns - now).to_i64() }) }
     }
-    for i in 0..d.events.len() { d.events[i].kind = 0 }
-    if !d.window.poll_inputs_with(wait_ms, mut d.events, mut d.scene, mut e, ui.OutlineText {}, draw, on) { return false }
+    .Some(wait_ms)
+}
+
+/// After it: takes in the first `n` of `events`. False if the program is to end.
+fn Desk.heard(mut d: Desk, mut e: Editor, events: [ui.engine.HostEvent]) -> bool needs { std.sys.Stdio, ui.WindowHost } {
     if !d.offscreen { d.due_ns = std.perf.now_ns() }
-    for ev in d.events {
-        if ev.kind == ui.engine.EV_TICK { d.ticks += 1 }
-        if d.trace && ev.kind != ui.engine.EV_TICK && ev.kind != ui.engine.EV_MOVE && ev.kind != 0 { std.sys.Stdio.eprintln("turn ${d.turns}: event ${ev.kind}, mods ${ev.mods}, a ${ev.a}, b ${ev.b}") }
-        e.window_event(ev)
+    for ev in events {
+        if !d.hear(mut e, ev) { return false }
     }
     // From the start, without a click.
     if d.turns == 2 { d.scene.input_with(mut e, .Focus { id: game_id() }, draw, on) }
     d.act(mut e)
+}
+
+/// One event of the window. False if the window is to close.
+fn Desk.hear(mut d: Desk, mut e: Editor, ev: ui.engine.HostEvent) -> bool needs { std.sys.Stdio, ui.WindowHost } {
+    if ev.kind == ui.engine.EV_TICK { d.ticks += 1 }
+    if d.trace && ev.kind != ui.engine.EV_TICK && ev.kind != ui.engine.EV_MOVE && ev.kind != 0 { std.sys.Stdio.eprintln("turn ${d.turns}: event ${ev.kind}, mods ${ev.mods}, a ${ev.a}, b ${ev.b}") }
+    let open = d.window.route_event_with(ev, mut d.scene, mut e, draw, on)
+    e.window_event(ev)
+    open && !d.scene.quit
 }
 
 /// The script's part. At most one action in a turn.

@@ -44,6 +44,9 @@ The tests tagged `build` may read this repository, unlike those of `pulse`: they
 Run the editor with `--offscreen` and `--do "..."` to try it, and look at a `screenshot`; with a window only with `--frames N`. While nobody can see its window macOS slows it down, and it says so: such rates mean nothing.
 What the editor decides is in functions without a window (`Pad.take`, `share`, `Facts.problems`, `parse_script`), with tests; `desk.blood` and `main.blood` only connect them. `ui.Window.headless` and `ui.OutlineText` give a scene to test with.
 `ui` does not take the focus away when another program's window takes over: `Editor.window_event` lets go of the keys then, from `EV_BLUR`.
+macOS goes on repeating a held key for a window that a click has taken the keyboard from: `Pad.take` drops key presses while the window is without it.
+While a window's edge is dragged, macOS holds `ui.poll_live` and calls `editor.live` instead, which does a whole turn. So all of the editor is a `Stage` in a `std.hot` box, taken out only between waits, and the session in a box of its own; `ui`'s own live resize would not do, since it cannot call `draw`, which works out the game's size.
+`--do "trace"` writes the window's events and `speed` the parts of a turn: use them before guessing. A Metal window that another covers is not paced by the display, so rates measured there mean nothing.
 A package with a `main` that provides `std.sys.Host` cannot be another's dependency: hence `watch` beside `supervisor`.
 `templates/game` is a member of this workspace, so `blood check` and `blood test` cover it. `tools/new_game.sh` copies it and replaces `starter`, `../../pulse`, `templates/game/assets` and `@EDITOR@`: keep these spellings there, and use `starter` for nothing else. Its picture comes from `tools/draw_template.py`.
 A project needs `package.blood` with its name, `src/hot.blood` and a workspace with `pulse`, `wire` and `player`, and nothing else: no project file.

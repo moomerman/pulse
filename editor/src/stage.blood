@@ -1,0 +1,90 @@
+/// All of a running editor in one piece, in a box.
+///
+/// While somebody drags the window's edge, macOS keeps the wait for input from returning, and calls `live` for each new size and each
+/// picture of the display instead. That does a whole turn, so the game goes on and the window follows; and it can only reach what is
+/// in the box.
+namespace editor
+
+struct Stage {
+    desk: Desk
+    e: Editor
+    meter: Meter = Meter {}
+    /// The box of the `supervisor.Session`, or 0 while there is none.
+    session: u64 = 0
+    /// When the last turn was over.
+    before: u64 = 0
+}
+
+extern service Live {
+    @c_symbol("editor_live")
+    fn callback() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+/// Called by macOS through `ui` while the window is being dragged. 1 if it has dealt with the event.
+@c_fn("editor_live")
+pub fn live(host: u64, event: ui.engine.HostEvent, stage: u64) -> u64 {
+    if event.kind != ui.engine.EV_RESIZE && event.kind != ui.engine.EV_TICK { return 0 }
+    provide { std.sys.Host, wire.Posix, ui.WindowHost } {
+        let .Some(st) = std.hot.try_box_take<Stage>(stage) else { return 0 }
+        let mine = st.desk.window.host_handle() == host
+        if mine {
+            let _ = st.desk.hear(mut st.e, event)
+            st.work()
+        }
+        std.hot.box_put(stage, move st)
+        if mine { 1 } else { 0 }
+    }
+}
+
+/// Waits for input, as long as the pace allows, and takes it in. False if the program is to end.
+fn wait(stage: u64) -> bool needs { std.sys.Clock, std.sys.Stdio, ui.WindowHost, Live } {
+    let st = std.hot.box_take<Stage>(stage)
+    let ready = st.desk.ready()
+    let host = st.desk.window.host_handle()
+    std.hot.box_put(stage, move st)
+    let .Some(wait_ms) = ready else { return false }
+    let events = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let n = ui.poll_live(host, wait_ms, mut events[..], Live.callback(), stage)
+    let st = std.hot.box_take<Stage>(stage)
+    let go = st.desk.heard(mut st.e, events[0..n])
+    std.hot.box_put(stage, move st)
+    go
+}
+
+/// The rest of a turn: the game's part if there is one, and drawing.
+fn Stage.work(mut st: Stage) needs { std.sys.Fs, std.sys.Process, wire.Posix, ui.WindowHost } {
+    let .Some(s) = std.hot.try_box_take<supervisor.Session>(st.session) else {
+        st.desk.show(st.e, true, false)
+        return
+    }
+    for ask in st.e.asked {
+        match ask {
+            .PlayPause => if s.is_playing() { s.pause() } else { s.play() }
+            .Step => s.step()
+            .Reload => s.reload()
+            .Restart => s.restart()
+            .Copy => { let _ = st.desk.window.clipboard_write(st.e.report()) }
+        }
+    }
+    st.e.asked.clear()
+    for event in st.e.pad.events { s.send(event) }
+    st.e.pad.events.clear()
+
+    let turn = Turn { fresh: s.turn() }
+    let t0 = std.perf.now_ns()
+    if turn.fresh { if s.picture() is .Some(p) {
+        st.desk.upload(p, s.pixels())
+        turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
+    } }
+    let t1 = std.perf.now_ns()
+    let new = st.e.look(facts_of(s), s.log())
+    st.desk.show(st.e, turn.fresh || new, s.is_playing())
+    let t2 = std.perf.now_ns()
+    turn = Turn { whole: t2 - st.before, upload: t1 - t0, ui: t2 - t1, ..turn }
+    st.before = t2
+    if st.meter.add(turn) {
+        st.e.rates = st.meter.shown
+        st.desk.scene.invalidate()
+    }
+    std.hot.box_put(st.session, move s)
+}

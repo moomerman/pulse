@@ -29,7 +29,7 @@ pub struct Options {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, wire.Posix, ui.WindowHost } {
+    provide { std.sys.Host, wire.Posix, ui.WindowHost, Live } {
         cli.run<Options> { o =>
             try { edit(o)? } catch {
                 NoProject { why } | BadScript { why } | Refused { why } => {
@@ -47,7 +47,7 @@ pub fn main() -> u8 {
 
 priv struct Refused { why: str }
 
-priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, ui.WindowHost } fails { NoProject, BadScript, Refused, std.sys.IoError } {
+priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, ui.WindowHost, Live } fails { NoProject, BadScript, Refused, std.sys.IoError } {
     let sides = [std.num.parse_u64(s) ?? 0 for s in o.size.split("x")]
     if sides.len() != 2 || sides[0] == 0 || sides[1] == 0 || sides[0] > 4096 || sides[1] > 4096 { fail Refused { why: "--size is WxH, each at most 4096" } }
     if o.script == .Some("help") {
@@ -64,10 +64,19 @@ priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proces
     let .Some(desk) = Desk.open("${project.name} – pulse", window_size(game), o.offscreen, o.frames, move script) else {
         fail Refused { why: "cannot open a window that shows pictures" }
     }
-    defer desk.window.close()
     let e = Editor { name: project.name.clone(), pad: Pad { width: game.w, height: game.h } }
-    let meter = Meter {}
-    if prepare(project, mut desk, mut e)? { play(project, mut desk, mut e, mut meter)? }
+    let stage = match move std.hot.try_box_new(Stage { desk: move desk, e: move e }) {
+        .Ok(stage) => stage
+        .Err(st) => {
+            st.desk.window.close()
+            fail Refused { why: "cannot keep the editor in a box" }
+        }
+    }
+    let ran = try { if prepare(project, stage)? { play(project, stage)? } }
+    let .Some(st) = std.hot.try_box_into_inner<Stage>(stage) else { fail Refused { why: "the editor is no longer in its box" } }
+    let (desk, e, meter) = (move st.desk, move st.e, move st.meter)
+    defer desk.window.close()
+    ran?
     if o.screenshot is .Some(path) {
         desk.shot = .Some(path.clone())
         desk.show(e, true, false)
@@ -88,67 +97,62 @@ priv fn edit(o: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Proces
 }
 
 /// Builds the player. False if the program is to end.
-priv fn prepare(project: Project, mut desk: Desk, mut e: Editor) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost } fails { std.sys.IoError } {
+priv fn prepare(project: Project, stage: u64) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, Live } fails { std.sys.IoError } {
     while true {
         let build = PlayerBuild.start(project)?
         defer build.close()
-        while e.facts.player is .Building {
-            if !desk.begin(mut e) { return false }
-            e.asked.clear()
-            let player = build.turn()
-            let new = e.look(Facts { player }, [])
-            desk.show(e, new, false)
+        let player = Player.Building
+        while player is .Building {
+            if !wait(stage) { return false }
+            player = build.turn()
+            let st = std.hot.box_take<Stage>(stage)
+            st.e.asked.clear()
+            let new = st.e.look(Facts { player: player.clone() }, [])
+            st.desk.show(st.e, new, false)
+            std.hot.box_put(stage, move st)
         }
-        if e.facts.player is .Ready { return true }
-        while !e.asked.contains(.Reload) {
-            if e.asked.contains(.Copy) { let _ = desk.window.clipboard_write(e.report()) }
-            e.asked.clear()
-            if !desk.begin(mut e) { return false }
-            desk.show(e, false, false)
+        if player is .Ready { return true }
+        let again = false
+        while !again {
+            if !wait(stage) { return false }
+            let st = std.hot.box_take<Stage>(stage)
+            if st.e.asked.contains(.Copy) { let _ = st.desk.window.clipboard_write(st.e.report()) }
+            again = st.e.asked.contains(.Reload)
+            st.e.asked.clear()
+            if again { let _ = st.e.look(Facts {}, []) } else { st.desk.show(st.e, false, false) }
+            std.hot.box_put(stage, move st)
         }
-        e.asked.clear()
-        let _ = e.look(Facts {}, [])
     }
     false
 }
 
 /// The editor's loop, until the program is to end.
-priv fn play(project: Project, mut desk: Desk, mut e: Editor, mut meter: Meter) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, ui.WindowHost } fails { std.sys.IoError } {
+priv fn play(project: Project, stage: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, wire.Posix, ui.WindowHost, Live } fails { std.sys.IoError } {
+    let st = std.hot.box_take<Stage>(stage)
+    let (width, height) = (st.e.pad.width, st.e.pad.height)
+    std.hot.box_put(stage, move st)
     let s = supervisor.Session.open(.{
         name: project.name.clone(), folder: project.folder.clone(), workspace: project.workspace.clone()
-        output: project.output.clone(), player: project.player(), width: e.pad.width, height: e.pad.height
+        output: project.output.clone(), player: project.player(), width, height
     })?
-    defer s.close()
-    let before = std.perf.now_ns()
-    while desk.begin(mut e) {
-        for ask in e.asked {
-            match ask {
-                .PlayPause => if s.is_playing() { s.pause() } else { s.play() }
-                .Step => s.step()
-                .Reload => s.reload()
-                .Restart => s.restart()
-                .Copy => { let _ = desk.window.clipboard_write(e.report()) }
-            }
-        }
-        e.asked.clear()
-        for event in e.pad.events { s.send(event) }
-        e.pad.events.clear()
-
-        let turn = Turn { fresh: s.turn() }
-        let t0 = std.perf.now_ns()
-        if turn.fresh { if s.picture() is .Some(p) {
-            desk.upload(p, s.pixels())
-            turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
-        } }
-        let t1 = std.perf.now_ns()
-        let new = e.look(facts_of(s), s.log())
-        desk.show(e, turn.fresh || new, s.is_playing())
-        let t2 = std.perf.now_ns()
-        turn = Turn { whole: t2 - before, upload: t1 - t0, ui: t2 - t1, ..turn }
-        before = t2
-        if meter.add(turn) {
-            e.rates = meter.shown
-            desk.scene.invalidate()
+    let session = match move std.hot.try_box_new(move s) {
+        .Ok(session) => session
+        .Err(s) => {
+            s.close()
+            return
         }
     }
+    let st = std.hot.box_take<Stage>(stage)
+    st.session = session
+    st.before = std.perf.now_ns()
+    std.hot.box_put(stage, move st)
+    while wait(stage) {
+        let st = std.hot.box_take<Stage>(stage)
+        st.work()
+        std.hot.box_put(stage, move st)
+    }
+    let st = std.hot.box_take<Stage>(stage)
+    st.session = 0
+    std.hot.box_put(stage, move st)
+    if move std.hot.try_box_into_inner<supervisor.Session>(session) is .Some(s) { s.close() }
 }
