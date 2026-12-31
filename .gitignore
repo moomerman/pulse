@@ -1,0 +1,13 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/wgpu
+# wgpu-native release files; fetch with tools/fetch_wgpu.sh
+/vendor/
+# rendered snapshots
+*.ppm

@@ -1,0 +1,16 @@
+namespace glfw
+
+test "window opens with an attached metal layer" {
+    provide { Glfw, Cocoa } {
+        let win = Window.open(320, 240, c"glfw test")?
+        defer Window.close(move win)
+        let layer = win.metal_layer()?
+        assert layer.raw_ptr() != 0
+        assert win.size() == Size { width: 320, height: 240 }
+        assert win.framebuffer_size().width.to_f64() == 320.0 * Cocoa.contents_scale(layer)
+        win.poll()
+        assert !win.should_close()
+        win.request_close()
+        assert win.should_close()
+    }
+}

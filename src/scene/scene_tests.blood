@@ -1,0 +1,39 @@
+namespace scene
+
+const W: u32 = 400
+const H: u32 = 300
+
+priv fn picture(g: wgpu.Gpu, mut r: draw2d.Renderer, t: f64) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+    let c = draw2d.Canvas.new()
+    draw(mut c, W.to_f32(), H.to_f32(), t)
+    r.render_offscreen(g, c, W, H)?
+}
+
+test "a time always gives the same picture, and another time a different one" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+        defer wgpu.Gpu.release(move g)
+        let r = draw2d.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+        defer draw2d.Renderer.release(move r)
+        let first = picture(g, mut r, 0.0)?
+        let later = picture(g, mut r, 1.5)?
+        assert first != later
+        assert picture(g, mut r, 0.0)? == first
+
+        // The sky at the top left corner stays dark blue: between TOP and the faint grid over it.
+        let (red, green, blue) = (first[4 * (W.to_u64() * 5 + 5)], first[4 * (W.to_u64() * 5 + 5) + 1], first[4 * (W.to_u64() * 5 + 5) + 2])
+        assert red < 0x20 && green < 0x26 && blue > 0x30 && blue < 0x40
+        // At t = 0 the yellow triangle right of the centre points right from (300, 126).
+        let i = 4 * (W.to_u64() * 126 + 310)
+        assert first[i] == 0xff && first[i + 1] == 0xc8 && first[i + 2] == 0x57
+    }
+}
+
+test "cycles" {
+    assert phase(2.5, 10.0) == 0.25
+    assert phase(12.5, 10.0) == 0.25
+    assert ping_pong(0.0) == 0.0
+    assert ping_pong(0.25) == 0.5
+    assert ping_pong(0.5) == 1.0
+    assert ping_pong(0.75) == 0.5
+}

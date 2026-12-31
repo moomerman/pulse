@@ -1,0 +1,133 @@
+/// Minimal GLFW 3 bindings plus the Cocoa calls that attach a CAMetalLayer to a window.
+namespace glfw
+
+pub const KEY_ESCAPE: i32 = 256
+pub const KEY_SPACE: i32 = 32
+
+priv const TRUE: i32 = 1
+priv const FALSE: i32 = 0
+priv const PRESS: i32 = 1
+priv const RESIZABLE: i32 = 0x00020003
+priv const CLIENT_API: i32 = 0x00022001
+priv const NO_API: i32 = 0
+
+@derive(Copy) @repr(transparent) pub struct WindowPtr { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct MonitorPtr { priv raw: u64 }
+
+@derive(Copy) @repr(transparent) pub struct ObjcClass { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct NSWindow { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct NSView { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct PoolToken { priv raw: u64 }
+/// `CAMetalLayer *`, retained by the window's content view (valid until `Window.close`).
+@derive(Copy) @repr(transparent) pub struct MetalLayer { priv raw: u64 }
+
+pub fn MetalLayer.raw_ptr(l: MetalLayer) -> u64 { l.raw }
+
+pub extern service Glfw {
+    fn init() -> i32 = "glfwInit"
+    fn terminate() = "glfwTerminate"
+    fn window_hint(hint: i32, value: i32) = "glfwWindowHint"
+    fn create_window(width: i32, height: i32, title: std.ffi.CStr, monitor: Option<MonitorPtr>, share: Option<WindowPtr>) -> Option<WindowPtr> = "glfwCreateWindow"
+    fn destroy_window(w: WindowPtr) = "glfwDestroyWindow"
+    fn window_should_close(w: WindowPtr) -> i32 = "glfwWindowShouldClose"
+    fn set_window_should_close(w: WindowPtr, value: i32) = "glfwSetWindowShouldClose"
+    fn poll_events() = "glfwPollEvents"
+    fn get_key(w: WindowPtr, key: i32) -> i32 = "glfwGetKey"
+    fn get_framebuffer_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetFramebufferSize"
+    fn get_window_size(w: WindowPtr, mut width: i32, mut height: i32) = "glfwGetWindowSize"
+    fn set_window_size(w: WindowPtr, width: i32, height: i32) = "glfwSetWindowSize"
+    fn wait_events_timeout(seconds: f64) = "glfwWaitEventsTimeout"
+    fn get_time() -> f64 = "glfwGetTime"
+    fn get_error(description: Option<std.ffi.MutPtr<u64>>) -> i32 = "glfwGetError"
+    fn get_cocoa_window(w: WindowPtr) -> Option<NSWindow> = "glfwGetCocoaWindow"
+}
+
+pub extern service Cocoa {
+    fn pool_push() -> PoolToken = "objc_autoreleasePoolPush"
+    fn pool_pop(token: PoolToken) = "objc_autoreleasePoolPop"
+    @objc_class("CAMetalLayer") fn metal_layer_class() -> ObjcClass
+    @objc("layer") fn new_layer(cls: ObjcClass) -> Option<MetalLayer>
+    @objc("contentView") fn content_view(w: NSWindow) -> Option<NSView>
+    @objc("backingScaleFactor") fn backing_scale(w: NSWindow) -> f64
+    @objc("setWantsLayer:") fn set_wants_layer(v: NSView, on: bool)
+    @objc("setLayer:") fn set_layer(v: NSView, layer: MetalLayer)
+    @objc("setContentsScale:") fn set_contents_scale(l: MetalLayer, scale: f64)
+    @objc("contentsScale") fn contents_scale(l: MetalLayer) -> f64
+}
+
+/// `code` is the `glfwGetError` value (0 when GLFW recorded none).
+@derive(Copy, Eq, Show)
+pub enum GlfwError {
+    InitFailed { code: i32 }
+    CreateWindowFailed { code: i32 }
+    NoCocoaView
+    NoMetalLayer
+}
+
+@derive(Copy, Eq, Show)
+pub struct Size { width: u32, height: u32 }
+
+/// Must be consumed by `Window.close`, which also terminates GLFW: one window per process.
+pub linear struct Window { priv ptr: WindowPtr }
+
+pub fn Window.open(width: i32, height: i32, title: std.ffi.CStr) -> Window needs { Glfw } fails { GlfwError } {
+    if Glfw.init() != TRUE { fail GlfwError.InitFailed { code: Glfw.get_error(.None) } }
+    Glfw.window_hint(CLIENT_API, NO_API)
+    Glfw.window_hint(RESIZABLE, TRUE)
+    match Glfw.create_window(width, height, title, .None, .None) {
+        .Some(ptr) => Window { ptr }
+        .None => {
+            let code = Glfw.get_error(.None)
+            Glfw.terminate()
+            fail GlfwError.CreateWindowFailed { code }
+        }
+    }
+}
+
+pub fn Window.should_close(w: Window) -> bool needs { Glfw } { Glfw.window_should_close(w.ptr) != FALSE }
+pub fn Window.request_close(w: Window) needs { Glfw } { Glfw.set_window_should_close(w.ptr, TRUE) }
+pub fn Window.poll(_w: Window) needs { Glfw } { Glfw.poll_events() }
+/// Seconds since `Window.open`.
+pub fn Window.time(_w: Window) -> f64 needs { Glfw } { Glfw.get_time() }
+pub fn Window.key_down(w: Window, key: i32) -> bool needs { Glfw } { Glfw.get_key(w.ptr, key) == PRESS }
+
+/// Size in pixels (not points); 0x0 while minimized.
+pub fn Window.framebuffer_size(w: Window) -> Size needs { Glfw } {
+    let width: i32 = 0
+    let height: i32 = 0
+    Glfw.get_framebuffer_size(w.ptr, mut width, mut height)
+    Size { width: width.to_u32(), height: height.to_u32() }
+}
+
+/// Content size in points (logical units); `framebuffer_size` is this times the backing scale.
+pub fn Window.size(w: Window) -> Size needs { Glfw } {
+    let width: i32 = 0
+    let height: i32 = 0
+    Glfw.get_window_size(w.ptr, mut width, mut height)
+    Size { width: width.to_u32(), height: height.to_u32() }
+}
+
+/// Asks for a new content size in points.
+pub fn Window.resize(w: Window, width: i32, height: i32) needs { Glfw } { Glfw.set_window_size(w.ptr, width, height) }
+
+/// Sleeps until an event arrives or `seconds` pass, then handles events.
+pub fn Window.wait(_w: Window, seconds: f64) needs { Glfw } { Glfw.wait_events_timeout(seconds) }
+
+/// Installs a fresh CAMetalLayer on the content view. Call once per window.
+pub fn Window.metal_layer(w: Window) -> MetalLayer needs { Glfw, Cocoa } fails { GlfwError } {
+    let pool = Cocoa.pool_push()
+    defer Cocoa.pool_pop(pool)
+    let .Some(ns) = Glfw.get_cocoa_window(w.ptr) else { fail GlfwError.NoCocoaView }
+    let .Some(view) = Cocoa.content_view(ns) else { fail GlfwError.NoCocoaView }
+    let .Some(layer) = Cocoa.new_layer(Cocoa.metal_layer_class()) else { fail GlfwError.NoMetalLayer }
+    Cocoa.set_contents_scale(layer, Cocoa.backing_scale(ns))
+    Cocoa.set_layer(view, layer)
+    Cocoa.set_wants_layer(view, true)
+    layer
+}
+
+pub fn Window.close(move w: Window) needs { Glfw } {
+    let Window { ptr } = move w
+    Glfw.destroy_window(ptr)
+    Glfw.terminate()
+}

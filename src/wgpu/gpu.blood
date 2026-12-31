@@ -1,0 +1,286 @@
+/// A thin, typed layer over `wgpu.Api`: what a 2D renderer needs, with NULL and status checks.
+namespace wgpu
+
+/// `stage` names the call; `message` is wgpu's own text when it gave one.
+@derive(Show)
+pub struct GpuError { stage: str, message: str }
+
+/// Instance + adapter + device + queue. `release` when done.
+pub linear struct Gpu {
+    instance: Instance
+    adapter: Adapter
+    device: Device
+    queue: Queue
+    priv mem: Mem
+    priv errors: std.ffi.MutPtr<ErrorCount>
+}
+
+pub fn new_instance() -> Instance needs { Api } fails { GpuError } {
+    let .Some(i) = Api.create_instance(.None) else { fail GpuError { stage: "create_instance", message: "returned NULL" } }
+    i
+}
+
+/// Runs both requests to completion. Pass the window's surface so the adapter can present to it, or
+/// `.None` offscreen. Takes the instance: on failure it is released.
+pub fn Gpu.open(instance: Instance, surface: Option<Surface>) -> Gpu needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    errdefer Api.instance_release(instance)
+    let m = Mem.new()
+    errdefer Mem.free(move m)
+    let out = m.alloc<Reply>(1)
+    let text = m.alloc<u8>(REPLY_TEXT_MAX)
+
+    let options = RequestAdapterOptions {
+        feature_level: FeatureLevel.CORE
+        power_preference: PowerPreference.HIGH_PERFORMANCE
+        compatible_surface: surface ?? Surface.null()
+    }
+    let _ = Api.instance_request_adapter(instance, .Some(options), RequestAdapterCallbackInfo {
+        mode: CallbackMode.ALLOW_PROCESS_EVENTS, callback: Api.on_adapter_fn(), userdata1: out.raw(), userdata2: text.raw()
+    })
+    if out.read().status == 0 { Api.instance_process_events(instance) }
+    let adapter = Adapter { raw: take_reply("request_adapter", out, text)? }
+    errdefer Api.adapter_release(adapter)
+
+    let errors = m.alloc<ErrorCount>(1)
+    let desc = DeviceDescriptor {
+        label: m.text("blood device")
+        device_lost_callback_info: DeviceLostCallbackInfo {
+            mode: CallbackMode.ALLOW_PROCESS_EVENTS, callback: Api.on_lost_fn(), userdata1: errors.raw()
+        }
+        uncaptured_error_callback_info: UncapturedErrorCallbackInfo {
+            callback: Api.on_error_fn(), userdata1: errors.raw()
+        }
+    }
+    out.write(Reply {})
+    let _ = Api.adapter_request_device(adapter, .Some(desc), RequestDeviceCallbackInfo {
+        mode: CallbackMode.ALLOW_PROCESS_EVENTS, callback: Api.on_device_fn(), userdata1: out.raw(), userdata2: text.raw()
+    })
+    if out.read().status == 0 { Api.instance_process_events(instance) }
+    let device = Device { raw: take_reply("request_device", out, text)? }
+    errdefer Api.device_release(device)
+    let .Some(queue) = Api.device_get_queue(device) else { fail GpuError { stage: "get_queue", message: "returned NULL" } }
+    Gpu { instance, adapter, device, queue, mem: move m, errors }
+}
+
+priv fn take_reply(stage: str, out: std.ffi.MutPtr<Reply>, text: std.ffi.MutPtr<u8>) -> u64 needs { std.Unsafe, CMem } fails { GpuError } {
+    let r = out.read()
+    if r.status == 0 { fail GpuError { stage: stage.clone(), message: "callback never ran" } }
+    // Success is 1 in the adapter, device and map status enums alike.
+    if r.status != 1 {
+        let view = StringView { data: std.ffi.Ptr.as_const(text), length: r.text_len.to_u64() }
+        fail GpuError { stage: stage.clone(), message: "status ${r.status}: ${view.to_text()}" }
+    }
+    r.handle
+}
+
+pub fn Gpu.release(move g: Gpu) needs { Api, CMem } {
+    let Gpu { instance, adapter, device, queue, mem, errors } = move g
+    Api.queue_release(queue)
+    Api.device_release(device)
+    Api.adapter_release(adapter)
+    Api.instance_release(instance)
+    // Last: the device's callbacks write into `mem`.
+    Mem.free(move mem)
+}
+
+/// Uncaptured (validation, out-of-memory, internal) errors so far; each was printed to stderr.
+pub fn Gpu.error_count(g: Gpu) -> u32 needs { std.Unsafe } { g.errors.read().errors }
+
+/// Creation calls hand back a non-NULL *invalid* object on validation errors, so check this after setup.
+pub fn Gpu.check(g: Gpu, stage: str) needs { std.Unsafe } fails { GpuError } {
+    let n = g.error_count()
+    if n != 0 { fail GpuError { stage: stage.clone(), message: "$n wgpu error(s), see stderr" } }
+}
+
+/// "Apple M1 Pro" style name of the adapter.
+pub fn Gpu.adapter_name(g: Gpu) -> str needs { std.Unsafe, Api, CMem } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let p = m.alloc<AdapterInfo>(1)
+    if Api.adapter_get_info(g.adapter, p) != Status.SUCCESS { return "unknown" }
+    let info = p.read()
+    let name = info.device.to_text()
+    Api.adapter_info_free_members(info)
+    name
+}
+
+priv fn need<T>(move x: Option<T>, stage: str) -> T fails { GpuError } {
+    let .Some(v) = move x else { fail GpuError { stage: stage.clone(), message: "returned NULL" } }
+    v
+}
+
+pub fn Gpu.shader(g: Gpu, label: str, wgsl: str) -> ShaderModule needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let source = m.one(ShaderSourceWGSL { code: m.text(wgsl) })
+    need(Api.device_create_shader_module(g.device, ShaderModuleDescriptor {
+        next_in_chain: chain(source), label: m.text(label)
+    }), "create_shader_module")?
+}
+
+/// `size` must be a multiple of 4. `usage` is `BufferUsage.*` or-ed together.
+pub fn Gpu.buffer(g: Gpu, label: str, usage: u64, size: u64) -> Buffer needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    need(Api.device_create_buffer(g.device, BufferDescriptor { label: m.text(label), usage, size }), "create_buffer")?
+}
+
+/// Overwrites part of a `COPY_DST` buffer before the next submit runs; `offset` is in bytes.
+pub fn Gpu.write_f32(g: Gpu, b: Buffer, offset: u64, data: [f32]) needs { Api } {
+    Api.queue_write_buffer_f32(g.queue, b, offset, data, data.len() * 4)
+}
+pub fn Gpu.write_u32(g: Gpu, b: Buffer, offset: u64, data: [u32]) needs { Api } {
+    Api.queue_write_buffer_u32(g.queue, b, offset, data, data.len() * 4)
+}
+
+/// A single-mip, single-sample 2D texture.
+pub fn Gpu.texture_2d(g: Gpu, label: str, usage: u64, format: u32, width: u32, height: u32) -> Texture needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    g.texture_2d_samples(label, usage, format, width, height, 1)?
+}
+
+/// `samples` is 1 or 4; a 4-sample texture is a render target to resolve from, never one to copy.
+pub fn Gpu.texture_2d_samples(g: Gpu, label: str, usage: u64, format: u32, width: u32, height: u32, samples: u32) -> Texture needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    need(Api.device_create_texture(g.device, TextureDescriptor {
+        label: m.text(label), usage, format, dimension: TextureDimension.D2, size: Extent3D { width, height }, sample_count: samples
+    }), "create_texture")?
+}
+
+pub fn texture_view(t: Texture) -> TextureView needs { Api } fails { GpuError } {
+    need(Api.texture_create_view(t, .None), "create_view")?
+}
+
+/// One uniform buffer at `@group(0) @binding(0)`.
+pub fn Gpu.uniform_layout(g: Gpu, visibility: u64, size: u64) -> BindGroupLayout needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let entry = BindGroupLayoutEntry {
+        binding: 0, visibility, buffer: BufferBindingLayout { kind: BufferBindingType.UNIFORM, min_binding_size: size }
+    }
+    need(Api.device_create_bind_group_layout(g.device, BindGroupLayoutDescriptor {
+        entry_count: 1, entries: m.one(entry)
+    }), "create_bind_group_layout")?
+}
+
+pub fn Gpu.uniform_group(g: Gpu, layout: BindGroupLayout, b: Buffer, size: u64) -> BindGroup needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    need(Api.device_create_bind_group(g.device, BindGroupDescriptor {
+        layout, entry_count: 1, entries: m.one(BindGroupEntry { binding: 0, buffer: b, size })
+    }), "create_bind_group")?
+}
+
+/// Straight-alpha "source over".
+pub fn alpha_blend() -> BlendState {
+    BlendState {
+        color: BlendComponent {
+            operation: BlendOperation.ADD, src_factor: BlendFactor.SRC_ALPHA, dst_factor: BlendFactor.ONE_MINUS_SRC_ALPHA
+        }
+        alpha: BlendComponent {
+            operation: BlendOperation.ADD, src_factor: BlendFactor.ONE, dst_factor: BlendFactor.ONE_MINUS_SRC_ALPHA
+        }
+    }
+}
+
+@derive(Copy)
+pub struct Attribute { format: u32, offset: u64, location: u32 }
+
+/// `vs_main`/`fs_main`, triangle list, one interleaved vertex buffer, one alpha-blended target, no depth.
+/// `groups` may be empty. `samples` must match the pass's attachment.
+pub fn Gpu.pipeline(g: Gpu, label: str, shader: ShaderModule, format: u32, stride: u64, attributes: [Attribute], groups: [BindGroupLayout], samples: u32) -> RenderPipeline needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let layout = need(Api.device_create_pipeline_layout(g.device, PipelineLayoutDescriptor {
+        bind_group_layout_count: groups.len(), bind_group_layouts: m.array(groups)
+    }), "create_pipeline_layout")?
+    defer Api.pipeline_layout_release(layout)
+
+    let attrs: Vec<VertexAttribute> = []
+    for a in attributes { attrs.push(VertexAttribute { format: a.format, offset: a.offset, shader_location: a.location }) }
+    let buffers = m.one(VertexBufferLayout {
+        step_mode: VertexStepMode.VERTEX, array_stride: stride, attribute_count: attrs.len(), attributes: m.array(attrs)
+    })
+    let target = m.one(ColorTargetState { format, blend: m.one(alpha_blend()), write_mask: ColorWriteMask.ALL })
+    let fragment = m.one(FragmentState { shader, entry_point: m.text("fs_main"), target_count: 1, targets: target })
+    need(Api.device_create_render_pipeline(g.device, RenderPipelineDescriptor {
+        label: m.text(label)
+        layout
+        vertex: VertexState { shader, entry_point: m.text("vs_main"), buffer_count: 1, buffers }
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology.TRIANGLE_LIST, front_face: FrontFace.CCW, cull_mode: CullMode.NONE
+        }
+        multisample: MultisampleState { count: samples }
+        fragment
+    }), "create_render_pipeline")?
+}
+
+pub fn Gpu.encoder(g: Gpu) -> CommandEncoder needs { Api } fails { GpuError } {
+    need(Api.device_create_command_encoder(g.device, .None), "create_command_encoder")?
+}
+
+/// Begins a pass that clears `target` to `clear`. With `resolve`, `target` is multisampled: it is averaged
+/// into `resolve` and then discarded; otherwise `target` itself is stored. End with `end_pass`.
+pub fn begin_clear_pass(e: CommandEncoder, target: TextureView, resolve: Option<TextureView>, clear: Color) -> RenderPassEncoder needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let color = m.one(RenderPassColorAttachment {
+        texture_view: target
+        resolve_target: resolve ?? TextureView.null()
+        load_op: LoadOp.CLEAR
+        store_op: if resolve.is_some() { StoreOp.DISCARD } else { StoreOp.STORE }
+        clear_value: clear
+    })
+    need(Api.command_encoder_begin_render_pass(e, RenderPassDescriptor {
+        color_attachment_count: 1, color_attachments: color
+    }), "begin_render_pass")?
+}
+
+/// Ends and releases the pass; must happen before the encoder is finished.
+pub fn end_pass(p: RenderPassEncoder) needs { Api } {
+    Api.render_pass_encoder_end(p)
+    Api.render_pass_encoder_release(p)
+}
+
+/// Finishes the encoder, submits, and releases both.
+pub fn Gpu.submit(g: Gpu, e: CommandEncoder) needs { Api } fails { GpuError } {
+    let cmd = need(Api.command_encoder_finish(e, .None), "command_encoder_finish")?
+    Api.queue_submit(g.queue, 1, [cmd])
+    Api.command_buffer_release(cmd)
+    Api.command_encoder_release(e)
+}
+
+/// `bytesPerRow` for texture/buffer copies must be a multiple of 256.
+pub fn padded_row(width: u32) -> u32 { (width * 4 + 255) / 256 * 256 }
+
+/// Copies a 4-byte-per-pixel `COPY_SRC` texture into tightly packed rows. Submits and blocks.
+pub fn Gpu.read_pixels(g: Gpu, t: Texture, width: u32, height: u32) -> Vec<u8> needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let row = padded_row(width)
+    let size = row.to_u64() * height.to_u64()
+    let staging = g.buffer("readback", BufferUsage.MAP_READ | BufferUsage.COPY_DST, size)?
+    defer Api.buffer_release(staging)
+    let e = g.encoder()?
+    Api.command_encoder_copy_texture_to_buffer(e,
+        TexelCopyTextureInfo { texture: t, aspect: TextureAspect.ALL },
+        TexelCopyBufferInfo { layout: TexelCopyBufferLayout { bytes_per_row: row, rows_per_image: height }, buffer: staging },
+        Extent3D { width, height })
+    g.submit(e)?
+
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let out = m.alloc<Reply>(1)
+    let text = m.alloc<u8>(REPLY_TEXT_MAX)
+    let _ = Api.buffer_map_async(staging, MapMode.READ, 0, size, BufferMapCallbackInfo {
+        mode: CallbackMode.ALLOW_PROCESS_EVENTS, callback: Api.on_map_fn(), userdata1: out.raw(), userdata2: text.raw()
+    })
+    let _ = Api.device_poll(g.device, 1, .None)
+    let _ = take_reply("map_async", out, text)?
+    let p = need(Api.buffer_get_const_mapped_range(staging, 0, size), "get_mapped_range")?
+    let packed = width.to_u64() * 4
+    let pixels = Vec.with_capacity<u8>(packed * height.to_u64())
+    for y in 0..height.to_u64() {
+        for x in 0..packed { pixels.push(p.read_at(y * row.to_u64() + x)) }
+    }
+    Api.buffer_unmap(staging)
+    pixels
+}

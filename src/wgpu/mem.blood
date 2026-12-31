@@ -1,0 +1,68 @@
+namespace wgpu
+
+/// C heap calls behind `Mem` and the callbacks.
+pub extern service CMem {
+    fn calloc(count: u64, size: u64) -> u64 = "calloc"
+    fn free(p: u64) = "free"
+    fn strlen(p: std.ffi.Ptr<u8>) -> u64 = "strlen"
+    fn write_raw(fd: i32, p: std.ffi.Ptr<u8>, n: u64) -> i64 = "write"
+}
+
+/// Owns the C memory that descriptors point into. Blood has no address-of operator, so anything a
+/// descriptor *points to* (chained structs, arrays, strings) is copied here and lives until `Mem.free`.
+/// The top-level descriptor itself is passed by plain Blood reference and needs no `Mem`.
+///
+///     let m = wgpu.Mem.new()
+///     defer wgpu.Mem.free(move m)
+pub linear struct Mem { priv blocks: Vec<u64> }
+
+pub fn Mem.new() -> Mem { Mem { blocks: [] } }
+
+pub fn Mem.free(move m: Mem) needs { CMem } {
+    let Mem { blocks } = move m
+    for b in blocks { CMem.free(b) }
+}
+
+/// Zeroed room for `count` values; C (or a callback) may write into it.
+pub fn Mem.alloc<T: std.Copy>(mut m: Mem, count: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe, CMem } {
+    let addr = CMem.calloc(count, std.mem.size_of<T>())
+    assert addr != 0
+    m.blocks.push(addr)
+    std.ffi.MutPtr.from_raw<T>(addr)
+}
+
+/// Copies an array; NULL when empty. Pair it with `xs.len()` for the descriptor's count field.
+pub fn Mem.array<T: std.Copy>(mut m: Mem, xs: [T]) -> std.ffi.Ptr<T> needs { std.Unsafe, CMem } {
+    if xs.len() == 0 { return std.ffi.Ptr.null<T>() }
+    let p = m.alloc<T>(xs.len())
+    for i in 0..xs.len() { p.write_at(i, xs[i]) }
+    std.ffi.Ptr.as_const(p)
+}
+
+/// Copies one value and points to it.
+pub fn Mem.one<T: std.Copy>(mut m: Mem, value: T) -> std.ffi.Ptr<T> needs { std.Unsafe, CMem } {
+    let p = m.alloc<T>(1)
+    p.write(value)
+    std.ffi.Ptr.as_const(p)
+}
+
+/// A `WGPUStringView` over a copy of `s` (explicit length, so no NUL is needed).
+pub fn Mem.text(mut m: Mem, s: str) -> StringView needs { std.Unsafe, CMem } {
+    let bytes = std.bytes.of_str(s)
+    if bytes.len() == 0 { return StringView { length: 0 } }
+    StringView { data: m.array<u8>(bytes), length: bytes.len() }
+}
+
+/// Reinterprets an extension struct's address as the `nextInChain` header it starts with.
+pub fn chain<T>(p: std.ffi.Ptr<T>) -> std.ffi.Ptr<ChainedStruct> needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<ChainedStruct>(p.raw())
+}
+
+/// Copies C text out into an owned `str` (invalid UTF-8 becomes U+FFFD).
+pub fn StringView.to_text(v: StringView) -> str needs { std.Unsafe, CMem } {
+    if v.data.is_null() { return "" }
+    let n = if v.length == STRLEN { CMem.strlen(v.data) } else { v.length }
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(v.data.read_at(i)) }
+    std.text.from_utf8_lossy(out.view_of())
+}

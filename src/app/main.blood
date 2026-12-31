@@ -1,0 +1,222 @@
+/// The program: a window showing `scene`, or one frame of it written to a file. See `USAGE`.
+namespace app
+
+const USAGE: str = r#"usage: wgpu [--frames N]
+       wgpu --snapshot PATH [--time SECONDS] [--size WxH]
+
+  --frames N       close the window after N frames
+  --snapshot PATH  write one frame as a binary PPM without opening a window
+  --time SECONDS   the scene time of the snapshot (default 0)
+  --size WxH       the size of the snapshot in pixels (default 800x600)
+
+Escape closes the window.
+"#
+
+const WIDTH: u32 = 800
+const HEIGHT: u32 = 600
+const MAX_SNAPSHOT: u64 = 8192
+
+@derive(Show)
+pub struct UsageError { message: str }
+
+pub struct Options {
+    frames: Option<u64> = .None
+    snapshot: Option<str> = .None
+    time: f64 = 0.0
+    width: u32 = WIDTH
+    height: u32 = HEIGHT
+    help: bool = false
+    // Undocumented: changes the window's size every 30 frames, to exercise reconfiguring.
+    resize_test: bool = false
+}
+
+pub fn parse_options(args: [str]) -> Options fails { UsageError } {
+    let o = Options {}
+    loop (i: u64 = 0) {
+        if i >= args.len() { break }
+        let flag: view str = args[i]
+        if flag == "--help" || flag == "-h" {
+            o.help = true
+            continue(i + 1)
+        }
+        if flag == "--resize-test" {
+            o.resize_test = true
+            continue(i + 1)
+        }
+        if flag != "--frames" && flag != "--snapshot" && flag != "--time" && flag != "--size" {
+            fail UsageError { message: "unknown argument $flag" }
+        }
+        if i + 1 >= args.len() { fail UsageError { message: "$flag needs a value" } }
+        let value = args[i + 1].clone()
+        if flag == "--snapshot" {
+            o.snapshot = .Some(value.clone())
+        } else if flag == "--frames" {
+            o.frames = .Some(whole(flag, value)?)
+        } else if flag == "--time" {
+            let t = std.num.parse_f64(value) catch { std.Malformed { .. } => -1.0 }
+            if !(t >= 0.0 && t < 1.0e9) { fail UsageError { message: "$flag needs a number of seconds, not $value" } }
+            o.time = t
+        } else {
+            let sides = value.split("x")
+            if sides.len() != 2 { fail UsageError { message: "$flag needs WxH, not $value" } }
+            let w = whole(flag, sides[0])?
+            let h = whole(flag, sides[1])?
+            if w == 0 || h == 0 || w > MAX_SNAPSHOT || h > MAX_SNAPSHOT {
+                fail UsageError { message: "$flag sides must be 1 to $MAX_SNAPSHOT" }
+            }
+            o.width = w.to_u32()
+            o.height = h.to_u32()
+        }
+        continue(i + 2)
+    }
+    o
+}
+
+fn whole(flag: str, text: str) -> u64 fails { UsageError } {
+    std.num.parse_u64(text) catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail UsageError { message: "$flag needs a whole number, not $text" }
+    }
+}
+
+/// Renders the scene at `o.time` offscreen, one pixel per point.
+fn snapshot(o: Options, path: str) needs { std.sys.Fs, std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError, std.sys.IoError } {
+    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+    defer wgpu.Gpu.release(move g)
+    let r = draw2d.Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+    defer draw2d.Renderer.release(move r)
+    let c = draw2d.Canvas.new()
+    scene.draw(mut c, o.width.to_f32(), o.height.to_f32(), o.time)
+    let pixels = r.render_offscreen(g, c, o.width, o.height)?
+    std.sys.Fs.write(path, draw2d.ppm(pixels, o.width, o.height))?
+}
+
+/// What became of one trip round the frame loop.
+@derive(Copy, Eq, Show)
+pub enum Frame {
+    Presented
+    /// Nothing to draw on: the window is minimized or covered.
+    Hidden
+    /// The surface no longer fits the window; configure it again.
+    Stale
+}
+
+/// Draws and presents the scene at time `t`.
+fn frame(g: wgpu.Gpu, surface: wgpu.Surface, mut r: draw2d.Renderer, mut c: draw2d.Canvas, points: glfw.Size, pixels: glfw.Size, t: f64) -> Frame needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+    let got = wgpu.acquire(surface)
+    // Released after presenting, or straight away on the statuses that come without a texture to draw on.
+    defer release_texture(got.texture)
+    if got.status == wgpu.SURFACE_OCCLUDED || got.status == wgpu.SurfaceGetCurrentTextureStatus.TIMEOUT { return .Hidden }
+    if got.status == wgpu.SurfaceGetCurrentTextureStatus.OUTDATED || got.status == wgpu.SurfaceGetCurrentTextureStatus.LOST { return .Stale }
+    if got.texture.is_null() { fail wgpu.GpuError { stage: "acquire", message: "status ${got.status}" } }
+
+    let view = wgpu.texture_view(got.texture)?
+    defer wgpu.Api.texture_view_release(view)
+    scene.draw(mut c, points.width.to_f32(), points.height.to_f32(), t)
+    r.render(g, c, draw2d.Target { view, width: pixels.width, height: pixels.height })?
+    wgpu.present(surface)?
+    if got.status == wgpu.SurfaceGetCurrentTextureStatus.SUCCESS_SUBOPTIMAL { .Stale } else { .Presented }
+}
+
+fn release_texture(t: wgpu.Texture) needs { wgpu.Api } {
+    if !t.is_null() { wgpu.Api.texture_release(t) }
+}
+
+fn format_name(format: u32) -> str {
+    if format == wgpu.TextureFormat.BGRA8_UNORM { return "BGRA8Unorm" }
+    if format == wgpu.TextureFormat.BGRA8_UNORM_SRGB { return "BGRA8UnormSrgb" }
+    "format $format"
+}
+
+fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, wgpu.Api, wgpu.CMem, glfw.Glfw, glfw.Cocoa } fails { wgpu.GpuError, glfw.GlfwError, std.sys.IoError } {
+    let win = glfw.Window.open(WIDTH.to_i32(), HEIGHT.to_i32(), c"blood wgpu")?
+    defer glfw.Window.close(move win)
+    let instance = wgpu.new_instance()?
+    let surface = wgpu.surface_from_metal_layer(instance, win.metal_layer()?.raw_ptr())?
+    let g = wgpu.Gpu.open(instance, .Some(surface))?
+    defer wgpu.Gpu.release(move g)
+    defer wgpu.drop_surface(surface)
+    // Not the `_SRGB` twin, which would encode our already encoded colours again: this way the window
+    // shows the same bytes as a snapshot.
+    let format = g.surface_format(surface, wgpu.TextureFormat.BGRA8_UNORM)?
+    let r = draw2d.Renderer.new(g, format)?
+    defer draw2d.Renderer.release(move r)
+    let c = draw2d.Canvas.new()
+
+    let configured = glfw.Size { width: 0, height: 0 }
+    let turns: u64 = 0
+    let presented: u64 = 0
+    let configures: u64 = 0
+    while !win.should_close() {
+        if o.frames is .Some(n) { if turns >= n { break } }
+        turns += 1
+        // Metal hands out autoreleased objects; without a pool per frame they would pile up.
+        let pool = glfw.Cocoa.pool_push()
+        defer glfw.Cocoa.pool_pop(pool)
+        win.poll()
+        if win.key_down(glfw.KEY_ESCAPE) { win.request_close() }
+        if o.resize_test && turns % 30 == 0 { win.resize(500 + (turns * 7 % 400).to_i32(), 400 + (turns * 3 % 300).to_i32()) }
+
+        let pixels = win.framebuffer_size()
+        if pixels.width == 0 || pixels.height == 0 {
+            win.wait(0.1)
+            continue
+        }
+        if pixels != configured {
+            g.configure(surface, format, pixels.width, pixels.height)
+            configured = pixels
+            configures += 1
+        }
+        match frame(g, surface, mut r, mut c, win.size(), pixels, win.time())? {
+            .Presented => { presented += 1 }
+            .Hidden => win.wait(0.1)
+            // Configures again on the next turn.
+            .Stale => { configured = glfw.Size { width: 0, height: 0 } }
+        }
+        g.check("frame")?
+    }
+    let points = win.size()
+    std.sys.Stdio.write_out("$presented of $turns frames presented in ${win.time()} s, $configures configure(s), ${format_name(format)}, last ${points.width}x${points.height} points = ${configured.width}x${configured.height} pixels\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { std.Unsafe, wgpu.Api, wgpu.CMem, glfw.Glfw, glfw.Cocoa } {
+            try {
+                let o = parse_options(std.os.args())?
+                if o.help {
+                    std.sys.Stdio.write_out(USAGE)?
+                } else if o.snapshot is .Some(path) {
+                    snapshot(o, path)?
+                } else {
+                    windowed(o)?
+                }
+                0
+            } catch {
+                UsageError { message } => {
+                    std.sys.Stdio.eprintln("wgpu: $message\n$USAGE")
+                    2
+                }
+                wgpu.GpuError { stage, message } => {
+                    std.sys.Stdio.eprintln("wgpu: $stage: $message")
+                    1
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("wgpu: cannot write $path")
+                    1
+                }
+                glfw.GlfwError.InitFailed { code } => {
+                    std.sys.Stdio.eprintln("wgpu: GLFW did not start (error $code)")
+                    1
+                }
+                glfw.GlfwError.CreateWindowFailed { code } => {
+                    std.sys.Stdio.eprintln("wgpu: GLFW could not open a window (error $code)")
+                    1
+                }
+                glfw.GlfwError.NoCocoaView | glfw.GlfwError.NoMetalLayer => {
+                    std.sys.Stdio.eprintln("wgpu: could not attach a Metal layer to the window")
+                    1
+                }
+            }
+        }
+    }
+}

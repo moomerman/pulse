@@ -1,0 +1,162 @@
+namespace draw2d
+
+const W: u32 = 64
+const H: u32 = 48
+
+const RED: Color = Color { r: 1.0, g: 0.0, b: 0.0 }
+const GREEN: Color = Color { r: 0.0, g: 1.0, b: 0.0 }
+const BLUE: Color = Color { r: 0.0, g: 0.0, b: 1.0 }
+const BLACK: Color = Color { r: 0.0, g: 0.0, b: 0.0 }
+
+/// Draws `c` into a `scale` times W by H texture.
+priv fn pixels(c: Canvas, scale: u32) -> Vec<u8> needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+    let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+    defer wgpu.Gpu.release(move g)
+    let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+    defer Renderer.release(move r)
+    r.render_offscreen(g, c, W * scale, H * scale)?
+}
+
+priv fn px(rgba: [u8], width: u32, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i = (y * width.to_u64() + x) * 4
+    (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])
+}
+
+priv fn blank() -> Canvas {
+    let c = Canvas.new()
+    c.begin(W.to_f32(), H.to_f32(), BLACK)
+    c
+}
+
+test "an empty canvas is just the clear colour" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = Canvas.new()
+        c.begin(W.to_f32(), H.to_f32(), Color.hex(0x336699))
+        let p = pixels(c, 1)?
+        assert p.len() == 64 * 48 * 4
+        assert px(p, W, 0, 0) == (0x33, 0x66, 0x99, 255)
+        assert px(p, W, 63, 47) == (0x33, 0x66, 0x99, 255)
+    }
+}
+
+test "a rect covers exactly its pixels, from the top left, y down" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.rect(4.0, 2.0, 10.0, 6.0, Color.hex(0xff8040))
+        let p = pixels(c, 1)?
+        let inside: (u8, u8, u8, u8) = (0xff, 0x80, 0x40, 255)
+        let outside: (u8, u8, u8, u8) = (0, 0, 0, 255)
+        assert px(p, W, 4, 2) == inside
+        assert px(p, W, 13, 7) == inside
+        assert px(p, W, 3, 2) == outside
+        assert px(p, W, 4, 1) == outside
+        assert px(p, W, 14, 7) == outside
+        assert px(p, W, 13, 8) == outside
+        // Where it would be if y pointed up.
+        assert px(p, W, 8, 43) == outside
+    }
+}
+
+test "alpha blends over what was drawn before" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.rect(0.0, 0.0, 40.0, 40.0, RED)
+        c.rect(20.0, 0.0, 40.0, 40.0, BLUE.with_alpha(0.5))
+        let p = pixels(c, 1)?
+        assert px(p, W, 10, 10) == (255, 0, 0, 255)
+        let (r, g, b, a) = px(p, W, 30, 10)
+        assert (r == 127 || r == 128) && g == 0 && (b == 127 || b == 128) && a == 255
+        let (r2, _, b2, _) = px(p, W, 50, 10)
+        assert r2 == 0 && (b2 == 127 || b2 == 128)
+    }
+}
+
+test "points stretch to a target with more pixels" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.rect(4.0, 2.0, 10.0, 6.0, GREEN)
+        let p = pixels(c, 2)?
+        assert px(p, W * 2, 8, 4) == (0, 255, 0, 255)
+        assert px(p, W * 2, 27, 15) == (0, 255, 0, 255)
+        assert px(p, W * 2, 7, 4) == (0, 0, 0, 255)
+        assert px(p, W * 2, 28, 15) == (0, 0, 0, 255)
+    }
+}
+
+test "triangle, circle, line and rotated rect land where they should" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        // Right angle at the top left.
+        c.triangle(Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 16.0, y: 0.0 }, Vec2 { x: 0.0, y: 16.0 }, RED)
+        c.circle(Vec2 { x: 32.0, y: 12.0 }, 8.0, GREEN)
+        c.line(Vec2 { x: 4.0, y: 30.0 }, Vec2 { x: 24.0, y: 30.0 }, 4.0, BLUE)
+        // 20 by 4, a quarter turn: 4 wide and 20 high.
+        c.rotated_rect(Vec2 { x: 50.0, y: 30.0 }, 20.0, 4.0, std.f32.HALF_PI, RED)
+        let p = pixels(c, 1)?
+        let black: (u8, u8, u8, u8) = (0, 0, 0, 255)
+        assert px(p, W, 2, 2) == (255, 0, 0, 255)
+        assert px(p, W, 14, 14) == black
+        assert px(p, W, 32, 12) == (0, 255, 0, 255)
+        assert px(p, W, 26, 12) == (0, 255, 0, 255)
+        // The corner of the circle's bounding box.
+        assert px(p, W, 25, 5) == black
+        assert px(p, W, 14, 28) == (0, 0, 255, 255)
+        assert px(p, W, 14, 31) == (0, 0, 255, 255)
+        assert px(p, W, 14, 27) == black
+        assert px(p, W, 14, 32) == black
+        assert px(p, W, 50, 22) == (255, 0, 0, 255)
+        assert px(p, W, 42, 30) == black
+    }
+}
+
+test "rotation is clockwise on screen" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.rotated_rect(Vec2 { x: 32.0, y: 24.0 }, 40.0, 4.0, std.f32.PI / 4.0, RED)
+        let p = pixels(c, 1)?
+        assert px(p, W, 42, 34) == (255, 0, 0, 255)
+        assert px(p, W, 42, 14) == (0, 0, 0, 255)
+    }
+}
+
+test "a gradient runs from top to bottom" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let c = blank()
+        c.gradient_rect(0.0, 0.0, 64.0, 48.0, BLACK, RED)
+        let p = pixels(c, 1)?
+        let (top, _, _, _) = px(p, W, 30, 1)
+        let (middle, _, _, _) = px(p, W, 30, 24)
+        let (bottom, _, _, _) = px(p, W, 30, 46)
+        assert top < 12 && middle > 120 && middle < 136 && bottom > 243
+    }
+}
+
+test "one renderer copes with growing batches and changing target sizes" {
+    provide { std.Unsafe, wgpu.Api, wgpu.CMem } {
+        let g = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
+        defer wgpu.Gpu.release(move g)
+        let r = Renderer.new(g, wgpu.TextureFormat.RGBA8_UNORM)?
+        defer Renderer.release(move r)
+        let c = blank()
+        c.rect(0.0, 0.0, 8.0, 8.0, RED)
+        assert px(r.render_offscreen(g, c, W, H)?, W, 4, 4) == (255, 0, 0, 255)
+
+        // More than 65536 vertices: past the first buffers, and past what u16 indices could reach.
+        c.begin(W.to_f32(), H.to_f32(), BLACK)
+        for _ in 0..20_000u32 { c.rect(0.0, 0.0, 8.0, 8.0, RED) }
+        c.rect(20.0, 0.0, 8.0, 8.0, GREEN)
+        assert c.vertex_count() == 80_004
+        assert px(r.render_offscreen(g, c, 128, 96)?, 128, 50, 4) == (0, 255, 0, 255)
+
+        c.begin(W.to_f32(), H.to_f32(), BLACK)
+        c.rect(0.0, 0.0, 8.0, 8.0, BLUE)
+        let p = r.render_offscreen(g, c, W, H)?
+        assert px(p, W, 4, 4) == (0, 0, 255, 255)
+        assert px(p, W, 24, 4) == (0, 0, 0, 255)
+        assert g.error_count() == 0
+    }
+}
+
+test "ppm has a header and drops alpha" {
+    assert ppm([1, 2, 3, 255, 4, 5, 6, 255], 2, 1) == b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06".to_vec()
+}

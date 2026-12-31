@@ -1,0 +1,30 @@
+namespace app
+
+priv fn refused(args: [str]) -> bool {
+    try {
+        let _ = parse_options(args)?
+        false
+    } catch {
+        UsageError { .. } => true
+    }
+}
+
+test "options" {
+    let plain = parse_options([])?
+    assert plain.frames.is_none() && plain.snapshot.is_none() && plain.width == 800 && plain.height == 600
+    let windowed = parse_options(["--frames", "180"])?
+    assert windowed.frames == .Some(180)
+    let shot = parse_options(["--snapshot", "a.ppm", "--time", "1.5", "--size", "320x200"])?
+    assert shot.snapshot is .Some(_)
+    assert shot.time == 1.5 && shot.width == 320 && shot.height == 200
+}
+
+test "bad options are refused" {
+    assert refused(["--nope"])
+    assert refused(["--frames"])
+    assert refused(["--frames", "many"])
+    assert refused(["--time", "-1"])
+    assert refused(["--size", "800"])
+    assert refused(["--size", "0x600"])
+    assert refused(["--size", "9000x600"])
+}

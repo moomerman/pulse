@@ -1,0 +1,82 @@
+/// C-ABI callbacks. Each writes its result through `userdata1` (a `Mem` allocation); there are no
+/// globals in Blood. They need `std.Unsafe`, which a needs-free `@c_fn` may provide for itself.
+namespace wgpu
+
+pub const REPLY_TEXT_MAX: u64 = 1024
+
+/// What a request/map callback reports. `status == 0` means "not called yet".
+@derive(Copy) @repr(C)
+pub struct Reply { status: u32 = 0, text_len: u32 = 0, handle: u64 = 0 }
+
+/// Counts uncaptured errors; `userdata1` of the device's error callback.
+@derive(Copy) @repr(C)
+pub struct ErrorCount { errors: u32 = 0, lost: u32 = 0 }
+
+/// `ud1`: MutPtr<Reply>; `ud2`: MutPtr<u8> with REPLY_TEXT_MAX bytes. The message dies with the callback.
+priv fn reply(status: u32, handle: u64, msg: StringView, ud1: u64, ud2: u64) needs { std.Unsafe, CMem } {
+    if ud1 == 0 { return }
+    let n: u64 = 0
+    if !msg.data.is_null() && ud2 != 0 {
+        n = if msg.length == STRLEN { CMem.strlen(msg.data) } else { msg.length }
+        n = std.num.min(n, REPLY_TEXT_MAX)
+        let dst = std.ffi.MutPtr.from_raw<u8>(ud2)
+        for i in 0..n { dst.write_at(i, msg.data.read_at(i)) }
+    }
+    std.ffi.MutPtr.from_raw<Reply>(ud1).write(Reply { status, text_len: n.to_u32(), handle })
+}
+
+@c_fn("blood_wgpu_on_adapter")
+pub fn on_adapter(status: u32, adapter: u64, move message: StringView, ud1: u64, ud2: u64) {
+    provide { std.Unsafe, CMem } { reply(status, adapter, message, ud1, ud2) }
+}
+
+@c_fn("blood_wgpu_on_device")
+pub fn on_device(status: u32, device: u64, move message: StringView, ud1: u64, ud2: u64) {
+    provide { std.Unsafe, CMem } { reply(status, device, message, ud1, ud2) }
+}
+
+@c_fn("blood_wgpu_on_map")
+pub fn on_map(status: u32, move message: StringView, ud1: u64, ud2: u64) {
+    provide { std.Unsafe, CMem } { reply(status, 0, message, ud1, ud2) }
+}
+
+/// Writes `<title><message>\n` to stderr straight from C memory.
+priv fn complain(title: std.ffi.CStr, msg: StringView) needs { std.Unsafe, CMem } {
+    let t = std.ffi.Ptr.from_raw<u8>(title.as_ptr())
+    let _ = CMem.write_raw(2, t, CMem.strlen(t))
+    if !msg.data.is_null() {
+        let n = if msg.length == STRLEN { CMem.strlen(msg.data) } else { msg.length }
+        let _ = CMem.write_raw(2, msg.data, n)
+    }
+    let nl = std.ffi.Ptr.from_raw<u8>((c"\n").as_ptr())
+    let _ = CMem.write_raw(2, nl, 1)
+}
+
+/// `device` is a `WGPUDevice const*`.
+@c_fn("blood_wgpu_on_lost")
+pub fn on_lost(device: u64, reason: u32, move message: StringView, ud1: u64, ud2: u64) {
+    provide { std.Unsafe, CMem } {
+        // Destroyed (2) and CallbackCancelled (3) are the normal end of a device.
+        if reason == DeviceLostReason.DESTROYED || reason == DeviceLostReason.CALLBACK_CANCELLED { return }
+        complain(c"wgpu device lost: ", message)
+        if ud1 != 0 {
+            let p = std.ffi.MutPtr.from_raw<ErrorCount>(ud1)
+            let e = p.read()
+            e.lost += 1
+            p.write(e)
+        }
+    }
+}
+
+@c_fn("blood_wgpu_on_error")
+pub fn on_error(device: u64, kind: u32, move message: StringView, ud1: u64, ud2: u64) {
+    provide { std.Unsafe, CMem } {
+        complain(if kind == ErrorType.VALIDATION { c"wgpu validation error: " } else { c"wgpu error: " }, message)
+        if ud1 != 0 {
+            let p = std.ffi.MutPtr.from_raw<ErrorCount>(ud1)
+            let e = p.read()
+            e.errors += 1
+            p.write(e)
+        }
+    }
+}

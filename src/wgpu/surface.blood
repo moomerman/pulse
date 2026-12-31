@@ -1,0 +1,62 @@
+/// Window surfaces.
+namespace wgpu
+
+/// A wgpu.h extension to `SurfaceGetCurrentTextureStatus`: the window is hidden or fully covered, so there
+/// is no texture this frame. Not an error; try again later.
+pub const SURFACE_OCCLUDED: u32 = 0x0003_0001
+
+/// `metal_layer` is a `CAMetalLayer*`, which must outlive the surface.
+pub fn surface_from_metal_layer(instance: Instance, metal_layer: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let source = m.one(SurfaceSourceMetalLayer { metal_layer })
+    need(Api.instance_create_surface(instance, SurfaceDescriptor { next_in_chain: chain(source) }), "create_surface")?
+}
+
+/// `prefer` if the surface supports it, else the first format it lists.
+pub fn Gpu.surface_format(g: Gpu, s: Surface, prefer: u32) -> u32 needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let p = m.alloc<SurfaceCapabilities>(1)
+    if Api.surface_get_capabilities(s, g.adapter, p) != Status.SUCCESS {
+        fail GpuError { stage: "surface_get_capabilities", message: "failed" }
+    }
+    let caps = p.read()
+    let format = TextureFormat.UNDEFINED
+    for i in 0..caps.format_count {
+        let f = caps.formats.read_at(i)
+        if i == 0 || f == prefer { format = f }
+    }
+    Api.surface_capabilities_free_members(caps)
+    if format == TextureFormat.UNDEFINED {
+        fail GpuError { stage: "surface_get_capabilities", message: "adapter cannot present to this surface" }
+    }
+    format
+}
+
+/// Also call this on resize. `width`/`height` are framebuffer pixels and must be non-zero.
+pub fn Gpu.configure(g: Gpu, s: Surface, format: u32, width: u32, height: u32) needs { Api } {
+    Api.surface_configure(s, SurfaceConfiguration {
+        device: g.device, format, usage: TextureUsage.RENDER_ATTACHMENT, width, height
+        present_mode: PresentMode.FIFO, alpha_mode: CompositeAlphaMode.AUTO
+    })
+}
+
+/// `.texture` is NULL unless `.status` is a success; release it after presenting. On OUTDATED or LOST, reconfigure.
+pub fn acquire(s: Surface) -> SurfaceTexture needs { std.Unsafe, Api, CMem } {
+    let m = Mem.new()
+    defer Mem.free(move m)
+    let p = m.alloc<SurfaceTexture>(1)
+    Api.surface_get_current_texture(s, p)
+    p.read()
+}
+
+pub fn present(s: Surface) needs { Api } fails { GpuError } {
+    if Api.surface_present(s) != Status.SUCCESS { fail GpuError { stage: "surface_present", message: "failed" } }
+}
+
+/// Unconfigures and releases. Release the `Gpu` afterwards, not before.
+pub fn drop_surface(s: Surface) needs { Api } {
+    Api.surface_unconfigure(s)
+    Api.surface_release(s)
+}

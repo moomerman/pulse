@@ -1,0 +1,109 @@
+/// The demo scene. It keeps no state: a picture depends only on the time and the size.
+namespace scene
+
+const TOP: u32 = 0x141a33
+const BOTTOM: u32 = 0x2b2350
+const GRID: f32 = 40.0
+
+/// How far `t` is through the current cycle of `period` seconds, 0 up to 1. Taken in f64, so motion
+/// stays smooth after hours.
+fn phase(t: f64, period: f64) -> f32 { std.f64.fract(t / period).to_f32() }
+
+/// Goes 0, 1, 0 in straight lines once per cycle.
+fn ping_pong(phase: f32) -> f32 { 1.0 - std.f32.abs(2.0 * phase - 1.0) }
+
+fn orbit(center: draw2d.Vec2, radius: f32, radians: f32) -> draw2d.Vec2 {
+    let (sin, cos) = std.f32.sin_cos(radians)
+    draw2d.Vec2 { x: center.x + cos * radius, y: center.y + sin * radius }
+}
+
+/// Fills `c` with the frame at `t` seconds (`t >= 0`) for a `width` by `height` point area.
+pub fn draw(mut c: draw2d.Canvas, width: f32, height: f32, t: f64) {
+    c.begin(width, height, draw2d.Color.hex(TOP))
+    background(mut c, t)
+    waves(mut c, t)
+    let center = draw2d.Vec2 { x: width / 2.0, y: height * 0.42 }
+    let unit = std.f32.min(width, height) / 10.0
+    centerpiece(mut c, center, unit, t)
+    balls(mut c, unit, t)
+}
+
+/// A gradient with a slowly drifting grid.
+fn background(mut c: draw2d.Canvas, t: f64) {
+    let w = c.width
+    let h = c.height
+    c.gradient_rect(0.0, 0.0, w, h, draw2d.Color.hex(TOP), draw2d.Color.hex(BOTTOM))
+    let faint = draw2d.Color.hex(0xffffff).with_alpha(0.06)
+    let drift = phase(t, 4.0) * GRID
+    for i in 0..(w / GRID).to_u32() + 1 { c.rect(i.to_f32() * GRID + drift, 0.0, 1.0, h, faint) }
+    for i in 0..(h / GRID).to_u32() + 1 { c.rect(0.0, i.to_f32() * GRID + drift, w, 1.0, faint) }
+}
+
+/// Two translucent swells along the bottom.
+fn waves(mut c: draw2d.Canvas, t: f64) {
+    wave(mut c, 0.80, 0.030, 1.5, -phase(t, 7.0), draw2d.Color.hex(0x3f6fd8))
+    wave(mut c, 0.86, 0.025, 2.0, phase(t, 5.0), draw2d.Color.hex(0x35c9b5))
+}
+
+/// `level` and `swell` are fractions of the height; `count` crests fit across the width.
+fn wave(mut c: draw2d.Canvas, level: f32, swell: f32, count: f32, shift: f32, color: draw2d.Color) {
+    let steps: u32 = 64
+    let w = c.width
+    let h = c.height
+    let prev = draw2d.Vec2 { x: 0.0, y: h * (level + swell * std.f32.sin(shift * std.f32.TAU)) }
+    for i in 1..=steps {
+        let u = i.to_f32() / steps.to_f32()
+        let next = draw2d.Vec2 { x: u * w, y: h * (level + swell * std.f32.sin((u * count + shift) * std.f32.TAU)) }
+        c.quad(prev, next, draw2d.Vec2 { x: next.x, y: h }, draw2d.Vec2 { x: prev.x, y: h },
+            color.with_alpha(0.55), color.with_alpha(0.10))
+        c.line(prev, next, 2.0, color)
+        prev = next
+    }
+}
+
+/// Counter-rotating squares, three overlapping translucent discs, and a ring of triangles.
+fn centerpiece(mut c: draw2d.Canvas, center: draw2d.Vec2, unit: f32, t: f64) {
+    let turn = phase(t, 12.0) * std.f32.TAU
+    c.rotated_rect(center, unit * 4.4, unit * 4.4, turn, draw2d.Color.hex(0x6c5ce7).with_alpha(0.35))
+    c.rotated_rect(center, unit * 4.4, unit * 4.4, -turn, draw2d.Color.hex(0x4aa3ff).with_alpha(0.35))
+
+    let spin = phase(t, 6.0) * std.f32.TAU
+    let discs: [u32; 3] = [0xff4d6d, 0x3ddc84, 0x3d8bff]
+    for i in 0..3u64 {
+        let at = orbit(center, unit * 0.75, spin + i.to_f32() / 3.0 * std.f32.TAU)
+        c.circle(at, unit * 1.25, draw2d.Color.hex(discs[i]).with_alpha(0.6))
+    }
+
+    for i in 0..8u32 {
+        let a = i.to_f32() / 8.0 * std.f32.TAU - turn
+        let size = unit * (0.30 + 0.12 * std.f32.sin(spin + i.to_f32() * std.f32.HALF_PI))
+        let at = orbit(center, unit * 3.6, a)
+        // Points away from the centre.
+        c.triangle(orbit(at, size, a), orbit(at, size, a + std.f32.TAU / 3.0), orbit(at, size, a - std.f32.TAU / 3.0),
+            draw2d.Color.hex(0xffc857))
+    }
+}
+
+/// Three balls that bounce along the floor, each with a fading trail of its own past.
+fn balls(mut c: draw2d.Canvas, unit: f32, t: f64) {
+    let colors: [u32; 3] = [0xff8a5c, 0xf7f7ff, 0xff5ca8]
+    for i in 0..3u64 {
+        let k = i.to_f64()
+        for back in 0..6u64 {
+            // Oldest first, so the ball itself is on top.
+            let age = (5 - back).to_f64() * 0.045
+            // The offset also keeps the time positive.
+            let at = t - age + 10.0 + k * 1.7
+            let x = c.width * (0.08 + 0.84 * ping_pong(phase(at, 7.0 + k * 2.0)))
+            let hop = phase(at, 1.3 + k * 0.25)
+            let y = c.height * (0.94 - (0.45 - 0.08 * i.to_f32()) * 4.0 * hop * (1.0 - hop))
+            let color = draw2d.Color.hex(colors[i])
+            if back == 5 {
+                c.circle(draw2d.Vec2 { x, y }, unit * 0.42, color)
+            } else {
+                let fade = (back + 1).to_f32() / 6.0
+                c.circle(draw2d.Vec2 { x, y }, unit * 0.42 * fade, color.with_alpha(0.25 * fade))
+            }
+        }
+    }
+}

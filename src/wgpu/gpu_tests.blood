@@ -1,0 +1,66 @@
+namespace wgpu
+
+test "a validation error reaches the uncaptured-error callback" {
+    provide { std.Unsafe, Api, CMem } {
+        let g = Gpu.open(new_instance()?, .None)?
+        defer Gpu.release(move g)
+        assert g.error_count() == 0
+        let bad = g.shader("bad", "this is not wgsl")?
+        assert g.error_count() == 1
+        Api.shader_module_release(bad)
+    }
+}
+
+// An extern op's signature is only fully checked where it is called, so call the ops that nothing else does.
+test "the remaining offscreen calls run without validation errors" {
+    provide { std.Unsafe, Api, CMem } {
+        let g = Gpu.open(new_instance()?, .None)?
+        defer Gpu.release(move g)
+        let m = Mem.new()
+        defer Mem.free(move m)
+        let limits = m.alloc<Limits>(2)
+        assert Api.adapter_get_limits(g.adapter, limits) == Status.SUCCESS
+        assert limits.read().max_texture_dimension2_d >= 8192
+        assert Api.device_get_limits(g.device, limits) == Status.SUCCESS
+        assert limits.read().max_bind_groups >= 4
+
+        let .Some(sampler) = Api.device_create_sampler(g.device, .Some(SamplerDescriptor {
+            mag_filter: FilterMode.LINEAR
+        })) else { return }
+        Api.sampler_release(sampler)
+
+        let usage = BufferUsage.COPY_SRC | BufferUsage.COPY_DST
+        let a = g.buffer("a", usage, 16)?
+        let b = g.buffer("b", usage, 16)?
+        assert Api.buffer_get_size(a) == 16
+        Api.queue_write_buffer(g.queue, a, 0, b"0123456789abcdef")
+        g.write_u32(a, 0, [1, 2, 3, 4])
+
+        let t = g.texture_2d("t", TextureUsage.RENDER_ATTACHMENT | TextureUsage.COPY_SRC | TextureUsage.COPY_DST, TextureFormat.RGBA8_UNORM, 4, 2)?
+        assert Api.texture_get_width(t) == 4 && Api.texture_get_height(t) == 2
+        assert Api.texture_get_format(t) == TextureFormat.RGBA8_UNORM
+        let texels: Vec<u8> = Vec.filled(32, 9)
+        Api.queue_write_texture(g.queue, TexelCopyTextureInfo { texture: t, aspect: TextureAspect.ALL }, texels,
+            TexelCopyBufferLayout { bytes_per_row: 16, rows_per_image: 2 }, Extent3D { width: 4, height: 2 })
+        assert g.read_pixels(t, 4, 2)? == texels
+
+        let e = g.encoder()?
+        Api.command_encoder_copy_buffer_to_buffer(e, a, 0, b, 0, 16)
+        let view = texture_view(t)?
+        let pass = begin_clear_pass(e, view, .None, Color { r: 1.0, a: 1.0 })?
+        Api.render_pass_encoder_set_viewport(pass, 0.0, 0.0, 4.0, 2.0, 0.0, 1.0)
+        Api.render_pass_encoder_set_scissor_rect(pass, 0, 0, 2, 2)
+        Api.render_pass_encoder_set_blend_constant(pass, Color { r: 0.5 })
+        end_pass(pass)
+        g.submit(e)?
+        assert g.read_pixels(t, 4, 2)?[0..4] == [255, 0, 0, 255]
+        assert g.error_count() == 0
+        Api.texture_view_release(view)
+        Api.texture_destroy(t)
+        Api.texture_release(t)
+        Api.buffer_destroy(a)
+        Api.buffer_release(a)
+        Api.buffer_release(b)
+        Api.device_destroy(g.device)
+    }
+}

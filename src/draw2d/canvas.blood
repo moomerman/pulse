@@ -1,0 +1,133 @@
+/// 2D drawing in two halves: a `Canvas` collects shapes as triangles on the CPU, and a `Renderer`
+/// (renderer.blood) draws one canvas into a texture view, which may belong to a window or not.
+namespace draw2d
+
+/// sRGB-encoded with straight (not premultiplied) alpha; channels are 0 to 1, as in CSS.
+@derive(Copy, Eq, Show)
+pub struct Color { r: f32, g: f32, b: f32, a: f32 = 1.0 }
+
+/// `Color.hex(0xff8000)` is an opaque orange.
+pub fn Color.hex(rgb: u32) -> Color {
+    Color {
+        r: ((rgb >> 16) & 255).to_f32() / 255.0
+        g: ((rgb >> 8) & 255).to_f32() / 255.0
+        b: (rgb & 255).to_f32() / 255.0
+    }
+}
+pub fn Color.with_alpha(c: Color, a: f32) -> Color { Color { a, ..c } }
+
+@derive(Copy, Eq, Show)
+pub struct Vec2 { x: f32, y: f32 }
+
+/// x, y, r, g, b, a
+pub const FLOATS_PER_VERTEX: u64 = 6
+
+/// One frame's shapes, drawn in call order. Coordinates are points: origin top left, y down, and
+/// `width` by `height` always fills the target, however many pixels that has.
+pub struct Canvas {
+    pub width: f32
+    pub height: f32
+    pub clear: Color
+    priv vertices: Vec<f32>
+    priv indices: Vec<u32>
+}
+
+pub fn Canvas.new() -> Canvas {
+    Canvas { width: 1.0, height: 1.0, clear: Color { r: 0.0, g: 0.0, b: 0.0 }, vertices: [], indices: [] }
+}
+
+/// Starts a frame: forgets the previous shapes but keeps their memory.
+pub fn Canvas.begin(mut c: Canvas, width: f32, height: f32, clear: Color) {
+    c.width = width
+    c.height = height
+    c.clear = clear
+    c.vertices.clear()
+    c.indices.clear()
+}
+
+pub fn Canvas.vertex_count(c: Canvas) -> u64 { c.vertices.len() / FLOATS_PER_VERTEX }
+
+/// Appends a vertex and returns its index.
+priv fn vertex(mut c: Canvas, p: Vec2, color: Color) -> u32 {
+    let i = c.vertex_count().to_u32()
+    c.vertices.push(p.x)
+    c.vertices.push(p.y)
+    c.vertices.push(color.r)
+    c.vertices.push(color.g)
+    c.vertices.push(color.b)
+    c.vertices.push(color.a)
+    i
+}
+
+priv fn face(mut c: Canvas, i: u32, j: u32, k: u32) {
+    c.indices.push(i)
+    c.indices.push(j)
+    c.indices.push(k)
+}
+
+pub fn Canvas.triangle(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, color: Color) {
+    let i = vertex(mut c, p, color)
+    let j = vertex(mut c, q, color)
+    let k = vertex(mut c, r, color)
+    face(mut c, i, j, k)
+}
+
+/// A convex quad with corners in order around the edge: `p` and `q` get `from`, `r` and `s` get `to`.
+pub fn Canvas.quad(mut c: Canvas, p: Vec2, q: Vec2, r: Vec2, s: Vec2, from_color: Color, to_color: Color) {
+    let i = vertex(mut c, p, from_color)
+    let j = vertex(mut c, q, from_color)
+    let k = vertex(mut c, r, to_color)
+    let l = vertex(mut c, s, to_color)
+    face(mut c, i, j, k)
+    face(mut c, i, k, l)
+}
+
+/// `x`, `y` is the top left corner.
+pub fn Canvas.rect(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    c.gradient_rect(x, y, w, h, color, color)
+}
+
+/// Fades from `top` to `bottom`.
+pub fn Canvas.gradient_rect(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, top: Color, bottom: Color) {
+    c.quad(Vec2 { x, y }, Vec2 { x: x + w, y }, Vec2 { x: x + w, y: y + h }, Vec2 { x, y: y + h }, top, bottom)
+}
+
+/// Centred on `center` and turned clockwise on screen by `radians`.
+pub fn Canvas.rotated_rect(mut c: Canvas, center: Vec2, w: f32, h: f32, radians: f32, color: Color) {
+    let (sin, cos) = std.f32.sin_cos(radians)
+    // Half extents along the turned axes.
+    let ux = cos * w / 2.0
+    let uy = sin * w / 2.0
+    let vx = -sin * h / 2.0
+    let vy = cos * h / 2.0
+    c.quad(
+        Vec2 { x: center.x - ux - vx, y: center.y - uy - vy },
+        Vec2 { x: center.x + ux - vx, y: center.y + uy - vy },
+        Vec2 { x: center.x + ux + vx, y: center.y + uy + vy },
+        Vec2 { x: center.x - ux + vx, y: center.y - uy + vy },
+        color, color)
+}
+
+/// A straight segment with square ends. Draws nothing when `p == q`.
+pub fn Canvas.line(mut c: Canvas, p: Vec2, q: Vec2, thickness: f32, color: Color) {
+    let dx = q.x - p.x
+    let dy = q.y - p.y
+    let length = std.f32.hypot(dx, dy)
+    if length == 0.0 { return }
+    let nx = -dy / length * thickness / 2.0
+    let ny = dx / length * thickness / 2.0
+    c.quad(Vec2 { x: p.x + nx, y: p.y + ny }, Vec2 { x: q.x + nx, y: q.y + ny },
+        Vec2 { x: q.x - nx, y: q.y - ny }, Vec2 { x: p.x - nx, y: p.y - ny }, color, color)
+}
+
+/// A triangle fan with enough segments to look round at 2 pixels per point.
+pub fn Canvas.circle(mut c: Canvas, center: Vec2, radius: f32, color: Color) {
+    if radius <= 0.0 { return }
+    let segments = std.f32.clamp(std.f32.sqrt(radius) * 8.0, 12.0, 256.0).to_u32()
+    let hub = vertex(mut c, center, color)
+    for i in 0..segments {
+        let (sin, cos) = std.f32.sin_cos(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let _ = vertex(mut c, Vec2 { x: center.x + cos * radius, y: center.y + sin * radius }, color)
+        face(mut c, hub, hub + 1 + i, hub + 1 + (i + 1) % segments)
+    }
+}
