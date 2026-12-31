@@ -34,6 +34,9 @@ pub enum ToPlayer {
     /// Goes on with this build. With `anew`, the game is made again from its own snapshot even if the build could go on with it as it
     /// is, so that its assets are read again.
     Load { build: Build, anew: bool }
+    /// The game's assets have changed. It gets the new pictures as it is, and is made again from its own snapshot if there is more to
+    /// it than that. Answered like `Load`. The build is for a player that has no game yet.
+    Assets { build: Build }
     Input { event: pulse.Event }
     Play
     Pause
@@ -75,7 +78,7 @@ pub enum State {
     Restored
     /// The new code goes on with it as it was.
     Kept
-    /// Its fields are others now, so it went through its `save` and `load`.
+    /// Its fields are others now, or its assets, so it went through its `save` and `load`.
     Carried
     /// It could not be loaded, so this is a new game.
     Lost { why: str }

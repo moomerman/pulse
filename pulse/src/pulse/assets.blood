@@ -61,6 +61,17 @@ priv fn AssetBundle.put(mut b: AssetBundle, name: str, move contents: Contents) 
     b.files.push(AssetFile { name: name.clone(), contents: move contents })
 }
 
+/// What tells one version of a file from another.
+@derive(Eq)
+priv struct FileDigest { name: str, digest: u64 }
+
+priv fn digests_of(b: AssetBundle) -> Vec<FileDigest> {
+    [FileDigest { name: f.name.clone(), digest: match f.contents {
+        .Bytes { bytes } => std.hash.wyhash(bytes, 0)
+        .Base64 { text } => std.hash.wyhash(std.bytes.of_str(text), 1)
+    } } for f in b.files]
+}
+
 priv fn contents_of(b: AssetBundle, name: str) -> Vec<u8> fails { Error } {
     for f in b.files {
         if f.name != name { continue }
@@ -109,12 +120,16 @@ pub fn Assets.texture(mut a: Assets, name: str, options: TextureOptions = .{}) -
     if std.num.max(pixels.width, pixels.height) > MAX_TEXTURE_SIDE {
         fail image_error("$name: ${pixels.width} by ${pixels.height} pixels are too many for a texture, whose sides have at most $MAX_TEXTURE_SIDE")
     }
-    a.textures.create(pixels, options)
+    let made = a.textures.create(pixels, options)
+    a.textures.files.push(FileTexture { name: name.clone(), texture: made })
+    made
 }
 
 /// The pixels of a PNG file, for something else than one texture of them all.
-pub fn Assets.pixels(a: Assets, name: str) -> Pixels fails { Error } {
-    let bytes = a.read(name)?
+pub fn Assets.pixels(a: Assets, name: str) -> Pixels fails { Error } { pixels_of(a.bundle, name)? }
+
+priv fn pixels_of(b: AssetBundle, name: str) -> Pixels fails { Error } {
+    let bytes = contents_of(b, name)?
     Pixels.from_png(bytes) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
 }
 

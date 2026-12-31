@@ -1,0 +1,162 @@
+/// Sprites: a picture cut into frames, and which of them to show when.
+///
+/// The pixels stay in an ordinary PNG file, and what they mean is in a small one beside it, `bee.sprite`:
+///
+///     {
+///         "image": "bee.png",
+///         "width": 16,
+///         "height": 16,
+///         "hold": { "x": 8, "y": 15 },
+///         "animations": [
+///             { "name": "fly", "frames": [0, 1, 2, 1], "fps": 12 },
+///             { "name": "land", "frames": [2, 3], "loops": false }
+///         ]
+///     }
+namespace pulse
+
+/// Made by `Assets.sprite`. A game keeps it beside its textures, and `draw` draws it with `Canvas.sprite`. Which animation it
+/// plays, and since when, is the game's to know: nothing in here changes.
+pub struct Sprite {
+    priv sheet: Texture
+    /// Of a frame, in pixels.
+    priv width: u32
+    priv height: u32
+    priv hold: Vec2
+    /// None of them has an empty list of frames.
+    priv animations: Vec<Animation>
+}
+
+/// What is in a `.sprite` file. Keys that are not here are for tools, and skipped.
+@derive(std.Json)
+priv struct SpriteFile {
+    /// The PNG file, seen from the folder that this file is in.
+    image: str
+    /// Of a frame, in pixels. Without them it is the whole picture. Frames are counted from 0, row after row from the top left.
+    width: Option<u32> = .None
+    height: Option<u32> = .None
+    /// The point of a frame that `Canvas.sprite` puts where it is told, from the frame's top left corner. The middle, if there is none.
+    hold: Option<Vec2> = .None
+    animations: Vec<Animation> = []
+}
+
+@derive(std.Json)
+priv struct Animation {
+    name: str
+    /// Empty is all of them.
+    frames: Vec<u32> = []
+    fps: f64 = 10.0
+    /// Without this it stays on its last frame.
+    loops: bool = true
+}
+
+/// Makes a sprite from a `.sprite` file and the PNG file that it names, which have to be in the game's list of assets both.
+///
+///     Garden { bee: assets.sprite("bee.sprite")? }
+pub fn Assets.sprite(mut a: Assets, name: str, options: TextureOptions = .{}) -> Sprite fails { Error } {
+    let bytes = a.read(name)?
+    let file = std.json.decode<SpriteFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error("$name: ${e.format_in(bytes)}") }
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    let image = if folder == "" { file.image.clone() } else { "$folder/${file.image}" }
+    let sheet = a.texture(image, options) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+    Sprite.cut(sheet, move file) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+}
+
+priv fn Sprite.cut(sheet: Texture, move file: SpriteFile) -> Sprite fails { Error } {
+    let SpriteFile { image, width, height, hold, animations } = move file
+    let w = width ?? sheet.width
+    let h = height ?? sheet.height
+    if w == 0 || h == 0 || w > sheet.width || h > sheet.height {
+        fail asset_error("a frame of $w by $h pixels does not fit in $image, which has ${sheet.width} by ${sheet.height}")
+    }
+    let count = (sheet.width / w) * (sheet.height / h)
+    for i in 0..animations.len() {
+        let name = animations[i].name.clone()
+        for j in 0..i { if animations[j].name == name { fail asset_error("two animations are called \"$name\"") } }
+        if !(animations[i].fps > 0.0 && std.f64.is_finite(animations[i].fps)) { fail asset_error("the fps of \"$name\" should be more than 0") }
+        for f in animations[i].frames {
+            if f >= count { fail asset_error("\"$name\" shows frame $f, but the last one in $image is ${count - 1}") }
+        }
+        if animations[i].frames.is_empty() { animations[i].frames = [f for f in 0..count] }
+    }
+    Sprite { sheet, width: w, height: h, hold: hold ?? Vec2 { x: w.to_f32() / 2.0, y: h.to_f32() / 2.0 }, animations: move animations }
+}
+
+/// Of a frame, in pixels.
+pub fn Sprite.width(s: Sprite) -> u32 { s.width }
+pub fn Sprite.height(s: Sprite) -> u32 { s.height }
+/// The picture with all of the frames.
+pub fn Sprite.texture(s: Sprite) -> Texture { s.sheet }
+
+/// Whether there is an animation of this name.
+pub fn Sprite.has(s: Sprite, play: str) -> bool { s.find(play) is .Some(_) }
+
+/// Seconds from the first frame of an animation to the end of its last, once through. 0 if there is none of this name.
+///
+///     if w.time() - s.landed > g.bee.duration("land") { ... }
+pub fn Sprite.duration(s: Sprite, play: str) -> f64 {
+    let .Some(i) = s.find(play) else { return 0.0 }
+    s.animations[i].frames.len().to_f64() / s.animations[i].fps
+}
+
+priv fn Sprite.find(s: Sprite, play: str) -> Option<u64> {
+    for i in 0..s.animations.len() { if s.animations[i].name == play { return .Some(i) } }
+    .None
+}
+
+pub struct SpriteOptions {
+    /// The name of an animation. `""` is the first in the file, or the first frame if that has none.
+    pub play: view str = ""
+    /// Seconds since it began: `Window.time`, or that less the time when it was started.
+    pub time: f64 = 0.0
+    /// Points for each of its pixels.
+    pub scale: f32 = 1.0
+    /// Multiplies every pixel, as in `ImageOptions`.
+    pub tint: Color = Color.WHITE
+    /// Left for right, about the point that it is held at.
+    pub flip_x: bool = false
+    /// Upside down.
+    pub flip_y: bool = false
+}
+
+/// Draws a sprite so that the point it is held at is at `at`.
+///
+///     c.sprite(g.bee, g.state.bee, play: "fly", time: g.state.time, scale: 3.0, flip_x: g.state.goes_left)
+///
+/// To turn it about that point, draw it at `Vec2.ZERO` in a `transform`. If it has no animation of that name, it is a pink
+/// box, so that somebody notices.
+pub fn Canvas.sprite(mut c: Canvas, s: Sprite, at: Vec2, options: SpriteOptions = .{}) {
+    let area = s.bounds(at, options)
+    let .Some(frame) = frame_of(s, options.play, options.time) else {
+        c.rect(area, MISSING)
+        return
+    }
+    let columns = s.sheet.width / s.width
+    let source = Rect {
+        x: (frame % columns * s.width).to_f32(), y: (frame / columns * s.height).to_f32(), w: s.width.to_f32(), h: s.height.to_f32()
+    }
+    c.image(s.sheet, area, source: .Some(source), tint: options.tint, flip_x: options.flip_x, flip_y: options.flip_y)
+}
+
+priv const MISSING: Color = Color { r: 1.0, g: 0.0, b: 1.0 }
+
+/// The area that `Canvas.sprite` fills with the same arguments, for instance to see whether the mouse is on it.
+pub fn Sprite.bounds(s: Sprite, at: Vec2, options: SpriteOptions = .{}) -> Rect {
+    let w = s.width.to_f32()
+    let h = s.height.to_f32()
+    let x = if options.flip_x { w - s.hold.x } else { s.hold.x }
+    let y = if options.flip_y { h - s.hold.y } else { s.hold.y }
+    Rect { x: at.x - x * options.scale, y: at.y - y * options.scale, w: w * options.scale, h: h * options.scale }
+}
+
+/// Which frame to show. `.None` if there is no animation of this name.
+priv fn frame_of(s: Sprite, play: str, time: f64) -> Option<u32> {
+    if play == "" && s.animations.is_empty() { return .Some(0) }
+    let i = if play == "" { 0u64 } else { s.find(play)? }
+    let count = s.animations[i].frames.len()
+    let n = count.to_f64()
+    // A little more, or a time that is a whole number of frames, but for the last bit, would show the one before.
+    let k = std.f64.floor(time * s.animations[i].fps + 1.0e-6)
+    let k = if s.animations[i].loops { k - std.f64.floor(k / n) * n } else { std.f64.clamp(k, 0.0, n - 1.0) }
+    // Also for times that are no numbers.
+    .Some(s.animations[i].frames[if k > 0.0 { std.num.min(k.to_u64(), count - 1) } else { 0 }])
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws the picture of examples/garden from the text below.
+"""Draws the pictures of examples/garden from the text below. What their frames are is in the .sprite files beside them.
 
 usage: python3 -I tools/draw_garden.py examples/garden/assets
 """
@@ -13,13 +13,27 @@ COLORS = {
     'P': (238, 96, 150, 255), 'p': (255, 170, 200, 255), 'O': (255, 226, 110, 255), 'G': (70, 150, 60, 255), 'g': (44, 104, 48, 255),
 }
 
-# Each 16 by 16, side by side.
-BEE = """
+# Frames of 16 by 16. The bee's wings are up, level and down, above the same body.
+WINGS = ["""
 ................
 .....WW...WW....
 ....WWWW.WWWW...
 ....WWWWWWWWW...
 .....WWWWWWW....
+""", """
+................
+................
+...WWWW..WWWW...
+...WWWWWWWWWWW..
+.....WWWWWWW....
+""", """
+................
+................
+................
+..WWWWW.WWWWWW..
+...WWWWWWWWWWW..
+"""]
+BODY = """
 ...KKKKKKKKK....
 ..KYYKKYYKKYKK..
 .KYYYKKYYKKYYYK.
@@ -70,19 +84,25 @@ FLOWER = """
 """
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    sprites = [text.strip('\n').split('\n') for text in (BEE, BUD, FLOWER)]
-    assert all(len(rows) == 16 and all(len(row) == 16 for row in rows) for rows in sprites)
-    data = b''.join(b'\0' + b''.join(bytes(COLORS[c]) for rows in sprites for c in rows[y]) for y in range(16))
+def png(frames):
+    """A PNG file with these side by side."""
+    frames = [text.split() for text in frames]
+    assert all(len(rows) == 16 and all(len(row) == 16 for row in rows) for rows in frames)
+    data = b''.join(b'\0' + b''.join(bytes(COLORS[c]) for rows in frames for c in rows[y]) for y in range(16))
 
     def chunk(kind, body):
         return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
-    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 48, 16, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(data, 9)) + chunk(b'IEND', b'')
+    header = struct.pack('>IIBBBBB', 16 * len(frames), 16, 8, 6, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', zlib.compress(data, 9)) + chunk(b'IEND', b'')
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'sprites.png').write_bytes(png)
+    (folder / 'bee.png').write_bytes(png([wings + BODY for wings in WINGS]))
+    (folder / 'flower.png').write_bytes(png([BUD, FLOWER]))
 
 
 main()

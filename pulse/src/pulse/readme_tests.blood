@@ -249,3 +249,52 @@ test "and in a browser" {
         assert pulse.debug.vertices(pulse.debug.web_canvas(.{ assets }, 0) { mut call => web_game(mut call) }) == pulse.debug.vertices(h.draw())
     }
 }
+
+namespace readme.hive
+
+priv const BEE: str = """
+{
+    "image": "bee.png",
+    "width": 16,
+    "height": 16,
+    "hold": { "x": 8, "y": 15 },
+    "animations": [
+        { "name": "fly", "frames": [0, 1, 2, 1], "fps": 12 },
+        { "name": "land", "frames": [2, 3], "loops": false }
+    ]
+}
+"""
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }]
+
+pub struct Hive { bee: pulse.Sprite, time: f64 = 0.0, landed: Option<f64> = .None }
+
+fn Hive.new(mut assets: pulse.Assets) -> Hive fails { pulse.Error } { Hive { bee: assets.sprite("bee.sprite")? } }
+
+fn Hive.update(mut h: Hive, mut w: pulse.Window, _dt: f32) {
+    h.time = w.time()
+    if w.keys.pressed(.Space) { h.landed = .Some(w.time()) }
+}
+
+impl pulse.Game for Hive {
+    fn draw(h: Hive, mut c: pulse.Canvas) {
+        let at = c.bounds().center()
+        if h.landed is .Some(since) {
+            c.sprite(h.bee, at, play: "land", time: h.time - since, scale: 4.0)
+        } else { c.sprite(h.bee, at, play: "fly", time: h.time, scale: 4.0) }
+    }
+}
+
+test "a bee flies, and lands once" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("bee.sprite", std.bytes.of_str(BEE))
+    assets.insert("bee.png", pulse.Pixels.filled(64, 16, [255, 205, 60, 255]).to_png()?)
+    let h = pulse.Headless.new(Hive.new, .{ dt: 0.1, assets })?
+    // Where the frame is on the picture, from its left edge: a quarter for each.
+    let _ = h.run(2, Hive.update)
+    assert pulse.debug.vertices(h.draw())[2] == 0.25
+    h.tap(.Space)
+    let _ = h.run(20, Hive.update)
+    assert pulse.debug.vertices(h.draw())[2] == 0.75 && h.game.bee.duration("land") == 0.2
+}

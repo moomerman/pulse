@@ -25,7 +25,8 @@ Random numbers come from something in `State`, as `dropped` does here: then a te
 `update` changes the game, once for each picture; `dt` is the time since the last one, in seconds. Multiply speeds with it.
 `draw` only draws. It may run at any time, twice, or right after `load`, so it never changes anything or decides anything.
 Units are points, with y down, and `Vec2`, `Rect` and `dt` are `f32`. `Window.time` is an `f64`.
-A new file in `assets/` goes in `ASSETS` too, by its name. Only PNG pictures can be drawn. The editor reads assets again with Reload (F5).
+A new file in `assets/` goes in `ASSETS` too, by its name. Only PNG pictures can be drawn. The editor shows a picture as soon as it is saved, and other assets too.
+A picture with frames gets a `.sprite` file beside it: `assets.sprite("cat.sprite")?` in `World.new`, and `c.sprite(g.cat, at, play: "walk", time: g.state.time)` in `draw`. `engine/pulse/src/pulse/sprite.blood` begins with what is in such a file.
 Test rules of the game with `pulse.Headless`, as `src/game_tests.blood` does: send keys, run some updates, look at `h.game.state`.
 
 ## What not to do

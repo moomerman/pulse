@@ -28,6 +28,13 @@ test "a flower that is planted grows, and the bee collects its nectar" {
     }
 }
 
+test "every animation that it plays is there" {
+    provide { std.sys.Host } {
+        let g = played()?.game
+        assert g.bee.has("fly") && g.flower.has("bud") && g.flower.has("bloom")
+    }
+}
+
 test "what is saved is all there is to it" {
     provide { std.sys.Host } {
         let h = played()?

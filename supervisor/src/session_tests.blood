@@ -7,8 +7,9 @@
 namespace supervisor
 
 priv const MEADOW: [u8; 4] = [0x2c, 0x5a, 0x34, 255]
-/// Of the bee in examples/garden/assets/sprites.png, in the middle, and one pixel up and down from there.
+/// Of the bee in examples/garden/assets/bee.png, in the middle, and one pixel up and down from there.
 priv const BEE: [u8; 4] = [255, 205, 60, 255]
+priv const BLUE: [u8; 4] = [40, 90, 250, 255]
 priv const SOURCE: str = "garden/src/game.blood"
 
 /// A workspace with a copy of the garden, and a player.
@@ -17,9 +18,9 @@ linear struct Bench { dir: std.r#test.TempDir, root: str, original: str }
 /// What a snapshot is made of, seen from outside.
 @derive(std.Json)
 priv struct Envelope { time: f64, frame: u64, game: str }
-@derive(std.Json)
+@derive(Eq, std.Json)
 priv struct State { bee: pulse.Vec2, flowers: Vec<Flower>, nectar: u32, pollen: Option<u64> = .None }
-@derive(std.Json)
+@derive(Eq, std.Json)
 priv struct Flower { at: pulse.Vec2, age: f32 }
 
 /// What is missing, or "".
@@ -208,12 +209,36 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         assert carried.pollen == .Some(7) && carried.bee == kept.bee && carried.flowers.len() == 1 && frame(s) == m + 1
         assert color(s, carried.bee) == BEE
 
-        // Its assets are read again when it is reloaded: without them it cannot be, and stays as it is.
-        let art = "${b.root}/garden/assets/sprites.png"
+        // A picture that is saved is in the game at once: not built, not loaded again, and paused as it was.
+        let assets = "${b.root}/garden/assets"
+        let bee = pulse.Pixels.from_png(std.sys.Fs.read("$assets/bee.png")?)?
+        for y in 0..bee.height() { for x in 0..bee.width() { if bee.at(x, y) == BEE { bee.set(x, y, BLUE) } } }
+        let yellow = std.sys.Fs.read("$assets/bee.png")?
+        std.sys.Fs.write("$assets/bee.png", bee.to_png()?)?
+        until(mut s, "saving a picture to seeing it", { s => color(s, carried.bee) == BLUE })
+        assert s.loaded is .Some(l) && l.state == .Kept && l.number == 3
+        assert s.status() == .Paused && frame(s) == m + 1 && s.pid() == .Some(pid)
+        // One that is half written is told, and the game goes on with the last.
+        std.sys.Fs.write("$assets/bee.png", yellow[0..100].to_vec())?
+        until(mut s, "a damaged picture", { s => s.build is .Failed { .. } })
+        assert s.build is .Failed { text } && text.contains("bee.png") && s.status() == .Paused && color(s, carried.bee) == BLUE
+        std.sys.Fs.write("$assets/bee.png", yellow)?
+        until(mut s, "and whole again", { s => s.build is .Ready { .. } && color(s, carried.bee) == BEE })
+        // For what a `.sprite` file says the game is made again, with the state that it has. The bee is held by a corner now.
+        let sprite = std.sys.Fs.read_text("$assets/bee.sprite")?
+        std.sys.write_text("$assets/bee.sprite", sprite.replace("\"height\": 16,", "\"height\": 16, \"hold\": { \"x\": 16, \"y\": 16 },"))?
+        until(mut s, "saving a sprite to seeing it", { s => color(s, carried.bee) != BEE })
+        assert s.loaded is .Some(l) && l.state == .Carried && l.number == 3
+        assert s.status() == .Paused && frame(s) == m + 1 && state(mut s)? == carried
+        std.sys.write_text("$assets/bee.sprite", sprite)?
+        until(mut s, "and back", { s => color(s, carried.bee) == BEE })
+
+        // Without its assets it cannot be made again, and stays as it is.
+        let art = "$assets/bee.png"
         std.sys.Fs.rename(art, "$art.away")?
         s.reload()
         until(mut s, "a reload that is refused", { s => s.build is .Failed { .. } })
-        assert s.build is .Failed { text } && text.contains("sprites.png") && s.status() == .Paused
+        assert s.build is .Failed { text } && text.contains("bee.png") && s.status() == .Paused
         std.sys.Fs.rename("$art.away", art)?
         s.reload()
         pass(mut s, 300)

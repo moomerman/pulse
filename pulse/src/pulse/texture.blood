@@ -62,10 +62,14 @@ pub struct Textures {
     priv generations: Vec<u32>
     priv commands: Vec<internal.TextureCommand>
     priv bytes: Vec<u8>
+    /// Those that are all of a file, for `Headless.swap_assets`.
+    priv files: Vec<FileTexture>
 }
 
+priv struct FileTexture { name: str, texture: Texture }
+
 priv fn new_textures() -> Textures {
-    let t = Textures { generations: [], commands: [], bytes: [] }
+    let t = Textures { generations: [], commands: [], bytes: [], files: [] }
     let _ = t.create(Pixels.filled(1, 1, [255, 255, 255, 255]))
     t
 }

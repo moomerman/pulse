@@ -68,7 +68,7 @@ priv fn held_of(k: Kept) -> Held { Held { width: k.width, height: k.height, dige
 
 /// Commands that turn the textures of `held` into those of `kept`.
 priv fn changes(held: [Held], generations: [u32], kept: [Kept]) -> Textures {
-    let t = Textures { generations: generations.to_vec(), commands: [], bytes: [] }
+    let t = Textures { generations: generations.to_vec(), commands: [], bytes: [], files: [] }
     for i in 0..std.num.max(held.len(), kept.len()) {
         let old = if i < held.len() { held[i] } else { Held {} }
         let new = if i < kept.len() { held_of(kept[i]) } else { Held {} }

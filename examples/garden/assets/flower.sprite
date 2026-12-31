@@ -1,0 +1,9 @@
+{
+    "image": "flower.png",
+    "width": 16,
+    "height": 16,
+    "animations": [
+        { "name": "bud", "frames": [0] },
+        { "name": "bloom", "frames": [1] }
+    ]
+}

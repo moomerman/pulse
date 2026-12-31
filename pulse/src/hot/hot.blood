@@ -38,6 +38,9 @@ priv enum Op {
     /// Whether this build can use `game` as it is. `output` is 1 or 0.
     Fits
     Free
+    /// Reads the assets again from the folder in `input`, a `str`. `output` is 1 if the game goes on with them, or 0 if it has
+    /// to be made again for that: `pulse.Headless.swap_assets`.
+    Swap
 }
 
 /// The argument of `hot_game`. The handles are of boxes in `std.hot`, and 0 is none.
@@ -133,6 +136,17 @@ pub fn handle<G: pulse.Game + std.Storable>(
         }
         .Save => { call.output = boxed(std.json.encode(Snapshot { time: h.window.time, frame: h.window.frame, game: save(h.game) })) }
         .Fits => { call.output = 1 }
+        .Swap => {
+            match move std.hot.try_box_into_inner<str>(input) {
+                .Some(folder) => {
+                    match move (try { h.swap_assets(pulse.AssetBundle.open_in(folder, assets)?)? }) {
+                        .Ok(swapped) => { call.output = if swapped { 1 } else { 0 } }
+                        .Err(e) => { done = call.refuse(e.message) }
+                    }
+                }
+                .None => { done = call.refuse(OTHER_VERSION) }
+            }
+        }
         .Make | .Free => {}
     }
     call.note(h)
