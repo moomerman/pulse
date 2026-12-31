@@ -1,13 +1,21 @@
 namespace glfw
 
-test "window opens with an attached metal layer" {
-    provide { Glfw, Cocoa } {
+// Needs a display: on a headless Linux machine run the tests under `xvfb-run`.
+test "a window opens at the size asked for, with a handle to draw on" {
+    provide { Glfw, Cocoa, LinuxDesktop, Win32 } {
         let win = Window.open(320, 240, c"glfw test")?
         defer Window.close(move win)
-        let layer = win.metal_layer()?
-        assert layer.raw_ptr() != 0
+        match win.native()? {
+            .Metal { layer } => { assert std.os.target() is .MacOs && layer != 0 }
+            .Xlib { display, window } => { assert std.os.target() is .Linux && display != 0 && window != 0 }
+            .Wayland { display, surface } => { assert std.os.target() is .Linux && display != 0 && surface != 0 }
+            .Win32 { hinstance, hwnd } => { assert std.os.target() is .Windows && hinstance != 0 && hwnd != 0 }
+        }
         assert win.size() == Size { width: 320, height: 240 }
-        assert win.framebuffer_size().width.to_f64() == 320.0 * Cocoa.contents_scale(layer)
+        let x: f32 = 0.0
+        let y: f32 = 0.0
+        Glfw.get_window_content_scale(win.ptr, mut x, mut y)
+        assert win.framebuffer_size().width.to_f64() == 320.0 * x.to_f64()
         win.poll()
         assert !win.should_close()
         win.request_close()

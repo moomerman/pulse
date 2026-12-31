@@ -1,0 +1,104 @@
+/// Everything that differs between operating systems about a GLFW window: the handles a graphics API
+/// needs to draw into it, and Cocoa's autorelease pool.
+///
+/// Each `extern service` exists only on its own system (`@target`), and is called only from the matching
+/// branch of a `match std.os.target()`, which the compiler prunes on the others. All three can still be
+/// named in `needs` and `provide` everywhere.
+namespace glfw
+
+@derive(Copy) @repr(transparent) pub struct ObjcClass { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct NSWindow { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct NSView { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct PoolToken { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct MetalLayer { priv raw: u64 }
+
+@target(os: "macos")
+pub extern service Cocoa {
+    fn get_cocoa_window(w: WindowPtr) -> Option<NSWindow> = "glfwGetCocoaWindow"
+    fn pool_push() -> PoolToken = "objc_autoreleasePoolPush"
+    fn pool_pop(token: PoolToken) = "objc_autoreleasePoolPop"
+    @objc_class("CAMetalLayer") fn metal_layer_class() -> ObjcClass
+    @objc("layer") fn new_layer(cls: ObjcClass) -> Option<MetalLayer>
+    @objc("contentView") fn content_view(w: NSWindow) -> Option<NSView>
+    @objc("backingScaleFactor") fn backing_scale(w: NSWindow) -> f64
+    @objc("setWantsLayer:") fn set_wants_layer(v: NSView, on: bool)
+    @objc("setLayer:") fn set_layer(v: NSView, layer: MetalLayer)
+    @objc("setContentsScale:") fn set_contents_scale(l: MetalLayer, scale: f64)
+}
+
+/// These return 0 when GLFW is running on the other of its two Linux platforms.
+@target(os: "linux")
+pub extern service LinuxDesktop {
+    fn get_x11_display() -> u64 = "glfwGetX11Display"
+    fn get_x11_window(w: WindowPtr) -> u64 = "glfwGetX11Window"
+    fn get_wayland_display() -> u64 = "glfwGetWaylandDisplay"
+    fn get_wayland_window(w: WindowPtr) -> u64 = "glfwGetWaylandWindow"
+}
+
+@target(os: "windows")
+pub extern service Win32 {
+    fn get_win32_window(w: WindowPtr) -> u64 = "glfwGetWin32Window"
+    /// `.None` gives the running program's own `HINSTANCE`.
+    fn get_module_handle(name: Option<std.ffi.Ptr<u16>>) -> u64 = "GetModuleHandleW"
+}
+
+/// The raw handles behind a window. They are valid until `Window.close`.
+@derive(Copy, Eq, Show)
+pub enum NativeWindow {
+    /// `CAMetalLayer *`, retained by the window's content view.
+    Metal { layer: u64 }
+    /// `Display *` and `Window`.
+    Xlib { display: u64, window: u64 }
+    /// `wl_display *` and `wl_surface *`.
+    Wayland { display: u64, surface: u64 }
+    /// `HINSTANCE` and `HWND`.
+    Win32 { hinstance: u64, hwnd: u64 }
+}
+
+/// Call once per window: on macOS this installs a fresh `CAMetalLayer` on the content view.
+pub fn Window.native(w: Window) -> NativeWindow needs { Glfw, Cocoa, LinuxDesktop, Win32 } fails { GlfwError } {
+    let platform = Glfw.get_platform()
+    match std.os.target() {
+        .MacOs => {
+            let pool = Cocoa.pool_push()
+            defer Cocoa.pool_pop(pool)
+            let .Some(ns) = Cocoa.get_cocoa_window(w.ptr) else { fail GlfwError.NoNativeWindow { platform } }
+            let .Some(view) = Cocoa.content_view(ns) else { fail GlfwError.NoNativeWindow { platform } }
+            let .Some(layer) = Cocoa.new_layer(Cocoa.metal_layer_class()) else { fail GlfwError.NoNativeWindow { platform } }
+            Cocoa.set_contents_scale(layer, Cocoa.backing_scale(ns))
+            Cocoa.set_layer(view, layer)
+            Cocoa.set_wants_layer(view, true)
+            NativeWindow.Metal { layer: layer.raw }
+        }
+        .Linux => {
+            if platform == PLATFORM_WAYLAND {
+                let display = LinuxDesktop.get_wayland_display()
+                let surface = LinuxDesktop.get_wayland_window(w.ptr)
+                if display == 0 || surface == 0 { fail GlfwError.NoNativeWindow { platform } }
+                return NativeWindow.Wayland { display, surface }
+            }
+            if platform != PLATFORM_X11 { fail GlfwError.NoNativeWindow { platform } }
+            let display = LinuxDesktop.get_x11_display()
+            let window = LinuxDesktop.get_x11_window(w.ptr)
+            if display == 0 || window == 0 { fail GlfwError.NoNativeWindow { platform } }
+            NativeWindow.Xlib { display, window }
+        }
+        .Windows => {
+            let hinstance = Win32.get_module_handle(.None)
+            let hwnd = Win32.get_win32_window(w.ptr)
+            if hinstance == 0 || hwnd == 0 { fail GlfwError.NoNativeWindow { platform } }
+            NativeWindow.Win32 { hinstance, hwnd }
+        }
+        .Wasm => fail GlfwError.NoNativeWindow { platform }
+    }
+}
+
+/// Metal hands out autoreleased objects, which pile up unless each trip round the frame loop has a pool
+/// of its own. Pair with `frame_pool_pop`; both do nothing except on macOS.
+pub fn frame_pool_push() -> Option<PoolToken> needs { Cocoa } {
+    if std.os.target() is .MacOs { .Some(Cocoa.pool_push()) } else { .None }
+}
+
+pub fn frame_pool_pop(pool: Option<PoolToken>) needs { Cocoa } {
+    if std.os.target() is .MacOs { if pool is .Some(token) { Cocoa.pool_pop(token) } }
+}

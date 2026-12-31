@@ -940,6 +940,24 @@ pub struct SurfaceSourceMetalLayer {
     metal_layer: u64 = 0
 }
 @derive(Copy) @repr(C)
+pub struct SurfaceSourceXlibWindow {
+    chain: ChainedStruct = ChainedStruct { s_type: 6 }
+    display: u64 = 0
+    window: u64 = 0
+}
+@derive(Copy) @repr(C)
+pub struct SurfaceSourceWaylandSurface {
+    chain: ChainedStruct = ChainedStruct { s_type: 7 }
+    display: u64 = 0
+    surface: u64 = 0
+}
+@derive(Copy) @repr(C)
+pub struct SurfaceSourceWindowsHWND {
+    chain: ChainedStruct = ChainedStruct { s_type: 5 }
+    hinstance: u64 = 0
+    hwnd: u64 = 0
+}
+@derive(Copy) @repr(C)
 pub struct SurfaceCapabilities {
     next_in_chain: std.ffi.Ptr<ChainedStruct> = std.ffi.Ptr.null<ChainedStruct>()
     usages: u64 = 0x0

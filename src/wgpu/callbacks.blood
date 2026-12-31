@@ -41,21 +41,21 @@ pub fn on_map(status: u32, move message: StringView, ud1: u64, ud2: u64) {
 }
 
 /// Writes `<title><message>\n` to stderr straight from C memory.
-priv fn complain(title: std.ffi.CStr, msg: StringView) needs { std.Unsafe, CMem } {
+priv fn complain(title: std.ffi.CStr, msg: StringView) needs { std.Unsafe, CMem, DarwinWrite, LinuxWrite, WindowsWrite } {
     let t = std.ffi.Ptr.from_raw<u8>(title.as_ptr())
-    let _ = CMem.write_raw(2, t, CMem.strlen(t))
+    write_stderr(t, CMem.strlen(t))
     if !msg.data.is_null() {
         let n = if msg.length == STRLEN { CMem.strlen(msg.data) } else { msg.length }
-        let _ = CMem.write_raw(2, msg.data, n)
+        write_stderr(msg.data, n)
     }
     let nl = std.ffi.Ptr.from_raw<u8>((c"\n").as_ptr())
-    let _ = CMem.write_raw(2, nl, 1)
+    write_stderr(nl, 1)
 }
 
 /// `device` is a `WGPUDevice const*`.
 @c_fn("blood_wgpu_on_lost")
 pub fn on_lost(device: u64, reason: u32, move message: StringView, ud1: u64, ud2: u64) {
-    provide { std.Unsafe, CMem } {
+    provide { std.Unsafe, CMem, DarwinWrite, LinuxWrite, WindowsWrite } {
         // Destroyed (2) and CallbackCancelled (3) are the normal end of a device.
         if reason == DeviceLostReason.DESTROYED || reason == DeviceLostReason.CALLBACK_CANCELLED { return }
         complain(c"wgpu device lost: ", message)
@@ -70,7 +70,7 @@ pub fn on_lost(device: u64, reason: u32, move message: StringView, ud1: u64, ud2
 
 @c_fn("blood_wgpu_on_error")
 pub fn on_error(device: u64, kind: u32, move message: StringView, ud1: u64, ud2: u64) {
-    provide { std.Unsafe, CMem } {
+    provide { std.Unsafe, CMem, DarwinWrite, LinuxWrite, WindowsWrite } {
         complain(if kind == ErrorType.VALIDATION { c"wgpu validation error: " } else { c"wgpu error: " }, message)
         if ud1 != 0 {
             let p = std.ffi.MutPtr.from_raw<ErrorCount>(ud1)

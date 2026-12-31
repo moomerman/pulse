@@ -1,0 +1,96 @@
+/// The scene as a WebAssembly module, for web/host.js to draw with the browser's WebGPU.
+///
+/// The module imports nothing. The host asks for a frame, reads how big it is, and has it copied into
+/// buffers the host allocated with `blood_alloc`. So one `package.blood` serves both builds, and tests
+/// can call the exports natively.
+///
+///     blood build web.open --target wasm32-unknown-unknown --emit cdylib -o web/scene.wasm
+namespace web
+
+/// What the host needs to build the pipeline. host.js reads this by offset: every field is a `u32`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Setup {
+    /// Bytes of WGSL that `web_shader` copies.
+    shader_bytes: u32 = 0
+    vertex_stride: u32 = 0
+    position_offset: u32 = 0
+    color_offset: u32 = 0
+    uniform_bytes: u32 = 0
+    samples: u32 = 0
+}
+
+/// The frame `web_frame` just made. host.js reads this by offset: every field is four bytes.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Frame {
+    /// Lengths of the arrays that `web_copy` fills: `f32`s and `u32`s.
+    vertex_floats: u32 = 0
+    index_count: u32 = 0
+    clear_r: f32 = 0.0
+    clear_g: f32 = 0.0
+    clear_b: f32 = 0.0
+    clear_a: f32 = 0.0
+}
+
+@export("web_setup")
+pub fn setup(mut out: Setup) {
+    out = Setup {
+        shader_bytes: draw2d.WGSL.len().to_u32()
+        vertex_stride: draw2d.VERTEX_STRIDE.to_u32()
+        position_offset: draw2d.POSITION_OFFSET.to_u32()
+        color_offset: draw2d.COLOR_OFFSET.to_u32()
+        uniform_bytes: draw2d.UNIFORM_BYTES.to_u32()
+        samples: draw2d.SAMPLES
+    }
+}
+
+/// Copies the UTF-8 WGSL source. False if `out` is not exactly `Setup.shader_bytes` long.
+@export("web_shader")
+pub fn shader(mut out: [u8]) -> bool { copy(std.bytes.of_str(draw2d.WGSL), mut out) }
+
+/// Makes a canvas that lasts between calls, and returns its handle; 0 if there is no room for one.
+@export("web_open")
+pub fn open() -> u64 {
+    match std.hot.try_box_new(draw2d.Canvas.new()) {
+        .Ok(handle) => handle,
+        .Err(_) => 0,
+    }
+}
+
+/// False if `handle` is not open.
+@export("web_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<draw2d.Canvas>(handle) }
+
+/// Draws the scene at `t` seconds (`t >= 0`) for a `width` by `height` point area into the canvas.
+/// False if `handle` is not open.
+@export("web_frame")
+pub fn frame(handle: u64, t: f64, width: f32, height: f32, mut out: Frame) -> bool {
+    let made = std.hot.try_with_box_mut<draw2d.Canvas, Frame>(handle) { mut c =>
+        scene.draw(mut c, width, height, t)
+        Frame {
+            vertex_floats: c.vertices.len().to_u32()
+            index_count: c.indices.len().to_u32()
+            clear_r: c.clear.r, clear_g: c.clear.g, clear_b: c.clear.b, clear_a: c.clear.a
+        }
+    }
+    let .Some(f) = made else { return false }
+    out = f
+    true
+}
+
+/// Copies the last frame: vertices, indices, and the contents of the uniform buffer. False if `handle`
+/// is not open or a length differs from the `Frame`'s (or, for `uniform`, from four).
+@export("web_copy")
+pub fn copy_frame(handle: u64, mut vertices: [f32], mut indices: [u32], mut uniform: [f32]) -> bool {
+    // Taken out and put back: a closure given to `try_with_box` could not write to the parameters.
+    let .Some(c) = std.hot.try_box_take<draw2d.Canvas>(handle) else { return false }
+    let ok = copy(c.vertices, mut vertices) && copy(c.indices, mut indices) && copy(c.screen(), mut uniform)
+    std.hot.box_put(handle, move c)
+    ok
+}
+
+/// False, copying nothing, unless the lengths are equal.
+priv fn copy<T: std.Copy>(src: [T], mut dst: [T]) -> bool {
+    if src.len() != dst.len() { return false }
+    if src.len() > 0 { let _ = std.slice.copy_from(mut dst, src) }
+    true
+}

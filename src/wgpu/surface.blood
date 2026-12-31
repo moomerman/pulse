@@ -5,12 +5,32 @@ namespace wgpu
 /// is no texture this frame. Not an error; try again later.
 pub const SURFACE_OCCLUDED: u32 = 0x0003_0001
 
-/// `metal_layer` is a `CAMetalLayer*`, which must outlive the surface.
+/// `metal_layer` is a `CAMetalLayer *`, which must outlive the surface.
 pub fn surface_from_metal_layer(instance: Instance, metal_layer: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    create_surface(instance, SurfaceSourceMetalLayer { metal_layer })?
+}
+
+/// An Xlib `Display *` and `Window`, which must outlive the surface.
+pub fn surface_from_xlib_window(instance: Instance, display: u64, window: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    create_surface(instance, SurfaceSourceXlibWindow { display, window })?
+}
+
+/// A `wl_display *` and `wl_surface *`, which must outlive the surface.
+pub fn surface_from_wayland_surface(instance: Instance, display: u64, surface: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    create_surface(instance, SurfaceSourceWaylandSurface { display, surface })?
+}
+
+/// A Win32 `HINSTANCE` and `HWND`, which must outlive the surface.
+pub fn surface_from_windows_hwnd(instance: Instance, hinstance: u64, hwnd: u64) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
+    create_surface(instance, SurfaceSourceWindowsHWND { hinstance, hwnd })?
+}
+
+/// `source` is one of the `SurfaceSource*` structs, which all start with a chain header.
+priv fn create_surface<T: std.Copy>(instance: Instance, source: T) -> Surface needs { std.Unsafe, Api, CMem } fails { GpuError } {
     let m = Mem.new()
     defer Mem.free(move m)
-    let source = m.one(SurfaceSourceMetalLayer { metal_layer })
-    need(Api.instance_create_surface(instance, SurfaceDescriptor { next_in_chain: chain(source) }), "create_surface")?
+    let p = m.one<T>(source)
+    need(Api.instance_create_surface(instance, SurfaceDescriptor { next_in_chain: chain(p) }), "create_surface")?
 }
 
 /// `prefer` if the surface supports it, else the first format it lists.

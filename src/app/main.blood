@@ -127,11 +127,20 @@ fn format_name(format: u32) -> str {
     "format $format"
 }
 
-fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, wgpu.Api, wgpu.CMem, glfw.Glfw, glfw.Cocoa } fails { wgpu.GpuError, glfw.GlfwError, std.sys.IoError } {
+fn surface_for(instance: wgpu.Instance, native: glfw.NativeWindow) -> wgpu.Surface needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
+    match native {
+        .Metal { layer } => wgpu.surface_from_metal_layer(instance, layer)?
+        .Xlib { display, window } => wgpu.surface_from_xlib_window(instance, display, window)?
+        .Wayland { display, surface } => wgpu.surface_from_wayland_surface(instance, display, surface)?
+        .Win32 { hinstance, hwnd } => wgpu.surface_from_windows_hwnd(instance, hinstance, hwnd)?
+    }
+}
+
+fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, wgpu.Api, wgpu.CMem, glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32 } fails { wgpu.GpuError, glfw.GlfwError, std.sys.IoError } {
     let win = glfw.Window.open(WIDTH.to_i32(), HEIGHT.to_i32(), c"blood wgpu")?
     defer glfw.Window.close(move win)
     let instance = wgpu.new_instance()?
-    let surface = wgpu.surface_from_metal_layer(instance, win.metal_layer()?.raw_ptr())?
+    let surface = surface_for(instance, win.native()?)?
     let g = wgpu.Gpu.open(instance, .Some(surface))?
     defer wgpu.Gpu.release(move g)
     defer wgpu.drop_surface(surface)
@@ -149,9 +158,8 @@ fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, wgpu.Api, wgpu.CMem, 
     while !win.should_close() {
         if o.frames is .Some(n) { if turns >= n { break } }
         turns += 1
-        // Metal hands out autoreleased objects; without a pool per frame they would pile up.
-        let pool = glfw.Cocoa.pool_push()
-        defer glfw.Cocoa.pool_pop(pool)
+        let pool = glfw.frame_pool_push()
+        defer glfw.frame_pool_pop(pool)
         win.poll()
         if win.key_down(glfw.KEY_ESCAPE) { win.request_close() }
         if o.resize_test && turns % 30 == 0 { win.resize(500 + (turns * 7 % 400).to_i32(), 400 + (turns * 3 % 300).to_i32()) }
@@ -180,7 +188,7 @@ fn windowed(o: Options) needs { std.sys.Stdio, std.Unsafe, wgpu.Api, wgpu.CMem, 
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        provide { std.Unsafe, wgpu.Api, wgpu.CMem, glfw.Glfw, glfw.Cocoa } {
+        provide { std.Unsafe, wgpu.Api, wgpu.CMem, glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32 } {
             try {
                 let o = parse_options(std.os.args())?
                 if o.help {
@@ -212,8 +220,8 @@ pub fn main() -> u8 {
                     std.sys.Stdio.eprintln("wgpu: GLFW could not open a window (error $code)")
                     1
                 }
-                glfw.GlfwError.NoCocoaView | glfw.GlfwError.NoMetalLayer => {
-                    std.sys.Stdio.eprintln("wgpu: could not attach a Metal layer to the window")
+                glfw.GlfwError.NoNativeWindow { platform } => {
+                    std.sys.Stdio.eprintln("wgpu: cannot draw on this GLFW window (platform $platform)")
                     1
                 }
             }

@@ -5,7 +5,24 @@ pub extern service CMem {
     fn calloc(count: u64, size: u64) -> u64 = "calloc"
     fn free(p: u64) = "free"
     fn strlen(p: std.ffi.Ptr<u8>) -> u64 = "strlen"
-    fn write_raw(fd: i32, p: std.ffi.Ptr<u8>, n: u64) -> i64 = "write"
+}
+
+@target(os: "macos")
+priv extern service DarwinWrite { fn write(fd: i32, p: std.ffi.Ptr<u8>, n: u64) -> i64 = "write" }
+@target(os: "linux")
+priv extern service LinuxWrite { fn write(fd: i32, p: std.ffi.Ptr<u8>, n: u64) -> i64 = "write" }
+// The Windows C runtime has its own name and types for it.
+@target(os: "windows")
+priv extern service WindowsWrite { fn write(fd: i32, p: std.ffi.Ptr<u8>, n: u32) -> i32 = "_write" }
+
+/// Writes C memory to stderr as it is. For callbacks, which have no `std.sys.Stdio`.
+priv fn write_stderr(p: std.ffi.Ptr<u8>, n: u64) needs { DarwinWrite, LinuxWrite, WindowsWrite } {
+    match std.os.target() {
+        .MacOs => { let _ = DarwinWrite.write(2, p, n) }
+        .Linux => { let _ = LinuxWrite.write(2, p, n) }
+        .Windows => { let _ = WindowsWrite.write(2, p, n.to_u32()) }
+        .Wasm => {}
+    }
 }
 
 /// Owns the C memory that descriptors point into. Blood has no address-of operator, so anything a

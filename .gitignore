@@ -7,7 +7,9 @@
 *.o
 *.obj
 /wgpu
-# wgpu-native release files; fetch with tools/fetch_wgpu.sh
+# wgpu-native and GLFW; fetch with tools/fetch_native.sh
 /vendor/
 # rendered snapshots
 *.ppm
+# the browser build (see README.md)
+/web/*.wasm

@@ -1,21 +1,5 @@
 namespace draw2d
 
-/// 4x multisampling gives every shape smooth edges; WebGPU guarantees it for the 8-bit colour formats.
-const SAMPLES: u32 = 4
-
-const WGSL: str = r#"
-struct Screen { size: vec2f, pad: vec2f }
-@group(0) @binding(0) var<uniform> screen: Screen;
-struct VsOut { @builtin(position) pos: vec4f, @location(0) color: vec4f }
-
-// Points, origin top left, y down -> clip space, y up.
-@vertex fn vs_main(@location(0) pos: vec2f, @location(1) color: vec4f) -> VsOut {
-    let ndc = pos / screen.size * 2.0 - 1.0;
-    return VsOut(vec4f(ndc.x, -ndc.y, 0.0, 1.0), color);
-}
-@fragment fn fs_main(in: VsOut) -> @location(0) vec4f { return in.color; }
-"#
-
 /// Where a canvas is drawn: a window's surface texture or an offscreen one. Sizes are pixels.
 @derive(Copy)
 pub struct Target { view: wgpu.TextureView, width: u32, height: u32 }
@@ -44,15 +28,15 @@ pub linear struct Renderer {
 pub fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, wgpu.Api, wgpu.CMem } fails { wgpu.GpuError } {
     let shader = g.shader("draw2d", WGSL)?
     errdefer wgpu.Api.shader_module_release(shader)
-    let layout = g.uniform_layout(wgpu.ShaderStage.VERTEX, 16)?
+    let layout = g.uniform_layout(wgpu.ShaderStage.VERTEX, UNIFORM_BYTES)?
     errdefer wgpu.Api.bind_group_layout_release(layout)
-    let uniforms = g.buffer("draw2d screen", wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST, 16)?
+    let uniforms = g.buffer("draw2d screen", wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST, UNIFORM_BYTES)?
     errdefer wgpu.Api.buffer_release(uniforms)
-    let group = g.uniform_group(layout, uniforms, 16)?
+    let group = g.uniform_group(layout, uniforms, UNIFORM_BYTES)?
     errdefer wgpu.Api.bind_group_release(group)
-    let pipeline = g.pipeline("draw2d", shader, format, FLOATS_PER_VERTEX * 4, [
-        wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: 0, location: 0 },
-        wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: 8, location: 1 },
+    let pipeline = g.pipeline("draw2d", shader, format, VERTEX_STRIDE, [
+        wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: POSITION_OFFSET, location: 0 },
+        wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: COLOR_OFFSET, location: 1 },
     ], [layout], SAMPLES)?
     errdefer wgpu.Api.render_pipeline_release(pipeline)
     let vertex_bytes: u64 = 65536
@@ -124,7 +108,7 @@ pub fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: Canvas, target: Target) 
         r.indices = bigger
         r.index_bytes = index_bytes * 2
     }
-    g.write_f32(r.uniforms, 0, [c.width, c.height, 0.0, 0.0])
+    g.write_f32(r.uniforms, 0, c.screen())
     if index_bytes > 0 {
         g.write_f32(r.vertices, 0, c.vertices)
         g.write_u32(r.indices, 0, c.indices)

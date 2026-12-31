@@ -1,5 +1,5 @@
 /// A basic 2D scene drawn with wgpu-native in a GLFW window.
-/// `vendor/lib/libwgpu_native.a` comes from tools/fetch_wgpu.sh; GLFW from `brew install glfw`.
+/// The static libraries in `vendor/<os>/lib` come from tools/fetch_native.sh.
 Package {
     name: "wgpu"
     version: "0.1.0"
@@ -8,9 +8,13 @@ Package {
         symbols: [
             "wgpu*",
             "blood_wgpu_*",
+            // exports of src/web, for the browser build
+            "web_*",
             "glfw*",
             // libc, for wgpu.Mem and the callbacks
-            "calloc", "free", "strlen", "write",
+            "calloc", "free", "strlen", "write", "_write",
+            // Win32
+            "GetModuleHandleW",
             // Objective-C runtime, classes and selectors
             "objc_autoreleasePoolPush",
             "objc_autoreleasePoolPop",
@@ -20,14 +24,23 @@ Package {
             "setWantsLayer:",
             "setLayer:",
             "setContentsScale:",
-            "contentsScale",
             "backingScaleFactor",
         ]
         macos: Link {
-            libs: ["wgpu_native", "glfw"]
-            lib_dirs: ["vendor/lib"]
-            ld_flags: ["-L/opt/homebrew/lib"]
-            frameworks: ["Cocoa", "Metal", "QuartzCore", "Foundation", "CoreFoundation"]
+            libs: ["wgpu_native", "glfw3"]
+            lib_dirs: ["vendor/macos/lib"]
+            frameworks: ["Cocoa", "Metal", "QuartzCore", "Foundation", "CoreFoundation", "IOKit"]
+        }
+        // GLFW loads the X11 or Wayland client libraries, and wgpu-native loads Vulkan, when they start.
+        linux: Link {
+            libs: ["wgpu_native", "glfw3", "m", "dl"]
+            lib_dirs: ["vendor/linux/lib"]
+            ld_flags: ["-pthread"]
+        }
+        // Never run on Windows: see the README.
+        windows: Link {
+            libs: ["wgpu_native", "glfw3", "user32", "gdi32", "shell32", "ntdll", "userenv"]
+            lib_dirs: ["vendor/windows/lib"]
         }
     }
 }

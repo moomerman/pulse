@@ -4,3 +4,7 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 `blood check` does not link: also run `blood build -o wgpu` after touching bindings or `package.blood`.
 Never run the windowed app without `--frames N`; to look at the scene use `blood run -- --snapshot out.ppm --time T`.
 `src/wgpu/sys.blood` and `src/wgpu/layout_tests.blood` are generated (see README.md).
+Platform code: `@target(os: ...)` on the `extern service`, called only inside `match std.os.target()`; `blood check` misses mistakes there for other systems, so also run `blood build --target windows-x64 --emit ir -o DIR` and the same for `linux-x64`.
+`vendor/<os>/lib` must hold only static libraries: beside a `.dylib` or `.so` of the same name the linker picks that. After changing links, check `otool -L wgpu` lists only `/System` and `/usr/lib`.
+After touching `src/scene`, `src/draw2d` or `src/web`, also build the browser version (see README.md). `web/host.js` reads `Setup` and `Frame` from `src/web/web.blood` by offset. Never add a `common` link with linker flags: it would apply to the wasm build too.
+On Linux without a display, run the tests with `xvfb-run`.

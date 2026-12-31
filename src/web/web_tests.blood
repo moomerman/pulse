@@ -1,0 +1,61 @@
+namespace web
+
+test "a frame is the native canvas, value for value" {
+    let handle = open()
+    assert handle != 0
+    let previous: Vec<f32> = []
+    for t in [0.0f64, 1.5, 3600.25] {
+        // What app.main gives to the native renderer.
+        let c = draw2d.Canvas.new()
+        scene.draw(mut c, 800.0, 600.0, t)
+
+        let f = Frame {}
+        assert frame(handle, t, 800.0, 600.0, mut f)
+        assert f.vertex_floats.to_u64() == c.vertices.len() && f.vertex_floats > 0
+        assert f.index_count.to_u64() == c.indices.len() && f.index_count > 0
+        assert draw2d.Color { r: f.clear_r, g: f.clear_g, b: f.clear_b, a: f.clear_a } == c.clear
+
+        let vertices = [0.0f32 for _ in 0..f.vertex_floats]
+        let indices = [0u32 for _ in 0..f.index_count]
+        let uniform: [f32; 4] = [9.0, 9.0, 9.0, 9.0]
+        assert copy_frame(handle, mut vertices, mut indices, mut uniform)
+        assert vertices == c.vertices
+        assert indices == c.indices
+        assert uniform == [800.0, 600.0, 0.0, 0.0]
+        assert vertices != previous
+        previous = vertices
+    }
+    assert close(handle)
+}
+
+test "closed handles and wrong lengths are refused" {
+    let handle = open()
+    let f = Frame {}
+    assert frame(handle, 0.0, 800.0, 600.0, mut f)
+    let short: [f32; 3] = [7.0, 7.0, 7.0]
+    let index: [u32; 1] = [7]
+    let uniform: [f32; 4] = [7.0, 7.0, 7.0, 7.0]
+    assert !copy_frame(handle, mut short, mut index, mut uniform)
+    assert short == [7.0, 7.0, 7.0]
+    assert close(handle)
+    assert !close(handle)
+    assert !frame(handle, 0.0, 800.0, 600.0, mut f)
+    assert !frame(0, 0.0, 800.0, 600.0, mut f)
+}
+
+test "setup describes the shared shader and vertex layout" {
+    let s = Setup {}
+    setup(mut s)
+    let text = [0u8 for _ in 0..s.shader_bytes]
+    assert shader(mut text)
+    assert text == std.bytes.of_str(draw2d.WGSL)
+    assert s.vertex_stride.to_u64() == draw2d.FLOATS_PER_VERTEX * 4
+    assert s.samples == 4 && s.uniform_bytes == 16
+    let short: [u8; 2] = [0, 0]
+    assert !shader(mut short)
+}
+
+test "structs have the sizes host.js reads" {
+    assert std.mem.size_of<Setup>() == 24
+    assert std.mem.size_of<Frame>() == 24
+}
