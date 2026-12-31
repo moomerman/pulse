@@ -1,0 +1,84 @@
+namespace editor
+
+priv const OWN_LOOK: str = r##"{ "like": "plain", "font": "Fredoka.ttf", "chosen": "#50A846", "mine": 3, "round": 4, "pictures": [{ "of": "panel", "sprite": "paper.sprite" }] }"##
+
+test "a look keeps what is its own, and writes no more than that" {
+    let d = LookDoc.open("game.look", OWN_LOOK)?
+    let text = d.text()
+    let again = LookDoc.open("game.look", text)?
+    assert again.now.like == "plain" && again.now.round == .Some(4.0) && again.now.lip is .None && text.contains("\"mine\": 3") && again.text() == text
+    assert again.now.pictures == d.now.pictures && !text.contains("paper_shade")
+    assert LookDoc { name: "a.look", now: pulse.Look {} }.text() == "{}\n"
+}
+
+test "a look is changed, undone and put back as it was" {
+    let d = LookDoc.open("game.look", OWN_LOOK)?
+    assert d.change(.Set("ink", "red")) != "" && d.change(.Set("round", "-1")) != "" && d.change(.Set("like", "vellum")) != "" && d.undo.is_empty()
+    assert d.change(.Set("ink", "#ff0000")) == "" && d.now.ink == "#ff0000" && d.unsaved
+    assert d.change(.Plain) == "" && d.now.ink == "" && d.now.chosen == "" && d.now.round is .None && d.now.like == "plain" && d.now.font == "Fredoka.ttf" && d.now.pictures.len() == 1
+    d.step(true)
+    d.step(true)
+    assert d.now.ink == "" && d.now.round == .Some(4.0)
+    d.step(false)
+    assert d.now.ink == "#ff0000"
+}
+
+test "a picture is chosen, changed and taken away" {
+    let d = LookDoc { name: "a.look", now: pulse.Look {} }
+    assert d.change(.Picture(.Button, "button.sprite")) == "" && d.change(.Corner(.Button, "5")) == "" && d.change(.Corner(.Button, "1.5")) != "" && d.change(.Scale(.Button, "2")) == ""
+    assert d.now.pictures == [pulse.LookPicture { of: .Button, sprite: "button.sprite", corner: 5, scale: 2.0 }]
+    // Another sprite has the same corners.
+    assert d.change(.Picture(.Button, "wood.sprite")) == "" && d.now.pictures[0].corner == 5
+    assert d.change(.Picture(.Button, "")) == "" && d.now.pictures.is_empty()
+}
+
+test "every kind of thing is on the sample, and a click finds it" {
+    let things = look_sample("").things
+    for p in LOOK_PARTS { assert std.slice.any(things) { t => part_of_sample(t.name) == .Some(p) } }
+    let spots: Vec<pulse.ScreenSpot> = [pulse.ScreenSpot { area: pulse.Rect { x: t.at.x + 320.0 - t.w / 2.0, y: t.at.y + 240.0 - t.h / 2.0, w: t.w, h: t.h }, middle: t.at, shown: true } for t in things]
+    let l = pulse.ScreenLayout { scale: 1.0, width: SAMPLE_W, height: SAMPLE_H, spots: move spots }
+    assert sample_part_at(pulse.Vec2 { x: 480.0, y: 164.0 }, l) == .Some(.Button)
+    // The slider is above the paper.
+    assert sample_part_at(pulse.Vec2 { x: 170.0, y: 230.0 }, l) == .Some(.Slider) && sample_part_at(pulse.Vec2 { x: 170.0, y: 420.0 }, l) == .Some(.Paper)
+}
+
+test "a picture is drawn as the look is" {
+    for name in pulse.LOOKS { for of in LOOK_PICTURES {
+        let made = draw_look(pulse.Look { like: name.clone() }, of)?
+        assert made.sheet.width() % made.count == 0 && made.animations.len().to_u32() == made.count
+    } }
+    let made = draw_look(pulse.Look {}, .Button)?
+    let w = made.sheet.width() / made.count
+    // The edge at the outside, the face in the middle, and nothing above one that is pressed.
+    assert made.sheet.at(0, 0) == [0x4a, 0x23, 0x18, 255] && made.sheet.at(w / 2, w / 2) == [0xec, 0xc3, 0x82, 255] && made.sheet.at(2 * w + w / 2, 0)[3] == 0
+}
+
+priv const PLAIN_TITLE: str = r#"{ "things": [{ "kind": "text", "text": "Bat" }] }"#
+
+test "a project gets a file for its look, and a sprite for its buttons" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-look")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/assets/menus")?
+        std.sys.Fs.write("$root/assets/menus/title.screen", std.bytes.of_str(PLAIN_TITLE))?
+        let e = Editor { name: "bat", pad: Pad { width: 640.0, height: 480.0 } }
+        let w = Workshop { library: Library { folder: "$root/assets", staging: "$root/out" } }
+        let _ = w.library.look(true)
+        let _ = w.turn_screens(mut e, true)
+        e.do_on_look(.Create)
+        assert w.turn_look(mut e, true) && e.look_doc() is .Some(d) && d.name == "menus/game.look" && d.now.like == "parchment"
+        let title = pulse.ScreenFile.parse(std.sys.Fs.read("$root/assets/menus/title.screen") ?? []) catch { _ => pulse.ScreenFile {} }
+        assert title.look == "game.look" && title.things.len() == 1
+        e.do_on_look(.Draw(.Button))
+        let _ = w.turn_look(mut e, false)
+        assert e.looking.trouble == ""
+        let look = pulse.Look.parse(std.sys.Fs.read("$root/assets/menus/game.look") ?? []) catch { _ => pulse.Look {} }
+        assert look.pictures.len() == 1 && look.pictures[0].sprite == "button.sprite" && (std.sys.Fs.exists(w.library.path("menus/button.png")) ?? false)
+        // What is typed is taken when somebody goes on.
+        e.type_look(look_place("round"), "7")
+        e.do_on_look(.Part(.Bar))
+        assert e.look_doc() is .Some(d) && d.now.round == .Some(7.0) && d.part == .Bar
+        w.close()
+    }
+}

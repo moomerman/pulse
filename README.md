@@ -671,7 +671,7 @@ impl pulse.Game for Night { fn draw(n: Night, mut c: pulse.Canvas) { c.screens(n
 | `slides` | It slides in |
 | `keys` | Keys that do something: `[{ "keys": ["escape", "p"], "pads": ["start"], "left": true, "open": "pause" }]`. `left` is for a player who goes to another window |
 | `area`, `grow` | What has to fit in the window, 640 by 480, and how much larger it gets at most, 2 |
-| `look` | A `.look` file with the `font` and the colours. All screens have that of the first |
+| `look` | How everything looks: [below](#the-look-of-screens). All screens have that of the first that names one |
 
 Everything on it has a `kind`, and may have a `name`. `hold` says what it holds on to, so that it stays in place in every window: `top_left`, `top`, `top_right`, `left`, `middle`, `right`, `bottom_left`, `bottom` or `bottom_right`; `at` is how far from there it is. `only` is for one that is not everywhere: `touch`, `keyboard`, `pad`, `desktop` or `web`.
 
@@ -684,6 +684,32 @@ Everything on it has a `kind`, and may have a `name`. `hold` says what it holds 
 | `picture` | `sprite`, `play`, `scale` |
 | `panel` | Paper to put others on: `w`, `h` |
 | `bar` | How full something is: `value`, `low`, `high`, `w`, `h`, `color`, `color_to`, and a `sprite` that moves along it |
+
+#### The look of screens
+
+Four looks come with Pulse: `"look": "parchment"`, which is there without a word, `"plain"`, `"night sky"` and `"terminal"`. A `.look` file begins with one of them and says what is different:
+
+```json
+{
+    "like": "night sky",
+    "font": "Fredoka.ttf",
+    "chosen": "#50a846",
+    "press_sound": "press.sound",
+    "pictures": [{ "of": "button", "sprite": "button.sprite", "corner": 5, "scale": 3 }]
+}
+```
+
+| A `.look` file | |
+|---|---|
+| `like` | Whatever is left out is as in this one |
+| `font` | A `.ttf` file. Pulse's looks have the font of dots |
+| `ink`, `light`, `outline` | Letters on paper and buttons, and those with an outline, and that |
+| `paper`, `button`, `chosen`, and each with `_shade` | Areas, and their lower edge. `chosen_ink` is for the letters on what is chosen, `ring` goes around it, and `full` is for sliders and bars |
+| `edge`, `line`, `lip`, `round` | The colour of the edge, its width, the height of the shade below, and how round corners are |
+| `choose_sound`, `press_sound` | `.sound` files: when another thing is chosen, and when one is pressed |
+| `pictures` | Sprites instead of areas, `of` a `button`, `panel`, `slider`, `bar`, `switch` or `knob`. `corner` pixels at their edges keep their shape at any size |
+
+What a thing is just now is an animation of its sprite, if there is one of that name: `chosen`, `pressed` and `off` of a button, `full` of a slider or a bar, and `on` of a switch. `c.frame(sprite, area, corner: 5, scale: 3.0)` draws such a picture anywhere else.
 
 The settings `music`, `effects`, `ambience` and `full screen` do what they say. Any other is the game's: `n.screens.is_on("easy")`, or `setting("speed")` for a number. **All of them are [kept](#keeping-things-until-next-time) until next time.**
 
@@ -1407,6 +1433,15 @@ The title, the pause and all other [screens](#screens) of a game are in the list
 
 A screen that opens on top is shown over the first one that leads to it. Texts that the game sets are as the file has them.
 
+#### Their look
+
+Below the screens in the list is their look. Without a file for it, a click makes `game.look`, like the one that the screens have so far. It opens in a tab with everything that can be on a screen, a button in each of its states among it. **Click a thing to change all of its kind.**
+
+- "Like" is the look of Pulse's own that it begins with. A field that is empty is as in that.
+- **"Draw one, from how it looks now"** makes a sprite for the buttons, the paper or whatever is chosen, with an animation for each state, and "Edit pixels" opens it. The number for the corner says how many pixels at its edges keep their shape.
+- What is heard when a player chooses and presses is chosen from the sounds of the project.
+- One of Pulse's looks as it is needs no file. The first screen has a choice for that, "Look of all", when nothing on it is chosen.
+
 ### A project
 
 A project is the folder of a game's package. The editor needs to be told nothing else, because:
@@ -1523,7 +1558,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/shader.blood` | `Shader`: what the comments of a `.wgsl` file say, and `Canvas.shade` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
-| `pulse/src/pulse/screen_file.blood`, `screens.blood`, `screens_draw.blood` | The `.screen` and `.look` files, what is open and what the player does there, and how it looks |
+| `pulse/src/pulse/screen_file.blood`, `look.blood`, `screens.blood`, `screens_draw.blood` | The `.screen` and `.look` files, what is open and what the player does there, and how it looks |
 | `pulse/src/pulse/kept.blood`, `internal/keeper.blood` | What a game remembers, and the file for it |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
 | `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |

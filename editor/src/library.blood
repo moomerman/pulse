@@ -36,6 +36,7 @@ struct Library {
     /// And of `.wgsl` files, with their stamps.
     shaders: Vec<(str, str)> = []
     screens: Vec<ScreenItem> = []
+    looks: Vec<str> = []
     looked: u64 = 0
 }
 
@@ -89,11 +90,14 @@ fn Library.look(mut l: Library, now: bool) -> bool needs { std.sys.Fs } {
     let scenes: Vec<str> = [n.clone() for n in names if n.ends_with(".scene")]
     let other_screens = look_at_screens(mut l, names)
     let other_scenes = scenes != l.scenes
+    let looks: Vec<str> = [n.clone() for n in names if is_look(n)]
+    let other_looks = looks != l.looks
+    l.looks = move looks
     l.scenes = move scenes
     let shaders = [(n.clone(), stamp_of(l.path(n))) for n in names if is_shader(n)]
     let other_shaders = shaders != l.shaders
     l.shaders = move shaders
-    changed || other_screens || other_scenes || other_shaders || before.len() != l.items.len() || former.len() != l.sounds.len()
+    changed || other_screens || other_looks || other_scenes || other_shaders || before.len() != l.items.len() || former.len() != l.sounds.len()
 }
 
 priv fn position(items: [Item], name: str) -> Option<u64> {
@@ -111,7 +115,7 @@ priv fn add_names(mut names: Vec<str>, folder: str, prefix: str, depth: u64) nee
     let entries = std.sys.Fs.list(folder) catch { _ => return }
     for e in entries {
         if e.name.starts_with(".") { continue }
-        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") || e.name.ends_with(".scene") || is_shader(e.name) || is_screen(e.name) || e.name.ends_with(".look") || is_sound(e.name) || is_song(e.name) {
+        if e.kind is .Dir { add_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else if e.name.ends_with(".sprite") || e.name.ends_with(".png") || e.name.ends_with(".scene") || is_shader(e.name) || is_screen(e.name) || is_look(e.name) || is_sound(e.name) || is_song(e.name) {
             names.push("$prefix${e.name}")
         }
     }

@@ -38,7 +38,7 @@ pub struct ScreenFile {
     pub area: Vec2 = Vec2 { x: 640.0, y: 480.0 }
     /// How much larger it gets at most.
     pub grow: f32 = 2.0
-    /// A `.look` file. All screens have that of the first.
+    /// A `.look` file, or the name of one of Pulse's own: see look.blood. All screens have that of the first that names one.
     pub look: str = ""
     /// What keys do here, besides those that choose and press buttons.
     pub keys: Vec<ScreenKeys> = []
@@ -139,56 +139,6 @@ pub struct ScreenThing {
 /// Fails if this is no such JSON. Whether what it names is there, `Assets.screens` finds out.
 pub fn ScreenFile.parse(bytes: [u8]) -> ScreenFile fails { Error } {
     std.json.decode<ScreenFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
-}
-
-/// How everything looks on the screens of a game: a `.look` file. Colours are `#rrggbb` or `#rrggbbaa`.
-@derive(Eq, std.Json)
-pub struct Look {
-    /// A `.ttf` file. Without it, the font of dots.
-    pub font: str = ""
-    /// Of texts on paper and on buttons.
-    pub ink: str = "#4a2318"
-    pub paper: str = "#f7e7c4"
-    /// The lower edge of paper, and what is empty in a slider.
-    pub paper_shade: str = "#deba80"
-    pub button: str = "#ecc382"
-    pub button_shade: str = "#c89a58"
-    pub chosen: str = "#50a846"
-    pub chosen_shade: str = "#35803a"
-    pub chosen_ink: str = "#ffffff"
-    /// Around what is chosen.
-    pub ring: str = "#ffe26e"
-    /// What is full in a slider.
-    pub full: str = "#d12f2e"
-    /// Of texts with an outline, and that.
-    pub light: str = "#fff0c8"
-    pub outline: str = "#301816"
-    /// Around everything.
-    pub edge: str = "#4a2318"
-}
-
-pub fn Look.parse(bytes: [u8]) -> Look fails { Error } {
-    std.json.decode<Look>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
-}
-
-/// The same, to draw with.
-@derive(Copy)
-priv struct Paints {
-    ink: Color, paper: Color, paper_shade: Color, button: Color, button_shade: Color, chosen: Color, chosen_shade: Color, chosen_ink: Color
-    ring: Color, full: Color, light: Color, outline: Color, edge: Color
-}
-
-priv fn paints_of(l: Look) -> Paints fails { Error } {
-    Paints {
-        ink: color_in(l.ink)?, paper: color_in(l.paper)?, paper_shade: color_in(l.paper_shade)?, button: color_in(l.button)?
-        button_shade: color_in(l.button_shade)?, chosen: color_in(l.chosen)?, chosen_shade: color_in(l.chosen_shade)?, chosen_ink: color_in(l.chosen_ink)?
-        ring: color_in(l.ring)?, full: color_in(l.full)?, light: color_in(l.light)?, outline: color_in(l.outline)?, edge: color_in(l.edge)?
-    }
-}
-
-priv fn color_in(text: str) -> Color fails { Error } {
-    let .Some(c) = tint_of(text) else { fail asset_error("a colour should look like #ff8000, not \"$text\"") }
-    c
 }
 
 /// The key of this name, in small letters.

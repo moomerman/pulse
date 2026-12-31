@@ -1,0 +1,180 @@
+/// What a click or a key does while the look is in front. Nothing here draws, or touches a file.
+namespace editor
+
+struct Looking {
+    /// The one that is open. A game has one, so there is one tab at most.
+    doc: Option<LookDoc> = .None
+    front: bool = false
+    /// All that the project has.
+    files: Vec<str> = []
+    /// Where everything is on the sample.
+    layout: Option<pulse.ScreenLayout> = .None
+    /// Each of `LOOK_KEYS` as it is typed, and as it is. After those, the corner and the scale of the first picture and of the second.
+    typed: Vec<str> = []
+    shown: Vec<str> = []
+    trouble: str = ""
+    /// For the loop: to make a sprite, or a file.
+    drawing: Option<pulse.LookPicture.Of> = .None
+    creating: bool = false
+}
+
+enum LookDo {
+    Part(LookPart), Change(LookChange), Apply, Undo, Redo
+    /// The sprite of a picture, in a tab, or a new one that looks as the look does now.
+    Edit(pulse.LookPicture.Of), Draw(pulse.LookPicture.Of)
+    /// A file for the look that the project's screens have.
+    Create
+}
+
+fn Editor.look_doc(e: Editor) -> Option<view LookDoc> {
+    if !e.looking.front { return .None }
+    if e.looking.doc is .Some(d) { .Some(d) } else { .None }
+}
+
+fn Editor.go_to_look(mut e: Editor) {
+    if e.looking.doc is .None { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.looking.front = true
+    e.looking.shown.clear()
+    e.show_look()
+}
+
+fn Editor.leave_look(mut e: Editor) {
+    e.take_look(true)
+    e.looking.front = false
+    e.looking.trouble = ""
+}
+
+fn Editor.close_look(mut e: Editor) {
+    let front = e.looking.front
+    if front { e.leave_look() }
+    if e.looking.doc is .Some(d) && d.unsaved && d.trouble == "" {
+        e.looking.front = front
+        e.looking.trouble = "It is being saved. Try again."
+        return
+    }
+    e.looking.doc = .None
+    if front { e.go_to_tab(.None) }
+}
+
+/// A click on the sample chooses what the settings are for.
+fn Editor.point_at_look(mut e: Editor, ev: ui.InputEvent) {
+    let l = if e.looking.layout is .Some(l) { l.clone() } else { return }
+    if !(ev.kind is .Down { .. }) || ev.rect.w < 1.0 || ev.rect.h < 1.0 { return }
+    if sample_part_at(pulse.Vec2 { x: ev.x * l.width / ev.rect.w, y: ev.y * l.height / ev.rect.h }, l) is .Some(part) { e.do_on_look(.Part(part)) }
+}
+
+fn Editor.do_on_look(mut e: Editor, move what: LookDo) {
+    e.looking.trouble = ""
+    if !(what is .Apply | .Create) { e.take_look(true) }
+    match move what {
+        .Create => { e.looking.creating = true }
+        .Apply => e.take_look(false)
+        .Draw(of) => { e.looking.drawing = .Some(of) }
+        .Edit(of) => {
+            let name = if e.look_doc() is .Some(d) { if d.picture(of) is .Some(p) { "${folder_of(d.name)}${p.sprite}" } else { "" } } else { "" }
+            if name != "" { e.open_named(name) }
+        }
+        .Part(part) => { if e.looking.doc.take() is .Some(d) {
+            d.part = part
+            e.looking.doc = .Some(move d)
+        } }
+        .Change(change) => e.change_look(change)
+        .Undo => e.step_look(true)
+        .Redo => e.step_look(false)
+    }
+    e.show_look()
+}
+
+priv fn Editor.step_look(mut e: Editor, back: bool) {
+    let .Some(d) = e.looking.doc.take() else { return }
+    d.step(back)
+    e.looking.doc = .Some(move d)
+}
+
+fn Editor.change_look(mut e: Editor, change: LookChange) {
+    let .Some(d) = e.looking.doc.take() else { return }
+    let why = d.change(change)
+    e.looking.doc = .Some(move d)
+    e.looking.trouble = move why
+}
+
+fn Editor.type_look(mut e: Editor, k: u64, move text: str) {
+    if k < e.looking.typed.len() { e.looking.typed[k] = move text }
+    e.looking.trouble = ""
+}
+fn Editor.typed_look(e: Editor, k: u64) -> str { if k < e.looking.typed.len() { e.looking.typed[k].clone() } else { "" } }
+fn Editor.is_typing_look(e: Editor) -> bool { e.looking.typed != e.looking.shown }
+
+fn look_place(key: str) -> u64 {
+    for i in 0..LOOK_KEYS.len() { if LOOK_KEYS[i] == key { return i } }
+    0
+}
+
+/// Fills the fields, if anything is different.
+fn Editor.show_look(mut e: Editor) {
+    let now: Vec<str> = []
+    if e.look_doc() is .Some(d) {
+        for key in LOOK_KEYS { now.push(look_value(d.now, key)) }
+        for of in d.part.pictures() {
+            now.push(if d.picture(of) is .Some(p) { "${p.corner}" } else { "" })
+            now.push(if d.picture(of) is .Some(p) { short(p.scale) } else { "" })
+        }
+        now.push("${d.part}")
+    }
+    if now != e.looking.shown {
+        e.looking.typed = now.clone()
+        e.looking.shown = move now
+    }
+}
+
+/// Takes what is typed. `quietly` if somebody has gone on to something else: what makes no sense is dropped then.
+fn Editor.take_look(mut e: Editor, quietly: bool) {
+    if !e.is_typing_look() { return }
+    let changes: Vec<LookChange> = []
+    if e.look_doc() is .Some(d) {
+        let pictures = d.part.pictures()
+        for k in 0..e.looking.typed.len() {
+            if k >= e.looking.shown.len() || e.looking.typed[k] == e.looking.shown[k] { continue }
+            let text = e.looking.typed[k].clone()
+            if k < LOOK_KEYS.len() { changes.push(.Set(LOOK_KEYS[k].clone(), move text)) } else {
+                let i = k - LOOK_KEYS.len()
+                if i / 2 < pictures.len() { changes.push(if i % 2 == 0 { .Corner(pictures[i / 2], move text) } else { .Scale(pictures[i / 2], move text) }) }
+            }
+        }
+    }
+    for c in changes {
+        e.change_look(c)
+        if e.looking.trouble != "" { if quietly { e.looking.trouble = "" } else { return } }
+    }
+    e.looking.shown.clear()
+    e.show_look()
+}
+
+/// The screen that says which look all of them have: one that names it, or otherwise the title.
+fn look_giver(files: [ScreenItem]) -> Option<u64> {
+    for i in 0..files.len() { if files[i].file is .Some(f) && f.look != "" { return .Some(i) } }
+    for i in 0..files.len() { if files[i].file is .Some(_) && screen_name(files[i].name) == "title" { return .Some(i) } }
+    // One that takes the place of others is more likely to be the first than one on top of them.
+    for i in 0..files.len() { if files[i].file is .Some(f) && !f.on_top && !f.plays { return .Some(i) } }
+    if files.is_empty() { .None } else { .Some(0) }
+}
+
+/// What the project's screens have: a file, or the name of one of pulse's looks.
+fn Editor.look_in_use(e: Editor) -> str {
+    if look_giver(e.screening.files) is .Some(i) { if e.screening.files[i].file is .Some(f) && f.look != "" { return f.look.clone() } }
+    pulse.LOOKS[0].clone()
+}
+
+fn Editor.look_line(e: Editor) -> str {
+    let .Some(d) = e.look_doc() else { return "" }
+    let out = "${d.line()}; ${LOOK_PART_WORDS[look_part_place(d.part)]}"
+    if e.looking.layout is .None { out.push("; there is no picture") }
+    if e.looking.trouble != "" { out.push("; ${e.looking.trouble}") }
+    out
+}
+fn look_part_place(p: LookPart) -> u64 {
+    for i in 0..LOOK_PARTS.len() { if LOOK_PARTS[i] == p { return i } }
+    0
+}

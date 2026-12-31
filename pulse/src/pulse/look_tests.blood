@@ -1,0 +1,94 @@
+namespace pulse
+
+priv const DRESSED: str = r#"{ "look": "bat.look", "things": [
+    { "kind": "button", "name": "go", "text": "Go", "w": 100, "h": 40, "first": true },
+    { "kind": "button", "name": "stay", "text": "Stay", "at": { "x": 0, "y": 60 }, "w": 100, "h": 40 },
+    { "kind": "slider", "name": "loud", "setting": "loud", "value": 0.5, "at": { "x": 0, "y": 120 }, "w": 100, "h": 40 },
+    { "kind": "switch", "name": "easy", "setting": "easy", "at": { "x": 0, "y": 180 }, "w": 60, "h": 30 },
+    { "kind": "bar", "name": "left", "value": 0.5, "at": { "x": 0, "y": -60 }, "w": 100, "h": 20 },
+    { "kind": "panel", "name": "paper", "at": { "x": 0, "y": -140 }, "w": 100, "h": 60 }
+] }"#
+
+priv struct Dressed { screens: Screens }
+impl Game for Dressed { fn draw(d: Dressed, mut c: Canvas) { c.screens(d.screens) } }
+priv fn dressed_update(mut d: Dressed, mut w: Window, _dt: f32) { d.screens.update(mut w) }
+
+priv fn dressed(look: str) -> Headless<Dressed> fails { Error } {
+    let b = AssetBundle.new()
+    b.insert("title.screen", std.bytes.of_str(DRESSED))
+    b.insert("bat.look", std.bytes.of_str(look))
+    // Two frames of 6 by 6, and a sound.
+    b.insert("face.png", Pixels.filled(12, 6, [255, 0, 0, 255]).to_png()?)
+    b.insert("face.sprite", std.bytes.of_str(r#"{ "image": "face.png", "width": 6, "height": 6, "animations": [{ "name": "rest", "frames": [0] }, { "name": "chosen", "frames": [1] }] }"#))
+    for n in ["tick", "tock"] { b.insert("$n.sound", std.bytes.of_str(r#"{ "effect": { "tone": "square", "note": 60, "fall": 0.1 } }"#)) }
+    Headless.new({ mut a => Dressed { screens: a.screens("title.screen")? } }, .{ width: 640.0, height: 480.0, dt: 0.0625, assets: b })?
+}
+priv fn mistake(look: str) -> str { match move (try dressed(look)) { .Ok(_) => "", .Err(e) => e.message } }
+
+test "what a look leaves out comes from the one that it is like" {
+    for name in LOOKS { let _ = paints_of(Look { like: name.clone() }.whole()?, [])? }
+    let l = Look.parse(std.bytes.of_str(r##"{ "like": "terminal", "ink": "#ff0000", "lip": 2 }"##))?.whole()?
+    let .Some(base) = Look.named("terminal") else { assert false }
+    assert l.ink == "#ff0000" && l.lip == .Some(2.0) && l.paper == base.paper && l.round == base.round && l.font == ""
+    assert Look {}.whole()?.paper == "#f7e7c4"
+}
+
+test "a mistake in a look says where it is" {
+    assert mistake(r#"{ "like": "vellum" }"#) == "bat.look: there is no look called \"vellum\", only parchment, plain, night sky, terminal"
+    assert mistake(r#"{ "ink": "red" }"#).contains("bat.look: a colour should look like")
+    assert mistake(r#"{ "lip": -1 }"#).contains("less than 0")
+    assert mistake(r#"{ "pictures": [{ "of": "button", "sprite": "gone.sprite" }] }"#).contains("gone.sprite")
+}
+
+test "a look of pulse's own is no file" {
+    assert named_files(std.bytes.of_str(r#"{ "look": "night sky", "press_sound": "a.sound", "choose_sound": "b.sound" }"#)) == ["a.sound", "b.sound"]
+    let b = AssetBundle.new()
+    b.insert("title.screen", std.bytes.of_str(r#"{ "look": "night sky" }"#))
+    let h = Headless.new({ mut a => Dressed { screens: a.screens("title.screen")? } }, .{ assets: b })?
+    assert h.game.screens.paints.round == 12.0
+}
+
+test "choosing and pressing are heard" {
+    let h = dressed(r#"{ "choose_sound": "tick.sound", "press_sound": "tock.sound" }"#)?
+    let _ = h.run(2, dressed_update)
+    assert h.played().is_empty()
+    h.tap(.Down)
+    let _ = h.run(2, dressed_update)
+    assert h.played() == ["tick.sound"]
+    h.tap(.Enter)
+    let _ = h.run(2, dressed_update)
+    assert h.played() == ["tick.sound", "tock.sound"]
+    h.tap(.Down)
+    let _ = h.run(2, dressed_update)
+    h.tap(.Right)
+    let _ = h.run(2, dressed_update)
+    assert h.played() == ["tick.sound", "tock.sound", "tick.sound", "tick.sound"] && std.f32.abs(h.game.screens.setting("loud") - 0.6) < 0.001
+}
+
+test "every kind of thing can have a picture, and a pose" {
+    let all: Vec<str> = ["{ \"of\": \"$of\", \"sprite\": \"face.sprite\", \"corner\": 2 }" for of in ["button", "panel", "slider", "bar", "switch", "knob"]]
+    let text = "{ \"pictures\": [${std.text.join(all, ", ")}] }"
+    assert mistake(text) == ""
+    let h = dressed(text)?
+    for state in [ThingState.Rest, .Chosen, .Pressed, .Off] {
+        h.game.screens.pose("stay", state)
+        assert !debug.vertices(h.draw()).is_empty()
+    }
+}
+
+priv struct Framed { face: Sprite, area: Rect }
+impl Game for Framed { fn draw(f: Framed, mut c: Canvas) { c.frame(f.face, f.area, corner: 2, scale: 3.0) } }
+
+test "the corners of a frame keep their shape" {
+    let b = AssetBundle.new()
+    b.insert("face.png", Pixels.filled(6, 6, [255, 0, 0, 255]).to_png()?)
+    b.insert("face.sprite", std.bytes.of_str(r#"{ "image": "face.png" }"#))
+    let h = Headless.new({ mut a => Framed { face: a.sprite("face.sprite")?, area: Rect { x: 10.0, y: 20.0, w: 100.0, h: 50.0 } } }, .{ assets: b })?
+    let v = debug.vertices(h.draw())
+    // Four corners, the middle and four edges of two pixels: 13 quads of four corners, eight numbers each. The first ends where the
+    // corner does, after two pixels of three points.
+    assert v.len() == 416 && v[0] == 10.0 && v[1] == 20.0 && v[16] == 16.0 && v[17] == 26.0 && v[400] == 110.0 && v[401] == 70.0
+    // In a small area there is no room for more than half of it.
+    h.game.area = Rect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 }
+    assert debug.vertices(h.draw()).len() == 128
+}

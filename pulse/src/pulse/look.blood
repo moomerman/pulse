@@ -1,0 +1,182 @@
+/// How everything looks on the screens of a game: a `.look` file, which a screen names as its `look`:
+///
+///     {
+///         "like": "night sky",
+///         "font": "Fredoka.ttf",
+///         "chosen": "#50a846",
+///         "press_sound": "press.sound",
+///         "pictures": [{ "of": "button", "sprite": "button.sprite", "corner": 5 }]
+///     }
+///
+/// Four looks come with Pulse, and have no file: `"look": "night sky"` is enough for that.
+namespace pulse
+
+/// The names of Pulse's own. The first is that of screens that name none.
+pub const LOOKS: [str; 4] = ["parchment", "plain", "night sky", "terminal"]
+
+/// What is in a `.look` file. Whatever is left out is as in the look that it is `like`. Colours are `#rrggbb` or `#rrggbbaa`.
+@derive(Eq, std.Json)
+pub struct Look {
+    /// One of `LOOKS`.
+    pub like: str = ""
+    /// A `.ttf` file. Without it, the font of dots.
+    pub font: str = ""
+    /// Of texts on paper and on buttons.
+    pub ink: str = ""
+    pub paper: str = ""
+    /// The lower edge of paper, and what is empty in a slider.
+    pub paper_shade: str = ""
+    pub button: str = ""
+    pub button_shade: str = ""
+    pub chosen: str = ""
+    pub chosen_shade: str = ""
+    pub chosen_ink: str = ""
+    /// Around what is chosen.
+    pub ring: str = ""
+    /// What is full in a slider.
+    pub full: str = ""
+    /// Of texts with an outline, and that. The first is the grip of a switch, too.
+    pub light: str = ""
+    pub outline: str = ""
+    /// Around everything.
+    pub edge: str = ""
+    /// How wide that is.
+    pub line: Option<f32> = .None
+    /// How high the shade at the lower edge of buttons and paper is. A button that is pressed goes down by as much.
+    pub lip: Option<f32> = .None
+    /// How round the corners are.
+    pub round: Option<f32> = .None
+    /// `.sound` files: when another thing is chosen, and when one is pressed.
+    pub choose_sound: str = ""
+    pub press_sound: str = ""
+    /// Sprites instead of plain areas.
+    pub pictures: Vec<LookPicture> = []
+}
+
+/// Instead of the colours, for one kind of thing. Its corners keep their shape at any size: see `Canvas.frame`.
+@derive(Eq, std.Json)
+pub struct LookPicture {
+    pub of: LookPicture.Of
+    /// The `.sprite` file. Its animations are for what a thing is just now, and none of them has to be there:
+    ///
+    /// - of a button: `chosen`, `pressed` and `off`
+    /// - of a slider or a bar: `full`, for as much as there is
+    /// - of a switch: `on`
+    ///
+    /// Otherwise it is the first.
+    pub sprite: str
+    /// How many pixels from its edges keep their shape.
+    pub corner: u32 = 4
+    /// How large a pixel is.
+    pub scale: f32 = 3.0
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum LookPicture.Of { Button, Panel, Slider, Bar, Switch
+    /// What moves along a slider that has no sprite of its own.
+    Knob
+}
+
+/// What a thing is just now, for how it looks.
+@derive(Copy, Eq, Show)
+pub enum ThingState { Rest, Chosen, Pressed, Off }
+
+pub fn Look.parse(bytes: [u8]) -> Look fails { Error } {
+    std.json.decode<Look>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+}
+
+/// One of `LOOKS`, with everything in it.
+pub fn Look.named(name: str) -> Option<Look> {
+    match name {
+        "parchment" => .Some(Look {
+            ink: "#4a2318", paper: "#f7e7c4", paper_shade: "#deba80", button: "#ecc382", button_shade: "#c89a58", chosen: "#50a846", chosen_shade: "#35803a"
+            chosen_ink: "#ffffff", ring: "#ffe26e", full: "#d12f2e", light: "#fff0c8", outline: "#301816", edge: "#4a2318", line: .Some(3.0), lip: .Some(5.0), round: .Some(0.0)
+        })
+        "plain" => .Some(Look {
+            ink: "#20242c", paper: "#f4f5f7", paper_shade: "#d5d9e0", button: "#ffffff", button_shade: "#c9ced8", chosen: "#3b6fe0", chosen_shade: "#2a52b0"
+            chosen_ink: "#ffffff", ring: "#9fc0ff", full: "#3b6fe0", light: "#ffffff", outline: "#20242c", edge: "#8f97a6", line: .Some(1.5), lip: .Some(3.0), round: .Some(8.0)
+        })
+        "night sky" => .Some(Look {
+            ink: "#dfe6ff", paper: "#1c2450", paper_shade: "#121838", button: "#2c3a7a", button_shade: "#1f2a5c", chosen: "#f3c65a", chosen_shade: "#b98a2c"
+            chosen_ink: "#241a05", ring: "#fff3c4", full: "#8fb4ff", light: "#f4f0ff", outline: "#0a0e24", edge: "#0a0e24", line: .Some(2.0), lip: .Some(4.0), round: .Some(12.0)
+        })
+        "terminal" => .Some(Look {
+            ink: "#5dff8a", paper: "#06120a", paper_shade: "#0d2a16", button: "#06120a", button_shade: "#06120a", chosen: "#5dff8a", chosen_shade: "#5dff8a"
+            chosen_ink: "#06120a", ring: "#06120a", full: "#5dff8a", light: "#5dff8a", outline: "#06120a", edge: "#2f9a50", line: .Some(2.0), lip: .Some(0.0), round: .Some(0.0)
+        })
+        _ => .None
+    }
+}
+
+/// The same with everything in it: what is left out comes from the look that it is like. Fails if there is none of that name.
+pub fn Look.whole(l: Look) -> Look fails { Error } {
+    let .Some(base) = Look.named(if l.like == "" { LOOKS[0] } else { l.like }) else { fail asset_error("there is no look called \"${l.like}\", only ${std.text.join(LOOKS[..].to_vec(), ", ")}") }
+    Look {
+        ink: either(l.ink, base.ink), paper: either(l.paper, base.paper), paper_shade: either(l.paper_shade, base.paper_shade), button: either(l.button, base.button)
+        button_shade: either(l.button_shade, base.button_shade), chosen: either(l.chosen, base.chosen), chosen_shade: either(l.chosen_shade, base.chosen_shade)
+        chosen_ink: either(l.chosen_ink, base.chosen_ink), ring: either(l.ring, base.ring), full: either(l.full, base.full), light: either(l.light, base.light)
+        outline: either(l.outline, base.outline), edge: either(l.edge, base.edge), line: or_base(l.line, base.line), lip: or_base(l.lip, base.lip), round: or_base(l.round, base.round)
+        ..l.clone()
+    }
+}
+
+priv fn either(own: str, base: str) -> str { if own == "" { base.clone() } else { own.clone() } }
+
+priv fn or_base(own: Option<f32>, base: Option<f32>) -> Option<f32> { if own is .Some(_) { own } else { base } }
+
+/// The same, to draw with.
+priv struct Paints {
+    ink: Color, paper: Color, paper_shade: Color, button: Color, button_shade: Color, chosen: Color, chosen_shade: Color, chosen_ink: Color
+    ring: Color, full: Color, light: Color, outline: Color, edge: Color
+    line: f32, lip: f32, round: f32
+    pictures: Vec<(LookPicture, Sprite)>
+}
+
+/// `whole` is one with everything in it.
+priv fn paints_of(whole: Look, move pictures: Vec<(LookPicture, Sprite)>) -> Paints fails { Error } {
+    let l = whole
+    let (line, lip, round) = (l.line ?? 0.0, l.lip ?? 0.0, l.round ?? 0.0)
+    if !(line >= 0.0 && lip >= 0.0 && round >= 0.0) { fail asset_error("its line, lip and round should not be less than 0") }
+    Paints {
+        ink: color_in(l.ink)?, paper: color_in(l.paper)?, paper_shade: color_in(l.paper_shade)?, button: color_in(l.button)?
+        button_shade: color_in(l.button_shade)?, chosen: color_in(l.chosen)?, chosen_shade: color_in(l.chosen_shade)?, chosen_ink: color_in(l.chosen_ink)?
+        ring: color_in(l.ring)?, full: color_in(l.full)?, light: color_in(l.light)?, outline: color_in(l.outline)?, edge: color_in(l.edge)?
+        line, lip, round, pictures: move pictures
+    }
+}
+
+priv fn picture_for(p: Paints, of: LookPicture.Of) -> Option<view (LookPicture, Sprite)> {
+    for x in p.pictures { if x.0.of == of { return .Some(x) } }
+    .None
+}
+
+priv fn color_in(text: str) -> Color fails { Error } {
+    let .Some(c) = tint_of(text) else { fail asset_error("a colour should look like #ff8000, not \"$text\"") }
+    c
+}
+
+/// The look called `name` in a folder, and its pictures, font and sounds.
+priv struct Dress { paints: Paints, font: Option<Font>, choose: Option<Sound>, press: Option<Sound> }
+
+priv fn dress_named(mut a: Assets, folder: str, name: str) -> Dress fails { Error } {
+    let look = Look { like: name.clone() }
+    let path = name.clone()
+    if name.ends_with(".look") {
+        path = in_folder(folder, name)
+        let bytes = a.read(path)?
+        look = Look.parse(bytes) catch { Error { kind, message } => fail Error { kind, message: "$path: $message" } }
+    }
+    try {
+        let pictures: Vec<(LookPicture, Sprite)> = []
+        for p in look.pictures {
+            if !(p.scale > 0.0) { fail asset_error("the scale of ${p.sprite} should be more than 0") }
+            pictures.push((p.clone(), a.sprite(in_folder(folder, p.sprite))?))
+        }
+        Dress {
+            paints: paints_of(look.whole()?, move pictures)?
+            font: if look.font == "" { .None } else { .Some(a.font(in_folder(folder, look.font))?) }
+            choose: if look.choose_sound == "" { .None } else { .Some(a.sound(in_folder(folder, look.choose_sound))?) }
+            press: if look.press_sound == "" { .None } else { .Some(a.sound(in_folder(folder, look.press_sound))?) }
+        }
+    } catch { Error { kind, message } => fail Error { kind, message: if path == "" { message } else { "$path: $message" } } }
+}

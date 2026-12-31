@@ -406,17 +406,17 @@ fn ScreenDoc.reload(mut d: ScreenDoc, move newer: ScreenDoc) {
 @derive(Copy, Eq, Show)
 enum ScreenField {
     Name, Text, X, Y, W, H, Size, Color, ColorTo, Scale, Setting, Value, Low, High, Step, Say, Open, Only, Sprite, Play, Align
-    Scene, ViewX, ViewY, Zoom, Shade, AreaW, AreaH, Grow
+    Scene, ViewX, ViewY, Zoom, Shade, AreaW, AreaH, Grow, Look
 }
-const SCREEN_FIELDS: [ScreenField; 29] = [
+const SCREEN_FIELDS: [ScreenField; 30] = [
     .Name, .Text, .X, .Y, .W, .H, .Size, .Color, .ColorTo, .Scale, .Setting, .Value, .Low, .High, .Step, .Say, .Open, .Only, .Sprite, .Play, .Align
-    .Scene, .ViewX, .ViewY, .Zoom, .Shade, .AreaW, .AreaH, .Grow
+    .Scene, .ViewX, .ViewY, .Zoom, .Shade, .AreaW, .AreaH, .Grow, .Look
 ]
 
 /// What a script calls them, in the same order.
-const SCREEN_WORDS: [str; 29] = [
+const SCREEN_WORDS: [str; 30] = [
     "name", "text", "x", "y", "w", "h", "size", "color", "color-to", "scale", "setting", "value", "low", "high", "step", "say", "open", "only", "sprite", "play", "align"
-    "scene", "view-x", "view-y", "zoom", "shade", "area-w", "area-h", "grow"
+    "scene", "view-x", "view-y", "zoom", "shade", "area-w", "area-h", "grow", "look"
 ]
 
 fn ScreenField.place(f: ScreenField) -> u64 {
@@ -442,6 +442,7 @@ fn ScreenDoc.field(d: ScreenDoc, f: ScreenField) -> str {
         .AreaW => return short(h.area.x)
         .AreaH => return short(h.area.y)
         .Grow => return short(h.grow)
+        .Look => return h.look.clone()
         _ => {}
     }
     let .Some(t) = d.chosen() else { return "" }
@@ -620,7 +621,7 @@ priv fn ScreenDoc.free_name(d: ScreenDoc, wanted: str) -> str {
 }
 
 /// `""`, or what is wrong with a colour. `text` becomes one as files have it.
-priv fn to_color(mut text: str) -> str {
+fn to_color(mut text: str) -> str {
     if text == "" { return "" }
     if Ink.from_hex(text) is .Some(ink) {
         text = ink.hex()
@@ -633,6 +634,11 @@ priv fn set_head(mut h: pulse.ScreenFile, f: ScreenField, text: str) -> str {
     let text = text.trim().clone()
     if f == .Scene {
         h.scene = move text
+        return ""
+    }
+    if f == .Look {
+        if text != "" && !is_look(text) && pulse.Look.named(text) is .None { return "There is no look called \"$text\"." }
+        h.look = move text
         return ""
     }
     if f == .Shade {

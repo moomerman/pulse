@@ -109,7 +109,7 @@ priv fn screen_strip(e: Editor, d: ScreenDoc, width: f32, mut v: ui.View<Msg>) {
                 v.row_ix(i, ui.Box { w: .Hug }) { mut v => screen_button(mut v, "button", kind_word(SCREEN_KINDS[i]), .Change(.Add(SCREEN_KINDS[i]))) }
             }
         }
-        v.row("sprites", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+        if (std.slice.any(e.items) { i => i.shape is .Some(_) && i.name.starts_with(folder_of(d.name)) }) { v.row("sprites", ui.Box { gap: 5.0, align: .Center }) { mut v =>
             words(mut v, "or", "or a picture", 12.0, ui.FACE_REGULAR, t.subtle)
             let side = 30.0f32
             let room = std.f32.max((width - 2.0 * PAD - 80.0) / (side + 9.0), 1.0).to_u64()
@@ -126,7 +126,7 @@ priv fn screen_strip(e: Editor, d: ScreenDoc, width: f32, mut v: ui.View<Msg>) {
                 v.on_click(.Screen(.Change(.AddPicture(item.name[folder.len()..item.name.len()].clone()))))
                 v.describe_click_label("Add ${item.name}")
             }
-        }
+        } }
     }
 }
 
@@ -206,6 +206,7 @@ fn screens_part(e: Editor, mut v: ui.View<Msg>) {
             v.on_click(.Open(f.name.clone()))
             v.describe_click_label("Open ${f.name}")
         }
+        look_part(e, mut v)
     }
 }
 
@@ -229,7 +230,7 @@ priv fn field_row(mut v: ui.View<Msg>, e: Editor, key: str, word: str, fields: [
 }
 
 /// Some words, of which one is chosen, as many in a row as have room. `shown` is how they are called.
-priv fn choices(mut v: ui.View<Msg>, key: str, word: str, values: [str], shown: [str], now: str, field: ScreenField) {
+fn word_row(mut v: ui.View<Msg>, key: str, word: str, values: [str], shown: [str], now: str, pick: |str| -> Msg) {
     let t = ui.Theme.dark()
     let lines: Vec<Vec<u64>> = [[]]
     let used = 0.0f32
@@ -251,12 +252,16 @@ priv fn choices(mut v: ui.View<Msg>, key: str, word: str, values: [str], shown: 
                     let lit = values[i] == now
                     let back = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.border }), hover_bg: .Some(if lit { t.accent } else { t.subtle.with_alpha(0.5) }), radius: 5.0 })
                     v.row_ix(i, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v => words(mut v, "name", shown[i], 12.0, ui.FACE_MEDIUM, t.text) }
-                    v.on_click(.Screen(.Change(.Set(field, values[i].clone()))))
+                    v.on_click(pick(values[i]))
                     v.describe_click_label("$word ${shown[i]}")
                 }
             } }
         }
     }
+}
+
+priv fn choices(mut v: ui.View<Msg>, key: str, word: str, values: [str], shown: [str], now: str, field: ScreenField) {
+    word_row(mut v, key, word, values, shown, now) { x => .Screen(.Change(.Set(field, x.clone()))) }
 }
 
 priv fn color_row(mut v: ui.View<Msg>, e: Editor, key: str, word: str, hint: str, field: ScreenField) {
@@ -313,6 +318,12 @@ priv fn whole_screen(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
         field_row(mut v, e, "zoom", "Closer by", [("1", .Zoom)])
     }
     color_row(mut v, e, "shade", "Shade", "none, or #00000080", .Shade)
+    // All have the same, and one says it.
+    if look_giver(e.screening.files) is .Some(i) && e.screening.files[i].name == d.name {
+        let looks: Vec<str> = pulse.LOOKS[..].to_vec()
+        for f in e.looking.files { if folder_of(f) == folder { looks.push(base_name(f)) } }
+        choices(mut v, "look", "Look of all", looks, looks, if d.now.head.look == "" { pulse.LOOKS[0] } else { d.now.head.look }, .Look)
+    }
     ui.kit.divider_h(mut v, "h2", .Dark)
     v.text_box("fits", "This much has to fit in every window. In a larger one everything grows, up to so many times.", .Fill, .Hug, quiet)
     field_row(mut v, e, "area", "Fits", [("Wide", .AreaW), ("High", .AreaH)])

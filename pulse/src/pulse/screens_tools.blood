@@ -31,6 +31,12 @@ pub fn Screens.look_at(mut s: Screens, names: [str], bounds: Rect, controls: Con
     s.restore(ScreensState { open: [ScreensState.Open { screen: n.clone() } for n in names], time })
 }
 
+/// Shows the things of this name as if they were chosen, pressed or off, whatever the player does.
+pub fn Screens.pose(mut s: Screens, name: str, state: ThingState) {
+    s.posed.retain { p => p.0 != name }
+    s.posed.push((name.clone(), state))
+}
+
 /// Where the things of a screen are, in the window and for the player of the last `update` or `look_at`. `.None` if there is no such screen.
 pub fn Screens.layout(s: Screens, name: str) -> Option<ScreenLayout> {
     let i = s.place_of(name)?

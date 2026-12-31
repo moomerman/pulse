@@ -187,7 +187,7 @@ fn Workshop.paint_screen(mut w: Workshop, mut e: Editor, mut window: ui.Window, 
     for i in e.items { made.push(" ${i.stamp}") }
     for f in e.screening.files { if f.name != d.name && s.names.contains(f.name) { made.push(" ${f.stamp}") } }
     for n in s.files { if n.scene != "" { made.push(" ${stamp_of(w.library.path("${folder_of(d.name)}${n.scene}"))}") } }
-    if s.files[0].look != "" { made.push(" ${stamp_of(w.library.path("${folder_of(d.name)}${s.files[0].look}"))}") }
+    if is_look(s.files[0].look) { made.push(" ${stamp_of(w.library.path("${folder_of(d.name)}${s.files[0].look}"))}") }
     let shown = "$made ${d.name} ${d.rev}"
     for f in e.screening.files { shown.push(" ${f.stamp}") }
     if w.easel.shown == shown && e.screening.layout is .Some(_) { return }
@@ -202,18 +202,27 @@ fn Workshop.paint_screen(mut w: Workshop, mut e: Editor, mut window: ui.Window, 
     let .Some(h) = w.easel.game.take() else { return }
     h.game.screens.look_at([screen_name(n) for n in s.names], pulse.Rect { x: 0.0, y: 0.0, w: width, h: height }, controls, e.screening.size != .Window)
     e.screening.layout = h.game.screens.layout(screen_name(d.name))
-    let painter: Option<pulse.Painter> = match move w.easel.painter.take() {
+    let (image, trouble) = w.easel.paint(h, mut window, e.pictures.screen)
+    e.pictures.screen = image
+    if trouble != "" { e.screening.trouble = move trouble }
+    w.easel.game = .Some(move h)
+}
+
+/// Uploads a picture of the game in place of `before`. Says what has gone wrong.
+fn Easel.paint(mut s: Easel, h: pulse.Headless<Shown>, mut window: ui.Window, before: ui.ImageId) -> (ui.ImageId, str) needs { ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    let painter: Option<pulse.Painter> = match move s.painter.take() {
         .Some(p) => .Some(move p)
         .None => match move (try pulse.Painter.new()) { .Ok(p) => .Some(move p), .Err(_) => .None }
     }
     if move painter is .Some(p) {
-        match try p.picture(h) {
-            .Ok(picture) => { e.pictures.screen = upload(mut window, e.pictures.screen, picture) }
-            .Err(x) => { e.screening.trouble = x.message.clone() }
+        let out = match try p.picture(h) {
+            .Ok(picture) => (upload(mut window, before, picture), "")
+            .Err(x) => (before, x.message.clone())
         }
-        if move std.mem.replace(mut w.easel.painter, .Some(move p)) is .Some(old) { pulse.Painter.release(move old) }
-    } else { e.screening.trouble = "There is no graphics device to draw it with." }
-    w.easel.game = .Some(move h)
+        if move std.mem.replace(mut s.painter, .Some(move p)) is .Some(old) { pulse.Painter.release(move old) }
+        return out
+    }
+    (before, "There is no graphics device to draw it with.")
 }
 
 /// Brings the game up to these files. Says why it cannot be.
@@ -231,7 +240,7 @@ fn Easel.make(mut s: Easel, l: Library, folder: str, all: Scenery, made: str, wi
     try {
         let named: Vec<pulse.Asset> = []
         for f in all.files {
-            let these: Vec<str> = [f.scene.clone(), f.look.clone()]
+            let these: Vec<str> = [f.scene.clone(), if is_look(f.look) { f.look.clone() } else { "" }]
             for t in f.things { these.push(t.sprite.clone()) }
             for n in these { if n != "" && !(std.slice.any(named) { a => a.name == "$folder$n" }) { named.push(.{ name: "$folder$n" }) } }
         }

@@ -1,0 +1,142 @@
+/// The part of a turn that the look needs: its file, its pictures, and the picture of the sample.
+namespace editor
+
+fn open_look(l: Library, name: str) -> LookDoc needs { std.sys.Fs } fails { NoDoc } {
+    let stamp = stamp_of(l.path(name))
+    let text = std.text.from_utf8_lossy(l.read(name)?)
+    let d = LookDoc.open(name, text) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    d.stamp = move stamp
+    d
+}
+
+fn save_look(l: Library, mut d: LookDoc) needs { std.sys.Fs } {
+    if !d.unsaved { return }
+    d.unsaved = false
+    let text = d.text()
+    if text == d.written { return }
+    if !l.write(d.name, std.bytes.of_str(text)) {
+        d.trouble = "cannot write ${d.name}"
+        return
+    }
+    d.trouble = ""
+    d.written = move text
+    d.stamp = stamp_of(l.path(d.name))
+    d.saves += 1
+}
+
+/// Takes in what another program has done to the file.
+fn follow_look(l: Library, mut d: LookDoc) needs { std.sys.Fs } {
+    if d.unsaved { return }
+    let stamp = stamp_of(l.path(d.name))
+    if stamp == d.stamp { return }
+    d.stamp = move stamp
+    try {
+        let newer = open_look(l, d.name)?
+        if newer.written != d.written || d.trouble != "" { d.reload(move newer) }
+    } catch { NoDoc { why } => {
+        d.trouble = why
+        d.rev += 1
+    } }
+}
+
+fn Workshop.show_look_doc(mut w: Workshop, mut e: Editor, move d: LookDoc) needs { std.sys.Fs } {
+    e.refused = ""
+    if e.looking.doc.take() is .Some(old) { save_look(w.library, mut old) }
+    e.looking.doc = .Some(move d)
+    e.go_to_look()
+}
+
+/// A file for the look that the screens have, and the name of that in the screen that says it.
+priv fn Workshop.create_look(mut w: Workshop, mut e: Editor) needs { std.sys.Fs } fails { NoDoc } {
+    let .Some(i) = look_giver(e.screening.files) else { fail NoDoc { why: "Make a screen first." } }
+    let giver = e.screening.files[i].name.clone()
+    let folder = folder_of(giver)
+    let name = "${folder}game.look"
+    for n in 2..100u32 {
+        if !(std.sys.Fs.exists(w.library.path(name)) ?? false) { break }
+        name = "${folder}game_$n.look"
+    }
+    let d = LookDoc { name: name.clone(), now: pulse.Look { like: e.look_in_use() }, unsaved: true }
+    save_look(w.library, mut d)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    // The screen may be open, and have steps to take back.
+    let is_open = false
+    for s in mut e.screening.docs { if s.name == giver {
+        is_open = true
+        let _ = s.change(.Set(.Look, base_name(name)), .None)
+        save_screen(w.library, mut s)
+    } }
+    if !is_open {
+        let s = open_screen(w.library, giver)?
+        let _ = s.change(.Set(.Look, base_name(name)), .None)
+        save_screen(w.library, mut s)
+        if s.trouble != "" { fail NoDoc { why: s.trouble } }
+    }
+    w.show_look_doc(mut e, move d)
+}
+
+/// A sprite that looks as such a thing does now, to paint over.
+priv fn Workshop.draw_look_picture(mut w: Workshop, mut e: Editor, of: pulse.LookPicture.Of) needs { std.sys.Fs } fails { NoDoc } {
+    let (folder, look) = if e.look_doc() is .Some(d) { (folder_of(d.name), d.now.clone()) } else { return }
+    let made = draw_look(look, of) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    let DrawnPicture { sheet, count, animations, corner } = move made
+    let doc = w.library.add(w.library.free_name("$folder${picture_word(of)}"), move sheet, count, move animations)?
+    e.change_look(.Picture(of, base_name(doc.name)))
+    e.change_look(.Corner(of, "$corner"))
+    e.change_look(.Scale(of, short(DRAWN_SCALE)))
+    let _ = w.library.look(true)
+    e.items = w.library.items.clone()
+}
+
+/// Makes, saves and follows. True if the window has to be drawn again. `looked` if it is time to look at files.
+fn Workshop.turn_look(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs } {
+    let new = false
+    if looked && e.looking.files != w.library.looks {
+        e.looking.files = w.library.looks.clone()
+        new = true
+    }
+    if std.mem.replace(mut e.looking.creating, false) {
+        new = true
+        try { w.create_look(mut e)? } catch { NoDoc { why } => { e.refused = why } }
+    }
+    if e.looking.drawing.take() is .Some(of) {
+        new = true
+        try { w.draw_look_picture(mut e, of)? } catch { NoDoc { why } => { e.looking.trouble = why } }
+    }
+    if e.looking.doc.take() is .Some(d) {
+        let before = (d.saves, d.trouble.clone(), d.rev)
+        save_look(w.library, mut d)
+        if looked { follow_look(w.library, mut d) }
+        if before != (d.saves, d.trouble.clone(), d.rev) { new = true }
+        e.looking.doc = .Some(move d)
+    }
+    if new { e.show_look() }
+    new
+}
+
+/// The picture of the sample with the look in front, if that is another one now.
+fn Workshop.paint_look(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { std.sys.Fs, ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    let d = if e.look_doc() is .Some(d) { d.clone() } else { return }
+    let room = screen_room(middle, SAMPLE_W, SAMPLE_H)
+    let scale = std.f32.clamp(std.f32.round(room.w * e.scale) / SAMPLE_W, 0.05, 4.0)
+    let folder = folder_of(d.name)
+    let made = "${d.name} ${d.rev} ${d.saves} ${d.stamp} $scale"
+    for i in e.items { made.push(" ${i.stamp}") }
+    if w.mirror.shown == made { return }
+    w.mirror.shown = made.clone()
+    let s = Scenery { names: ["${folder}a sample.screen"], files: [look_sample(base_name(d.name))] }
+    let why = w.mirror.make(w.library, folder, s, made, SAMPLE_W, SAMPLE_H, scale)
+    if why != "" {
+        e.looking.trouble = move why
+        return
+    }
+    let .Some(h) = w.mirror.game.take() else { return }
+    h.game.screens.look_at(["a sample"], pulse.Rect { x: 0.0, y: 0.0, w: SAMPLE_W, h: SAMPLE_H }, .Keyboard)
+    for i in 0..SAMPLE_STATES.len() { h.game.screens.pose(sample_name(i), SAMPLE_STATES[i].1) }
+    for n in ["Sliders", "Switches off", "Switches on"] { h.game.screens.pose(n, .Rest) }
+    e.looking.layout = h.game.screens.layout("a sample")
+    let (image, trouble) = w.mirror.paint(h, mut window, e.pictures.look)
+    e.pictures.look = image
+    if trouble != "" { e.looking.trouble = move trouble }
+    w.mirror.game = .Some(move h)
+}
