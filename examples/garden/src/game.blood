@@ -1,4 +1,6 @@
 /// A bee in a garden. Arrows or WASD move it, a click plants a flower, and a flower in bloom gives nectar.
+/// With a gamepad, its left stick moves the bee, which plants a flower where it is with the lowest button. On a touch screen a tap is a
+/// click, and the bee flies to a finger that stays.
 ///
 /// What is saved, `State`, is apart from what is loaded, the sprites and sounds. So an editor can put the state of one build into the next.
 namespace garden
@@ -64,12 +66,21 @@ pub fn Garden.update(mut g: Garden, mut w: pulse.Window, dt: f32) {
     if w.keys.any_held([.Right, .D]) { way.x += 1.0 }
     if w.keys.any_held([.Up, .W]) { way.y -= 1.0 }
     if w.keys.any_held([.Down, .S]) { way.y += 1.0 }
-    s.bee = s.bee.add(way.normalize_or_zero().scale(BEE_SPEED * dt))
+    way = way.normalize_or_zero()
+    let push = w.pads.direction()
+    if push != pulse.Vec2.ZERO { way = push }
+    if !w.touches.all().is_empty() {
+        // Slower when it is nearly there, or it would tremble.
+        let to = w.touches.all()[0].at.sub(s.bee)
+        way = to.normalize_or_zero().scale(std.f32.min(to.length() / 20.0, 1.0))
+    }
+    s.bee = s.bee.add(way.scale(BEE_SPEED * dt))
     s.bee = pulse.Vec2 { x: std.f32.clamp(s.bee.x, 0.0, w.width()), y: std.f32.clamp(s.bee.y, 0.0, w.height()) }
     if way.x != 0.0 { s.goes_left = way.x < 0.0 }
-    if w.mouse.pressed(.Left) {
-        s.flowers.push(Flower { at: w.mouse.position() })
-        w.sounds.play(g.plant, pan: side_of(w.mouse.position(), w))
+    let planted: Option<pulse.Vec2> = if w.mouse.pressed(.Left) { .Some(w.mouse.position()) } else if w.pads.pressed(.South) { .Some(s.bee) } else { .None }
+    if planted is .Some(at) {
+        s.flowers.push(Flower { at })
+        w.sounds.play(g.plant, pan: side_of(at, w))
     }
     let nectar = g.nectar
     w.part("flowers") { mut w =>

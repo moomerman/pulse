@@ -24,6 +24,18 @@ pub const PLATFORM_X11: i32 = 0x00060004
 @derive(Copy) @repr(transparent) pub struct WindowPtr { priv raw: u64 }
 @derive(Copy) @repr(transparent) pub struct MonitorPtr { priv raw: u64 }
 
+/// `GLFWgamepadstate`: a gamepad in the layout of an Xbox one, whatever it is.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct GamepadState {
+    /// 1 for those that are down: A, B, X, Y, left and right bumper, back, start, guide, left and right thumb, and up, right, down and
+    /// left.
+    pub buttons: [u8; 15] = [0u8; 15]
+    /// Left x and y, right x and y, and the left and right trigger, all from -1 to 1. -1 is a trigger that is let go.
+    pub axes: [f32; 6] = [0.0, 0.0, 0.0, 0.0, -1.0, -1.0]
+}
+/// GLFW numbers what is plugged in from 0, and has room for so many.
+pub const JOYSTICKS: i32 = 16
+
 pub extern service Glfw {
     fn init() -> i32 = "glfwInit"
     fn terminate() = "glfwTerminate"
@@ -44,6 +56,8 @@ pub extern service Glfw {
     fn set_window_user_pointer(w: WindowPtr, p: u64) = "glfwSetWindowUserPointer"
     /// 0 if never set.
     fn get_window_user_pointer(w: WindowPtr) -> u64 = "glfwGetWindowUserPointer"
+    /// 0 if nothing of this number is plugged in, or it is no gamepad that GLFW knows the layout of.
+    fn get_gamepad_state(joystick: i32, mut state: GamepadState) -> i32 = "glfwGetGamepadState"
     // Each of these returns the callback that it replaces, as an address.
     /// Called with key, scancode, action, modifiers.
     fn set_key_callback(w: WindowPtr, f: std.ffi.CFn<fn(WindowPtr, i32, i32, i32, i32) -> ()>) -> u64 = "glfwSetKeyCallback"

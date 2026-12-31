@@ -13,6 +13,8 @@ const START_LENGTH: u64 = 4
 /// Seconds that the wyrm takes to cross a cell: at first, and at its fastest.
 const SLOWEST: f32 = 0.17
 const FASTEST: f32 = 0.075
+/// Points that a finger moves for a turn.
+const SWIPE: f32 = 24.0
 /// Turns remembered ahead of the wyrm.
 const MAX_TURNS: u64 = 2
 /// Cells that a swallowed drop moves down the body while the wyrm crosses one.
@@ -79,6 +81,12 @@ pub struct Thirst {
     since_end: f32 = 0.0
     specks: Vec<Speck> = []
     rng: std.rand.Rng
+    /// What the player steers with, for the words on the screen.
+    controls: pulse.Controls = .Keyboard
+    /// Where a finger has turned the wyrm last, or came down.
+    swipe_from: pulse.Vec2 = pulse.Vec2.ZERO
+    /// The finger has been alone since it came down, so lifting it can be a tap.
+    alone: bool = false
 }
 
 /// The same seed and input give the same game.
@@ -96,37 +104,45 @@ fn asleep(rng: std.rand.Rng) -> Thirst {
 
 pub fn Thirst.update(mut g: Thirst, mut w: pulse.Window, dt: f32) {
     if w.keys.pressed(.Escape) { w.quit() }
-    let toggle = w.keys.any_pressed([.Space, .P])
+    g.controls = w.controls()
+    let fingers = w.touches.all()
+    // One finger steers, so it takes a second one to pause.
+    let second = fingers.len() == 2 && fingers[1].began && !fingers[0].ended
+    if fingers.len() == 1 && fingers[0].began { g.alone = true }
+    if fingers.len() > 1 { g.alone = false }
+    let tapped = g.alone && fingers.len() == 1 && fingers[0].ended && fingers[0].at.distance(fingers[0].start) < SWIPE
+    let toggle = w.keys.any_pressed([.Space, .P]) || w.pads.pressed(.Start) || second
+    let onward = w.keys.pressed(.Space) || w.pads.any_pressed([.South, .Start]) || tapped
+    let steered = g.pushed(w)
     match g.phase {
         .Asleep => {
             g.time += dt.to_f64()
-            let steered = std.slice.any(w.keys.presses()) { key => heading_of(key).is_some() }
-            if steered || w.keys.any_pressed([.Space, .Enter]) {
+            if !steered.is_empty() || onward || w.keys.pressed(.Enter) {
                 g.phase = .Hunting
-                g.steer(w.keys)
+                for to in steered { g.turn(to) }
             }
         }
         .Hunting => {
-            if toggle || w.lost_focus() {
+            if toggle || w.lost_focus() || w.pads.lost() {
                 g.phase = .Paused
                 return
             }
-            g.steer(w.keys)
+            for to in steered { g.turn(to) }
             g.hunt(dt)
         }
-        .Paused => { if toggle { g.phase = .Hunting } }
+        .Paused => { if toggle || onward { g.phase = .Hunting } }
         .Over { .. } => {
             g.time += dt.to_f64()
             g.since_end += dt
             g.move_specks(dt)
-            if w.keys.any_pressed([.Space, .Enter, .R]) { g.restart() }
+            if onward || w.keys.any_pressed([.Enter, .R]) { g.restart() }
         }
     }
 }
 
 fn Thirst.restart(mut g: Thirst) {
     let fresh = asleep(g.rng)
-    g = Thirst { best: g.best, time: g.time, phase: .Hunting, ..fresh }
+    g = Thirst { best: g.best, time: g.time, phase: .Hunting, controls: g.controls, ..fresh }
 }
 
 fn heading_of(key: pulse.Key) -> Option<Heading> {
@@ -139,9 +155,29 @@ fn heading_of(key: pulse.Key) -> Option<Heading> {
     }
 }
 
-/// Remembers the turns pressed since the last update.
-fn Thirst.steer(mut g: Thirst, keys: pulse.Keys) {
-    for key in keys.presses() { if heading_of(key) is .Some(to) { g.turn(to) } }
+/// Where the player wants to go since the last update, first to last: by keys, by a stick or the directional pad, and by swiping.
+fn Thirst.pushed(mut g: Thirst, w: pulse.Window) -> Vec<Heading> {
+    let all: Vec<Heading> = []
+    for key in w.keys.presses() { if heading_of(key) is .Some(to) { all.push(to) } }
+    // A stick that stays there says so every time, which `turn` does not mind.
+    if heading_towards(w.pads.direction(), 0.5) is .Some(to) { all.push(to) }
+    if !w.touches.all().is_empty() {
+        let finger = w.touches.all()[0]
+        if finger.began { g.swipe_from = finger.start }
+        // Without lifting it, the finger can go on to the next turn.
+        if heading_towards(finger.at.sub(g.swipe_from), SWIPE) is .Some(to) {
+            g.swipe_from = finger.at
+            all.push(to)
+        }
+    }
+    all
+}
+
+/// The heading that `way` is closest to, if it goes that far. `.None` half way between two.
+fn heading_towards(way: pulse.Vec2, least: f32) -> Option<Heading> {
+    let (x, y) = (std.f32.abs(way.x), std.f32.abs(way.y))
+    if std.f32.max(x, y) < least || std.f32.abs(x - y) < 0.1 * least { return .None }
+    .Some(if x > y { if way.x < 0.0 { Heading.Left } else { .Right } } else if way.y < 0.0 { .Up } else { .Down })
 }
 
 /// Does nothing if the wyrm cannot turn that way after the turns it already has to make.

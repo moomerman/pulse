@@ -25,6 +25,10 @@ const CREATE = 0, WRITE = 1, DESTROY = 2
 const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
 /// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
 const CALL_BYTES = 104, SETUP_BYTES = 76, INFO_FIELDS = 12, DRAW_FIELDS = 9, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
+/// Of `PadReading` in pad_reader.blood, and the most that are passed on.
+const PAD_FIELDS = 8, PADS = 16
+/// `phase` of `web_touch` in web.blood.
+const TOUCH_DOWN = 0, TOUCH_MOVE = 1, TOUCH_UP = 2
 
 /// The module and its memory. After an exception the instance must not be used again.
 class GameModule {
@@ -48,6 +52,7 @@ class GameModule {
     exports.__wasm_call_ctors?.()
     this.callPtr = this.alloc(CALL_BYTES)
     this.keyCode = this.alloc(32)
+    this.pads = this.alloc(PADS * PAD_FIELDS * 4)
     this.uniform = null
     // Room for the arrays of a picture. Each grows to the largest so far.
     this.vertices = { ptr: 0, bytes: 0 }
@@ -179,6 +184,29 @@ class GameModule {
   key(code, down) {
     const { read, written } = new TextEncoder().encodeInto(code, this.bytes(this.keyCode, 32))
     return read === code.length && this.exports.web_key(this.handle, this.keyCode, written, down) !== 0
+  }
+
+  /// Tells the module how the gamepads are. The browser has no events for that. It shows one only after a button of it was pressed.
+  readPads(focused) {
+    // Absent without https, and refused in a frame that may not use it.
+    let found = []
+    try {
+      found = navigator.getGamepads?.() ?? []
+    } catch {}
+    // In another layout nobody knows which button is which.
+    const pads = [...found].filter((pad) => pad?.connected && pad.mapping === 'standard').slice(0, PADS)
+    const view = new DataView(this.exports.memory.buffer, this.pads, PADS * PAD_FIELDS * 4)
+    pads.forEach(({ index, buttons, axes }, i) => {
+      const at = i * PAD_FIELDS * 4
+      // The first sixteen are numbered as the module does. 6 and 7 are the triggers.
+      let down = 0
+      for (let b = 0; b < 16; b++) if (buttons[b]?.pressed && b !== 6 && b !== 7) down |= 1 << b
+      view.setUint32(at, index, true)
+      view.setUint32(at + 4, down, true)
+      const numbers = [axes[0], axes[1], axes[2], axes[3], buttons[6]?.value, buttons[7]?.value]
+      numbers.forEach((x, k) => view.setFloat32(at + 8 + 4 * k, x ?? 0, true))
+    })
+    this.exports.web_pads(this.handle, this.pads, pads.length, focused ? 1 : 0)
   }
 
   /// Moves the game on to `now`, in seconds from any start.
@@ -611,7 +639,7 @@ function trackSize(canvas, maxSide, onResize) {
   return size
 }
 
-/// Passes the page's keyboard, mouse and wheel to the game until `signal` aborts, and calls `onInput` after
+/// Passes the page's keyboard, mouse, wheel and touches to the game until `signal` aborts, and calls `onInput` after
 /// each. The game sees them in its next update.
 function forwardInput(canvas, game, signal, onInput) {
   const { exports, handle } = game
@@ -664,6 +692,24 @@ function forwardInput(canvas, game, signal, onInput) {
     move(event)
     exports.web_mouse_button(handle, event.button, 0)
   })
+
+  // `preventDefault` keeps the page from scrolling and zooming, and the browser from sending the first finger again as a mouse: the module
+  // does that itself.
+  const touch = (phase) => (event) => {
+    event.preventDefault()
+    // In a frame of another page, which the browser would have done.
+    if (phase === TOUCH_DOWN && !document.hasFocus()) window.focus()
+    const { left, top } = canvas.getBoundingClientRect()
+    for (const { identifier, clientX, clientY } of event.changedTouches) {
+      exports.web_touch(handle, identifier >>> 0, phase, clientX - left, clientY - top)
+    }
+  }
+  // A finger belongs to the canvas until it is lifted, wherever it goes.
+  for (const [type, phase] of [['touchstart', TOUCH_DOWN], ['touchmove', TOUCH_MOVE], ['touchend', TOUCH_UP], ['touchcancel', TOUCH_UP]]) {
+    listen(canvas, type, touch(phase), { passive: false })
+  }
+  if (matchMedia('(pointer: coarse)').matches) exports.web_touch_screen(handle)
+
   listen(canvas, 'contextmenu', (event) => event.preventDefault())
   // How far one step of a wheel scrolls, in pixels, lines and pages. Browsers differ; this is close.
   const step = [100, 3, 1]
@@ -700,11 +746,14 @@ export function play(wasmUrl, { assets = 'assets', canvas, title = document.titl
   document.title = title
   if (!canvas) {
     canvas = document.createElement('canvas')
-    canvas.style.cssText = 'display: block; width: 100vw; height: 100vh'
+    // On a phone, 100vh would go on below the browser's own bar.
+    canvas.style.cssText = 'display: block; width: 100vw; height: 100vh; height: 100dvh'
     canvas.setAttribute('aria-label', title)
     document.body.style.cssText += 'margin: 0; overflow: hidden; background: black'
     document.body.append(canvas)
   }
+  // No scrolling, zooming or selecting with a finger that plays.
+  canvas.style.cssText += '; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none'
   const show = (text) => {
     const message = document.createElement('p')
     message.id = 'message'
@@ -775,6 +824,7 @@ async function start(canvas, wasmUrl, assets, onQuit, onError) {
       if (!running) return
       try {
         if (size.width > 0 && size.height > 0) {
+          if (frozen === null) game.readPads(document.hasFocus())
           game.update(frozen === null ? now / 1000 : 0, area)
           updated = true
           if (draw()) {

@@ -46,10 +46,10 @@ fn Thirst.draw_cells(g: Thirst, mut c: pulse.Canvas) {
     match g.phase {
         .Asleep => g.draw_title(mut c)
         .Hunting => {}
-        .Paused => draw_notice(mut c, "PAUSED", "SPACE TO GO ON", 1.0)
+        .Paused => draw_notice(mut c, "PAUSED", "${button_name(g.controls)} TO GO ON", 1.0)
         .Over { ending } => {
             let words = match ending { .Burned => "BURNED BY DAYLIGHT", .Bitten => "BIT ITSELF", .Sated => "SATED AT LAST" }
-            draw_notice(mut c, words, "SPACE TO RISE AGAIN", std.f32.smoothstep(0.5, 1.1, g.since_end))
+            draw_notice(mut c, words, "${button_name(g.controls)} TO RISE AGAIN", std.f32.smoothstep(0.5, 1.1, g.since_end))
         }
     }
 }
@@ -242,10 +242,14 @@ fn Thirst.draw_title(g: Thirst, mut c: pulse.Canvas) {
     let middle = FLOOR.center().x
     // In dots of the letters.
     c.transform(pulse.Transform.from_translation(.{ x: middle, y: 1.6 }).scaled(0.45)) { mut c => draw_name(mut c, g.time) }
-    arrow_keys(mut c, .{ x: middle, y: 10.2 })
+    if g.controls is .Keyboard { arrow_keys(mut c, .{ x: middle, y: 10.2 }) }
     let blink = 0.7 + 0.3 * std.f32.cos(std.f64.fract(g.time / 1.6).to_f32() * std.f32.TAU)
-    c.text("PRESS AN ARROW TO WAKE", .{ x: middle, y: 12.5 }, 0.9, BONE.with_alpha(blink), align: .Center)
+    let words = match g.controls { .Keyboard => "PRESS AN ARROW TO WAKE", .Pad => "PUSH THE STICK TO WAKE", .Touch => "SWIPE TO WAKE" }
+    c.text(words, .{ x: middle, y: 12.5 }, 0.9, BONE.with_alpha(blink), align: .Center)
 }
+
+/// What `Thirst.update` goes on with.
+fn button_name(controls: pulse.Controls) -> str { match controls { .Keyboard => "SPACE", .Pad => "START", .Touch => "TAP" } }
 
 /// The name of the game below 0, 0, in letters 7 high.
 fn draw_name(mut c: pulse.Canvas, time: f64) {

@@ -83,6 +83,7 @@ priv linear struct Session {
     window: pulse.Window
     speaker: AudioDevice
     timer: FrameTimer
+    pads: PadReader
     hidden: bool
     turns: u64
     presented: u64
@@ -104,7 +105,7 @@ priv fn open_session<G: pulse.Game + std.Storable>(c: pulse.Config, move game: G
     let p = mem.alloc<Link>(1)
     p.write(link)
     connect(link.window, p.raw())
-    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures, move sounds), speaker: AudioDevice.new(), timer: FrameTimer {}, hidden: false, turns: 0, presented: 0 }
+    Session { link, mem: move mem, window: Access.new_window<Granted>(0.0, link.window.is_focused(), move textures, move sounds), speaker: AudioDevice.new(), timer: FrameTimer {}, pads: PadReader {}, hidden: false, turns: 0, presented: 0 }
 }
 
 /// One trip round the loop. False if it was the last.
@@ -137,11 +138,31 @@ priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut p
 /// Updates the game with the input since the last time.
 priv fn update_boxed<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut pulse.Window, f32| -> () fails E) needs { std.Unsafe, pulse.Desktop } fails E {
     let events = std.hot.with_box_mut<Inbox, Vec<pulse.Event>>(s.link.inbox) { mut i => std.mem.take(mut i.events) }
+    s.pads.read(plugged_in(), s.link.window.is_focused(), mut events)
     let dt = s.timer.advance(glfw.Glfw.get_time())
     let game = std.hot.box_take<G>(s.link.game)
     errdefer std.hot.box_put(s.link.game, move game)
     step(mut game, mut s.window, screen_of(s.link.window), dt, events, update)?
     std.hot.box_put(s.link.game, move game)
+}
+
+/// How the gamepads are now. GLFW notices in `poll_events` that one is plugged in.
+priv fn plugged_in() -> Vec<PadReading> needs { glfw.Glfw } {
+    let found: Vec<PadReading> = []
+    for joystick in 0..glfw.JOYSTICKS {
+        let state = glfw.GamepadState {}
+        if glfw.Glfw.get_gamepad_state(joystick, mut state) != 0 { found.push(reading_of(joystick.to_u32(), state)) }
+    }
+    found
+}
+
+fn reading_of(device: u32, s: glfw.GamepadState) -> PadReading {
+    let buttons = 0u32
+    for i in 0..15u64 { if s.buttons[i] != 0 { buttons = buttons | 1u32 << PAD_CODES_OF_GLFW[i] } }
+    PadReading {
+        device, buttons, left_x: s.axes[0], left_y: s.axes[1], right_x: s.axes[2], right_y: s.axes[3]
+        left_trigger: (s.axes[4] + 1.0) / 2.0, right_trigger: (s.axes[5] + 1.0) / 2.0
+    }
 }
 
 /// Has the new, changed and destroyed textures of the last update brought to the graphics device, before anything

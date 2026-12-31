@@ -89,3 +89,18 @@ test "the player's export shows the same picture, and again after going through 
         painter.close()
     }
 }
+
+test "a gamepad plants where the bee is, and the bee flies to a finger" {
+    provide { std.sys.Host } {
+        let h = pulse.Headless.new(Garden.new, .{ width: 400.0, height: 300.0, dt: 0.1, assets: files()? })?
+        h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.0, y: 1.0 } })
+        let _ = h.run(3, Garden.update)
+        h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.0, y: 0.0 } })
+        h.tap_pad(.South)
+        let _ = h.step(Garden.update)
+        assert h.game.state.bee.y > 100.0 && h.game.state.flowers.len() == 1 && h.game.state.flowers[0].at == h.game.state.bee
+        h.send(.TouchDown { id: 0, at: .{ x: 300.0, y: 50.0 } })
+        let _ = h.run(40, Garden.update)
+        assert h.game.state.bee.distance(.{ x: 300.0, y: 50.0 }) < 2.0 && h.game.state.flowers.len() == 2
+    }
+}

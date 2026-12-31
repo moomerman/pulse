@@ -279,6 +279,42 @@ test "setup describes the shared shader and vertex layout" {
     assert pulse.internal.sampler_index(.Linear, .Clamp) == 1 && pulse.internal.sampler_index(.Nearest, .Repeat) == 2 && pulse.internal.sampler_index(.Linear, .Mirror) == 5
 }
 
+/// How far a pad is pushed, and how many fingers there are.
+@derive(Copy) priv struct Feeler { way: pulse.Vec2 = pulse.Vec2.ZERO, fingers: u64 = 0, controls: pulse.Controls = .Keyboard }
+priv fn Feeler.update(mut f: Feeler, mut w: pulse.Window, _dt: f32) {
+    f.way = w.pads.direction()
+    f.fingers = w.touches.all().len()
+    f.controls = w.controls()
+}
+impl pulse.Game for Feeler {
+    fn draw(f: Feeler, mut c: pulse.Canvas) { c.rect(.{ x: f.way.x, y: f.fingers.to_f32(), w: if f.controls is .Touch { 2.0 } else { 1.0 }, h: 1.0 }, pulse.Color.WHITE) }
+}
+
+priv fn feel(mut call: Call, op: Op) -> bool needs { Browser } {
+    call.op = op
+    handle(mut call, [], { _, _seed => Feeler {} }, Feeler.update)
+}
+/// The top left corner of what it drew, and the right end.
+priv fn shown(page: u64) -> Option<(pulse.Vec2, f32)> {
+    std.hot.try_with_box<Page, (pulse.Vec2, f32)>(page) { p => (p.canvas.vertices[0].at, p.canvas.vertices[1].at.x) }
+}
+
+test "gamepads and fingers reach the game" {
+    provide { Browser } {
+        let call = Call { width: 100.0, height: 100.0 }
+        assert feel(mut call, Op.Load) && feel(mut call, Op.Open)
+        let page = call.page
+        assert touch_screen(page) == 1 && feel(mut call, Op.Update) && feel(mut call, Op.Draw)
+        assert shown(page) == .Some((pulse.Vec2 { x: 0.0, y: 0.0 }, 2.0f32))
+        assert pads(page, [pulse.internal.PadReading { left_x: 1.0 }], 1) == 1 && touch(page, 5, 0, 10.0, 20.0) == 1 && touch(page, 5, 1, 12.0, 20.0) == 1
+        assert feel(mut call, Op.Update) && feel(mut call, Op.Draw)
+        assert shown(page) == .Some((pulse.Vec2 { x: 1.0, y: 1.0 }, 3.0f32))
+        assert pads(page, [], 1) == 1 && touch(page, 5, 2, 12.0, 20.0) == 1 && feel(mut call, Op.Update) && feel(mut call, Op.Update) && feel(mut call, Op.Draw)
+        assert shown(page) == .Some((pulse.Vec2 { x: 0.0, y: 0.0 }, 2.0f32))
+        assert feel(mut call, Op.Close) && pads(page, [], 1) == 0 && touch(page, 5, 0, 0.0, 0.0) == 0
+    }
+}
+
 test "structs have the sizes host.js reads" {
     assert std.mem.size_of<Setup>() == 76
     assert std.mem.size_of<FrameInfo>() == 48
