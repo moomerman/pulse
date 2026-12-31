@@ -8,10 +8,13 @@ pub layer GamepadInput = { glfw.Glfw }
 /// The gamepads of this process. One is enough, since GLFW starts once.
 pub struct Gamepads { priv works: bool, priv reader: pulse.internal.PadReader }
 
-/// Starts GLFW, which may take a moment. On the main thread, as all of this. Without a display there are never any gamepads, and nothing else is
-/// wrong.
+/// Starts GLFW and looks for gamepads once, either of which may take a moment. On the main thread, as all of this. Without a
+/// display there are never any gamepads, and nothing else is wrong.
 pub fn Gamepads.open() -> Gamepads needs { GamepadInput } {
-    Gamepads { works: glfw.start_without_window(), reader: pulse.internal.PadReader {} }
+    let works = glfw.start_without_window()
+    // GLFW only gets ready for gamepads when it is first asked for them.
+    if works { let _ = pulse.internal.plugged_in() }
+    Gamepads { works, reader: pulse.internal.PadReader {} }
 }
 
 pub fn Gamepads.close(move g: Gamepads) needs { GamepadInput } { if g.works { glfw.Glfw.terminate() } }
