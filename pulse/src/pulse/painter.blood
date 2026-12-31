@@ -18,6 +18,18 @@ pub linear struct Painter {
     /// Of the last picture.
     priv scenes: Vec<SceneView>
     priv view: Transform
+    priv cost: Cost
+}
+
+/// What a picture took to make.
+@derive(Copy, Eq, Show)
+pub struct Cost {
+    /// Nanoseconds in the game's `draw`.
+    pub draw_ns: u64 = 0
+    /// And from there until the graphics device was done. Without reading the pixels back, which a game in a window does not do.
+    pub graphics_ns: u64 = 0
+    pub draw_calls: u32 = 0
+    pub triangles: u32 = 0
 }
 
 /// Which pixels a texture has, without the pixels: see `Kept.digest`. 0 by 0 in an empty slot.
@@ -34,7 +46,7 @@ priv fn open_painter() -> Painter needs { std.Unsafe, Offscreen } fails { wgpu.E
     let gpu = wgpu.Gpu.open(wgpu.new_instance()?, .None)?
     errdefer wgpu.Gpu.release(move gpu)
     let renderer = internal.Renderer.new(gpu, wgpu.TextureFormat.RGBA8_UNORM)?
-    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY }
+    Painter { gpu: move gpu, renderer: move renderer, held: [], scenes: [], view: Transform.IDENTITY, cost: Cost {} }
 }
 
 pub fn Painter.release(move p: Painter) needs { Offscreen } {
@@ -49,7 +61,9 @@ pub fn Painter.release(move p: Painter) needs { Offscreen } {
 /// has no pixels, or a side of more than `MAX_TEXTURE_SIDE`; the painter can go on. After one of kind `.Gpu`, `release` it
 /// and make another.
 pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs { std.Unsafe, Offscreen } fails { Error } {
+    let start = std.perf.now_ns()
     let c = draw_from(h, p.view)
+    let recorded = std.perf.now_ns()
     p.scenes = std.mem.take(mut c.scenes)
     let internal.Screen { pixel_width: width, pixel_height: height, .. } = c.screen
     // wgpu-native ends the program over a size like that.
@@ -59,6 +73,10 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     let pool = glfw.frame_pool_push()
     defer glfw.frame_pool_pop(pool)
     let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.kept)? } catch { e => fail internal.gpu_error(e) }
+    p.cost = Cost {
+        draw_ns: recorded - start, graphics_ns: p.renderer.done_ns - recorded
+        draw_calls: c.draws.len().to_u32(), triangles: c.triangles.len().to_u32()
+    }
     from_multiplied(width, height, move rgba)
 }
 
@@ -68,6 +86,9 @@ pub fn Painter.look(mut p: Painter, view: Transform) { p.view = view }
 
 /// The scenes that are in the last picture, in the order that they were drawn in.
 pub fn Painter.scenes(p: Painter) -> [SceneView] { p.scenes }
+
+/// Of the last picture that it made.
+pub fn Painter.cost(p: Painter) -> Cost { p.cost }
 
 priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Kept]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
     p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?

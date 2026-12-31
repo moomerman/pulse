@@ -22,6 +22,8 @@ linear struct Renderer {
     priv frame_groups: Vec<wgpu.BindGroup>
     /// By slot.
     priv textures: Vec<Option<GpuTexture>>
+    /// When the device had done the last picture of `render_offscreen`.
+    done_ns: u64
     priv vertices: wgpu.Buffer
     priv vertex_bytes: u64
     priv indices: wgpu.Buffer
@@ -87,7 +89,7 @@ fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, pulse.
     Renderer {
         format, shader, frame_layout, texture_layout, uniforms, pipelines: move pipelines, samplers: move samplers
         frame_groups: move frame_groups, textures: [], vertices, vertex_bytes, indices, index_bytes
-        msaa: wgpu.Texture.null(), msaa_view: wgpu.TextureView.null(), msaa_width: 0, msaa_height: 0
+        msaa: wgpu.Texture.null(), msaa_view: wgpu.TextureView.null(), msaa_width: 0, msaa_height: 0, done_ns: 0
     }
 }
 
@@ -236,6 +238,9 @@ fn Renderer.render_offscreen(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas) -> V
     let view = wgpu.texture_view(texture)?
     defer wgpu.Api.texture_view_release(view)
     r.render(g, c, Target { view, width, height })?
+    // Reading would wait too, but a `Painter` tells how long the drawing alone took.
+    g.wait()
+    r.done_ns = std.perf.now_ns()
     let pixels = g.read_pixels(texture, width, height)?
     g.check("render_offscreen")?
     pixels

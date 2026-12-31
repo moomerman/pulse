@@ -172,6 +172,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             d.route(mut e, host_event(ui.engine.EV_RESIZE, w.to_i32() * 16, h.to_i32() * 16))
         }
         .Screenshot(path) => { d.shot = .Some(path) }
+        .Panel(panel) => { e.panel = panel }
         .Print => std.sys.Stdio.eprintln(e.words())
         .Speed => std.sys.Stdio.eprintln("${e.speed()} (drawing ${ms(d.step_ns)}, presenting ${ms(d.present_ns)})")
         .Trace => { d.trace = true }
@@ -215,7 +216,11 @@ priv fn Desk.draw(mut d: Desk, e: Editor, busy: bool) needs { ui.WindowHost } {
 
 /// Keeps the end of the log in sight, unless somebody has scrolled away from it. True if it has moved.
 priv fn Desk.follow_log(mut d: Desk) -> bool {
-    let .Some(range) = d.scene.scroll_range_of(log_id()) else { return false }
+    let .Some(range) = d.scene.scroll_range_of(log_id()) else {
+        // It is not shown. It will be from its end on.
+        d.log_end = 0.0
+        return false
+    }
     let at = d.scene.scroll_of(log_id())
     let was_at_end = at >= d.log_end - 2.0
     d.log_end = range.most
