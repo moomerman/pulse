@@ -17,7 +17,7 @@ Everything that changes while the game runs is in `State`, and nothing else is: 
 Every field of `State` needs a default. A state that was saved before the field was there gets it, and without one the state is lost when you add the field.
 A struct or enum inside `State` needs `@derive(std.Json)`, and its new fields defaults as well.
 Renaming a field, or changing its type, loses its value. That is fine while you work on the game.
-Textures never go in `State`. They are fields of `World`, loaded in `World.new`, which runs again whenever a build or its assets are loaded.
+Textures and sounds never go in `State`. They are fields of `World`, loaded in `World.new`, which runs again whenever a build or its assets are loaded.
 Random numbers come from something in `State`, as `dropped` does here: then a test, and a game that goes on from a snapshot, see the same.
 
 ## Rules of pulse
@@ -27,7 +27,8 @@ Random numbers come from something in `State`, as `dropped` does here: then a te
 Units are points, with y down, and `Vec2`, `Rect` and `dt` are `f32`. `Window.time` is an `f64`.
 A new file in `assets/` goes in `ASSETS` too, by its name. Only PNG pictures can be drawn. The editor shows a picture as soon as it is saved, and other assets too.
 A picture with frames gets a `.sprite` file beside it: `assets.sprite("cat.sprite")?` in `World.new`, and `c.sprite(g.cat, at, play: "walk", time: g.state.time)` in `draw`. `engine/pulse/src/pulse/sprite.blood` begins with what is in such a file. The user can draw it in the editor, or make it from a photo, which saves every stroke: read these files again before you change them.
-Test rules of the game with `pulse.Headless`, as `src/game_tests.blood` does: send keys, run some updates, look at `h.game.state`.
+A sound is a WAV, MP3 or FLAC file, or a `.sound` file, which says how a recording is played or is an effect made of a few numbers, as `caught.sound` here: `assets.sound("caught.sound")?` in `World.new`, and `w.sounds.play(g.caught)` in `update`. `w.sounds.music(g.tune)` may be called in every update. `engine/pulse/src/pulse/sound.blood` and `effect.blood` begin with what is in such a file. You cannot hear it, so ask the user whether it sounds right.
+Test rules of the game with `pulse.Headless`, as `src/game_tests.blood` does: send keys, run some updates, look at `h.game.state`, and at `h.played()` for the names of the sounds.
 
 ## What not to do
 

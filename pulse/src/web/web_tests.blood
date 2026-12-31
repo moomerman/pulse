@@ -223,6 +223,42 @@ test "texture commands reach the page once, in order, before the picture that ne
     }
 }
 
+/// Plays its sound in its second update.
+@derive(Copy)
+priv struct Bell { ring: pulse.Sound }
+
+priv fn Bell.update(mut b: Bell, mut w: pulse.Window, _dt: f32) { if w.frame() == 1 { w.sounds.play(b.ring, volume: 0.5) } }
+
+impl pulse.Game for Bell { fn draw(_b: Bell, mut c: pulse.Canvas) { c.clear(pulse.Color.BLACK) } }
+
+test "sound commands reach the page once, with their samples" {
+    provide { Browser } {
+        let call = Call { width: 80.0, height: 60.0 }
+        for op in [Op.Load, .Open, .Update, .Draw] {
+            call.op = op
+            assert handle(mut call, [], { mut a, _seed => Bell { ring: a.sounds.create([0.0, 1.0], 8000) } }, Bell.update)
+        }
+        assert call.picture.sound_commands == 1 && call.picture.sound_bytes == 8
+        let commands: [pulse.internal.SoundCommand; 1] = [pulse.internal.SoundCommand { op: 9 }]
+        let bytes: [u8; 8] = [7; 8]
+        let none: [u8; 0] = []
+        assert copy_sounds(call.page, mut commands, mut none) == 0
+        assert Browser.copy_sounds(call.page, mut commands, mut bytes) == 1
+        assert commands == [pulse.internal.SoundCommand { op: pulse.internal.SoundCommand.CREATE, byte_count: 8, channels: 1, rate: 8000 }]
+        assert bytes == [0, 0, 0, 0, 0, 0, 128, 63]
+        for op in [Op.Draw, .Update, .Draw] {
+            call.op = op
+            assert handle(mut call, [], { mut a, _seed => Bell { ring: a.sounds.create([0.0, 1.0], 8000) } }, Bell.update)
+        }
+        assert call.picture.sound_commands == 1 && call.picture.sound_bytes == 0
+        assert copy_sounds(call.page, mut commands, mut none) == 1
+        assert commands[0].op == pulse.internal.SoundCommand.PLAY && commands[0].volume == 0.5 && commands[0].voice == 1
+        call.op = .Close
+        assert handle(mut call, [], { mut a, _seed => Bell { ring: a.sounds.create([0.0, 1.0], 8000) } }, Bell.update)
+        assert copy_sounds(call.page, mut commands, mut none) == 0
+    }
+}
+
 test "setup describes the shared shader and vertex layout" {
     let s = Setup {}
     setup(mut s)
@@ -237,18 +273,21 @@ test "setup describes the shared shader and vertex layout" {
     // host.js has these numbers.
     assert pulse.internal.TextureCommand.CREATE == 0 && pulse.internal.TextureCommand.WRITE == 1 && pulse.internal.TextureCommand.DESTROY == 2
     assert pulse.internal.Blend.ZERO == 0 && pulse.internal.Blend.ONE == 1 && pulse.internal.Blend.DST == 2 && pulse.internal.Blend.ONE_MINUS_SRC_ALPHA == 3
+    assert pulse.internal.SoundCommand.CREATE == 0 && pulse.internal.SoundCommand.DESTROY == 1 && pulse.internal.SoundCommand.PLAY == 2
+    assert pulse.internal.SoundCommand.STOP == 3 && pulse.internal.SoundCommand.CHANGE == 4 && pulse.internal.SoundCommand.GROUP == 5
     // `frameGroups` in host.js is in this order.
     assert pulse.internal.sampler_index(.Linear, .Clamp) == 1 && pulse.internal.sampler_index(.Nearest, .Repeat) == 2 && pulse.internal.sampler_index(.Linear, .Mirror) == 5
 }
 
 test "structs have the sizes host.js reads" {
     assert std.mem.size_of<Setup>() == 76
-    assert std.mem.size_of<FrameInfo>() == 40
+    assert std.mem.size_of<FrameInfo>() == 48
     // `page` at 24, after 5 four-byte fields and a gap; `picture` at 52, after 3 of eight bytes and `focused`.
-    assert std.mem.size_of<Call>() == 96
+    assert std.mem.size_of<Call>() == 104
     assert std.mem.size_of<pulse.internal.Vertex>() == pulse.internal.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
     assert std.mem.size_of<pulse.internal.Draw>() == 36
     assert std.mem.size_of<pulse.internal.TextureCommand>() == 28
+    assert std.mem.size_of<pulse.internal.SoundCommand>() == 64
 }
 
 /// Any function that takes a service.

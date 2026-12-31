@@ -17,6 +17,10 @@ pub struct Headless<G> {
     priv kept: Vec<Kept>
     /// The assets that it was made with.
     priv files: Vec<FileDigest>
+    /// A `Speaker` knows it already.
+    priv heard: bool = false
+    /// Names of the sounds that have begun.
+    priv played: Vec<str> = []
 }
 
 /// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot.
@@ -44,30 +48,35 @@ pub struct Headless.Config {
     pub dt: f64 = SIXTIETH
     /// The files that the game is made with, as in `Config`.
     pub assets: AssetBundle = AssetBundle.new()
+    /// What `Headless.save_sounds` has said of the same game before, whose music then goes on.
+    pub sounds: str = ""
 }
 
 /// Makes the game with `new`, as `run` does, and fails if that does.
 pub fn Headless.new<G: Game>(new: |mut Assets| -> G fails E, config: Headless.Config) -> Headless<G> fails E {
-    let (game, textures) = internal.make(config.assets, new)?
+    let (game, textures, sounds) = internal.make(config.assets, new)?
     let h = Headless {
         game: move game, width: config.width, height: config.height, scale: config.scale, dt: config.dt
-        window: new_window(config.start, true, move textures), events: [], kept: [], files: digests_of(config.assets)
+        window: new_window(config.start, true, move textures, move sounds), events: [], kept: [], files: digests_of(config.assets)
     }
     h.window.frame = config.frame
+    if config.sounds != "" { load_sounds(mut h.window.sounds, config.sounds) }
+    h.note_sounds()
     h.run_commands()
     h
 }
 
 /// Goes on with other versions of the files that the game was made with. True if that is all it takes: every file that has
-/// changed is a picture of the same size as before, and its textures have the new pixels now. False, changing nothing, if the
+/// changed is a sound, or a picture of the same size as before, and the game has the new ones now. False, changing nothing, if the
 /// game has to be made again to see the change. So it is with a level, or a `.sprite` file. Fails if one of the pictures cannot be read.
 ///
-/// It goes by the textures that `Assets.texture` and `Assets.sprite` made. What a game has made of the same picture by other
+/// It goes by the textures and sounds that `Assets.texture`, `Assets.sprite` and `Assets.sound` made. What a game has made of the same picture by other
 /// means, from its `Assets.pixels` for instance, stays as it is.
 pub fn Headless.swap_assets<G>(mut h: Headless<G>, assets: AssetBundle) -> bool fails { Error } {
     let files = digests_of(assets)
     if files.len() != h.files.len() { return false }
     let changed: Vec<(Texture, Pixels)> = []
+    let heard: Vec<Reloaded> = []
     for i in 0..files.len() {
         if files[i].name != h.files[i].name { return false }
         if files[i].digest == h.files[i].digest { continue }
@@ -79,9 +88,12 @@ pub fn Headless.swap_assets<G>(mut h: Headless<G>, assets: AssetBundle) -> bool 
             changed.push((f.texture, move pixels))
             shown = true
         }
-        if !shown { return false }
+        let again = reload_sounds(h.window.sounds, assets, files[i].name)?
+        if !shown && again.is_empty() { return false }
+        heard.append_move(move again)
     }
     for (texture, pixels) in changed { h.window.textures.update(texture, pixels) }
+    for r in heard { swap_sound(mut h.window.sounds, r) }
     h.run_commands()
     h.files = move files
     true
@@ -112,6 +124,7 @@ pub fn Headless.step_by<G: Game>(mut h: Headless<G>, dt: f64, update: |mut G, mu
     let events = std.mem.take(mut h.events)
     internal.step(mut h.game, mut h.window, h.screen(), dt, events, update)?
     h.run_commands()
+    h.note_sounds()
     if h.window.wanted_size is .Some(size) {
         h.width = size.0
         h.height = size.1
@@ -124,6 +137,22 @@ pub fn Headless.run<G: Game>(mut h: Headless<G>, n: u64, update: |mut G, mut Win
     for i in 0..n { if !h.step(update)? { return i } }
     n
 }
+
+priv const MOST_PLAYED: u64 = 1000
+
+priv fn Headless.note_sounds<G>(mut h: Headless<G>) {
+    for name in h.window.sounds.begun { h.played.push(name.clone()) }
+    if h.played.len() > 2 * MOST_PLAYED { h.played = h.played.slice(h.played.len() - MOST_PLAYED, h.played.len()) }
+}
+
+/// The names of the sounds that have been played, first to last, and at least the last thousand of them. One that was made of samples has none, so it is `""`.
+///
+///     assert h.played() == ["nectar.sound"]
+pub fn Headless.played<G>(h: Headless<G>) -> [str] { h.played }
+
+/// The music, and everything else that goes round, as text: which it is, and where. Together with what the game saves of itself, it is all that a
+/// game needs to be made again without anybody noticing. For `Headless.Config`.
+pub fn Headless.save_sounds<G>(h: Headless<G>) -> str { save_sounds(h.window.sounds) }
 
 /// Updates run so far, `Config.frame` included.
 pub fn Headless.frame<G>(h: Headless<G>) -> u64 { h.window.frame }

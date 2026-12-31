@@ -44,6 +44,9 @@ priv struct FrameInfo {
     /// Lengths of the arrays that `copy_textures` fills. If there are any commands, they come first.
     texture_commands: u32 = 0
     texture_bytes: u32 = 0
+    /// The same for `copy_sounds`.
+    sound_commands: u32 = 0
+    sound_bytes: u32 = 0
     clear_r: f32 = 0.0
     clear_g: f32 = 0.0
     clear_b: f32 = 0.0
@@ -105,8 +108,8 @@ pub fn handle<G: pulse.Game + std.Storable>(mut call: Call, assets: [pulse.Asset
             let .Some(loading) = std.hot.try_box_into_inner<Loading>(call.page) else { return false }
             call.page = 0
             let seed = call.seed
-            let (game, textures) = pulse.internal.make(loading.bundle) { mut a => new(mut a, seed)? }?
-            call.page = open_game(call.time, call.focused != 0, move game, move textures)
+            let (game, textures, sounds) = pulse.internal.make(loading.bundle) { mut a => new(mut a, seed)? }?
+            call.page = open_game(call.time, call.focused != 0, move game, move textures, move sounds)
             call.page != 0
         }
         .Update => update_game<G>(call, update)
@@ -143,9 +146,9 @@ priv fn open_loading(assets: [pulse.Asset]) -> u64 {
 /// A game's half that does not depend on its type. The game has a box of its own.
 priv struct Page { window: pulse.Window, timer: pulse.internal.FrameTimer, canvas: pulse.Canvas, events: Vec<pulse.Event>, game: u64 }
 
-priv fn open_game<G: pulse.Game + std.Storable>(start: f64, focused: bool, move game: G, move textures: pulse.Textures) -> u64 {
+priv fn open_game<G: pulse.Game + std.Storable>(start: f64, focused: bool, move game: G, move textures: pulse.Textures, move sounds: pulse.Sounds) -> u64 {
     let boxed = match move std.hot.try_box_new(move game) { .Ok(handle) => handle, .Err(_) => return 0 }
-    let page = Page { window: pulse.internal.Access.new_window<pulse.internal.Granted>(start, focused, move textures), timer: pulse.internal.FrameTimer {}, canvas: pulse.internal.Access.new_canvas<pulse.internal.Granted>(), events: [], game: boxed }
+    let page = Page { window: pulse.internal.Access.new_window<pulse.internal.Granted>(start, focused, move textures, move sounds), timer: pulse.internal.FrameTimer {}, canvas: pulse.internal.Access.new_canvas<pulse.internal.Granted>(), events: [], game: boxed }
     match move std.hot.try_box_new(move page) {
         .Ok(handle) => handle
         .Err(_) => {
@@ -185,6 +188,8 @@ priv fn draw_game<G: pulse.Game + std.Storable>(mut call: Call) -> bool {
             draw_count: p.canvas.draws.len().to_u32()
             texture_commands: p.window.textures.commands.len().to_u32()
             texture_bytes: p.window.textures.bytes.len().to_u32()
+            sound_commands: p.window.sounds.commands.len().to_u32()
+            sound_bytes: p.window.sounds.bytes.len().to_u32()
             clear_r: color.r, clear_g: color.g, clear_b: color.b, clear_a: color.a
             quit: if p.window.quitting { 1 } else { 0 }
         }
@@ -216,6 +221,7 @@ pub extern service Browser {
     priv fn setup(mut out: Setup) = "web_setup"
     priv fn shader(mut out: [u8]) -> u32 = "web_shader"
     priv fn copy_textures(page: u64, mut commands: [pulse.internal.TextureCommand], mut bytes: [u8]) -> u32 = "web_textures"
+    priv fn copy_sounds(page: u64, mut commands: [pulse.internal.SoundCommand], mut bytes: [u8]) -> u32 = "web_sounds"
     priv fn copy_picture(page: u64, mut vertices: [pulse.internal.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.internal.Draw], mut uniform: [f32]) -> u32 = "web_copy"
     priv fn key(page: u64, code: [u8], down: u32) -> u32 = "web_key"
     priv fn char(page: u64, char: u32) -> u32 = "web_char"
@@ -236,6 +242,8 @@ priv fn link_exports() needs { Browser } {
     let _ = Browser.message(0, mut bytes)
     let commands: [pulse.internal.TextureCommand; 0] = []
     let _ = Browser.copy_textures(0, mut commands, mut bytes)
+    let sounds: [pulse.internal.SoundCommand; 0] = []
+    let _ = Browser.copy_sounds(0, mut sounds, mut bytes)
     let vertices: [pulse.internal.Vertex; 0] = []
     let triangles: [[u32; 3]; 0] = []
     let draws: [pulse.internal.Draw; 0] = []
@@ -305,6 +313,17 @@ priv fn copy_textures(page: u64, mut commands: [pulse.internal.TextureCommand], 
     let t = p.window.textures
     let ok = copy(t.commands, mut commands) && copy(t.bytes, mut bytes)
     if ok { pulse.internal.Access.forget_commands<pulse.internal.Granted>(mut p.window) }
+    std.hot.box_put(page, move p)
+    flag(ok)
+}
+
+/// The same for what is to be heard: `Sounds` says what that is.
+@export("web_sounds")
+priv fn copy_sounds(page: u64, mut commands: [pulse.internal.SoundCommand], mut bytes: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Page>(page) else { return 0 }
+    let s = p.window.sounds
+    let ok = copy(s.commands, mut commands) && copy(s.bytes, mut bytes)
+    if ok { pulse.internal.Access.forget_sound_commands<pulse.internal.Granted>(mut p.window) }
     std.hot.box_put(page, move p)
     flag(ok)
 }

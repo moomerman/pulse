@@ -152,7 +152,7 @@ test "why a game cannot be made reaches the player" {
         flat.close(counter)
         painter.close()
         // Nor can one that is closed do anything.
-        let gone = Instance { game: 0, frame: 1, time: 0.0 }
+        let gone = Instance { game: 0, frame: 1, time: 0.0, sounds: false }
         assert (try gone.step(0.25, counter)) is .Err(_)
     }
 }

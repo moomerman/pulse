@@ -13,10 +13,10 @@ pub struct Config {
     pub assets: AssetBundle = AssetBundle.new()
 }
 
-/// Everything that drawing offscreen needs besides `std.Unsafe`.
-pub layer Offscreen = { glfw.Cocoa, wgpu.Api, wgpu.CMem, internal.Uploads }
+/// Everything that drawing offscreen needs besides `std.Unsafe`, and all that a `Speaker` needs.
+pub layer Offscreen = { glfw.Cocoa, wgpu.Api, wgpu.CMem, internal.Uploads, internal.Audio }
 /// Everything that `run` needs besides `std.Unsafe`, and that `AssetBundle.open` needs besides `std.sys.Fs`.
-pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu.Api, wgpu.CMem, internal.Uploads, internal.Callbacks, std.os.Libc }
+pub layer Desktop = { glfw.Glfw, glfw.Cocoa, glfw.LinuxDesktop, glfw.Win32, wgpu.Api, wgpu.CMem, internal.Uploads, internal.Callbacks, internal.Audio, std.os.Libc }
 
 /// Makes a game with `new`, opens a window and runs the game in it until it quits or the user closes the window.
 /// Returns the game as its last update left it. If `new` fails, no window opens, and if `update` fails, it closes; `run`

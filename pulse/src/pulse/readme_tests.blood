@@ -250,6 +250,42 @@ test "and in a browser" {
     }
 }
 
+namespace readme.frog
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }, .{ name: "pond.mp3" }]
+
+pub struct Frog { hop: pulse.Sound, pond: pulse.Sound, x: f32 = 100.0 }
+
+fn Frog.new(mut assets: pulse.Assets) -> Frog fails { pulse.Error } {
+    Frog { hop: assets.sound("hop.sound")?, pond: assets.sound("pond.sound")? }
+}
+
+fn Frog.update(mut f: Frog, mut w: pulse.Window, _dt: f32) {
+    w.sounds.music(f.pond)
+    if w.keys.pressed(.Space) {
+        f.x += 60.0
+        w.sounds.play(f.hop, pan: 2.0 * f.x / w.width() - 1.0)
+    }
+    if w.keys.pressed(.M) { w.sounds.set_volume(.Music, 1.0 - w.sounds.volume(.Music)) }
+}
+
+impl pulse.Game for Frog { fn draw(f: Frog, mut c: pulse.Canvas) { c.circle(.{ x: f.x, y: 300.0 }, 20.0, pulse.Color.WHITE) } }
+
+test "the frog hops" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("hop.sound", b"{ \"effect\": { \"tone\": \"sine\", \"note\": 55, \"slide\": 12, \"hold\": 0.03, \"fall\": 0.15 }, \"vary\": 1 }".to_vec())
+    // A second of silence stands in for the pond, with other times to go round.
+    assets.insert("pond.sound", b"{ \"file\": \"pond.mp3\", \"group\": \"music\", \"volume\": 0.6, \"loops\": true, \"loop_from\": 0.3, \"loop_to\": 0.9 }".to_vec())
+    let pond: Vec<u8> = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x40\x1f\0\0".to_vec()
+    for _ in 0..8000u32 { pond.push(128) }
+    assets.insert("pond.mp3", pond)
+    let h = pulse.Headless.new(Frog.new, .{ assets })?
+    h.tap(.Space)
+    let _ = h.run(3, Frog.update)
+    assert h.played() == ["pond.sound", "hop.sound"]
+}
+
 namespace readme.hive
 
 priv const BEE: str = """

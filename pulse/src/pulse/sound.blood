@@ -1,0 +1,515 @@
+/// Sounds to play. The function that makes a game makes them, through its `Assets`, and `update` plays them, through
+/// `Window.sounds`:
+///
+///     Garden { nectar: assets.sound("nectar.sound")? }
+///     w.sounds.play(g.nectar)
+///
+/// A recording is a WAV, MP3 or FLAC file. What part of it to play, how loud, and where it goes round is in a small file beside it,
+/// `wind.sound`, and so is all there is to an effect that is made and not recorded:
+///
+///     { "file": "wind.mp3", "group": "ambience", "volume": 0.6, "loops": true, "loop_from": 4.3, "loop_to": 20.2 }
+///     { "effect": { "tone": "square", "note": 83, "jump": 5, "jump_at": 0.07, "hold": 0.06, "fall": 0.34 }, "vary": 1 }
+///
+/// Nothing here has a loudspeaker. `Sounds` knows what is playing by the game's own time, and writes down what is to be done as
+/// `internal.SoundCommand`s, which whoever runs the game carries out. A test sees the same, and hears nothing.
+namespace pulse
+
+/// What a player may want to be louder or softer than the rest.
+@derive(Copy, Eq, Show)
+pub enum SoundGroup { Effects, Music, Ambience }
+
+priv const GROUPS: [str; 3] = ["effects", "music", "ambience"]
+priv fn group_index(g: SoundGroup) -> u64 { match g { .Effects => 0, .Music => 1, .Ambience => 2 } }
+priv fn group_at(i: u64) -> SoundGroup { match i { 0 => .Effects, 1 => .Music, _ => .Ambience } }
+priv fn group_named(name: str) -> Option<SoundGroup> {
+    for i in 0..GROUPS.len() { if GROUPS[i] == name { return .Some(group_at(i)) } }
+    .None
+}
+
+/// A sound, or rather its name: two numbers, to copy and keep anywhere. It goes on being a value after `Sounds.destroy`, but then is
+/// silent.
+@derive(Copy, Eq, Show)
+pub struct Sound {
+    priv slot: u32
+    /// Of the slot, when this was made. 0 is never in use.
+    priv generation: u32
+}
+
+/// One time that a sound is played, to change or stop just that. It is only a number, so it may be kept after it is over, and in what a game
+/// saves.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Playing { priv id: u32 = 0 }
+
+/// What is in a `.sound` file. A game has no need of it: `Assets.sound` reads one. It is for tools that write them. Keys that are not
+/// here are the tools' own, and skipped. Times are in seconds.
+@derive(Eq, std.Json)
+pub struct SoundFile {
+    /// The recording, seen from the folder that this file is in. There is either this or an `effect`.
+    pub file: Option<str> = .None
+    pub effect: Option<Effect> = .None
+    /// 1 is as loud as it was recorded.
+    pub volume: f64 = 1.0
+    /// How many semitones it may be higher or lower each time, so that one that is heard often does not tire.
+    pub vary: f64 = 0.0
+    /// `"effects"`, `"music"` or `"ambience"`.
+    pub group: str = "effects"
+    /// The part that is played. Without them it is all of it.
+    pub from: Option<f64> = .None
+    pub to: Option<f64> = .None
+    /// Goes on until it is stopped: from the start to `loop_to`, and then from `loop_from` again and again. Without those it is all that is played.
+    pub loops: bool = false
+    pub loop_from: Option<f64> = .None
+    pub loop_to: Option<f64> = .None
+    /// How long it takes to get loud when it is played, and to fall silent when it is stopped.
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+}
+
+/// Fails if this is no such JSON. Whether it goes with its recording, `check` says.
+pub fn SoundFile.parse(bytes: [u8]) -> SoundFile fails { Error } {
+    std.json.decode<SoundFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+}
+
+/// The name of its recording among the assets, if its own is `name`. `.None` for an effect.
+pub fn SoundFile.recording_name(f: SoundFile, name: str) -> Option<str> {
+    let .Some(file) = f.file else { return .None }
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    .Some(if folder == "" { file.clone() } else { "$folder/$file" })
+}
+
+/// Fails if its numbers make no sense with a recording, or an effect, of so many seconds.
+pub fn SoundFile.check(f: SoundFile, seconds: f64) fails { Error } {
+    if group_named(f.group) is .None { fail asset_error("there is no group \"${f.group}\", only ${std.text.join(GROUPS[..].to_vec(), ", ")}") }
+    let numbers: [(view str, f64, f64); 4] = [("volume", f.volume, 4.0), ("vary", f.vary, 24.0), ("fade_in", f.fade_in, 60.0), ("fade_out", f.fade_out, 60.0)]
+    for (name, x, most) in numbers { if !(x >= 0.0 && x <= most) { fail asset_error("$name is $x, but goes from 0 to $most") } }
+    let part = f.part(seconds)
+    if !(part.0 >= 0.0 && part.0 < part.1) { fail asset_error("it is played from ${part.0} to ${part.1} seconds, but has only $seconds") }
+    if f.loops {
+        let round = f.round(seconds)
+        if !(round.0 >= part.0 && round.0 < round.1 && round.1 <= part.1) { fail asset_error("it goes round from ${round.0} to ${round.1} seconds, but is played from ${part.0} to ${part.1}") }
+    }
+}
+
+/// The part that is played of one of so many seconds: from and to.
+pub fn SoundFile.part(f: SoundFile, seconds: f64) -> (f64, f64) { (f.from ?? 0.0, std.f64.min(f.to ?? seconds, seconds)) }
+/// The part that is played again and again, if it `loops`.
+pub fn SoundFile.round(f: SoundFile, seconds: f64) -> (f64, f64) {
+    let (from, to) = f.part(seconds)
+    (f.loop_from ?? from, std.f64.min(f.loop_to ?? to, to))
+}
+
+/// Seconds that a WAV, MP3 or FLAC file has. Fails if it is none.
+pub fn recording_seconds(bytes: [u8]) -> f64 fails { Error } {
+    let .Some(r) = internal.read_recording(bytes) else { fail asset_error("not a WAV, MP3 or FLAC file, or nothing in it") }
+    r.seconds()
+}
+
+/// What `Sounds` knows of a sound.
+priv struct Slot {
+    /// Odd while there is a sound, and one more after each `create` and `destroy`.
+    generation: u32 = 0
+    /// Of the asset, or nothing for one that was made of samples.
+    name: str = ""
+    /// The asset with the recording, if that is another one.
+    recording: str = ""
+    settings: Settings = Settings {}
+}
+
+@derive(Copy)
+priv struct Settings {
+    volume: f32 = 1.0
+    vary: f32 = 0.0
+    group: SoundGroup = .Effects
+    from: f64 = 0.0
+    to: f64 = 0.0
+    loops: bool = false
+    loop_from: f64 = 0.0
+    loop_to: f64 = 0.0
+    fade_in: f32 = 0.0
+    fade_out: f32 = 0.0
+}
+
+/// A sound that is playing, as far as the game's own time tells.
+@derive(Copy)
+priv struct Voice {
+    id: u32
+    sound: Sound
+    group: SoundGroup
+    loops: bool
+    options: PlayOptions
+    /// Semitones that it is off this time.
+    off: f32
+    /// Seconds from the start of the recording.
+    at: f64
+    /// Seconds until it is silent, if it has been stopped.
+    left: Option<f64>
+}
+
+/// The most that play at once. One more takes the place of the oldest that does not go round.
+priv const MOST_VOICES: u64 = 64
+
+/// The sounds of a game: `Assets.sounds` while it is made, and then `Window.sounds`.
+pub struct Sounds {
+    priv slots: Vec<Slot> = []
+    priv voices: Vec<Voice> = []
+    priv last_id: u32 = 0
+    priv volumes: [f32; 3] = [1.0, 1.0, 1.0]
+    priv rng: std.rand.Rng
+    priv commands: Vec<internal.SoundCommand> = []
+    priv bytes: Vec<u8> = []
+    /// Names of those that have begun since the last update.
+    priv begun: Vec<str> = []
+}
+
+priv fn new_sounds() -> Sounds { Sounds { rng: std.rand.seeded(1) } }
+
+pub struct SoundOptions {
+    pub volume: f32 = 1.0
+    /// As in `SoundFile`.
+    pub vary: f32 = 0.0
+    pub group: SoundGroup = .Effects
+    pub loops: bool = false
+}
+
+/// Makes a sound of samples from -1 to 1, `rate` of them a second, for one that a game works out itself. For a file there is
+/// `Assets.sound`.
+pub fn Sounds.create(mut s: Sounds, samples: [f32], rate: u32, options: SoundOptions = .{}) -> Sound requires rate > 0 {
+    let seconds = samples.len().to_f64() / rate.to_f64()
+    let settings = Settings { volume: options.volume, vary: options.vary, group: options.group, loops: options.loops, to: seconds, loop_to: seconds }
+    s.add("", "", settings, Material.Samples { samples: samples.to_vec(), rate })
+}
+
+/// Gives back its memory. It falls silent, and so does every copy of its name.
+pub fn Sounds.destroy(mut s: Sounds, sound: Sound) {
+    if !s.contains(sound) { return }
+    s.stop(sound, .Some(0.0))
+    s.slots[sound.slot.to_u64()] = Slot { generation: sound.generation + 1 }
+    s.commands.push(internal.SoundCommand { op: internal.SoundCommand.DESTROY, slot: sound.slot })
+}
+
+/// Whether it can be played: it was made here, and not destroyed.
+pub fn Sounds.contains(s: Sounds, sound: Sound) -> bool {
+    let i = sound.slot.to_u64()
+    sound.generation != 0 && i < s.slots.len() && s.slots[i].generation == sound.generation
+}
+
+/// Seconds that it takes, without `pitch`. If it goes round, that is once from its start to where it goes back.
+pub fn Sounds.duration(s: Sounds, sound: Sound) -> f64 {
+    if !s.contains(sound) { return 0.0 }
+    let x = s.slots[sound.slot.to_u64()].settings
+    (if x.loops { x.loop_to } else { x.to }) - x.from
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct PlayOptions {
+    /// Multiplies that of the sound.
+    pub volume: f32 = 1.0
+    /// Semitones higher, or lower if it is less than 0. It is faster or slower by as much.
+    pub pitch: f32 = 0.0
+    /// From -1, all on the left, to 1, all on the right.
+    pub pan: f32 = 0.0
+    /// Whether it goes round until it is stopped. Without this, its file says.
+    pub loops: Option<bool> = .None
+    /// Seconds that it takes to get loud. Without this, its file says.
+    pub fade: Option<f32> = .None
+}
+
+/// Plays a sound, also if it is playing already: then it is heard twice.
+///
+///     w.sounds.play(g.nectar)
+///     w.sounds.play(g.splash, volume: 0.5, pan: 2.0 * drop.x / w.width() - 1.0)
+///
+/// To change or stop just this one later, there is `start`.
+pub fn Sounds.play(mut s: Sounds, sound: Sound, options: PlayOptions = .{}) { let _ = s.start(sound, options) }
+
+/// The same as `play`, and says which it is, for `change` and `stop_one`.
+///
+///     g.engine = w.sounds.start(g.motor, volume: 0.4)
+pub fn Sounds.start(mut s: Sounds, sound: Sound, options: PlayOptions = .{}) -> Playing {
+    if !s.contains(sound) { return Playing {} }
+    s.begin(sound, s.slots[sound.slot.to_u64()].settings.group, options)
+}
+
+/// Plays this music, over and over, instead of any other. If it is playing, it just goes on, so this may be called in every update. The
+/// one before fades out while this one fades in.
+///
+///     w.sounds.music(if g.in_cave { g.drips } else { g.meadow })
+pub fn Sounds.music(mut s: Sounds, sound: Sound, fade: f32 = 1.0) {
+    let is_on = false
+    for v in s.voices.clone() {
+        if v.group != .Music || v.left is .Some(_) { continue }
+        if v.sound == sound { is_on = true } else { s.stop_one(Playing { id: v.id }, .Some(fade)) }
+    }
+    if is_on || !s.contains(sound) { return }
+    // The first has nothing to fade over.
+    let after_another = std.slice.any(s.voices) { v => v.group == .Music }
+    let _ = s.begin(sound, .Music, PlayOptions { loops: .Some(true), fade: if after_another { .Some(fade) } else { .None } })
+}
+
+priv fn Sounds.begin(mut s: Sounds, sound: Sound, group: SoundGroup, options: PlayOptions) -> Playing {
+    let slot = s.slots[sound.slot.to_u64()]
+    let x = slot.settings
+    let name = slot.name.clone()
+    if s.voices.len() >= MOST_VOICES {
+        let oldest = s.voices.find_index({ v => !v.loops }) ?? 0
+        s.silence(oldest, 0.0)
+        let _ = try s.voices.remove(oldest)
+    }
+    s.last_id += 1
+    let off = if x.vary > 0.0 { s.rng.range_f32(-x.vary, x.vary) } else { 0.0f32 }
+    let v = Voice { id: s.last_id, sound, group, loops: options.loops ?? x.loops, options, off, at: x.from, left: .None }
+    s.launch(v, options.fade ?? x.fade_in)
+    s.voices.push(v)
+    s.begun.push(name)
+    Playing { id: v.id }
+}
+
+/// Has a voice begin where it is.
+priv fn Sounds.launch(mut s: Sounds, v: Voice, fade: f32) {
+    let x = s.slots[v.sound.slot.to_u64()].settings
+    let round = round_of(x)
+    s.commands.push(internal.SoundCommand {
+        op: internal.SoundCommand.PLAY, slot: v.sound.slot, voice: v.id, group: group_index(v.group).to_u32()
+        volume: v.volume(x), pan: v.pan(), speed: v.speed().to_f32(), begin: v.at.to_f32(), end: x.to.to_f32()
+        loop_from: if v.loops { round.0.to_f32() } else { 0.0 }, loop_to: if v.loops { round.1.to_f32() } else { 0.0 }, fade: std.f32.max(fade, 0.0)
+    })
+}
+
+/// One that does not go round by itself goes round as a whole.
+priv fn round_of(x: Settings) -> (f64, f64) { if x.loops { (x.loop_from, x.loop_to) } else { (x.from, x.to) } }
+
+priv fn Voice.volume(v: Voice, x: Settings) -> f32 { std.f32.max(v.options.volume * x.volume, 0.0) }
+priv fn Voice.pan(v: Voice) -> f32 { std.f32.clamp(v.options.pan, -1.0, 1.0) }
+priv fn Voice.speed(v: Voice) -> f64 { std.f64.exp2(std.f64.clamp((v.options.pitch + v.off).to_f64(), -48.0, 48.0) / 12.0) }
+
+/// Changes one while it plays: an engine that speeds up, or a waterfall that comes nearer. Does nothing if it is over. `loops` and `fade`
+/// have no meaning here.
+///
+///     w.sounds.change(g.engine, volume: 0.8, pitch: g.speed / 40.0)
+pub fn Sounds.change(mut s: Sounds, playing: Playing, options: PlayOptions) {
+    for i in 0..s.voices.len() {
+        if s.voices[i].id != playing.id || s.voices[i].left is .Some(_) { continue }
+        s.voices[i].options = options
+        let v = s.voices[i]
+        let x = s.slots[v.sound.slot.to_u64()].settings
+        s.commands.push(internal.SoundCommand { op: internal.SoundCommand.CHANGE, voice: v.id, volume: v.volume(x), pan: v.pan(), speed: v.speed().to_f32() })
+    }
+}
+
+/// Stops a sound, each time that it is playing. It fades for so many seconds, or as long as its file says.
+///
+///     w.sounds.stop(g.wind)
+///     w.sounds.stop(g.wind, .Some(3.0))
+pub fn Sounds.stop(mut s: Sounds, sound: Sound, fade: Option<f32> = .None) {
+    for i in 0..s.voices.len() { if s.voices[i].sound == sound { s.silence(i, fade ?? s.slots[sound.slot.to_u64()].settings.fade_out) } }
+}
+
+/// Stops what one `start` has begun.
+pub fn Sounds.stop_one(mut s: Sounds, playing: Playing, fade: Option<f32> = .None) {
+    for i in 0..s.voices.len() { if s.voices[i].id == playing.id { s.silence(i, fade ?? s.slots[s.voices[i].sound.slot.to_u64()].settings.fade_out) } }
+}
+
+/// Stops everything, each as long as its file says.
+pub fn Sounds.stop_all(mut s: Sounds, fade: Option<f32> = .None) {
+    for v in s.voices.clone() { s.stop_one(Playing { id: v.id }, fade) }
+}
+
+priv fn Sounds.silence(mut s: Sounds, i: u64, fade: f32) {
+    let seconds = std.f64.max(fade.to_f64(), 0.0)
+    // One that is fading already does not take longer for that.
+    if s.voices[i].left is .Some(left) { if left <= seconds { return } }
+    s.voices[i].left = .Some(seconds)
+    s.commands.push(internal.SoundCommand { op: internal.SoundCommand.STOP, voice: s.voices[i].id, fade: seconds.to_f32() })
+}
+
+/// Whether it is heard. Not while it fades after a `stop`.
+pub fn Sounds.is_playing(s: Sounds, sound: Sound) -> bool { std.slice.any(s.voices) { v => v.sound == sound && v.left is .None } }
+/// The same for what one `start` has begun.
+pub fn Sounds.is_one_playing(s: Sounds, playing: Playing) -> bool { std.slice.any(s.voices) { v => v.id == playing.id && v.left is .None } }
+
+/// How loud a group is, for a page with settings, or to have the music step back while the game is paused. 0 is silent, and 1 is
+/// as it was made.
+pub fn Sounds.set_volume(mut s: Sounds, group: SoundGroup, volume: f32, fade: f32 = 0.0) {
+    let v = std.f32.max(volume, 0.0)
+    let i = group_index(group)
+    if s.volumes[i] == v { return }
+    s.volumes[i] = v
+    s.commands.push(internal.SoundCommand { op: internal.SoundCommand.GROUP, group: i.to_u32(), volume: v, fade: std.f32.max(fade, 0.0) })
+}
+pub fn Sounds.volume(s: Sounds, group: SoundGroup) -> f32 { s.volumes[group_index(group)] }
+
+/// Before each update: so much time has gone by.
+priv fn pass_time(mut s: Sounds, dt: f64) {
+    s.begun.clear()
+    for v in mut s.voices {
+        v.at += dt * v.speed()
+        if v.left is .Some(left) { v.left = .Some(left - dt) }
+        if v.loops {
+            let (from, to) = round_of(s.slots[v.sound.slot.to_u64()].settings)
+            if v.at >= to && to > from { v.at = from + std.f64.rem_euclid(v.at - from, to - from) }
+        }
+    }
+    let slots = s.slots
+    s.voices.retain { v => !(v.left is .Some(left) && left <= 0.0) && (v.loops || v.at < slots[v.sound.slot.to_u64()].settings.to) }
+}
+
+/// Forgets the commands, once they have been carried out.
+priv fn forget_sound_commands(mut s: Sounds) {
+    s.commands.clear()
+    if s.bytes.cap() > 1048576 { s.bytes = [] } else { s.bytes.clear() }
+}
+
+// Files.
+
+priv enum Material { Samples { samples: Vec<f32>, rate: u32 }, File { bytes: Vec<u8> } }
+
+priv fn Sounds.add(mut s: Sounds, name: str, recording: str, settings: Settings, contents: Material) -> Sound {
+    let i = 0u64
+    while i < s.slots.len() && s.slots[i].generation % 2 == 1 { i += 1 }
+    if i == s.slots.len() { s.slots.push(Slot {}) }
+    s.slots[i] = Slot { generation: s.slots[i].generation + 1, name: name.clone(), recording: recording.clone(), settings }
+    s.put(i.to_u32(), contents)
+    Sound { slot: i.to_u32(), generation: s.slots[i].generation }
+}
+
+priv fn Sounds.put(mut s: Sounds, slot: u32, contents: Material) {
+    let first_byte = s.bytes.len()
+    let channels = 0u32
+    let rate = 0u32
+    match contents {
+        .File { bytes } => s.bytes.push_bytes(bytes)
+        .Samples { samples, rate: r } => {
+            channels = 1
+            rate = r
+            s.bytes.reserve_u8(samples.len() * 4)
+            for x in samples {
+                let bits = std.f32.to_bits(x)
+                for k in 0..4u32 { s.bytes.push((bits >> (8 * k) & 0xff).to_u8()) }
+            }
+        }
+    }
+    s.commands.push(internal.SoundCommand {
+        op: internal.SoundCommand.CREATE, slot, first_byte: first_byte.to_u32(), byte_count: (s.bytes.len() - first_byte).to_u32(), channels, rate
+    })
+}
+
+/// Makes a sound of a WAV, MP3 or FLAC file, or of a `.sound` file. A recording that the latter names has to be in the game's list of assets, too.
+///
+///     Garden { nectar: assets.sound("nectar.sound")?, bark: assets.sound("bark.wav")? }
+pub fn Assets.sound(mut a: Assets, name: str) -> Sound fails { Error } {
+    let (recording, settings, contents) = load_sound(a.bundle, name)?
+    a.sounds.add(name, recording, settings, contents)
+}
+
+priv fn load_sound(b: AssetBundle, name: str) -> (str, Settings, Material) fails { Error } {
+    let bytes = contents_of(b, name)?
+    try {
+        if !name.ends_with(".sound") {
+            let seconds = recording_seconds(bytes)?
+            return ("", Settings { to: seconds, loop_to: seconds }, Material.File { bytes })
+        }
+        let f = SoundFile.parse(bytes)?
+        let recording = f.recording_name(name) ?? ""
+        let seconds = 0.0f64
+        let contents = Material.File { bytes: [] }
+        if f.effect is .Some(e) {
+            if recording != "" { fail asset_error("it has a file and an effect, but can be only one of them") }
+            e.check()?
+            seconds = e.duration()
+            contents = .Samples { samples: e.samples(), rate: Effect.RATE }
+        } else {
+            if recording == "" { fail asset_error("it has neither a file nor an effect") }
+            let file = contents_of(b, recording)?
+            seconds = recording_seconds(file) catch { Error { kind, message } => fail Error { kind, message: "$recording: $message" } }
+            contents = .File { bytes: move file }
+        }
+        f.check(seconds)?
+        let (from, to) = f.part(seconds)
+        let (loop_from, loop_to) = f.round(seconds)
+        let settings = Settings {
+            volume: f.volume.to_f32(), vary: f.vary.to_f32(), group: group_named(f.group) ?? .Effects, from, to, loops: f.loops, loop_from, loop_to
+            fade_in: f.fade_in.to_f32(), fade_out: f.fade_out.to_f32()
+        }
+        (recording, settings, contents)
+    } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+}
+
+/// What to put in which slot, for files that have changed.
+priv struct Reloaded { slot: u64, settings: Settings, contents: Material }
+
+/// The sounds that were made of the asset `file`, read again. Changes nothing yet, since one that follows may fail.
+priv fn reload_sounds(s: Sounds, b: AssetBundle, file: str) -> Vec<Reloaded> fails { Error } {
+    let out: Vec<Reloaded> = []
+    for i in 0..s.slots.len() {
+        if s.slots[i].generation % 2 == 0 || s.slots[i].name == "" || s.slots[i].name != file && s.slots[i].recording != file { continue }
+        let (_, settings, contents) = load_sound(b, s.slots[i].name)?
+        out.push(Reloaded { slot: i, settings, contents: move contents })
+    }
+    out
+}
+
+/// What goes round goes on with the new sound, from where it was. The others end with the old one.
+priv fn swap_sound(mut s: Sounds, r: Reloaded) {
+    s.slots[r.slot].settings = r.settings
+    s.put(r.slot.to_u32(), r.contents)
+    for i in 0..s.voices.len() {
+        let v = s.voices[i]
+        if v.sound.slot.to_u64() != r.slot || !v.loops || v.left is .Some(_) { continue }
+        s.commands.push(internal.SoundCommand { op: internal.SoundCommand.STOP, voice: v.id })
+        let round = round_of(r.settings)
+        if v.at < r.settings.from || v.at >= round.1 { s.voices[i].at = r.settings.from }
+        s.last_id += 1
+        // A new number, or stopping the old one would stop it. Whoever holds the old number has lost it.
+        s.voices[i].id = s.last_id
+        s.launch(s.voices[i], 0.0)
+    }
+}
+
+// What goes along when a game is made again.
+
+@derive(std.Json)
+priv struct SoundsState {
+    volumes: Vec<f32>
+    last_id: u32
+    /// Of all sounds that there are.
+    names: Vec<str>
+    voices: Vec<VoiceState>
+}
+/// Of one that goes round. The others are over before anybody would notice.
+@derive(std.Json)
+priv struct VoiceState { id: u32, name: str, group: u64, at: f64, options: PlayOptions }
+
+priv fn save_sounds(s: Sounds) -> str {
+    let voices: Vec<VoiceState> = []
+    for v in s.voices {
+        let name = s.slots[v.sound.slot.to_u64()].name
+        if v.loops && v.left is .None && name != "" { voices.push(VoiceState { id: v.id, name: name.clone(), group: group_index(v.group), at: v.at, options: v.options }) }
+    }
+    std.json.encode(SoundsState { volumes: s.volumes[..].to_vec(), last_id: s.last_id, names: [x.name.clone() for x in s.slots], voices: move voices })
+}
+
+/// Of a sound that the game no longer has, nothing is left.
+priv fn load_sounds(mut s: Sounds, text: str) {
+    let state = std.json.decode<SoundsState>(text) catch { _ => return }
+    // What the game has begun when it was made it had begun before, too, unless that is a sound which is new.
+    let slots = s.slots
+    for v in s.voices.clone() {
+        let name = slots[v.sound.slot.to_u64()].name
+        if state.names.contains(name) { s.stop_one(Playing { id: v.id }, .Some(0.0)) }
+    }
+    s.voices.retain { v => v.left is .None }
+    // A number that the game has kept must not be that of another.
+    s.last_id += state.last_id
+    for i in 0..std.num.min(GROUPS.len(), state.volumes.len()) { s.set_volume(group_at(i), state.volumes[i]) }
+    for v in state.voices {
+        for i in 0..s.slots.len() {
+            if s.slots[i].generation % 2 == 0 || s.slots[i].name != v.name { continue }
+            let x = s.slots[i].settings
+            let at = if v.at >= x.from && v.at < round_of(x).1 { v.at } else { x.from }
+            let voice = Voice { id: v.id, sound: Sound { slot: i.to_u32(), generation: s.slots[i].generation }, group: group_at(v.group), loops: true, options: v.options, off: 0.0, at, left: .None }
+            s.launch(voice, 0.0)
+            s.voices.push(voice)
+            break
+        }
+    }
+}

@@ -28,6 +28,8 @@ pub struct Window {
     pub mouse: Mouse
     /// Makes, changes and destroys textures. Those that the game always needs it makes at the start, from its `Assets`.
     pub textures: Textures
+    /// Plays and stops sounds, which the game makes at the start as well.
+    pub sounds: Sounds
     priv screen: internal.Screen
     priv time: f64
     priv frame: u64
@@ -38,9 +40,9 @@ pub struct Window {
 }
 
 /// Before the first update. `start` is what `Window.time` will be in it.
-priv fn new_window(start: f64, focused: bool, move textures: Textures) -> Window {
+priv fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds) -> Window {
     Window {
-        keys: new_keys(), mouse: new_mouse(), textures: move textures, screen: internal.Screen.new(1.0, 1.0, 1.0)
+        keys: new_keys(), mouse: new_mouse(), textures: move textures, sounds: move sounds, screen: internal.Screen.new(1.0, 1.0, 1.0)
         time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None
     }
 }

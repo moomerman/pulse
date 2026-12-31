@@ -1,10 +1,13 @@
 /// A bee in a garden. Arrows or WASD move it, a click plants a flower, and a flower in bloom gives nectar.
 ///
-/// What is saved, `State`, is apart from what is loaded, the sprites. So an editor can put the state of one build into the next.
+/// What is saved, `State`, is apart from what is loaded, the sprites and sounds. So an editor can put the state of one build into the next.
 namespace garden
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }, .{ name: "flower.sprite" }, .{ name: "flower.png" }]
+pub const ASSETS: Vec<pulse.Asset> = [
+    .{ name: "bee.sprite" }, .{ name: "bee.png" }, .{ name: "flower.sprite" }, .{ name: "flower.png" }
+    .{ name: "plant.sound" }, .{ name: "nectar.sound" }, .{ name: "wind.sound" }, .{ name: "wind.wav" }
+]
 
 const MEADOW: u32 = 0x2c5a34
 const BEE_SPEED: f32 = 220.0
@@ -18,6 +21,8 @@ const REACH: f32 = 24.0
 pub struct Garden {
     bee: pulse.Sprite
     flower: pulse.Sprite
+    plant: pulse.Sound
+    nectar: pulse.Sound
     pub state: State
 }
 
@@ -38,7 +43,13 @@ pub struct Flower { pub at: pulse.Vec2, pub age: f32 = 0.0 }
 fn Flower.blooms(f: Flower) -> bool { f.age >= GROWTH }
 
 pub fn Garden.new(mut assets: pulse.Assets) -> Garden fails { pulse.Error } {
-    Garden { bee: assets.sprite("bee.sprite")?, flower: assets.sprite("flower.sprite")?, state: State {} }
+    let wind = assets.sound("wind.sound")?
+    assets.sounds.play(wind)
+    Garden {
+        bee: assets.sprite("bee.sprite")?, flower: assets.sprite("flower.sprite")?
+        plant: assets.sound("plant.sound")?, nectar: assets.sound("nectar.sound")?
+        state: State {}
+    }
 }
 
 pub fn Garden.save(g: Garden) -> str { std.json.encode(g.state) }
@@ -56,16 +67,23 @@ pub fn Garden.update(mut g: Garden, mut w: pulse.Window, dt: f32) {
     s.bee = s.bee.add(way.normalize_or_zero().scale(BEE_SPEED * dt))
     s.bee = pulse.Vec2 { x: std.f32.clamp(s.bee.x, 0.0, w.width()), y: std.f32.clamp(s.bee.y, 0.0, w.height()) }
     if way.x != 0.0 { s.goes_left = way.x < 0.0 }
-    if w.mouse.pressed(.Left) { s.flowers.push(Flower { at: w.mouse.position() }) }
+    if w.mouse.pressed(.Left) {
+        s.flowers.push(Flower { at: w.mouse.position() })
+        w.sounds.play(g.plant, pan: side_of(w.mouse.position(), w))
+    }
     for f in mut s.flowers {
         f.age += dt
         if f.blooms() && f.at.distance(s.bee) < REACH {
             f.age = 0.0
             s.nectar += 1
+            w.sounds.play(g.nectar, pan: side_of(f.at, w))
         }
     }
     g.state = move s
 }
+
+/// How far to the left or right something is heard.
+fn side_of(at: pulse.Vec2, w: pulse.Window) -> f32 { (2.0 * at.x / w.width() - 1.0) * 0.6 }
 
 impl pulse.Game for Garden {
     fn draw(g: Garden, mut c: pulse.Canvas) {

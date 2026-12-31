@@ -1,0 +1,5 @@
+{
+  "effect": { "tone": "square", "width": 0.25, "note": 79, "jump": 5, "jump_at": 0.07, "hold": 0.08, "fall": 0.32, "high_cut": 6000 },
+  "volume": 0.4,
+  "vary": 0.5
+}

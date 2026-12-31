@@ -2,7 +2,7 @@
 namespace pulse
 
 impl internal.Access for internal.Granted {
-    fn new_assets(bundle: view AssetBundle) -> Assets { Assets { textures: new_textures(), bundle } }
+    fn new_assets(bundle: view AssetBundle) -> Assets { Assets { textures: new_textures(), sounds: new_sounds(), bundle } }
 
     fn embed(mut b: AssetBundle, a: Asset) -> bool { embed_asset(mut b, a) }
 
@@ -10,23 +10,26 @@ impl internal.Access for internal.Granted {
         if (try contents_of(from, name)) is .Ok(bytes) { to.insert(name, move bytes) }
     }
 
-    fn textures_of(move a: Assets) -> Textures {
-        let Assets { textures, .. } = move a
-        move textures
+    fn parts_of(move a: Assets) -> (Textures, Sounds) {
+        let Assets { textures, sounds, .. } = move a
+        (move textures, move sounds)
     }
 
-    fn new_window(start: f64, focused: bool, move textures: Textures) -> Window { new_window(start, focused, move textures) }
+    fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds) -> Window { new_window(start, focused, move textures, move sounds) }
 
     fn begin_update(mut w: Window, screen: internal.Screen, dt: f64, events: [Event]) {
         w.screen = screen
         w.time += dt
         w.wanted_size = .None
         take_events(mut w, events)
+        pass_time(mut w.sounds, dt)
     }
 
     fn end_update(mut w: Window) { w.frame += 1 }
 
     fn forget_commands(mut w: Window) { forget_commands(mut w.textures) }
+
+    fn forget_sound_commands(mut w: Window) { forget_sound_commands(mut w.sounds) }
 
     fn new_canvas() -> Canvas { new_canvas() }
 

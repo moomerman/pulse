@@ -22,6 +22,12 @@ struct Player {
     game: Option<pulse.hot.Instance> = .None
     /// Opened for the first picture, and kept for all builds.
     painter: Option<pulse.hot.PainterBox> = .None
+    /// The same for sound.
+    speaker: Option<pulse.hot.SpeakerBox> = .None
+    /// The game is another one than the speaker has played last.
+    other_game: bool = false
+    /// What the speaker was told last.
+    hushed: bool = false
     /// Pictures that the graphics device has failed to make since the last that it did make.
     gpu_failures: u32 = 0
     /// It has said why there is no picture.
@@ -89,6 +95,7 @@ priv fn Player.turn(mut p: Player) needs { std.sys.Fs, std.sys.Process, std.sys.
         p.take(move m)?
     }
     p.update()?
+    p.sound()?
     if p.dirty && p.free { p.draw()? }
     p.save()?
     if std.perf.now_ns() - p.spoke >= wire.ALIVE_NS { p.say(.Alive)? }
@@ -176,6 +183,7 @@ priv fn Player.swap(mut p: Player) -> wire.State needs { Loader, std.Unsafe } fa
 priv fn Player.loaded(mut p: Player, state: wire.State, start: u64) needs { wire.Posix } fails { Over } {
     p.dirty = true
     if !(state is .Kept) {
+        p.other_game = true
         p.ended = false
         // A game that is new cannot be drawn before its first update. So it has that even when it is paused.
         if p.game is .Some(i) { if i.frame() == 0 { p.singles = std.num.max(p.singles, 1) } }
@@ -242,6 +250,26 @@ priv fn Player.update(mut p: Player) needs { wire.Posix, Loader, std.Unsafe } fa
         p.singles = 0
         p.say(.Ended)?
     }
+}
+
+/// What the game wants to be heard. It is silent while the game stands still.
+priv fn Player.sound(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, pulse.Offscreen } fails { Over } {
+    let export = p.export
+    // The system may take a while to open its device.
+    let first = p.speaker is .None && (if p.game is .Some(i) { i.has_sounds() } else { false })
+    if first { p.say(.Busy)? }
+    let .Some(i) = p.game.take() else { return }
+    if first { p.speaker = pulse.hot.SpeakerBox.open() }
+    if p.speaker is .Some(speaker) {
+        if i.has_sounds() || p.other_game {
+            i.sound(speaker) { mut call => Loader.game(export, mut call) } catch { e => fail failed(e) }
+            p.other_game = false
+        }
+        let hushed = !p.playing || p.ended
+        if hushed != p.hushed { speaker.pause(hushed) }
+        p.hushed = hushed
+    }
+    p.game = .Some(move i)
 }
 
 priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.sys.Stdio, pulse.Offscreen } fails { Over } {
