@@ -34,7 +34,14 @@ struct SceneDoc {
     /// Why it cannot be saved, or what the file has become that is no scene.
     trouble: str = ""
 }
-struct Held { before: Placement, from: pulse.Vec2, at: pulse.Vec2 }
+struct Held { before: Placement, from: pulse.Vec2, at: pulse.Vec2, grip: Grip = .Place }
+
+/// What the pointer has of a thing: all of it, or of a sound one of the two circles around it.
+@derive(Copy, Eq, Show)
+enum Grip { Place, Near, Far }
+
+/// A side of the mark that stands for a sound, in points of the window.
+const SOUND_MARK: f32 = 26.0
 
 /// What the scene needs to know of a `.sprite` file: how large it is, and where it is held, in its pixels.
 @derive(Eq)
@@ -55,6 +62,7 @@ fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
             match file.things[i] {
                 .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "tags"])
                 .Map { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "tiles", "at", "scale", "base", "key", "rows"])
+                .Sound { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sound", "at", "near", "far", "volume", "off", "tags"])
             }
         }
         things.push(Thing { entry: file.things[i].clone(), others: move others })
@@ -86,6 +94,16 @@ priv fn thing_text(t: Thing) -> str {
             for o in t.others { fields.push(o.clone()) }
             "        { ${std.text.join(fields, ", ")} }"
         }
+        .Sound { sound: s } => {
+            let fields = first_fields("sound", s.name, "sound", s.sound, s.at, 1.0)
+            fields.push("\"near\": ${short(s.near)}")
+            fields.push("\"far\": ${short(s.far)}")
+            if s.volume != 1.0 { fields.push("\"volume\": ${short(s.volume)}") }
+            if s.off { fields.push("\"off\": true") }
+            if !s.tags.is_empty() { fields.push("\"tags\": [${std.text.join([std.json.encode(x) for x in s.tags], ", ")}]") }
+            for o in t.others { fields.push(o.clone()) }
+            "        { ${std.text.join(fields, ", ")} }"
+        }
         .Map { map: m } => {
             let fields = first_fields("map", m.name, "tiles", m.tiles, m.at, m.scale)
             if m.base != "" { fields.push("\"base\": ${std.json.encode(m.base)}") }
@@ -111,10 +129,10 @@ priv fn first_fields(kind: str, name: str, of_what: str, file: str, at: pulse.Ve
 /// A number with two decimals at most: nobody places a thing more finely.
 fn short(x: f32) -> str { number_text(std.f64.round(x.to_f64() * 100.0) / 100.0) }
 
-fn Thing.name(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.name, .Map { map } => map.name } }
-fn Thing.at(t: Thing) -> pulse.Vec2 { match t.entry { .Sprite { sprite } => sprite.at, .Map { map } => map.at } }
-/// The `.sprite` file, as the scene names it.
-fn Thing.file(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.sprite, .Map { map } => map.tiles } }
+fn Thing.name(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.name, .Map { map } => map.name, .Sound { sound } => sound.name } }
+fn Thing.at(t: Thing) -> pulse.Vec2 { match t.entry { .Sprite { sprite } => sprite.at, .Map { map } => map.at, .Sound { sound } => sound.at } }
+/// The `.sprite` or `.sound` file, as the scene names it.
+fn Thing.file(t: Thing) -> view str { match t.entry { .Sprite { sprite } => sprite.sprite, .Map { map } => map.tiles, .Sound { sound } => sound.sound } }
 
 /// Its name, or that of its sprite.
 fn Thing.called(t: Thing) -> str {
@@ -130,7 +148,12 @@ fn SceneDoc.chosen(d: SceneDoc) -> Option<view Thing> {
 }
 
 /// The corners of a thing in the scene, clockwise from what is its top left before it is turned. `.None` without its sprite.
-fn corners_of(t: Thing, shapes: [Shape]) -> Option<[pulse.Vec2; 4]> {
+/// `grain` is how large a point of the window is in the scene: the mark of a sound looks the same from everywhere.
+fn corners_of(t: Thing, shapes: [Shape], grain: f32 = 1.0) -> Option<[pulse.Vec2; 4]> {
+    if t.entry is .Sound { sound: s } {
+        let side = SOUND_MARK * grain
+        return .Some(pulse.Rect { x: s.at.x - side / 2.0, y: s.at.y - side / 2.0, w: side, h: side }.corners())
+    }
     let k = 0u64
     while k < shapes.len() && shapes[k].name != t.file() { k += 1 }
     if k == shapes.len() { return .None }
@@ -152,12 +175,17 @@ fn corners_of(t: Thing, shapes: [Shape]) -> Option<[pulse.Vec2; 4]> {
             }
             .Some(pulse.Rect { x: m.at.x, y: m.at.y, w: longest.to_f32() * shapes[k].width * m.scale, h: m.rows.len().to_f32() * shapes[k].height * m.scale }.corners())
         }
+        .Sound { .. } => .None
     }
 }
 
-/// The highest sprite at a point, or else the highest map there. A sprite is easy to hit then, also below the crowns of trees.
+/// The sound whose mark is at a point, or the highest sprite, or else the highest map there. A sprite is easy to hit then, also below the crowns of trees.
 /// `moved` is what the game has moved: that is hit where it is shown.
-fn SceneDoc.find_at(d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = []) -> Option<u64> {
+fn SceneDoc.find_at(d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = [], grain: f32 = 1.0) -> Option<u64> {
+    // The marks are above all else.
+    for i in 0..d.now.things.len() { if d.now.things[i].entry is .Sound { .. } {
+        if corners_of(d.now.things[i], shapes, grain) is .Some(c) && is_within(c, at.sub(moved_by(moved, i))) { return .Some(i) }
+    } }
     let map: Option<u64> = .None
     let i = d.now.things.len()
     while i > 0 {
@@ -212,16 +240,53 @@ fn SceneDoc.choose(mut d: SceneDoc, which: Option<u64>) {
 
 /// Takes hold of what is at a point, and chooses it. A map is only chosen: whoever wants to drag a sprite would often drag the
 /// ground instead. Its place is in its settings.
-fn SceneDoc.press(mut d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = []) {
+fn SceneDoc.press(mut d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = [], grain: f32 = 1.0) {
     d.release()
-    d.choose(d.find_at(at, shapes, moved))
-    let start = if d.chosen() is .Some(t) { if t.entry is .Sprite { .. } { t.at() } else { return } } else { return }
+    d.choose(d.find_at(at, shapes, moved, grain))
+    let start = if d.chosen() is .Some(t) { if t.entry is .Map { .. } { return } else { t.at() } } else { return }
     d.held = .Some(Held { before: d.now.clone(), from: at, at: start })
+}
+
+/// The circle of the chosen sound at a point, if it is not farther off than `reach`. The outer one comes first.
+fn SceneDoc.circle_at(d: SceneDoc, at: pulse.Vec2, reach: f32, by: pulse.Vec2) -> Option<Grip> {
+    let .Some(t) = d.chosen() else { return .None }
+    let s = if t.entry is .Sound { sound } { sound.clone() } else { return .None }
+    let distance = s.at.add(by).distance(at)
+    if std.f32.abs(distance - s.far) <= reach { .Some(.Far) } else if std.f32.abs(distance - s.near) <= reach { .Some(.Near) } else { .None }
+}
+
+/// Takes hold of a circle.
+fn SceneDoc.press_circle(mut d: SceneDoc, at: pulse.Vec2, grip: Grip) {
+    d.release()
+    let .Some(t) = d.chosen() else { return }
+    d.held = .Some(Held { before: d.now.clone(), from: at, at: t.at(), grip })
+}
+
+/// The one that is held goes through `to`. The other makes way, so that the outer one stays outside.
+priv fn SceneDoc.widen(mut d: SceneDoc, distance: f32, grip: Grip) {
+    let .Some(i) = d.now.chosen else { return }
+    let s = if d.now.things[i].entry is .Sound { sound } { sound.clone() } else { return }
+    let before = (s.near, s.far)
+    let to = std.f32.clamp(std.f32.round(distance), 0.0, 100000.0)
+    if grip == .Near {
+        s.near = to
+        s.far = std.f32.max(s.far, to + 1.0)
+    } else {
+        s.far = std.f32.max(to, 1.0)
+        s.near = std.f32.min(s.near, s.far - 1.0)
+    }
+    if before == (s.near, s.far) { return }
+    d.unsaved = true
+    d.now.things[i].entry = .Sound { sound: move s }
 }
 
 /// `free` is without the grid of whole points.
 fn SceneDoc.drag(mut d: SceneDoc, to: pulse.Vec2, free: bool) {
-    let at = if d.held is .Some(h) { h.at.add(to.sub(h.from)) } else { return }
+    let (at, grip, now) = if d.held is .Some(h) { (h.at.add(to.sub(h.from)), h.grip, h.at.distance(to)) } else { return }
+    if grip != .Place {
+        d.widen(now, grip)
+        return
+    }
     d.put_at(if free { at } else { pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) } })
 }
 
@@ -262,6 +327,7 @@ priv fn SceneDoc.put_at(mut d: SceneDoc, at: pulse.Vec2) {
     d.now.things[i].entry = match d.now.things[i].entry {
         .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { at, ..sprite.clone() } }
         .Map { map } => .Map { map: pulse.SceneMap { at, ..map.clone() } }
+        .Sound { sound } => .Sound { sound: pulse.SceneSound { at, ..sound.clone() } }
     }
 }
 
@@ -317,6 +383,8 @@ fn SceneDoc.step_forward(mut d: SceneDoc) {
 enum Arrange {
     Nudge(f32, f32), PlaceAt(pulse.Vec2)
     Rename(str), Scale(f32), Turn(f32), FlipX, FlipY, Play(str), Tint(str), Hide, Tags(Vec<str>)
+    /// Of a sound: up to where it is loud, from where it is silent, and how loud.
+    Reach(f32, f32), Volume(f32)
     Raise, Lower, Duplicate, Remove
     /// Of a map: so many tiles across and down, one more at an edge (a tile is so large), and what shows where there is none.
     Tiles(u64, u64), Grow(MapEdge, pulse.Vec2), Base(str)
@@ -336,6 +404,7 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
             d.now.things[i].entry = match d.now.things[i].entry {
                 .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { name: move wanted, ..sprite.clone() } }
                 .Map { map } => .Map { map: pulse.SceneMap { name: move wanted, ..map.clone() } }
+                .Sound { sound } => .Sound { sound: pulse.SceneSound { name: move wanted, ..sound.clone() } }
             }
         }
         .Scale(scale) => {
@@ -343,6 +412,7 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
             d.now.things[i].entry = match d.now.things[i].entry {
                 .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { scale, ..sprite.clone() } }
                 .Map { map } => .Map { map: pulse.SceneMap { scale, ..map.clone() } }
+                .Sound { .. } => return "A sound does not have that."
             }
         }
         .Raise => { if i + 1 < d.now.things.len() { d.swap(i, i + 1) } }
@@ -359,6 +429,7 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
             copy.entry = match copy.entry {
                 .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { name: move name, at: sprite.at.add(.{ x: 16.0, y: 16.0 }), ..sprite.clone() } }
                 .Map { map } => .Map { map: pulse.SceneMap { name: move name, ..map.clone() } }
+                .Sound { sound } => .Sound { sound: pulse.SceneSound { name: move name, at: sound.at.add(.{ x: 16.0, y: 16.0 }), ..sound.clone() } }
             }
             let _ = try d.now.things.insert(i + 1, move copy)
             d.now.chosen = .Some(i + 1)
@@ -377,7 +448,22 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
             if why != "" { return why }
             d.now.things[i].entry = .Map { map: move m }
         }
-        _ => {
+        _ => if d.now.things[i].entry is .Sound { sound } {
+            let s = sound.clone()
+            match what {
+                .Reach(near, far) => {
+                    s.near = near
+                    s.far = far
+                }
+                .Volume(volume) => { s.volume = volume }
+                .Hide => { s.off = !s.off }
+                .Tags(tags) => { s.tags = tags.clone() }
+                _ => return "A sound does not have that."
+            }
+            if !(s.near >= 0.0 && s.near < s.far) { return "Loud up to 0 or more, and silent from farther away than that." }
+            if !(s.volume >= 0.0 && s.volume <= 4.0) { return "The volume goes from 0 to 4." }
+            d.now.things[i].entry = .Sound { sound: move s }
+        } else {
             let s = if d.now.things[i].entry is .Sprite { sprite } { sprite.clone() } else { return "A map does not have that." }
             match what {
                 .Turn(turn) => { s.turn = turn - std.f32.floor(turn / 360.0) * 360.0 }
@@ -387,6 +473,7 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
                 .Tint(tint) => { s.tint = tint.clone() }
                 .Hide => { s.hidden = !s.hidden }
                 .Tags(tags) => { s.tags = tags.clone() }
+                .Reach(_, _) | .Volume(_) => return "Only a sound has that."
                 _ => {}
             }
             d.now.things[i].entry = .Sprite { sprite: move s }
@@ -424,6 +511,20 @@ fn SceneDoc.add(mut d: SceneDoc, file: str, at: pulse.Vec2, scale: f32) {
     let name = d.free_name(without_ending(base_name(file)))
     let at = pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) }
     d.now.things.push(Thing { entry: .Sprite { sprite: pulse.SceneSprite { name: move name, sprite: file.clone(), at, scale } } })
+    d.now.chosen = .Some(d.now.things.len() - 1)
+    d.done(move before)
+}
+
+/// Places a sound, and chooses it. It is heard as far as the last one, or else as `far`.
+fn SceneDoc.add_placed_sound(mut d: SceneDoc, file: str, at: pulse.Vec2, far: f32) {
+    d.release()
+    let before = d.now.clone()
+    let name = d.free_name(without_ending(base_name(file)))
+    let at = pulse.Vec2 { x: std.f32.round(at.x), y: std.f32.round(at.y) }
+    let far = std.f32.max(std.f32.round(far / 10.0) * 10.0, 10.0)
+    let sizes = (std.f32.round(far / 8.0), far)
+    for t in d.now.things { if t.entry is .Sound { sound: s } { sizes = (s.near, s.far) } }
+    d.now.things.push(Thing { entry: .Sound { sound: pulse.SceneSound { name: move name, sound: file.clone(), at, near: sizes.0, far: sizes.1 } } })
     d.now.chosen = .Some(d.now.things.len() - 1)
     d.done(move before)
 }

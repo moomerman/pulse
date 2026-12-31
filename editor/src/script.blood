@@ -116,9 +116,10 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   animation NAME|all             of the sprite in front; then, for a tile of a map:
   solid, mix, round              nothing gets in, each place has one frame, and it is round where it ends
   arrange                        stops the game to arrange its scene, or lets it go on
-  choose NAME, place NAME        a thing of the scene; a sprite to put in it
-  set name|x|y|scale|turn|tint|tags|columns|rows TEXT
+  choose NAME, place NAME        a thing of the scene; a sprite or a sound to put in it
+  set name|x|y|scale|turn|tint|tags|columns|rows|near|far|volume TEXT
                                  of the chosen thing; the arrow keys, delete, [ and ] and cmd+d work too
+  hear                           plays the chosen sound as it is heard where the pointer is, or stops that
   new-map NAME                   an empty map of the tiles of a sprite
   tile NAME                      of the chosen map, for the brush; NAME as the sprite calls it
   paint brush|eraser|fill|rectangle|picker|off
@@ -254,6 +255,7 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "arrange" if n == 1 => out.push(.Scene(.Toggle))
             "choose" if n >= 2 => out.push(.Choose(rest(raw, words[0])))
             "place" if n == 2 => out.push(.Scene(.Place(words[1].clone())))
+            "hear" if n == 1 => out.push(.Scene(.Listen))
             "new-map" if n == 2 => out.push(.Scene(.NewMap(words[1].clone())))
             "tile" if n >= 2 => out.push(.Scene(.Tile(rest(raw, words[0]))))
             "paint" if n == 2 => {
@@ -265,7 +267,7 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 out.push(.Scene(if by > 0.0 { .Zoom(by) } else { .WholeView }))
             }
             "set" if n >= 2 => {
-                let field = SCENE_FIELDS[one_of(["name", "x", "y", "scale", "turn", "tint", "tags", "columns", "rows"], words[1])?]
+                let field = SCENE_FIELDS[one_of(["name", "x", "y", "scale", "turn", "tint", "tags", "columns", "rows", "near", "far", "volume"], words[1])?]
                 out.push(.Set(field, rest(rest(raw, words[0]), words[1])))
                 out.push(.Scene(.Apply))
             }

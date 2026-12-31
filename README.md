@@ -83,7 +83,7 @@ blood build garden.main -o examples/garden/garden
 examples/garden/garden
 ```
 
-**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys, WASD, a gamepad or a thumb on a touch screen move the gardener, who looks for five apples; walls, fences, trees and water are in the way. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. `python3 -I tools/draw_village.py examples/village/assets` draws its pictures.
+**Village**, in `examples/village`, is a place to walk around in, made of [a scene](#scenes-and-maps). Arrow keys, WASD, a gamepad or a thumb on a touch screen move the gardener, who looks for five apples; walls, fences, trees and water are in the way, and the pond is heard by those who come near. Everything that is there is in `assets/village.scene`: move an apple in it, or draw another path, and run it again. `python3 -I tools/draw_village.py examples/village/assets` draws its pictures and makes the sound of the pond.
 
 ```sh
 blood build village.main -o examples/village/village
@@ -500,7 +500,7 @@ A game with a `.sprite` file takes about 120 KB more in a browser, or 50 KB comp
 
 ### Scenes and maps
 
-What is placed where can be in a file as well, `farm.scene`: maps made of tiles, and sprites. What comes later in it is drawn on top.
+What is placed where can be in a file as well, `farm.scene`: maps made of tiles, sprites, and [sounds](#sounds-in-a-scene). What comes later in it is drawn on top.
 
 ```json
 {
@@ -548,7 +548,7 @@ impl pulse.Game for Farm {
 }
 ```
 
-The `.scene` file brings along the `.sprite` files that it names, and those their pictures, so it is all that goes in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
+The `.scene` file brings along the `.sprite` and `.sound` files that it names, and those their pictures and recordings, so it is all that goes in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
 
 | A map in a `.scene` file | |
 |---|---|
@@ -564,6 +564,13 @@ The `.scene` file brings along the `.sprite` files that it names, and those thei
 | `turn` | Degrees, clockwise |
 | `play`, `tint`, `flip_x`, `flip_y` | As for `sprite`, and `tint` is like `"#ff8000"` |
 | `hidden`, `tags` | Not drawn. Words of your own |
+
+| A sound in a `.scene` file | |
+|---|---|
+| `sound` | A `.sound` file or a recording. It goes round and round |
+| `near`, `far` | Up to `near` points away it is as loud as it gets, 40, and from `far` on it is silent, 320 |
+| `name`, `at`, `volume` | `volume` multiplies that of the sound: 1 |
+| `off`, `tags` | Silent until the game changes that. Words of your own |
 
 Three settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
 
@@ -583,12 +590,29 @@ A map takes each quarter of a tile from the frame that goes with the tiles besid
 | `add(sprite)`, `remove(name)` | Another `pulse.PlacedSprite` on top, or one less |
 | `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps. It slides along walls, and nothing is too fast for it |
 | `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
+| `sound(name)`, `sounds()`, `edit_sound(name) { mut s => ... }`, `add_sound(sound)` | The same for each `pulse.PlacedSound` |
 
 A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)`, `bounds`, `columns`, `rows` and `slide`, and `set(at, tile)` changes one. Only the tiles in view are drawn, all in one draw call, so a large map costs no more than a small one.
 
 `c.scene(g.farm, below: "hen")` draws only what is below the hen, and `above: "hen"` what is above it: with both, a game can draw something of its own in between.
 
 Nothing of this changes the file, and what a game changes in its scene is not saved with the game: [`examples/village`](#the-examples) keeps the position of its gardener in its state, and puts it into the scene. A mistake in the file is a `pulse.Error` when the game is made: `farm.scene: "ground": row 2 has a "x", which is not in the key`.
+
+#### Sounds in a scene
+
+A brook that is heard by those who come near it is in the file as well:
+
+```json
+{ "kind": "sound", "name": "brook", "sound": "brook.sound", "at": { "x": 200, "y": 60 }, "near": 40, "far": 300 }
+```
+
+One line in `update` plays all that the scene has, as it is heard from a point in it, such as where the player is:
+
+```blood
+fn walk(mut m: Meadow, mut w: pulse.Window) { w.sounds.scene(m.meadow, m.at) }
+```
+
+It is louder the nearer that point is, and comes from its side. Call it in every update: what it is no longer called for fades out, so a game that goes to another scene or opens a menu need not stop anything. A third argument is the volume of all of them. Only sounds that are near enough to be heard take one of the 64 places. `m.meadow.edit_sound("brook") { mut s => s.off = true }` turns one off, and changes its place, its `pitch` or how far it is heard. When the game is [made again](#changing-a-game-while-it-runs) they go on from where they were.
 
 ### Blending and clipping
 
@@ -700,6 +724,7 @@ or how to make an effect without any recording, `hop.sound`:
 | `Window.sounds` | |
 |---|---|
 | `play(sound, volume, pitch, pan, loops, fade, at)` | Plays it, also if it is playing already. All but the sound may be left out. `pitch` is in semitones and `pan` goes from -1, left, to 1, right. `at` begins at so many seconds of the recording |
+| `scene(scene, from, volume)` | [What is placed in a scene](#sounds-in-a-scene), as it is heard from a point. In every update, too |
 | `music(sound, fade)` | Plays this over and over instead of any other music, and fades from one to the other. If it is on already it just goes on, so call it in every update |
 | `stop(sound, fade)`, `stop_all(fade)` | Fades out, as long as the file says or for `.Some(seconds)` |
 | `start(sound, ...)` | `play` that returns a `pulse.Playing`, for `change(playing, options)`, `stop_one(playing)` and `is_one_playing(playing)`: an engine that speeds up, for instance |
@@ -783,7 +808,7 @@ test "the frog hops" {
 
 A program that shows the pictures of a `Headless` game can play its sounds with a `pulse.Speaker`: `speaker.play(mut h)` after every update.
 
-**In a browser** a page may make no sound before the player has pressed a key or a button in it. Music waits for that, and an effect from before is not heard. A game that uses `assets.sound` takes about 170 KB more there, or 80 KB compressed, most of it for reading JSON, which a game with a `.sprite` file has already.
+**In a browser** a page may make no sound before the player has pressed a key or a button in it. Music waits for that, and an effect from before is not heard. A game that uses `assets.sound` takes about 170 KB more there, or 80 KB compressed, most of it for reading JSON, which a game with a `.sprite` file has already. A game with a scene has all that is needed for sounds in it, about 45 KB compressed, whether there are any or not.
 
 ### Time
 
@@ -1176,9 +1201,11 @@ If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you 
 
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
-- Below the game are the project's sprites. A click places one in the middle of what you see.
+- Below the game are the project's sprites and sounds. A click places one in the middle of what you see.
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things, the highest at the top.
+
+**A sound has a mark**, a small loudspeaker, since there is nothing else to see of it. Around the chosen one are two circles: inside the small one it is as loud as it gets, and outside the large one it is silent. Drag the mark, or a circle. "Listen" in the panel plays it as it is heard where the pointer is, while the game stands still.
 
 **A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
 

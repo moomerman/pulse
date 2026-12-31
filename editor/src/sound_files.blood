@@ -43,7 +43,7 @@ fn recording_of(l: Library, name: str) -> str needs { std.sys.Fs } {
 }
 
 /// What the file says, its recording's name, and the bytes of that.
-priv fn read_sound(l: Library, name: str) -> (pulse.SoundFile, str, Vec<u8>) needs { std.sys.Fs } fails { NoDoc } {
+fn read_sound(l: Library, name: str) -> (pulse.SoundFile, str, Vec<u8>) needs { std.sys.Fs } fails { NoDoc } {
     if !name.ends_with(".sound") { return (pulse.SoundFile { file: .Some(base_name(name)) }, name.clone(), l.read(name)?) }
     let text = l.read(name)?
     let f = pulse.SoundFile.parse(text) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }

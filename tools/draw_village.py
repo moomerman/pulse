@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Draws the pictures of examples/village. What their frames are is in the .sprite files beside them, and the map in village.scene.
+"""Draws the pictures of examples/village, and makes the sound of its pond. What their frames are is in the .sprite files beside them, and the map in village.scene.
 
 The round edges of the water and the paths are not from here: the editor has drawn them. After this, take away and put back "Round edges"
 of both in ground.sprite.
 
 usage: python3 -I tools/draw_village.py examples/village/assets
 """
+import math
 import random
 import struct
 import sys
@@ -301,12 +302,43 @@ def write_png(path, frames, columns):
                      + chunk(b'IDAT', zlib.compress(b''.join(lines), 9)) + chunk(b'IEND', b''))
 
 
+WATER_RATE = 11025
+WATER_SECONDS = 6
+
+
+def water_sound():
+    """A WAV file with a soft rush and many small bubbles, that ends where it begins."""
+    rng = random.Random(4)
+    count = WATER_RATE * WATER_SECONDS
+    noise = [rng.uniform(-1, 1) for _ in range(count)]
+    out = [0.0] * count
+    low = [0.0, 0.0]
+    # The filter knows in the second round how the first has ended.
+    for i in list(range(count)) * 2:
+        low[0] += 0.3 * (noise[i] - low[0])
+        low[1] += 0.03 * (low[0] - low[1])
+        out[i] = 0.35 * (low[0] - low[1])
+    # A bubble is a short tone that gets higher. Those at the end go on at the start.
+    for _ in range(34 * WATER_SECONDS):
+        start, hertz, fall = rng.randrange(count), rng.uniform(350, 1500), rng.uniform(0.012, 0.045)
+        loud, rise, turn = rng.uniform(0.04, 0.3) * 500 / hertz, rng.uniform(2, 9), 0.0
+        for k in range(int(6 * fall * WATER_RATE)):
+            t = k / WATER_RATE
+            turn += 2 * math.pi * hertz * (1 + rise * t) / WATER_RATE
+            out[(start + k) % count] += loud * min(1, t / 0.002) * math.exp(-t / fall) * math.sin(turn)
+    loudest = max(map(abs, out))
+    data = b''.join(struct.pack('<h', round(24000 * x / loudest)) for x in out)
+    header = struct.pack('<4sIHHIIHH4sI', b'fmt ', 16, 1, 1, WATER_RATE, 2 * WATER_RATE, 2, 16, b'data', len(data))
+    return struct.pack('<4sI4s', b'RIFF', 4 + len(header) + len(data), b'WAVE') + header + data
+
+
 def main():
     folder = Path(sys.argv[1])
     write_png(folder / 'ground.png', TILES, 6)
     write_png(folder / 'gardener.png', GARDENER, 3)
     write_png(folder / 'apple.png', [APPLE], 1)
     write_png(folder / 'duck.png', [d.strip().split('\n') for d in DUCKS], 2)
+    (folder / 'pond.wav').write_bytes(water_sound())
 
 
 main()

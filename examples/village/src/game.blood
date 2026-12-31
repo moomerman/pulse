@@ -1,7 +1,7 @@
 /// A village to walk around in. Arrows or WASD, a gamepad, or a thumb on a touch screen move the gardener, who looks for five apples.
 ///
 /// Where all things are, and what the ground is, says assets/village.scene. The game finds in it what it needs by name, and
-/// the apples by their tag.
+/// the apples by their tag. The pond is heard by those who come near it: where, and how far, is in that file too.
 namespace village
 
 /// The files in assets/ that the game needs.
@@ -89,6 +89,7 @@ pub fn World.update(mut g: World, mut w: pulse.Window, dt: f32) {
     let at = at.add(step)
     for s in g.village.sprites() { if s.has_tag("apple") && !s.hidden && s.at.distance(at) < REACH { g.state.found.push(s.name.clone()) } }
     g.arrange()
+    w.sounds.scene(g.village, at)
 }
 
 /// Follows the gardener, but not beyond the edges of the village. If that is smaller than the canvas, it is in the middle.
