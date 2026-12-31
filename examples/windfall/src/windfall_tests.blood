@@ -1,0 +1,232 @@
+namespace windfall
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "examples/windfall/assets"
+priv const DT: f32 = 0.03125
+
+priv fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in(FOLDER, ASSETS)? }
+
+priv fn opened() -> pulse.Headless<Windfall> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = files()?
+    pulse.Headless.new(Windfall.new, .{ width: 960.0, height: 600.0, dt: 0.03125, assets })?
+}
+
+/// A day that has begun.
+priv fn begun() -> pulse.Headless<Windfall> needs { std.sys.Fs } fails { pulse.Error } {
+    let h = opened()?
+    h.tap(.Space)
+    let _ = h.run(2, Windfall.update)
+    h
+}
+
+priv fn put(mut h: pulse.Headless<Windfall>, at: pulse.Vec2) { h.game.state.day.went = at.sub(place_of(h.game.village, "gardener")) }
+priv fn far_geese(mut h: pulse.Headless<Windfall>) { h.game.state.day.geese.clear() }
+
+test "an apple goes into the basket and then into the crate" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        far_geese(mut h)
+        put(mut h, place_of(h.game.village, "apple 6"))
+        let _ = h.step(Windfall.update)
+        assert h.game.state.day.carried() == 1 && h.game.state.day.home() == 0
+        put(mut h, place_of(h.game.village, "crate"))
+        let _ = h.step(Windfall.update)
+        assert h.game.state.day.carried() == 0 && h.game.state.day.home() == 1
+        assert std.slice.any(h.played()) { s => s == "pick.sound" }
+        assert std.slice.any(h.played()) { s => s == "home.sound" }
+    }
+}
+
+test "five apples fill the basket, and each makes the gardener slower" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        far_geese(mut h)
+        for i in 0..6u64 { h.game.state.day.apples[i].is_at = if i < 5 { .Basket } else { .Lies } }
+        put(mut h, place_of(h.game.village, h.game.state.day.apples[5].name))
+        let _ = h.step(Windfall.update)
+        assert h.game.state.day.carried() == BASKET
+        for n in 0..5u64 { assert speed_with(n + 1, false) < speed_with(n, false) }
+        // With two apples a goose is slower on the grass, and with five only on a path.
+        assert speed_with(2, false) > GOOSE_SPEED && speed_with(3, false) < GOOSE_SPEED && speed_with(5, true) > GOOSE_SPEED
+    }
+}
+
+test "a goose goes after a basket with something in it, and makes the gardener drop one" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let goose = place_of(h.game.village, "goose 1")
+        put(mut h, goose.add(.{ x: 100.0, y: 0.0 }))
+        let _ = h.run(20, Windfall.update)
+        assert !std.slice.any(h.game.state.day.geese) { g => g.mood == .Chases }
+        for i in 0..2u64 { h.game.state.day.apples[i].is_at = .Basket }
+        let _ = h.run(80, Windfall.update)
+        assert h.game.state.day.lost == 1 && h.game.state.day.carried() == 1
+        assert std.slice.any(h.played()) { s => s == "honk.sound" }
+    }
+}
+
+test "the wind brings all the apples down before the day is over" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let hanging = 0u64
+        for a in h.game.state.day.apples { if a.is_at is .Hangs { .. } { hanging += 1 } }
+        assert hanging == 6
+        let _ = h.run((DAY * LAST_FALL / DT + 40.0).to_u64(), Windfall.update)
+        assert h.game.state.day.count(.Lies) == 12
+    }
+}
+
+test "a day ends in the dark, and another one can begin" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.game.state.day.left = 0.1
+        let _ = h.run(6, Windfall.update)
+        assert h.game.state.phase == .Done && h.game.state.day.stars() == 0
+        h.tap(.Space)
+        let _ = h.run(2, Windfall.update)
+        assert h.game.state.phase == .Playing && h.game.state.day.left > DAY - 1.0
+    }
+}
+
+test "nothing moves in a pause, and Escape leaves from there" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.tap(.P)
+        let _ = h.run(2, Windfall.update)
+        assert h.game.state.phase == .Paused
+        let before = h.game.save()
+        h.send(.Key { key: .Right, down: true })
+        let _ = h.run(20, Windfall.update)
+        assert h.game.save() == before
+        h.tap(.Escape)
+        let _ = h.run(2, Windfall.update)
+        assert h.game.state.phase == .Title
+    }
+}
+
+test "what is saved is all there is to it" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.send(.Key { key: .Down, down: true })
+        let _ = h.run(100, Windfall.update)
+        let again = opened()?
+        again.game.load(h.game.save())?
+        assert again.game.state == h.game.state
+        assert pulse.debug.vertices(again.draw()) == pulse.debug.vertices(h.draw())
+    }
+}
+
+test "a day that is older than the scene still goes on" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let _ = h.game.state.day.apples.pop()?
+        h.game.state.day.apples[0].name = "one that was there"
+        let text = h.game.save()
+        h.game.load(text)?
+        assert h.game.state.day.apples.len() == 12
+        let _ = h.run(3, Windfall.update)
+    }
+}
+
+test "the browser's export and the player's show the same picture" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let h = opened()?
+        let _ = h.step_by(0.0, Windfall.update)
+        let c = pulse.debug.web_canvas(.{ width: 960.0, height: 600.0, assets: files()? }, 0) { mut call => windfall.web.game(mut call) }
+        assert pulse.debug.vertices(c) == pulse.debug.vertices(h.draw())
+        let painter = pulse.hot.PainterBox.open()?
+        let i = pulse.hot.Instance.open(.{ width: 960.0, height: 600.0, folder: FOLDER }, .None) { mut call => windfall.hot.game(mut call) }?
+        let _ = i.step(0.0) { mut call => windfall.hot.game(mut call) }?
+        assert i.picture(painter) { mut call => windfall.hot.game(mut call) }? == h.picture()?
+        i.close() { mut call => windfall.hot.game(mut call) }
+        painter.close()
+    }
+}
+
+/// A player that knows the way: how many steps each tile is from `to`, around everything solid.
+priv fn steps_to(ground: pulse.TileMap, to: pulse.Vec2) -> Vec<u32> {
+    let (columns, rows) = (ground.columns(), ground.rows())
+    let steps: Vec<u32> = [9999 for _ in 0..columns * rows]
+    let start = tile_at(ground, to)
+    steps[start.to_u64()] = 0
+    let queue: Vec<u32> = [start]
+    let k = 0u64
+    while k < queue.len() {
+        let i = queue[k]
+        k += 1
+        let (x, y) = (i % columns, i / columns)
+        let next: Vec<u32> = []
+        if x > 0 { next.push(i - 1) }
+        if x + 1 < columns { next.push(i + 1) }
+        if y > 0 { next.push(i - columns) }
+        if y + 1 < rows { next.push(i + columns) }
+        for n in next {
+            if steps[n.to_u64()] != 9999 || ground.is_solid(middle_of(ground, n)) { continue }
+            steps[n.to_u64()] = steps[i.to_u64()] + 1
+            queue.push(n)
+        }
+    }
+    steps
+}
+priv const TILE: f32 = 48.0
+priv fn tile_at(ground: pulse.TileMap, at: pulse.Vec2) -> u32 { (at.y / TILE).to_u32() * ground.columns() + (at.x / TILE).to_u32() }
+priv fn middle_of(ground: pulse.TileMap, i: u32) -> pulse.Vec2 {
+    pulse.Vec2 { x: ((i % ground.columns()).to_f32() + 0.5) * TILE, y: ((i / ground.columns()).to_f32() + 0.5) * TILE }
+}
+
+/// Lives through a day, with at most `most` apples in the basket at once.
+priv fn play_day(village: pulse.Scene, luck: u64, most: u64) -> Day {
+    let d = Day.new(village, luck)
+    let .Some(ground) = village.map("ground") else { return d }
+    let crate_at = place_of(village, "crate")
+    let to_crate = steps_to(ground, crate_at)
+    while !d.is_over() {
+        let at = feet(place_of(village, "gardener").add(d.went)).center()
+        let here = tile_at(ground, at)
+        // The nearest apple, or home: when the basket is full enough, nothing lies around, or it gets late.
+        let target = crate_at
+        let steps = to_crate.clone()
+        let late = d.left < 4.0 + to_crate[here.to_u64()].to_f32() * TILE / 130.0
+        if d.carried() < most && !late {
+            let nearest = 9998u32
+            for a in d.apples {
+                if a.is_at != .Lies { continue }
+                let lies = place_of(village, a.name).add(a.went)
+                let all = steps_to(ground, lies)
+                if all[here.to_u64()] < nearest {
+                    nearest = all[here.to_u64()]
+                    target = lies
+                    steps = all.clone()
+                }
+            }
+        }
+        // Looks again a few times in a second.
+        let goal = target
+        let mine = steps[here.to_u64()]
+        if mine > 0 {
+            for n in [here - 1, here + 1, here - ground.columns(), here + ground.columns()] {
+                if n.to_u64() < steps.len() && steps[n.to_u64()] < mine {
+                    goal = middle_of(ground, n)
+                    break
+                }
+            }
+        }
+        for _ in 0..4u64 {
+            let at = feet(place_of(village, "gardener").add(d.went)).center()
+            let _ = d.update(village, goal.sub(at).normalize_or_zero(), DT)
+        }
+    }
+    d
+}
+
+test "whoever knows the way wins a day with time to spare, however many apples they carry" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        for most in [1u64, 3, 5] {
+            for luck in 1..3u64 {
+                let d = play_day(h.game.village, luck, most)
+                assert d.stars() == 3 && d.left > 10.0 && d.left < 40.0 && d.lost > 0
+            }
+        }
+    }
+}

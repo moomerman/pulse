@@ -1,0 +1,11 @@
+/// The game in a browser: the one export that pulse's web/host.js needs from it.
+///
+///     blood build windfall.web --target wasm32-unknown-unknown --emit cdylib -o examples/windfall/web/windfall.wasm
+namespace windfall.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, windfall.ASSETS, { mut assets, _seed => windfall.Windfall.new(mut assets)? }, windfall.Windfall.update) catch { e => call.refuse("$e") }
+    }
+}

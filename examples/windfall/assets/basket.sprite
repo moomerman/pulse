@@ -1,0 +1,14 @@
+{
+    "image": "basket.png",
+    "width": 13,
+    "height": 11,
+    "hold": { "x": 6, "y": 11 },
+    "animations": [
+        { "name": "0", "frames": [0] },
+        { "name": "1", "frames": [1] },
+        { "name": "2", "frames": [2] },
+        { "name": "3", "frames": [3] },
+        { "name": "4", "frames": [4] },
+        { "name": "5", "frames": [5] }
+    ]
+}

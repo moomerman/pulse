@@ -1,0 +1,12 @@
+{
+    "image": "goose.png",
+    "width": 16,
+    "height": 16,
+    "hold": { "x": 7, "y": 16 },
+    "animations": [
+        { "name": "stand", "frames": [0] },
+        { "name": "walk", "frames": [1, 0, 2, 0], "fps": 6 },
+        { "name": "run", "frames": [3, 5, 4, 5], "fps": 12 },
+        { "name": "honk", "frames": [5, 0], "fps": 5 }
+    ]
+}
