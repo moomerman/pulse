@@ -1,0 +1,182 @@
+namespace pulse
+
+/// Paints it all in one colour, and only there where the picture is.
+priv const PAINT: str = r#"// Paints it.
+// for: sprite, tile
+// room: 1
+struct Settings {
+    amount: f32,  // 0 to 1 = 1, how much of it
+    paint: vec4f, // colour = #00ff00
+    more: f32,    // -2 to 2.5 = 0
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    return vec4f(mix(here.rgb, s.paint.rgb, s.amount), here.a);
+}
+"#
+
+/// Has 2 by 2 pixels of 10 points each at 10, 10: the right half of a sheet whose left half is blue.
+priv struct Easel { sheet: Texture, shader: Shader, time: f64 = 0.0 }
+
+priv const HALF: Rect = Rect { x: 2.0, y: 0.0, w: 2.0, h: 2.0 }
+
+priv fn Easel.new(mut a: Assets) -> Easel fails { Error } {
+    let left = [0u8, 0, 255, 255, 0, 0, 255, 255]
+    let row = [255u8, 0, 0, 255, 255, 0, 0, 255]
+    let rows: Vec<u8> = []
+    for _ in 0..2u32 { for b in left { rows.push(b) }
+        for b in row { rows.push(b) } }
+    Easel { sheet: a.textures.create(Pixels.from_rgba(4, 2, move rows)?), shader: a.shader("paint.wgsl")? }
+}
+
+impl Game for Easel {
+    fn draw(e: Easel, mut c: Canvas) { c.shade(e.shader, time: e.time) { mut c => c.image(e.sheet, area(10.0, 10.0, 20.0, 20.0), source: .Some(HALF)) } }
+}
+
+priv fn paint_files(text: str) -> AssetBundle {
+    let b = AssetBundle.new()
+    b.insert("paint.wgsl", std.bytes.of_str(text))
+    b
+}
+
+priv fn easel_of(text: str) -> Headless<Easel> fails { Error } { Headless.new(Easel.new, .{ width: 40.0, height: 40.0, assets: paint_files(text) })? }
+
+priv const DARK: [u8; 4] = [0, 0, 0, 255]
+
+/// Those of the middle, of what is right beside the picture, and of what is two pixels away.
+priv fn three(p: Pixels) -> [[u8; 4]; 3] { [p.at(20, 20), p.at(5, 20), p.at(36, 37)] }
+
+priv fn message_of(text: str) -> str { match try ShaderFile.parse(text) { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+test "the comments of a shader say what it is and what can be set" {
+    let f = ShaderFile.parse(PAINT)?
+    assert f.about == "Paints it." && f.suits == ["sprite", "tile"] && f.room == 1
+    assert f.settings == [
+        ShaderSetting { name: "amount", kind: .Number { low: 0.0, high: 1.0, start: 1.0 }, note: "how much of it", at: 0 }
+        ShaderSetting { name: "paint", kind: .Color { start: GREEN }, at: 4 }
+        ShaderSetting { name: "more", kind: .Number { low: -2.0, high: 2.5, start: 0.0 }, at: 8 }
+    ]
+    assert ShaderFile.parse("fn shade(at: vec2f, s: Settings) -> vec4f { return pixel(at); }")? == ShaderFile {}
+}
+
+test "a mistake in a shader's comments is told with its line" {
+    assert message_of(PAINT.replace("0 to 1 = 1", "from 0 to 1")).starts_with("line 5: the comment after \"amount\" should say")
+    assert message_of(PAINT.replace("#00ff00", "green")).starts_with("line 6: the comment after \"paint\" should give a colour")
+    assert message_of(PAINT.replace("more: f32", "more: vec2f")).starts_with("line 7: \"more\" should be a f32")
+    assert message_of(PAINT.replace("more: f32", "amount: f32")) == "line 7: there is a \"amount\" already"
+    assert message_of(PAINT.replace("room: 1", "room: lots")).starts_with("line 3: the room")
+    assert message_of(PAINT.replace("fn shade", "fn paint")).starts_with("it has no \"fn shade(")
+    // Some of these only a browser refuses.
+    assert message_of(PAINT.replace("pixel(at)", "textureSample(a, b, at)")) == "line 10: \"textureSample\" is not for these shaders: pixel(at) is the colour of the picture at a place in it"
+    assert message_of(PAINT.replace("pixel(at)", "dpdx(at)")).starts_with("line 10: \"dpdx\" does not work")
+    assert message_of("${PAINT}@fragment fn other() {}").starts_with("line 13: \"@fragment\" is not for these")
+    assert message_of("${PAINT}// @fragment textureSample\n/* dpdx\n*/") == ""
+}
+
+test "pictures with the same shader and settings are one draw, whatever their time and frame" {
+    let h = easel_of(PAINT)?
+    let (e, c) = (h.game, h.draw())
+    c.rect(area(0.0, 0.0, 1.0, 1.0), RED)
+    c.triangle(Vec2.ZERO, .{ x: 1.0, y: 0.0 }, .{ x: 0.0, y: 1.0 }, RED)
+    c.shade(e.shader, time: 1.0) { mut c => c.image(e.sheet, area(0.0, 0.0, 4.0, 4.0)) }
+    c.shade(e.shader, time: 2.0) { mut c =>
+        c.image(e.sheet, area(0.0, 0.0, 4.0, 4.0), source: .Some(HALF), flip_x: true)
+        c.image_triangle(e.sheet, [Vec2.ZERO, Vec2.ZERO, Vec2.ZERO], [Vec2.ZERO, Vec2.ZERO, Vec2.ZERO], RED)
+    }
+    c.shade(e.shader.with("amount", 0.5)) { mut c => c.image(e.sheet, area(0.0, 0.0, 4.0, 4.0)) }
+    c.image(e.sheet, area(0.0, 0.0, 4.0, 4.0))
+    let s = e.shader.slot
+    let all = [internal.draw_at(c, i) for i in 0..c.draws.len()]
+    assert [(d.shader, d.settings, d.index_count) for d in all] == [(s, 0, 6), (0, 0, 9), (s, 0, 12), (0, 0, 3), (s, 1, 6), (0, 0, 6)]
+    assert c.settings.len() == 2 * internal.SETTINGS_FLOATS && c.settings[0] == 1.0 && c.settings[5] == 1.0 && c.settings[internal.SETTINGS_FLOATS] == 0.5
+    // The first has a corner a pixel out from its own, on the canvas and on the picture.
+    assert c.vertices[0].at == Vec2 { x: 0.0, y: 0.0 } && c.vertices[0].uv == Vec2 { x: -1.0, y: -1.0 } && c.vertices[4].at == Vec2 { x: 40.0, y: 40.0 }
+    assert c.vertices[1].at == Vec2 { x: 2.0, y: 0.0 } && c.vertices[1].uv == Vec2 { x: 2.0, y: 2.0 }
+    // The speed panel looks for the triangles in the same places.
+    let study = debug.study(c, [])
+    assert study.calls[0].pixels == 1600 && study.calls[0].shader == s && study.calls[1].shader == 0 && study.calls[4].settings == 1
+}
+
+test "a setting that is not there is a pink box" {
+    let h = easel_of(PAINT)?
+    assert h.game.shader.get("amount") == .Some(1.0) && h.game.shader.get("paint") is .None && h.game.shader.get_color("paint") == .Some(GREEN)
+    h.game.shader.set("amuont", 0.5)
+    assert h.draw().draws[0].shader == 0
+}
+
+test "a shader draws the picture in its frame, and no other of the sheet" {
+    provide { std.Unsafe, Offscreen } {
+        let h = easel_of(PAINT)?
+        assert three(h.picture()?) == [[0, 255, 0, 255], DARK, DARK]
+        h.game.shader.set("amount", 0.0)
+        h.game.shader.set_color("paint", BLUE)
+        assert three(h.picture()?)[0] == [255, 0, 0, 255]
+        // A shader draws in its room too, and it is told where, how large and when.
+        let room = easel_of(PAINT.replace("return ", "if (thing.time > 1.5 && at.x < 0.0 && thing.place.x < 10.0 && thing.size.x == 2.0) { return vec4f(0.0, 0.0, 1.0, 1.0); }\n    return "))?
+        assert three(room.picture()?)[1] == DARK
+        room.game.time = 2.0
+        assert three(room.picture()?) == [[0, 255, 0, 255], [0, 0, 255, 255], DARK]
+    }
+}
+
+test "all of Pulse's own shaders are right, and draw something" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let plain = easel_of("fn shade(at: vec2f, s: Settings) -> vec4f { return pixel(at); }")?
+        let as_it_is = painter.picture(plain)?.to_png()?
+        for name in built_in_shaders() {
+            let .Some(text) = built_in_shader(name) else { fail asset_error(name) }
+            let f = ShaderFile.parse(text)?
+            assert f.about.ends_with(".") && f.suits.contains("sprite") && !f.settings.is_empty()
+            let h = easel_of(text)?
+            h.game.time = 0.7
+            let got = painter.picture(h)?
+            assert got.at(20, 20) != DARK || name == "dissolve"
+            if name != "sway" && name != "wobble" { assert got.to_png()? != as_it_is }
+        }
+        assert built_in_shader("outlines") is .None
+    }
+}
+
+test "a shader that the graphics device refuses is told with its line, once, and the last one that was right goes on" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let h = easel_of(PAINT)?
+        assert three(painter.picture(h)?)[0] == [0, 255, 0, 255]
+        let refused = [
+            (PAINT.replace("s.amount)", "s.amuont)"), "paint.wgsl, line 11: ")
+            (PAINT.replace("pixel(at);", "pixel(at)"), "paint.wgsl, line 11: ")
+            (PAINT.replace("here.a)", "1u)"), "paint.wgsl, line 11: ")
+        ]
+        for (text, start) in refused {
+            assert h.swap_assets(paint_files(text))?
+            let e = try painter.picture(h)
+            let .Err(e) = e else { fail asset_error("not refused") }
+            assert e.kind == .Shader && e.message.starts_with(start) && !e.message.contains("\n")
+            assert three(painter.picture(h)?)[0] == [0, 255, 0, 255]
+        }
+        assert h.swap_assets(paint_files(PAINT.replace("s.paint.rgb", "s.paint.grb")))?
+        assert three(painter.picture(h)?)[0] == [255, 0, 0, 255]
+        // If none was right yet, the picture is as it is without.
+        let second = easel_of(refused[0].0)?
+        let other = Painter.new()?
+        defer Painter.release(move other)
+        assert (try other.picture(second)) is .Err(_)
+        assert three(other.picture(second)?) == [[255, 0, 0, 255], DARK, DARK]
+        assert (try second.picture()) is .Err(_)
+    }
+}
+
+test "with other settings a shader is no change that a running game can take" {
+    let h = easel_of(PAINT)?
+    assert !h.swap_assets(paint_files(PAINT.replace("0 to 1 = 1", "0 to 1 = 0.5")))?
+    assert (match try h.swap_assets(paint_files(PAINT.replace("0 to 1 = 1", "0"))) { .Ok(_) => "", .Err(e) => e.message.clone() }).starts_with("paint.wgsl, line 5: ")
+}
+
+test "a missing shader is told, and which ones there are" {
+    let files = AssetBundle.new()
+    let a = Assets { textures: new_textures(), sounds: new_sounds(), bundle: files }
+    assert (match try a.shader("frost") { .Ok(_) => "", .Err(e) => e.message.clone() }).ends_with("outline, flash, sway, dissolve, shine, ghost, wobble")
+}

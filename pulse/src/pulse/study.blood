@@ -39,7 +39,7 @@ pub struct Study {
     pub deepest_by: u32
 }
 
-/// One draw call. It is another one than the one before since at least one of the first four differs.
+/// One draw call. It is another one than the one before since at least one of the first four or of the last two differs.
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Call {
     pub texture: u32
@@ -57,6 +57,9 @@ pub struct Call {
     pub pixels: u64
     /// Where a label for it can be, from 0 to 1 across and down: above its first shape.
     pub label: pulse.Vec2
+    /// 0 is none. Two shaders have different numbers, and so have different settings of one.
+    pub shader: u32 = 0
+    pub settings: u32 = 0
 }
 
 /// Draw calls with the same texture and blend mode.
@@ -85,7 +88,7 @@ priv fn spans(c: pulse.Canvas, d: pulse.internal.Draw, corners: [u32; 3], body: 
     let (sx, sy) = (c.screen.pixel_width.to_f64() / c.screen.width.to_f64(), c.screen.pixel_height.to_f64() / c.screen.height.to_f64())
     let p: [(f64, f64); 3] = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
     for i in 0..3u64 {
-        let at = c.vertices[corners[i].to_u64()].at
+        let at = pulse.internal.corner_at(c, d, corners[i])
         p[i] = (at.x.to_f64() * sx, at.y.to_f64() * sy)
     }
     let low = std.f64.min(p[0].1, std.f64.min(p[1].1, p[2].1))
@@ -144,7 +147,7 @@ priv fn look_into(c: pulse.Canvas, names: [(u32, str)]) -> (Study, Found) {
         s.kinds[kind].pixels += pixels
         s.calls.push(Call {
             texture: d.texture, sampler: d.sampler, blend: d.blend, clip_x: d.clip.x, clip_y: d.clip.y, clip_width: d.clip.width, clip_height: d.clip.height
-            kind: kind.to_u32(), triangles: triangles.to_u32(), pixels, label: label_of(c, first, triangles)
+            kind: kind.to_u32(), triangles: triangles.to_u32(), pixels, label: label_of(c, d, first, triangles), shader: d.shader, settings: d.settings
         })
     }
     for at in 0..f.layers.len() { if f.layers[at].to_u32() > s.deepest {
@@ -184,11 +187,11 @@ priv fn kind_of(mut s: Study, d: pulse.internal.Draw, names: [(u32, str)]) -> u6
 }
 
 /// The middle of the upper edge of the first two triangles, which are a whole sprite.
-priv fn label_of(c: pulse.Canvas, first: u64, triangles: u64) -> pulse.Vec2 {
+priv fn label_of(c: pulse.Canvas, d: pulse.internal.Draw, first: u64, triangles: u64) -> pulse.Vec2 {
     let (left, right, top) = (std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.INFINITY)
     for t in first..first + std.num.min(triangles, 2) {
         for v in c.triangles[t] {
-            let at = c.vertices[v.to_u64()].at
+            let at = pulse.internal.corner_at(c, d, v)
             left = std.f32.min(left, at.x)
             right = std.f32.max(right, at.x)
             top = std.f32.min(top, at.y)

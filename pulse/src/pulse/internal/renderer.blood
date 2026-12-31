@@ -11,9 +11,11 @@ priv struct Target { view: wgpu.TextureView, width: u32, height: u32 }
 linear struct Renderer {
     priv format: u32
     priv shader: wgpu.ShaderModule
-    /// Of the shader's groups 0 and 1.
+    /// Of the shaders' groups 0 and 1.
     priv frame_layout: wgpu.BindGroupLayout
     priv texture_layout: wgpu.BindGroupLayout
+    /// Group 2, of shaders alone: shade.blood.
+    priv settings_layout: wgpu.BindGroupLayout
     priv uniforms: wgpu.Buffer
     /// By `Draw.blend`.
     priv pipelines: Vec<wgpu.RenderPipeline>
@@ -22,6 +24,11 @@ linear struct Renderer {
     priv frame_groups: Vec<wgpu.BindGroup>
     /// By slot.
     priv textures: Vec<Option<GpuTexture>>
+    /// By slot, too: for each of `BLENDS`. Empty where there is no shader.
+    priv shaders: Vec<Vec<wgpu.RenderPipeline>>
+    priv settings: wgpu.Buffer
+    priv settings_bytes: u64
+    priv settings_group: wgpu.BindGroup
     /// When the device had done the last picture of `render_offscreen`.
     done_ns: u64
     priv vertices: wgpu.Buffer
@@ -42,6 +49,7 @@ priv struct GpuTexture { texture: wgpu.Texture, view: wgpu.TextureView, group: w
 /// `wgpuQueueWriteBuffer` for the arrays of a canvas. `bytes` is their size.
 extern service Uploads {
     priv fn write_vertices(queue: wgpu.Queue, buffer: wgpu.Buffer, offset: u64, @ptr data: [Vertex], bytes: u64) = "wgpuQueueWriteBuffer"
+    priv fn write_settings(queue: wgpu.Queue, buffer: wgpu.Buffer, offset: u64, @ptr data: [f32], bytes: u64) = "wgpuQueueWriteBuffer"
     priv fn write_triangles(queue: wgpu.Queue, buffer: wgpu.Buffer, offset: u64, @ptr data: [[u32; 3]], bytes: u64) = "wgpuQueueWriteBuffer"
 }
 
@@ -56,6 +64,8 @@ fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, pulse.
     errdefer wgpu.Api.bind_group_layout_release(frame_layout)
     let texture_layout = g.bind_group_layout([wgpu.texture_entry(0, wgpu.ShaderStage.FRAGMENT)])?
     errdefer wgpu.Api.bind_group_layout_release(texture_layout)
+    let settings_layout = g.bind_group_layout([settings_entry()])?
+    errdefer wgpu.Api.bind_group_layout_release(settings_layout)
     let uniforms = g.buffer("pulse screen", wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST, UNIFORM_BYTES)?
     errdefer wgpu.Api.buffer_release(uniforms)
 
@@ -83,14 +93,19 @@ fn Renderer.new(g: wgpu.Gpu, format: u32) -> Renderer needs { std.Unsafe, pulse.
 
     let vertex_bytes: u64 = 65536
     let index_bytes: u64 = 16384
+    let settings_bytes: u64 = 16 * SETTINGS_BYTES
     let vertices = vertex_buffer(g, vertex_bytes)?
     errdefer wgpu.Api.buffer_release(vertices)
     let indices = index_buffer(g, index_bytes)?
     errdefer wgpu.Api.buffer_release(indices)
+    let settings = settings_buffer(g, settings_bytes)?
+    errdefer wgpu.Api.buffer_release(settings)
+    let settings_group = new_settings_group(g, settings_layout, settings)?
+    errdefer wgpu.Api.bind_group_release(settings_group)
     g.check("pulse setup")?
     Renderer {
-        format, shader, frame_layout, texture_layout, uniforms, pipelines: move pipelines, samplers: move samplers
-        frame_groups: move frame_groups, textures: [], vertices, vertex_bytes, indices, index_bytes
+        format, shader, frame_layout, texture_layout, settings_layout, uniforms, pipelines: move pipelines, samplers: move samplers
+        frame_groups: move frame_groups, textures: [], shaders: [], settings, settings_bytes, settings_group, vertices, vertex_bytes, indices, index_bytes
         msaa: wgpu.Texture.null(), msaa_view: wgpu.TextureView.null(), msaa_width: 0, msaa_height: 0, done_ns: 0
     }
 }
@@ -115,16 +130,32 @@ priv fn index_buffer(g: wgpu.Gpu, bytes: u64) -> wgpu.Buffer needs { std.Unsafe,
     g.buffer("pulse indices", wgpu.BufferUsage.INDEX | wgpu.BufferUsage.COPY_DST, bytes)?
 }
 
+priv fn settings_buffer(g: wgpu.Gpu, bytes: u64) -> wgpu.Buffer needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    g.buffer("pulse settings", wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST, bytes)?
+}
+priv fn settings_entry() -> wgpu.BindGroupLayoutEntry {
+    let e = wgpu.uniform_entry(0, wgpu.ShaderStage.FRAGMENT, SETTINGS_BYTES)
+    wgpu.BindGroupLayoutEntry { buffer: wgpu.BufferBindingLayout { has_dynamic_offset: 1, ..e.buffer }, ..e }
+}
+/// Of one draw. Which one's, each says with an offset.
+priv fn new_settings_group(g: wgpu.Gpu, layout: wgpu.BindGroupLayout, buffer: wgpu.Buffer) -> wgpu.BindGroup needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    g.bind_group(layout, [wgpu.BindGroupEntry { binding: 0, buffer, size: SETTINGS_BYTES }])?
+}
+
 fn Renderer.release(move r: Renderer) needs { wgpu.Api } {
-    let Renderer { shader, frame_layout, texture_layout, uniforms, pipelines, samplers, frame_groups, textures, vertices, indices, msaa, msaa_view, .. } = move r
+    let Renderer { shader, frame_layout, texture_layout, settings_layout, uniforms, pipelines, samplers, frame_groups, textures, shaders, settings, settings_group, vertices, indices, msaa, msaa_view, .. } = move r
     release_msaa(msaa, msaa_view)
     for t in textures { release_texture_slot(t) }
+    for p in shaders { release_pipelines(p) }
+    wgpu.Api.bind_group_release(settings_group)
+    wgpu.Api.buffer_release(settings)
     wgpu.Api.buffer_release(indices)
     wgpu.Api.buffer_release(vertices)
     release_groups(frame_groups)
     release_samplers(samplers)
     release_pipelines(pipelines)
     wgpu.Api.buffer_release(uniforms)
+    wgpu.Api.bind_group_layout_release(settings_layout)
     wgpu.Api.bind_group_layout_release(texture_layout)
     wgpu.Api.bind_group_layout_release(frame_layout)
     wgpu.Api.shader_module_release(shader)
@@ -135,21 +166,77 @@ priv fn release_samplers(all: [wgpu.Sampler]) needs { wgpu.Api } { for s in all 
 priv fn release_groups(all: [wgpu.BindGroup]) needs { wgpu.Api } { for b in all { wgpu.Api.bind_group_release(b) } }
 
 /// Carries out what the last update asked of its textures. Call it between two frames.
-fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: pulse.Textures) needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+///
+/// If the device refuses a shader, it says why, and everything else is done. Then the shader that was in the slot stays, and if there was none, what it
+/// should draw is drawn as it is.
+fn Renderer.run_commands(mut r: Renderer, g: wgpu.Gpu, t: pulse.Textures) -> Option<str> needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    let refused: Option<str> = .None
     for c in t.commands {
         let slot = c.slot.to_u64()
-        if c.op == TextureCommand.CREATE {
-            // Usually the next one. `pulse.Painter` skips those whose texture was destroyed before its first picture.
-            for _ in r.textures.len()..slot + 1 { r.textures.push(.None) }
+        // Usually the next one. `pulse.Painter` skips those whose texture was destroyed before its first picture.
+        for _ in r.textures.len()..slot + 1 {
+            r.textures.push(.None)
+            r.shaders.push([])
+        }
+        if c.op == TextureCommand.SHADER {
+            let text = std.text.from_utf8_lossy(bytes_of(t, c))
+            let wrong = put_shader(mut r, g, slot, text)?
+            if refused is .None { refused = move wrong }
+        } else if c.op == TextureCommand.CREATE {
             r.textures[slot] = .Some(new_texture(g, r.texture_layout, c.width, c.height)?)
         } else if c.op == TextureCommand.WRITE {
             if r.textures[slot] is .Some(held) { g.write_pixels(held.texture, c.x, c.y, c.width, c.height, bytes_of(t, c)) }
         } else {
             release_texture_slot(r.textures[slot])
             r.textures[slot] = .None
+            release_pipelines(r.shaders[slot])
+            r.shaders[slot] = []
         }
     }
     g.check("textures")?
+    refused
+}
+
+/// Returns what is wrong with it, if something is.
+priv fn put_shader(mut r: Renderer, g: wgpu.Gpu, slot: u64, text: str) -> Option<str> needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    let refused: Option<str> = .None
+    let made = match move shader_pipelines(r, g, text)? {
+        .Ok(made) => move made
+        .Err(why) => {
+            refused = .Some(shader_complaint(text, why))
+            if !r.shaders[slot].is_empty() { return refused }
+            match move shader_pipelines(r, g, whole_shader("", NO_SHADER, MOST_ROOM, true))? { .Ok(plain) => move plain, .Err(e) => fail wgpu.Error { stage: "shader", message: e } }
+        }
+    }
+    release_pipelines(r.shaders[slot])
+    r.shaders[slot] = move made
+    refused
+}
+
+/// One for each of `BLENDS`, or what the device has against the shader.
+priv fn shader_pipelines(r: Renderer, g: wgpu.Gpu, text: str) -> Result<Vec<wgpu.RenderPipeline>, str> needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
+    g.start_catching()
+    let made: Vec<wgpu.RenderPipeline> = []
+    let failed: Option<wgpu.Error> = .None
+    try {
+        let module = g.shader("", text)?
+        defer wgpu.Api.shader_module_release(module)
+        for b in BLENDS {
+            made.push(g.pipeline("pulse shader", module, SHADED_MAIN, r.format, SHADED_STRIDE, [
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: POSITION_OFFSET, location: 0 },
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X2, offset: UV_OFFSET, location: 1 },
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: COLOR_OFFSET, location: 2 },
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: SHADED_FRAME_OFFSET, location: 3 },
+                wgpu.Attribute { format: wgpu.VertexFormat.FLOAT32X4, offset: SHADED_MORE_OFFSET, location: 4 },
+            ], [r.frame_layout, r.texture_layout, r.settings_layout], blend_state(b), SAMPLES)?)
+        }
+    } catch { e => { failed = .Some(e) } }
+    let why = g.caught()
+    if why is .None && failed is .None { return .Ok(move made) }
+    release_pipelines(made)
+    if why is .Some(text) { return .Err(text.clone()) }
+    if move failed is .Some(e) { fail e }
+    .Err("")
 }
 
 priv fn new_texture(g: wgpu.Gpu, layout: wgpu.BindGroupLayout, width: u32, height: u32) -> GpuTexture needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
@@ -203,6 +290,18 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, target: Target
         r.indices = bigger
         r.index_bytes = index_bytes * 2
     }
+    let settings_bytes = c.settings.len() * 4
+    if settings_bytes > r.settings_bytes {
+        let bigger = settings_buffer(g, settings_bytes * 2)?
+        errdefer wgpu.Api.buffer_release(bigger)
+        let group = new_settings_group(g, r.settings_layout, bigger)?
+        wgpu.Api.bind_group_release(r.settings_group)
+        wgpu.Api.buffer_release(r.settings)
+        r.settings = bigger
+        r.settings_group = group
+        r.settings_bytes = settings_bytes * 2
+    }
+    if settings_bytes > 0 { Uploads.write_settings(g.queue, r.settings, 0, c.settings, settings_bytes) }
     g.write_f32(r.uniforms, 0, uniform_of(c))
     if index_bytes > 0 {
         Uploads.write_vertices(g.queue, r.vertices, 0, c.vertices, vertex_bytes)
@@ -220,7 +319,12 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, target: Target
     for i in 0..c.draws.len() {
         let d = draw_at(c, i)
         let .Some(held) = r.textures[d.texture.to_u64()] else { fail wgpu.Error { stage: "draw", message: "no texture in slot ${d.texture}" } }
-        wgpu.Api.render_pass_encoder_set_pipeline(pass, r.pipelines[d.blend.to_u64()])
+        if d.shader == 0 { wgpu.Api.render_pass_encoder_set_pipeline(pass, r.pipelines[d.blend.to_u64()]) } else {
+            let shader = d.shader.to_u64()
+            if shader >= r.shaders.len() || r.shaders[shader].is_empty() { fail wgpu.Error { stage: "draw", message: "no shader in slot $shader" } }
+            wgpu.Api.render_pass_encoder_set_pipeline(pass, r.shaders[shader][d.blend.to_u64()])
+            wgpu.Api.render_pass_encoder_set_bind_group(pass, 2, .Some(r.settings_group), 1, .Some([d.settings * SETTINGS_BYTES.to_u32()]))
+        }
         wgpu.Api.render_pass_encoder_set_bind_group(pass, 0, .Some(r.frame_groups[d.sampler.to_u64()]), 0, .None)
         wgpu.Api.render_pass_encoder_set_bind_group(pass, 1, .Some(held.group), 0, .None)
         wgpu.Api.render_pass_encoder_set_scissor_rect(pass, d.clip.x, d.clip.y, d.clip.width, d.clip.height)

@@ -342,6 +342,11 @@ priv fn Player.draw(mut p: Player) needs { wire.Posix, Loader, std.Unsafe, std.s
             if p.painter.take() is .Some(broken) { pulse.hot.PainterBox.close(move broken) }
             return
         }
+        if e.kind == .Shader {
+            // The next picture is without it.
+            std.sys.Stdio.eprintln("player: $e")
+            return
+        }
         if e.kind != .Image { fail failed(e) }
         // The game goes on without this picture.
         if !p.complained { std.sys.Stdio.eprintln("player: $e") }

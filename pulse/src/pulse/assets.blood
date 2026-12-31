@@ -62,11 +62,12 @@ priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8])
     }
 }
 
-/// The values of the keys `sprite`, `tiles`, `image`, `file` and `sound` in JSON text. Without `std.json`, which would make every game's
+/// The values of the keys `sprite`, `tiles`, `image`, `file` and `sound` in JSON text, and of `use` if that is a `.wgsl` file. Without `std.json`, which would make every game's
 /// module for a browser 120 KB larger. What is no JSON is found out later.
 priv fn named_files(bytes: [u8]) -> Vec<str> {
     let out: Vec<str> = []
     let is_file = false
+    let is_shader = false
     let i = 0u64
     while i < bytes.len() {
         if bytes[i] != '"' {
@@ -81,8 +82,10 @@ priv fn named_files(bytes: [u8]) -> Vec<str> {
         if i >= bytes.len() { break }
         let text = std.text.from_utf8_lossy(bytes[start..i])
         i += 1
-        if is_file && text != "" && !text.contains("\\") { out.push(text.clone()) }
-        is_file = !is_file && (text == "sprite" || text == "tiles" || text == "image" || text == "file" || text == "sound")
+        // Pulse's own shaders have no ending, and are no files.
+        if is_file && text != "" && !text.contains("\\") && (!is_shader || text.ends_with(".wgsl")) { out.push(text.clone()) }
+        is_shader = text == "use"
+        is_file = !is_file && (text == "sprite" || text == "tiles" || text == "image" || text == "file" || text == "sound" || is_shader)
     }
     out
 }

@@ -32,9 +32,14 @@ pub fn Canvas.image(mut c: Canvas, texture: Texture, area: Rect, options: ImageO
 }
 
 /// A quad with a corner of a texture's part at each of its own. `source` is in the pixels of the texture. The two
-/// triangles are filled apart, so only in a parallelogram the picture runs on without a bend.
+/// triangles are filled apart, so only in a parallelogram the picture runs on without a bend. In a `shade` block `source` has to be upright.
 pub fn Canvas.image_quad(mut c: Canvas, texture: Texture, corners: [Vec2; 4], source: [Vec2; 4], tint: Color) {
-    if !is_current(c.generations, texture) || !begin(mut c, texture.slot, sampler_of(texture)) { return }
+    if !is_current(c.generations, texture) { return }
+    if c.scope.shade is .Some(s) {
+        shaded_quad(mut c, s, texture, corners, source, tint)
+        return
+    }
+    if !begin(mut c, texture.slot, sampler_of(texture)) { return }
     let i = image_vertex(mut c, texture, corners[0], source[0], tint)
     let j = image_vertex(mut c, texture, corners[1], source[1], tint)
     let k = image_vertex(mut c, texture, corners[2], source[2], tint)
@@ -43,8 +48,11 @@ pub fn Canvas.image_quad(mut c: Canvas, texture: Texture, corners: [Vec2; 4], so
     face(mut c, i, k, l)
 }
 
-/// The same with three corners.
+/// The same with three corners. A `shade` block does nothing to it.
 pub fn Canvas.image_triangle(mut c: Canvas, texture: Texture, corners: [Vec2; 3], source: [Vec2; 3], tint: Color) {
+    let before = c.scope
+    enter(mut c, .{ shade: .None, ..before })
+    defer { enter(mut c, before) }
     if !is_current(c.generations, texture) || !begin(mut c, texture.slot, sampler_of(texture)) { return }
     let i = image_vertex(mut c, texture, corners[0], source[0], tint)
     let j = image_vertex(mut c, texture, corners[1], source[1], tint)

@@ -29,6 +29,11 @@ priv struct Setup {
     color_offset: u32 = 0
     uniform_bytes: u32 = 0
     samples: u32 = 0
+    /// Of the vertices that pictures with a shader have, beyond those above: shade.blood.
+    shaded_stride: u32 = 0
+    shaded_frame_offset: u32 = 0
+    shaded_more_offset: u32 = 0
+    settings_bytes: u32 = 0
     /// `pulse.internal.BLENDS`: twelve numbers of `Blend`.
     blends: [pulse.internal.Blend; 3] = pulse.internal.BLENDS
 }
@@ -53,6 +58,8 @@ priv struct FrameInfo {
     clear_a: f32 = 0.0
     /// 1 if this is the last picture, because the game has quit.
     quit: u32 = 0
+    /// Another length for `copy_picture`: of the settings of shaders, all `f32`s.
+    setting_floats: u32 = 0
 }
 
 /// What `web_game` is to do.
@@ -192,6 +199,7 @@ priv fn draw_game<G: pulse.Game + std.Storable>(mut call: Call) -> bool {
             sound_bytes: p.window.sounds.bytes.len().to_u32()
             clear_r: color.r, clear_g: color.g, clear_b: color.b, clear_a: color.a
             quit: if p.window.quitting { 1 } else { 0 }
+            setting_floats: p.canvas.settings.len().to_u32()
         }
     }
     std.hot.box_put(call.page, move p)
@@ -222,7 +230,7 @@ pub extern service Browser {
     priv fn shader(mut out: [u8]) -> u32 = "web_shader"
     priv fn copy_textures(page: u64, mut commands: [pulse.internal.TextureCommand], mut bytes: [u8]) -> u32 = "web_textures"
     priv fn copy_sounds(page: u64, mut commands: [pulse.internal.SoundCommand], mut bytes: [u8]) -> u32 = "web_sounds"
-    priv fn copy_picture(page: u64, mut vertices: [pulse.internal.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.internal.Draw], mut uniform: [f32]) -> u32 = "web_copy"
+    priv fn copy_picture(page: u64, mut vertices: [pulse.internal.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.internal.Draw], mut settings: [f32], mut uniform: [f32]) -> u32 = "web_copy"
     priv fn key(page: u64, code: [u8], down: u32) -> u32 = "web_key"
     priv fn char(page: u64, char: u32) -> u32 = "web_char"
     priv fn mouse_button(page: u64, button: i32, down: u32) -> u32 = "web_mouse_button"
@@ -250,8 +258,9 @@ priv fn link_exports() needs { Browser } {
     let vertices: [pulse.internal.Vertex; 0] = []
     let triangles: [[u32; 3]; 0] = []
     let draws: [pulse.internal.Draw; 0] = []
+    let settings: [f32; 0] = []
     let uniform: [f32; 0] = []
-    let _ = Browser.copy_picture(0, mut vertices, mut triangles, mut draws, mut uniform)
+    let _ = Browser.copy_picture(0, mut vertices, mut triangles, mut draws, mut settings, mut uniform)
     let _ = Browser.key(0, b"", 0)
     let _ = Browser.char(0, 0)
     let _ = Browser.mouse_button(0, 0, 0)
@@ -313,6 +322,10 @@ priv fn setup(mut out: Setup) {
         color_offset: pulse.internal.COLOR_OFFSET.to_u32()
         uniform_bytes: pulse.internal.UNIFORM_BYTES.to_u32()
         samples: pulse.internal.SAMPLES
+        shaded_stride: pulse.internal.SHADED_STRIDE.to_u32()
+        shaded_frame_offset: pulse.internal.SHADED_FRAME_OFFSET.to_u32()
+        shaded_more_offset: pulse.internal.SHADED_MORE_OFFSET.to_u32()
+        settings_bytes: pulse.internal.SETTINGS_BYTES.to_u32()
     }
 }
 
@@ -343,13 +356,13 @@ priv fn copy_sounds(page: u64, mut commands: [pulse.internal.SoundCommand], mut 
     flag(ok)
 }
 
-/// Copies the last picture: vertices, triangles, draws, and the contents of the uniform buffer. Also 0 if a
+/// Copies the last picture: vertices, triangles, draws, the settings of shaders, and the contents of the uniform buffer. Also 0 if a
 /// length differs from the `FrameInfo`'s (or, for `uniform`, from four).
 @export("web_copy")
-priv fn copy_picture(page: u64, mut vertices: [pulse.internal.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.internal.Draw], mut uniform: [f32]) -> u32 {
+priv fn copy_picture(page: u64, mut vertices: [pulse.internal.Vertex], mut triangles: [[u32; 3]], mut draws: [pulse.internal.Draw], mut settings: [f32], mut uniform: [f32]) -> u32 {
     let .Some(p) = std.hot.try_box_take<Page>(page) else { return 0 }
     let c = p.canvas
-    let ok = c.draws.len() == draws.len() && copy(c.vertices, mut vertices) && copy(c.triangles, mut triangles) && copy(pulse.internal.uniform_of(c), mut uniform)
+    let ok = c.draws.len() == draws.len() && copy(c.vertices, mut vertices) && copy(c.triangles, mut triangles) && copy(c.settings, mut settings) && copy(pulse.internal.uniform_of(c), mut uniform)
     if ok { for i in 0..draws.len() { draws[i] = pulse.internal.draw_at(c, i) } }
     std.hot.box_put(page, move p)
     flag(ok)

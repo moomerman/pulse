@@ -172,8 +172,9 @@ priv fn send_textures(mut s: Session) needs { std.Unsafe, pulse.Desktop } {
     if s.window.textures.commands.is_empty() { return }
     let h = std.hot.box_take<Host>(s.link.host)
     Access.learn_textures<Granted>(mut h.canvas, s.window.textures)
-    try { h.renderer.run_commands(h.gpu, s.window.textures)? } catch {
-        e => { h.failure = .Some(e) }
+    match move (try h.renderer.run_commands(h.gpu, s.window.textures)) {
+        .Ok(refused) => { if move refused is .Some(why) { h.failure = .Some(shader_error(why)) } }
+        .Err(e) => { h.failure = .Some(e) }
     }
     std.hot.box_put(s.link.host, move h)
     Access.forget_commands<Granted>(mut s.window)
@@ -431,4 +432,12 @@ priv fn window_error(e: glfw.Error) -> pulse.Error {
     pulse.Error { kind: .Window, message }
 }
 
-fn gpu_error(e: wgpu.Error) -> pulse.Error { pulse.Error { kind: .Gpu, message: "${e.stage}: ${e.message}" } }
+fn gpu_error(e: wgpu.Error) -> pulse.Error {
+    if e.stage == REFUSED { return pulse.Error { kind: .Shader, message: e.message.clone() } }
+    pulse.Error { kind: .Gpu, message: "${e.stage}: ${e.message}" }
+}
+
+priv const REFUSED: str = "refused shader"
+
+/// What `Renderer.run_commands` has returned, as an error for `gpu_error`.
+fn shader_error(why: str) -> wgpu.Error { wgpu.Error { stage: REFUSED, message: why.clone() } }

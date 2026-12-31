@@ -13,6 +13,7 @@ pub linear struct Gpu {
     queue: Queue
     priv mem: Mem
     priv errors: std.ffi.MutPtr<ErrorCount>
+    priv error_text: std.ffi.MutPtr<u8>
 }
 
 pub fn new_instance() -> Instance needs { Api } fails { Error } {
@@ -42,13 +43,15 @@ pub fn Gpu.open(instance: Instance, surface: Option<Surface>) -> Gpu needs { std
     errdefer Api.adapter_release(adapter)
 
     let errors = m.alloc<ErrorCount>(1)
+    errors.write(ErrorCount {})
+    let error_text = m.alloc<u8>(ERROR_TEXT_MAX)
     let desc = DeviceDescriptor {
         label: m.text("blood device")
         device_lost_callback_info: DeviceLostCallbackInfo {
             mode: CallbackMode.ALLOW_PROCESS_EVENTS, callback: Api.on_lost_fn(), userdata1: errors.raw()
         }
         uncaptured_error_callback_info: UncapturedErrorCallbackInfo {
-            callback: Api.on_error_fn(), userdata1: errors.raw()
+            callback: Api.on_error_fn(), userdata1: errors.raw(), userdata2: error_text.raw()
         }
     }
     out.write(Reply {})
@@ -59,7 +62,7 @@ pub fn Gpu.open(instance: Instance, surface: Option<Surface>) -> Gpu needs { std
     let device = Device { raw: take_reply("request_device", out, text)? }
     errdefer Api.device_release(device)
     let .Some(queue) = Api.device_get_queue(device) else { fail Error { stage: "get_queue", message: "returned NULL" } }
-    Gpu { instance, adapter, device, queue, mem: move m, errors }
+    Gpu { instance, adapter, device, queue, mem: move m, errors, error_text }
 }
 
 priv fn take_reply(stage: str, out: std.ffi.MutPtr<Reply>, text: std.ffi.MutPtr<u8>) -> u64 needs { std.Unsafe, CMem } fails { Error } {
@@ -74,7 +77,7 @@ priv fn take_reply(stage: str, out: std.ffi.MutPtr<Reply>, text: std.ffi.MutPtr<
 }
 
 pub fn Gpu.release(move g: Gpu) needs { Api, CMem } {
-    let Gpu { instance, adapter, device, queue, mem, errors } = move g
+    let Gpu { instance, adapter, device, queue, mem, .. } = move g
     Api.queue_release(queue)
     Api.device_release(device)
     Api.adapter_release(adapter)
@@ -90,6 +93,20 @@ pub fn Gpu.error_count(g: Gpu) -> u32 needs { std.Unsafe } { g.errors.read().err
 pub fn Gpu.check(g: Gpu, stage: str) needs { std.Unsafe } fails { Error } {
     let n = g.error_count()
     if n != 0 { fail Error { stage: stage.clone(), message: "$n wgpu error(s), see stderr" } }
+}
+
+/// From here until `caught`, errors are kept and neither counted nor printed: for something that may well be wrong, like a shader that
+/// somebody is writing. What was made meanwhile is invalid then, and may only be released.
+pub fn Gpu.start_catching(g: Gpu) needs { std.Unsafe } {
+    g.errors.write(ErrorCount { catching: 1, caught: 0, text_len: 0, ..g.errors.read() })
+}
+
+/// Ends that. wgpu's text for the first error, if there was one.
+pub fn Gpu.caught(g: Gpu) -> Option<str> needs { std.Unsafe, CMem } {
+    let e = g.errors.read()
+    g.errors.write(ErrorCount { catching: 0, ..e })
+    if e.caught == 0 { return .None }
+    .Some(StringView { data: std.ffi.Ptr.as_const(g.error_text), length: e.text_len.to_u64() }.to_text())
 }
 
 /// "Apple M1 Pro" style name of the adapter.

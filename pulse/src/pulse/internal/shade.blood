@@ -1,0 +1,151 @@
+/// What turns the text of a shader, which has only `shade`, into a whole one: ../shader.blood reads such a text, and `PRELUDE` goes after it. After,
+/// so that a graphics device that finds a mistake counts the lines as the author does.
+///
+/// A picture that is drawn with a shader has two `Vertex`es for each of its corners, one after the other and the first at an even place, as one of
+/// `SHADED_STRIDE` bytes. So it needs no other buffer, and what is drawn without a shader stays as small as it is:
+///
+/// - `at`, `uv`, `color` of the first: where the corner is, where that is on the picture in pixels, and the tint.
+/// - `at`, `uv` of the second: the part of the texture that is the picture, in pixels: its corner and its size.
+/// - `color` of the second: the time, and where the corner is before the transform.
+///
+/// The settings are a part of a buffer of their own, `SETTINGS_BYTES` for each `Draw.settings`: group 2.
+namespace pulse.internal
+
+const SHADED_STRIDE: u64 = 64
+const SHADED_FRAME_OFFSET: u64 = 32
+const SHADED_MORE_OFFSET: u64 = 48
+const SHADED_MAIN: str = "pulse_shade"
+
+/// What a uniform with a dynamic offset has to begin at a multiple of, on every device. More than this no shader can have.
+const SETTINGS_BYTES: u64 = 256
+const SETTINGS_FLOATS: u64 = 64
+
+/// Names that begin with `pulse_` are not for authors.
+const PRELUDE: str = r#"
+struct pulse_Screen { scale: vec2f, offset: vec2f }
+@group(0) @binding(0) var<uniform> pulse_screen: pulse_Screen;
+@group(0) @binding(1) var pulse_sampler: sampler;
+@group(1) @binding(0) var pulse_image: texture_2d<f32>;
+@group(2) @binding(0) var<uniform> pulse_settings: Settings;
+
+// What a shader is told about the thing that it draws.
+struct pulse_Thing {
+    // Of the picture, in its own pixels.
+    size: vec2f,
+    // Where this pixel is on the canvas, in points.
+    place: vec2f,
+    // In seconds.
+    time: f32,
+}
+var<private> thing: pulse_Thing;
+var<private> pulse_frame: vec4f;
+
+struct pulse_VsOut {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(perspective, centroid) at: vec2f,
+    @location(1) @interpolate(flat) frame: vec4f,
+    @location(2) color: vec4f,
+    @location(3) place: vec2f,
+    @location(4) @interpolate(flat) time: f32,
+}
+@vertex fn vs_main(@location(0) pos: vec2f, @location(1) at: vec2f, @location(2) color: vec4f, @location(3) frame: vec4f, @location(4) more: vec4f) -> pulse_VsOut {
+    return pulse_VsOut(vec4f(fma(pos, pulse_screen.scale, pulse_screen.offset), 0.0, 1.0), at, frame, color, more.yz, more.x);
+}
+
+// The colour of the picture at a place in it, in its own pixels. Clear outside of it, never the next one on the sheet.
+fn pixel(at: vec2f) -> vec4f {
+    let inside = all(at >= vec2f(0.0)) && all(at < pulse_frame.zw);
+    let p = clamp(at, vec2f(0.5), pulse_frame.zw - 0.5) + pulse_frame.xy;
+    let c = textureSampleLevel(pulse_image, pulse_sampler, p / vec2f(textureDimensions(pulse_image)), 0.0);
+    return select(vec4f(0.0), vec4f(c.rgb / max(c.a, 0.001), c.a), inside);
+}
+
+// From 0 to 1, and always the same for the same place.
+fn random(p: vec2f) -> f32 {
+    var q = fract(p * vec2f(0.1031, 0.1030));
+    q += dot(q, q.yx + 33.33);
+    return fract((q.x + q.y) * q.x);
+}
+
+// Smooth hills about as wide as 1, from 0 to 1.
+fn noise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(random(i), random(i + vec2f(1.0, 0.0)), u.x), mix(random(i + vec2f(0.0, 1.0)), random(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+
+@fragment fn pulse_shade(in: pulse_VsOut) -> @location(0) vec4f {
+    pulse_frame = in.frame;
+    thing = pulse_Thing(in.frame.zw, in.place, in.time);
+    // At its very edge it could be just outside.
+    let at = clamp(in.at, vec2f(-PULSE_ROOM), in.frame.zw + PULSE_ROOM - 0.001);
+    let c = saturate(shade(at, pulse_settings) * in.color);
+    return vec4f(c.rgb * c.a, c.a);
+}
+"#
+
+/// The most pixels that a shader may draw around a picture.
+const MOST_ROOM: f32 = 64.0
+
+/// Draws a picture as it is, instead of a shader with a mistake.
+const NO_SHADER: str = "struct Settings { none: f32 }\nfn shade(at: vec2f, s: Settings) -> vec4f { return pixel(at); }"
+
+/// The whole text, for the device. Its last line is the name, for `shader_name`.
+fn whole_shader(name: str, text: str, room: f32, has_settings: bool) -> str {
+    let out = text.clone()
+    if !has_settings { out.push("\nstruct Settings { none: f32 }") }
+    out.push("\nconst PULSE_ROOM: f32 = ${room.to_u32()}.0;")
+    out.push(PRELUDE)
+    out.push("// $name")
+    out
+}
+
+/// What `whole_shader` has been given.
+fn shader_name(whole: str) -> str {
+    let at = std.text.rfind(whole, "\n// ") catch { std.NotFound { .. } => return "" }
+    std.text.trim(whole[at + 4..whole.len()])
+}
+
+/// One line to say what wgpu has against a shader: ``frost.wgsl, line 7: no definition in scope for identifier: `col` ``. Its own text goes over many, and
+/// has the place above the lines that are concerned, as `wgsl:7:12`. When it is about types it has a whole function there, and marks what is wrong:
+///
+///     Shader validation error: Function [1] 'shade' is invalid
+///       ┌─ :5:1
+///       │
+///     6 │ │     return vec4f(1u);
+///       │ │            ^^^^^^^^^ naga::ir::Expression [7]
+///       = Composing 0's component type is not expected
+fn shader_complaint(whole: str, message: str) -> str {
+    let name = shader_name(whole)
+    let what = ""
+    let parsed = false
+    let (line, marked, last) = (0u64, 0u64, 0u64)
+    for l in std.text.lines(message) {
+        let l = std.text.trim(l)
+        let bar = std.text.find(l, "│") catch { std.NotFound { .. } => l.len() }
+        if bar < l.len() {
+            last = number_in(l[0..bar]) ?? last
+            if marked == 0 && l.contains("^ naga::ir::Expression") { marked = last }
+        } else if l.starts_with("┌─") {
+            let parts = std.text.split(l, ":")
+            if line == 0 && parts.len() > 2 { line = number_in(parts[parts.len() - 2]) ?? 0 }
+        } else if l.contains("parsing error: ") {
+            let at = std.text.find(l, "parsing error: ") ?? 0
+            what = l[at + 15..l.len()].clone()
+            parsed = true
+        } else if !parsed && l != "" {
+            // Each says more exactly what the one before has said.
+            what = if l.starts_with("= ") { l[2..l.len()].clone() } else { l.clone() }
+        }
+    }
+    if marked > 0 { line = marked }
+    let end = std.text.find(whole, "\nconst PULSE_ROOM") catch { std.NotFound { .. } => whole.len() }
+    let own = std.text.lines(whole[0..end]).len()
+    if line == 0 || line > own { "$name: $what" } else { "$name, line $line: $what" }
+}
+
+priv fn number_in(text: str) -> Option<u64> {
+    let n = std.text.parse_u64(std.text.trim(text)) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    .Some(n)
+}

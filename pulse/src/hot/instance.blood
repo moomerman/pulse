@@ -136,6 +136,8 @@ pub enum Error.Kind {
     Gpu
     /// It returned nothing that can be read, and no reason.
     Broken
+    /// A shader has a mistake, and the picture has not been made. The next one is, without it.
+    Shader
 }
 
 impl Show for Error { fn show(e: Error, mut s: str) { s.push(e.message) } }
