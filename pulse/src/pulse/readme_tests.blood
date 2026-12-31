@@ -436,8 +436,8 @@ impl pulse.Game for Meadow { fn draw(_: Meadow, mut c: pulse.Canvas) { c.clear(p
 test "the meadow has a song" {
     let bundle = pulse.AssetBundle.new()
     bundle.insert("hop.sound", b"{ \"effect\": { \"tone\": \"sine\" } }".to_vec())
-    bundle.insert("meadow.song", MEADOW_SONG.bytes().to_vec())
-    let s = pulse.SongFile.parse(MEADOW_SONG.bytes())?
+    bundle.insert("meadow.song", std.bytes.of_str(MEADOW_SONG))
+    let s = pulse.SongFile.parse(std.bytes.of_str(MEADOW_SONG))?
     s.check()?
     // Four patterns of four beats.
     assert (s.seconds() - 16.0 * 60.0 / 84.0).abs() < 0.001

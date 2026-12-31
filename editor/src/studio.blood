@@ -59,6 +59,7 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
     e.studio.under = .None
     e.new_sprite = .None
     e.leave_sound()
+    e.leave_song()
 }
 
 /// Brings its tab to the front, or asks for it to be read.
@@ -66,6 +67,10 @@ fn Editor.open_named(mut e: Editor, name: str) {
     e.refused = ""
     for i in 0..e.sounds.len() { if e.sounds[i].name == name {
         e.go_to_sound(i)
+        return
+    } }
+    for i in 0..e.songs.len() { if e.songs[i].name == name {
+        e.go_to_song(i)
         return
     } }
     for i in 0..e.docs.len() {
@@ -90,7 +95,7 @@ fn Editor.close_import(mut e: Editor) {
     if e.import_front { e.go_to_tab(.None) }
 }
 
-fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None }
+fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None }
 
 /// A click on the picture takes that colour away.
 fn Editor.pick_paper(mut e: Editor, ev: ui.InputEvent) {
@@ -243,6 +248,7 @@ fn Editor.carry_out(mut e: Editor, what: Do) {
 /// Whether the preview wants another picture before anything else happens.
 fn Editor.is_moving(e: Editor) -> bool {
     if e.sound() is .Some(d) { return e.ears.at is .Some(_) || d.unsaved || d.rev != e.ears.rev }
+    if e.song() is .Some(d) { return e.hall.at is .Some(_) || d.unsaved || d.rev != e.hall.rev }
     if e.import_front { return e.importing is .Some(i) && i.count > 1 }
     if e.doc() is .Some(d) { d.playing && d.art.animation() is .Some(_) && d.art.strip().len() > 1 } else { false }
 }

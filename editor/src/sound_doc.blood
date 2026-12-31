@@ -465,31 +465,38 @@ priv fn Knob.rounded(k: Knob, x: f64) -> f64 {
 }
 
 fn SoundDoc.turn_knob(mut d: SoundDoc, k: Knob, x: f64, now: u64) {
+    let x = k.allowed(x)
+    d.change(k.name(), now) { mut f => k.set(mut f, x) }
+}
+
+/// What it is to be if somebody asks for `x`.
+fn Knob.allowed(k: Knob, x: f64) -> f64 {
     let (least, most) = k.range()
-    let x = if k.is_cut() && x <= 0.0 { 0.0 } else { k.rounded(std.f64.clamp(x, least, most)) }
-    d.change(k.name(), now) { mut f =>
-        if k == .Volume { f.volume = x } else if k == .Vary { f.vary = x } else if f.effect is .Some(e) {
-            let e = e.clone()
-            match k {
-                .Rise => { e.rise = x }
-                .Hold => { e.hold = x }
-                .Fall => { e.fall = x }
-                .Punch => { e.punch = x }
-                .Note => { e.note = x }
-                .Slide => { e.slide = x }
-                .Jump => { e.jump = x }
-                .JumpAt => { e.jump_at = x }
-                .Width => { e.width = x }
-                .LowCut => { e.low_cut = x }
-                .HighCut => { e.high_cut = x }
-                .Wobble => { e.wobble = x }
-                .WobbleSpeed => { e.wobble_speed = x }
-                .Volume | .Vary => {}
-            }
-            // Something has to be left.
-            if e.duration() < SHORTEST { e.fall = SHORTEST }
-            f.effect = .Some(move e)
+    if k.is_cut() && x <= 0.0 { 0.0 } else { k.rounded(std.f64.clamp(x, least, most)) }
+}
+
+fn Knob.set(k: Knob, mut f: pulse.SoundFile, x: f64) {
+    if k == .Volume { f.volume = x } else if k == .Vary { f.vary = x } else if f.effect is .Some(e) {
+        let e = e.clone()
+        match k {
+            .Rise => { e.rise = x }
+            .Hold => { e.hold = x }
+            .Fall => { e.fall = x }
+            .Punch => { e.punch = x }
+            .Note => { e.note = x }
+            .Slide => { e.slide = x }
+            .Jump => { e.jump = x }
+            .JumpAt => { e.jump_at = x }
+            .Width => { e.width = x }
+            .LowCut => { e.low_cut = x }
+            .HighCut => { e.high_cut = x }
+            .Wobble => { e.wobble = x }
+            .WobbleSpeed => { e.wobble_speed = x }
+            .Volume | .Vary => {}
         }
+        // Something has to be left.
+        if e.duration() < SHORTEST { e.fall = SHORTEST }
+        f.effect = .Some(move e)
     }
 }
 
@@ -648,7 +655,7 @@ fn sound_text(f: pulse.SoundFile, before: str) -> str {
 }
 
 /// What differs from an effect about which nothing is said, but always what it is most.
-priv fn effect_text(e: pulse.Effect) -> str {
+fn effect_text(e: pulse.Effect) -> str {
     let usual = pulse.Effect {}
     let fields: Vec<str> = ["\"tone\": \"${e.tone}\"", "\"note\": ${number_text(e.note)}"]
     if e.width != usual.width { fields.push("\"width\": ${number_text(e.width)}") }

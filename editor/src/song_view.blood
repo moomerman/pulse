@@ -1,0 +1,388 @@
+/// The screen for a song: what it plays one after the other, the notes of one pattern, and its instruments.
+namespace editor
+
+priv const EDGE_OF_SONG: f32 = 16.0
+priv const BETWEEN_BARS: f32 = 10.0
+priv const BAR_OF_BUTTONS: f32 = 30.0
+priv const TRACK_HEAD: f32 = 28.0
+priv const HINT: f32 = 18.0
+/// Of one step, and of the numbers beside them.
+const STEP_HEIGHT: f32 = 19.0
+const STEP_NUMBERS: f32 = 40.0
+/// In a track: where the bar begins that shows how loud a note is.
+const BAR_FROM: f32 = 66.0
+priv const CHIP: f32 = 34.0
+priv const KEYS_HIGH: f32 = 44.0
+
+fn track_width(whole: f32, tracks: u64) -> f32 { std.f32.floor(std.f32.clamp((whole - STEP_NUMBERS) / std.num.max(tracks, 1).to_f32(), 116.0, 260.0)) }
+fn bar_length(wide: f32) -> f32 { std.f32.max(wide - BAR_FROM - 12.0, 10.0) }
+
+priv fn is_slim(middle: ui.Size) -> bool { middle.w < 660.0 }
+/// The notes in points, without the names of the tracks.
+priv fn notes_size(middle: ui.Size) -> ui.Size {
+    let others = (if is_slim(middle) { 3.0 } else { 2.0 }) * (BAR_OF_BUTTONS + BETWEEN_BARS) + TRACK_HEAD + HINT + BETWEEN_BARS
+    ui.Size { w: std.f32.max(middle.w - 2.0 * EDGE_OF_SONG, 160.0), h: std.f32.max(middle.h - 2.0 * EDGE_OF_SONG - others, STEP_HEIGHT) }
+}
+
+/// How many steps and tracks can be seen.
+fn notes_in_sight(middle: ui.Size, tracks: u64) -> (u64, u64) {
+    let size = notes_size(middle)
+    ((size.h / STEP_HEIGHT).to_u64(), std.num.max(((size.w - STEP_NUMBERS) / track_width(size.w, tracks)).to_u64(), 1))
+}
+
+fn notes_id() -> ui.Id { ui.key("root").child("body").child("song").child("notes") }
+
+/// The colours of the instruments, one after the other.
+priv const PAINTS: [u32; 8] = [0x8ab4f8, 0x7dd58c, 0xe2a854, 0xef6a6a, 0xc49bf0, 0x5fd0d0, 0xf08fc0, 0xc9cf5a]
+priv fn paint_of(i: u64) -> ui.Color { ui.Color.from_rgb(PAINTS[i % 8], 1.0) }
+
+/// From Z on, and from Q on an octave higher, as in every tracker.
+const LOW_KEYS: str = "zsxdcvgbhnjm"
+const HIGH_KEYS: str = "q2w3er5t6y7ui9o0p"
+
+fn song_keys(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    for i in 0..LOW_KEYS.len() { v.key(.Char { ch: LOW_KEYS.byte(i).to_u32() }, none, song_msg(.Key(i))) }
+    for i in 0..HIGH_KEYS.len() { v.key(.Char { ch: HIGH_KEYS.byte(i).to_u32() }, none, song_msg(.Key(12 + i))) }
+    for (key, steps, tracks) in [(ui.KeyIn.Up, -1i64, 0i64), (.Down, 1, 0), (.Left, 0, -1), (.Right, 0, 1), (.PageUp, -8, 0), (.PageDown, 8, 0)] {
+        v.key(key, none, song_msg(.Move(steps, tracks, false)))
+        v.key(key, ui.Mods { shift: true }, song_msg(.Move(steps, tracks, true)))
+    }
+    let alt = ui.Mods { opt: true }
+    v.key(.Up, alt, song_msg(.Louder(10)))
+    v.key(.Down, alt, song_msg(.Louder(-10)))
+    v.key(.Left, alt, song_msg(.NextPattern(-1)))
+    v.key(.Right, alt, song_msg(.NextPattern(1)))
+    v.key(.Home, none, song_msg(.First))
+    v.key(.End, none, song_msg(.Last))
+    v.key(.Enter, none, song_msg(.Own))
+    v.key(.Char { ch: 45 }, none, song_msg(.Rest))
+    v.key(.Char { ch: 44 }, none, song_msg(.Octave(-1)))
+    v.key(.Char { ch: 46 }, none, song_msg(.Octave(1)))
+    v.key(.Delete, none, song_msg(.Clear))
+    v.key(.Backspace, none, song_msg(.Back))
+    v.key(.Space, none, song_msg(.PlayOrStop))
+    v.key(.Space, ui.Mods { shift: true }, song_msg(.FromCursor))
+    v.key(.Escape, none, song_msg(.SelectNone))
+    let mods = ui.Mods { cmd: true }
+    for (letter, what) in [(122u32, SongDo.Undo), (121, .Redo), (120, .Cut), (99, .Copy), (118, .Paste), (97, .SelectAll)] { v.key(.Char { ch: letter }, mods, song_msg(what)) }
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, song_msg(.Redo))
+    v.key(.Up, mods, song_msg(.Transpose(1)))
+    v.key(.Down, mods, song_msg(.Transpose(-1)))
+    v.key(.Up, ui.Mods { shift: true, ..mods }, song_msg(.Transpose(12)))
+    v.key(.Down, ui.Mods { shift: true, ..mods }, song_msg(.Transpose(-12)))
+}
+
+priv fn song_msg(what: SongDo) -> Msg { .Song(.Do(what)) }
+
+fn song_view(e: Editor, d: SongDoc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let middle = shares.middle
+    v.col("song", ui.Box { h: .Fill, gap: BETWEEN_BARS, style: v.style(ui.Style { pad: ui.Insets.all(EDGE_OF_SONG), clip_children: true }) }) { mut v =>
+        song_bar(e, d, middle, mut v)
+        order_bar(e, d, middle, mut v)
+        v.col("tracks", ui.Box { h: .Hug }) { mut v => track_heads(e, d, middle, mut v) }
+        notes(e, d, middle, mut v)
+        let says = if d.trouble != "" { d.trouble } else if is_slim(middle) { "Z to M and Q to P are the keys, - ends a note." } else { "Z to M and Q to P are the keys of a piano. Enter plays an instrument as it is, - ends a note, Alt with ↑ ↓ changes how loud it is." }
+        v.text_box("hint", says, .Fill, fixed_pt(HINT), v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if d.trouble != "" { tone_color(.Bad) } else { t.muted }) }))
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge5", .Dark)
+        song_side(e, d, mut v)
+    }
+}
+
+/// A square button with a picture.
+priv fn song_button(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, lit: bool, label: str, what: SongDo) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style {
+        bg: .Some(if lit { t.accent } else { t.surface }), hover_bg: .Some(if lit { t.accent } else { t.border }), radius: 6.0
+        border_w: 1.0, border: .Some(t.subtle.with_alpha(if lit { 0.0 } else { 0.25 }))
+    })
+    v.row(key, ui.Box { w: fixed_pt(BAR_OF_BUTTONS), h: fixed_pt(BAR_OF_BUTTONS), align: .Center, justify: .Center, style: back }) { mut v => icon(e, mut v, "icon", which, if lit { 1.0 } else { 0.75 }) }
+    v.on_click(song_msg(what))
+    v.describe_click_label(label)
+}
+
+priv fn song_field(mut v: ui.View<Msg>, key: str, name: str, value: str, wide: f32, done: SongDo, send: |move str| -> Msg) {
+    words(mut v, "$key name", name, 12.5, ui.FACE_REGULAR, ui.Theme.dark().muted)
+    v.field(key, name, value, field_spec(mut v, fixed_pt(wide))) { move s => send(move s) }
+    v.on_key(.Enter, ui.Mods {}, song_msg(done))
+}
+
+priv fn song_bar(e: Editor, d: SongDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("top", ui.Box { h: fixed_pt(BAR_OF_BUTTONS), gap: 8.0, align: .Center }) { mut v =>
+        let on = e.hall.at is .Some(_)
+        song_button(e, mut v, "play", if on { .Stop } else { .Play }, true, if on { "Stop" } else { "Play from this pattern" }, .PlayOrStop)
+        song_button(e, mut v, "loop", .Loop, d.file.loops, if d.file.loops { "Play it once in the game" } else { "Go round in the game" }, .Loops)
+        song_field(mut v, "tempo", "Tempo", d.tempo, 52.0, .ApplyTempo) { move s => .Song(.Tempo(move s)) }
+        song_field(mut v, "steps", "Steps", d.steps, 46.0, .ApplySteps) { move s => .Song(.Steps(move s)) }
+        if !is_slim(middle) {
+            octave_part(e, d, mut v)
+            v.space()
+            let whole = if e.hall.alone != "" && e.hall.at is .Some(_) { d.length().to_f64() * d.file.step_seconds() } else { d.file.seconds() }
+            words(mut v, "time", "${clock(e.hall.at ?? d.time_of(d.at, 0), 1)} of ${clock(whole, 1)}", 12.0, ui.FACE_MONO, t.muted)
+            what_part(e, mut v)
+        }
+    }
+    if is_slim(middle) { v.row("second", ui.Box { h: fixed_pt(BAR_OF_BUTTONS), gap: 8.0, align: .Center }) { mut v =>
+        octave_part(e, d, mut v)
+        v.space()
+        what_part(e, mut v)
+    } }
+}
+
+priv fn octave_part(e: Editor, d: SongDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    words(mut v, "octave", "Octave", 12.5, ui.FACE_REGULAR, t.muted)
+    small_button(e, mut v, "lower", .Minus, "An octave lower", song_msg(.Octave(-1)))
+    words(mut v, "n", "${d.octave}", 12.5, ui.FACE_MONO, t.text)
+    small_button(e, mut v, "higher", .Plus, "An octave higher", song_msg(.Octave(1)))
+}
+
+/// Whether all of it is played.
+priv fn what_part(e: Editor, mut v: ui.View<Msg>) {
+    ui.kit.segments(mut v, "what", ["Song", "Pattern"], if e.hall.only { 1 } else { 0 }, 136.0, .Dark) { i => song_msg(.Only(i == 1)) }
+}
+
+/// Every pattern has a colour, wherever it is played.
+priv fn order_bar(e: Editor, d: SongDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let n = d.file.order.len()
+    // The buttons beside them, and the word before.
+    let room = notes_size(middle).w - 44.0 - (if is_slim(middle) { 160.0 } else { 290.0 })
+    let most = std.num.max((room / (CHIP + 5.0)).to_u64(), 2)
+    let first = std.num.min(d.at - std.num.min(d.at, most / 2), n - std.num.min(most, n))
+    let played = e.played_place(d)
+    v.row("order", ui.Box { h: fixed_pt(BAR_OF_BUTTONS), gap: 5.0, align: .Center }) { mut v =>
+        words(mut v, "plays", if first > 0 { "… ${first + 1}" } else { "Plays" }, 12.5, ui.FACE_REGULAR, t.muted)
+        for i in first..std.num.min(first + most, n) {
+            let k = d.pattern_at(i)
+            let lit = i == d.at
+            let color = paint_of(k)
+            let back = v.style(ui.Style { bg: .Some(color.with_alpha(if lit { 0.75 } else { 0.32 })), hover_bg: .Some(color.with_alpha(if lit { 0.75 } else { 0.5 })), radius: 5.0, border_w: 2.0, border: .Some(if lit { t.text } else { ui.Color.clear() }) })
+            v.col_ix(i, ui.Box { w: fixed_pt(CHIP), h: fixed_pt(BAR_OF_BUTTONS - 2.0), align: .Center, justify: .Center, style: back }) { mut v =>
+                words(mut v, "name", d.file.order[i], 12.5, ui.FACE_SEMIBOLD, t.text)
+                v.rect("now", ui.Box { w: fixed_pt(14.0), h: fixed_pt(2.0), style: v.style(ui.Style { bg: .Some(if played is .Some(p) && p.0 == i { t.text } else { ui.Color.clear() }) }) })
+            }
+            v.on_click(song_msg(.Go(i)))
+            v.describe_click_label("Pattern ${d.file.order[i]}, number ${i + 1}")
+        }
+        if first + most < n { words(mut v, "more", "… $n", 12.5, ui.FACE_REGULAR, t.muted) }
+        v.space()
+        if is_slim(middle) {
+            small_button(e, mut v, "new", .Plus, "A new pattern", song_msg(.AddPattern))
+            small_button(e, mut v, "vary", .Copy, "A copy of this one, to change", song_msg(.CopyPattern))
+            small_button(e, mut v, "remove", .Bin, "Take it out", song_msg(.RemovePattern))
+            return
+        }
+        let small = ui.kit.ButtonStyle { size: .Sm }
+        ui.kit.button(mut v, "new", "New", small, .Dark, song_msg(.AddPattern))
+        ui.kit.button(mut v, "vary", "Copy", small, .Dark, song_msg(.CopyPattern))
+        ui.kit.button(mut v, "repeat", "Repeat", small, .Dark, song_msg(.RepeatPattern))
+        small_button(e, mut v, "sooner", .Left, "Play it sooner", song_msg(.MovePattern(false)))
+        small_button(e, mut v, "later", .Right, "Play it later", song_msg(.MovePattern(true)))
+        small_button(e, mut v, "remove", .Bin, "Take it out", song_msg(.RemovePattern))
+    }
+}
+
+priv fn color_dot(mut v: ui.View<Msg>, color: ui.Color) { v.rect("dot", ui.Box { w: fixed_pt(8.0), h: fixed_pt(8.0), style: v.style(ui.Style { bg: .Some(color), radius: 4.0 }) }) }
+
+priv fn track_heads(e: Editor, d: SongDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let size = notes_size(middle)
+    let n = d.file.tracks.len()
+    let wide = track_width(size.w, n)
+    v.row("heads", ui.Box { w: fixed_pt(size.w), h: fixed_pt(TRACK_HEAD), align: .Center }) { mut v =>
+        v.row("corner", ui.Box { w: fixed_pt(STEP_NUMBERS), h: .Hug }) { mut v => small_button(e, mut v, "add", .Plus, "Another track for the chosen instrument", song_msg(.AddTrack)) }
+        for k in d.left..std.num.min(d.left + d.columns, n) {
+            let track = d.file.tracks[k]
+            let i = d.track_instrument(k)
+            let lit = k == d.cursor.track
+            v.row_ix(k, ui.Box { w: fixed_pt(wide), h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { left: 6.0, right: 6.0 } }) { mut v =>
+                color_dot(mut v, paint_of(i).with_alpha(if track.muted { 0.3 } else { 1.0 }))
+                v.text_box("name", track.instrument, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, if lit { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(if track.muted { t.subtle } else { t.text }) }))
+                v.row("mute", ui.Box { w: .Hug, h: fixed_pt(20.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(t.border), radius: 4.0 }) }) { mut v => words(mut v, "is", if wide < 150.0 { "M" } else if track.muted { "muted" } else { "mute" }, 11.0, ui.FACE_REGULAR, if track.muted { tone_color(.Notice) } else { t.subtle }) }
+                v.on_click(song_msg(.Mute(k)))
+                v.describe_click_label("Mute ${track.instrument}")
+                if lit && n > 1 { small_button(e, mut v, "gone", .Close, "Remove this track", song_msg(.RemoveTrack(k))) }
+            }
+        }
+    }
+}
+
+/// The steps that are in sight, one below the other. Where the pointer is on them is worked out from their size.
+priv fn notes(e: Editor, d: SongDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let size = notes_size(middle)
+    let n = d.file.tracks.len()
+    let wide = track_width(size.w, n)
+    let tracks = d.left..std.num.min(d.left + d.columns, n)
+    let all: Vec<Vec<pulse.Cell>> = [d.cells(k) for k in tracks.clone()]
+    let (from, to) = d.selected()
+    let many = d.corner is .Some(_)
+    let now: Option<u64> = if e.played_place(d) is .Some(p) && p.0 == d.at { .Some(p.1) } else { .None }
+    let beat = d.file.beat.to_u64()
+    v.col("notes", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true, radius: 6.0, bg: .Some(t.surface) }) }) { mut v =>
+        for s in d.top..std.num.min(d.top + d.rows, d.length()) {
+            let ground = if now == .Some(s) { t.accent.with_alpha(0.45) } else if s % (4 * beat) == 0 { t.subtle.with_alpha(0.28) } else if s % beat == 0 { t.subtle.with_alpha(0.13) } else { ui.Color.clear() }
+            v.row_ix(s - d.top, ui.Box { h: fixed_pt(STEP_HEIGHT), align: .Center, style: v.style(ui.Style { bg: .Some(ground) }) }) { mut v =>
+                v.row("number", ui.Box { w: fixed_pt(STEP_NUMBERS), h: .Hug, pad: ui.Insets { left: 10.0 } }) { mut v => words(mut v, "n", if s < 9 { "0${s + 1}" } else { "${s + 1}" }, 11.0, ui.FACE_MONO, t.subtle) }
+                for k in tracks.clone() {
+                    let here = d.cursor == (Place { step: s, track: k })
+                    let inside = many && s >= from.step && s < to.step && k >= from.track && k < to.track
+                    let back = v.style(ui.Style { bg: .Some(if inside { t.text.with_alpha(0.13) } else { ui.Color.clear() }), radius: if inside { 0.0 } else { 4.0 }, border_w: 1.5, border: .Some(if here { t.text } else { ui.Color.clear() }) })
+                    v.row_ix(k, ui.Box { w: fixed_pt(wide), h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 }, style: back }) { mut v => step_cell(d, all[k - d.left][s], k, wide, mut v) }
+                }
+            }
+        }
+    }
+    v.on_input { move ev => if ev.kind is .Down { .. } | .Move | .Up { .. } | .Cancel | .Wheel { .. } { .Send(.Song(.Grid(ev))) } else { .Pass } }
+}
+
+priv fn step_cell(d: SongDoc, c: pulse.Cell, track: u64, wide: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    match c {
+        .Nothing => words(mut v, "none", "·", 12.0, ui.FACE_MONO, t.subtle.with_alpha(0.6))
+        .Stop => words(mut v, "stop", "—", 12.0, ui.FACE_MONO, t.muted)
+        .Play(n) => {
+            let faint: f32 = if d.file.tracks[track].muted { 0.35 } else { 1.0 }
+            let color = paint_of(d.player_of(n, track)).with_alpha(faint)
+            let name = if n.note is .Some(x) { pulse.note_name(x) } else { n.instrument.clone() }
+            v.text_box("note", if name.len() > 7 { "${name[0..6]}…" } else { name }, fixed_pt(BAR_FROM - 6.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(color) }))
+            let length = std.f32.max(bar_length(wide) * n.volume.to_f32() / 100.0, 2.0)
+            v.rect("loud", ui.Box { w: fixed_pt(length), h: fixed_pt(3.0), style: v.style(ui.Style { bg: .Some(color.with_alpha(0.6 * faint)), radius: 1.5 }) })
+        }
+    }
+}
+
+// Beside it.
+
+fn song_side_id(d: SongDoc) -> ui.Id { ui.key("root").child("body").child("band ${d.name}").child("panel") }
+
+priv fn song_side(e: Editor, d: SongDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inside = SIDE - 24.0
+    v.col("band ${d.name}", ui.Box { w: fixed_pt(SIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+        v.scroll("panel", ui.Box { h: .Fill, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
+            v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                head(mut v, "title", "Instruments")
+                v.space()
+                ui.kit.button(mut v, "add", if e.hall.adding { "Close" } else { "Add" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, song_msg(.Adding))
+            }
+            if e.hall.adding { instrument_menu(e, d, inside, mut v) }
+            v.col("list", ui.Box { h: .Hug, gap: 1.0 }) { mut v => for i in 0..d.file.instruments.len() { instrument_row(d, i, mut v) } }
+            if d.instrument < d.file.instruments.len() {
+                ui.kit.divider_h(mut v, "h1", .Dark)
+                instrument_settings(e, d, inside, mut v)
+            }
+            ui.kit.divider_h(mut v, "h2", .Dark)
+            piano(d, inside, mut v)
+            ui.kit.divider_h(mut v, "h3", .Dark)
+            song_knob(mut v, "all", "All of it", Knob.Volume.place(pulse.SoundFile { volume: d.file.volume }), Knob.Volume.text(pulse.SoundFile { volume: d.file.volume }), inside) { x => .Song(.Volume(x)) }
+            v.row("code head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                head(mut v, "title", "In your game")
+                v.space()
+                ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .CopyCode)
+            }
+            let code = d.code()
+            v.col("code", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0, pad: ui.Insets.all(8.0) }) }) { mut v =>
+                for i in 0..code.len() { v.item_styled(i, code[i], v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(if code[i].starts_with("//") { t.subtle } else { t.text }) })) }
+            }
+        }
+    }
+}
+
+priv fn instrument_row(d: SongDoc, i: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let x = d.file.instruments[i]
+    let what = if x.effect is .Some(e) { e.tone } else { base_name(x.sound ?? "") }
+    let back = v.style(ui.Style { bg: .Some(if i == d.instrument { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0 })
+    v.row_ix(i, ui.Box { h: fixed_pt(26.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v =>
+        color_dot(mut v, paint_of(i))
+        v.text_box("name", x.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+        words(mut v, "what", what, 11.0, ui.FACE_REGULAR, t.subtle)
+    }
+    v.on_click(song_msg(.Choose(i)))
+    v.describe_click_label("Play ${x.name}")
+}
+
+/// What a new instrument can be: one of ours, or a sound of the game.
+priv fn instrument_menu(e: Editor, d: SongDoc, inside: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
+    v.col("menu", ui.Box { gap: 6.0, pad: ui.Insets.all(8.0), style: back }) { mut v =>
+        for r in 0..3u64 { v.row_ix(r, ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+            for k in 3 * r..3 * r + 3 { v.col_ix(k, ui.Box { w: fixed_pt((inside - 28.0) / 3.0), h: .Hug }) { mut v => ui.kit.button(mut v, "make", TIMBRES[k], ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, song_msg(.AddTimbre(k))) } }
+        } }
+        let files = sounds_for(d.name, e.sound_items)
+        words(mut v, "or", if files.is_empty() { "A sound of the game can be one, too." } else { "Or a sound of the game" }, 12.0, ui.FACE_REGULAR, t.muted)
+        v.col("files", ui.Box { h: .Hug, gap: 1.0 }) { mut v => for k in 0..files.len() {
+            v.row_ix(k, ui.Box { h: fixed_pt(24.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(t.border), radius: 4.0 }) }) { mut v => words(mut v, "name", files[k], 12.0, ui.FACE_REGULAR, t.text) }
+            v.on_click(song_msg(.AddSound(k)))
+            v.describe_click_label("Add ${files[k]}")
+        } }
+    }
+}
+
+priv fn song_knob(mut v: ui.View<Msg>, key: str, name: str, place: f32, says: str, width: f32, send: |f32| -> Msg) {
+    let t = ui.Theme.dark()
+    v.row(key, ui.Box { h: fixed_pt(22.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("name", name, fixed_pt(68.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+        ui.kit.slider(mut v, "slider", name, place, ui.kit.SliderSpec { width: std.f32.max(width - 68.0 - 58.0 - 12.0, 40.0) }, .Dark) { x => send(x) }
+        v.space()
+        words(mut v, "n", says, 11.5, ui.FACE_MONO, t.text)
+    }
+}
+
+priv fn instrument_settings(e: Editor, d: SongDoc, inside: f32, mut v: ui.View<Msg>) {
+    let x = d.file.instruments[d.instrument]
+    v.row("called", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        v.field("name", "Name", d.called, field_spec(mut v, .Fill)) { move s => .Song(.Name(move s)) }
+        v.on_key(.Enter, ui.Mods {}, song_msg(.ApplyName))
+        if d.cursor.track < d.file.tracks.len() && d.track_instrument(d.cursor.track) != d.instrument { ui.kit.button(mut v, "give", "Use for this track", ui.kit.ButtonStyle { size: .Sm }, .Dark, song_msg(.GiveToTrack)) }
+        if d.file.instruments.len() > 1 { small_button(e, mut v, "remove", .Bin, "Remove ${x.name}", song_msg(.RemoveInstrument)) }
+    }
+    let s = d.as_sound()
+    let knobs: Vec<Knob> = [.Volume]
+    if x.effect is .Some(f) {
+        let names: Vec<str> = ["${t[0..1].upper()}${t[1..t.len()]}" for t in pulse.Effect.TONES]
+        let chosen = 6u64
+        for i in 0..pulse.Effect.TONES.len() { if pulse.Effect.TONES[i] == f.tone { chosen = i } }
+        for half in 0..2u64 {
+            let part = names[3 * half..3 * half + 3].to_vec()
+            ui.kit.segments(mut v, "tones$half ${d.instrument}", part, if chosen / 3 == half { chosen % 3 } else { 3 }, inside, .Dark) { i => song_msg(.Tone(3 * half + i)) }
+        }
+        knobs = [.Volume, .Rise, .Hold, .Fall, .Punch, .Slide, .LowCut, .HighCut, .Wobble]
+        // It is what these are played at.
+        if x.drum { knobs.push(.Note) }
+        if f.tone == "square" { knobs.push(.Width) }
+        if f.wobble != 0.0 { knobs.push(.WobbleSpeed) }
+    }
+    for k in knobs { song_knob(mut v, k.name(), k.name(), k.place(s), k.text(s), inside) { p => .Song(.Turn(k, p)) } }
+    v.row("ways", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        ui.kit.button(mut v, "drum", "One pitch, a drum", switch_style(x.drum), .Dark, song_msg(.Drum))
+        if x.effect is .Some(_) { ui.kit.button(mut v, "sustain", "Held until the next", switch_style(x.sustain), .Dark, song_msg(.Sustain)) }
+    }
+}
+
+priv fn switch_style(on: bool) -> ui.kit.ButtonStyle { ui.kit.ButtonStyle { size: .Sm, kind: if on { .Primary } else { .Secondary } } }
+
+/// The white keys, to click on, with the letters that play them.
+priv fn piano(d: SongDoc, inside: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let whites: [(u64, view str); 7] = [(0, "C"), (2, "D"), (4, "E"), (5, "F"), (7, "G"), (9, "A"), (11, "B")]
+    v.row("piano", ui.Box { h: fixed_pt(KEYS_HIGH), gap: 3.0 }) { mut v =>
+        for (i, name) in whites {
+            let back = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xdfe1e6, 1.0)), hover_bg: .Some(paint_of(d.instrument)), radius: 4.0 })
+            v.col_ix(i, ui.Box { w: fixed_pt((inside - 18.0) / 7.0), h: .Fill, align: .Center, justify: .Center, gap: 1.0, style: back }) { mut v =>
+                words(mut v, "letter", LOW_KEYS[i..i + 1].upper(), 12.5, ui.FACE_SEMIBOLD, ui.Color.from_rgb(0x18181b, 1.0))
+                words(mut v, "note", "$name${d.octave}", 10.5, ui.FACE_REGULAR, ui.Color.from_rgb(0x52525b, 1.0))
+            }
+            v.on_click(song_msg(.Key(i)))
+            v.describe_click_label("Write $name")
+        }
+    }
+    v.text_box("black", "S D G H J are the black keys, and Q to P play higher. Comma and full stop change the octave.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) }))
+}

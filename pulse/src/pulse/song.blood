@@ -49,6 +49,8 @@ pub struct Instrument {
     pub volume: f64 = 1.0
     /// An effect holds until the next note of its track, or a `-`, and only then falls.
     pub sustain: bool = false
+    /// It has its own pitch, whichever note is written.
+    pub drum: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -271,9 +273,10 @@ priv fn render_song(s: SongFile, timbres: [Timbre]) -> Rendered fails { Error } 
     for e in events {
         let x = s.instruments[e.instrument]
         let hold = if x.sustain { e.release - e.start } else { 0 }
-        let key = "${e.instrument} ${e.note ?? -1.0} $hold"
+        let note: Option<f64> = if x.drum { .None } else { e.note }
+        let key = "${e.instrument} ${note ?? -1.0} $hold"
         let k = if (try voices.get(key)) is .Ok(k) { k } else {
-            made.push(voice_samples(x, timbres[e.instrument], e.note, hold))
+            made.push(voice_samples(x, timbres[e.instrument], note, hold))
             voices.insert(key, made.len() - 1)
             made.len() - 1
         }

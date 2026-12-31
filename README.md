@@ -665,7 +665,7 @@ Other keys are skipped. `pulse.SoundFile` and `pulse.Effect` are for tools that 
 |---|---|
 | `tempo`, `beat` | Beats in a minute, 120, and steps in a beat, 4 |
 | `volume`, `group`, `loops`, `fade_in`, `fade_out` | As in a `.sound` file, but it is music, goes round, and fades out in a second, if they are left out |
-| `instruments` | Each has a `name`, and an `effect` or a `sound`: a `.sound` or `.wav` file, seen from the folder of the song. `note` is the note that the sound has as it is, 60. With `sustain` a note goes on until the next one in its track |
+| `instruments` | Each has a `name`, and an `effect` or a `sound`: a `.sound` or `.wav` file, seen from the folder of the song. `note` is the note that the sound has as it is, 60. With `sustain` a note goes on until the next one in its track, and a `drum` has its own pitch whichever note is written |
 | `tracks` | Each plays one note at a time, on its `instrument`. It may have a `volume` and be `muted` |
 | `patterns` | A `name`, how many `steps`, and a line of steps for every track. What is missing is silent |
 | `order` | The patterns to play, one after the other |
