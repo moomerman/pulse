@@ -3,12 +3,12 @@ namespace editor
 priv const MS: u64 = 1_000_000
 
 priv fn shown(build: u32, update_ns: u64) -> wire.Picture {
-    wire.Picture { width: 800, height: 600, build, frame: 1, time: 0.0, update_ns, picture_ns: 5 * MS, copy_ns: MS, draw_ns: MS, graphics_ns: 2 * MS, draw_calls: 65, triangles: 2620 }
+    wire.Picture { width: 800, height: 600, build, frame: 1, time: 0.0, update_ns, picture_ns: 5 * MS, copy_ns: MS, draw_ns: MS, graphics_ns: 2 * MS, draw_calls: 65, triangles: 2620, update_allocs: 2, draw_allocs: 3 }
 }
 
 /// `n` more pictures, each `every` after the last. Returns when the next is due.
 priv fn run_on(mut s: Speed, build: u32, update_ns: u64, n: u64, start: u64, every: u64) -> u64 {
-    for i in 0..n { s.take(shown(build, update_ns), 3 * MS, start + i * every) }
+    for i in 0..n { s.take(shown(build, update_ns), [], 3 * MS, start + i * every) }
     start + n * every
 }
 
@@ -18,13 +18,13 @@ test "a frame is as long as the time since the last, and its parts fit in there"
     // The first follows nothing.
     assert s.bars[0].whole == 0 && s.bars[0].total() == 4 * MS + 6 * MS && !s.bars[0].is_late()
     // Reading back, the copy and the editor's own.
-    assert s.bars[1] == Bar { build: 1, update: MS, draw: MS, graphics: 2 * MS, editor: 6 * MS, whole: 16 * MS, draw_calls: 65, triangles: 2620 }
-    s.take(shown(1, 12 * MS), 3 * MS, 132 * MS)
+    assert s.bars[1] == Bar { build: 1, update: MS, draw: MS, graphics: 2 * MS, editor: 6 * MS, whole: 16 * MS, draw_calls: 65, triangles: 2620, allocs: 5 }
+    s.take(shown(1, 12 * MS), [], 3 * MS, 132 * MS)
     assert s.bars[2].editor == MS && s.bars[2].total() == 16 * MS
-    s.take(shown(1, MS), 3 * MS, 165 * MS)
+    s.take(shown(1, MS), [], 3 * MS, 165 * MS)
     assert s.bars[3].is_late() && s.sum_up(240) == "1 slow frame in the last second"
     s.interrupt()
-    s.take(shown(1, MS), 3 * MS, 9_000 * MS)
+    s.take(shown(1, MS), [], 3 * MS, 9_000 * MS)
     assert s.bars[4].whole == 0 && s.sum_up(1) == "no slow frames in the last second"
     assert Speed {}.sum_up(240) == "no frames yet"
 }
@@ -95,5 +95,29 @@ test "the graph is under the game where there is room, and the panel has a tab f
     let _ = on(mut e, .Panel(.Speed), ui.Cmds.new<Msg>())
     scene.invalidate()
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(ui.key("root").child("body").child("side").child("Update")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("body").child("side").child("speed").child("Update")) is .Some(_)
+}
+
+priv fn part(name: str, ns: u64, inside: Option<u32> = .None, in_draw: bool = false) -> wire.Part {
+    wire.Part { name: name.clone(), in_draw, inside, times: 1, ns, allocs: 0, draw_calls: 2, triangles: 9 }
+}
+
+test "parts are listed under what they are in, also those that some frames do not have" {
+    let frames: Vec<Vec<wire.Part>> = [
+        [part("bees", 100), part("hills", 7, .None, true)]
+        [part("weather", 50), part("rain", 20, .Some(0)), part("bees", 300), part("wings", 10, .Some(2)), part("hills", 9, .None, true)]
+        [part("bees", 200), part("wings", 30, .Some(0)), part("bees", 5, .None, true)]
+    ]
+    let all = typical_parts(frames)
+    assert [p.path.replace("\n", "/") for p in all] == ["update/bees", "update/bees/wings", "draw/hills", "update/weather", "update/weather/rain", "draw/bees"]
+    assert all[0].ns == 200 && all[0].frames == 3 && all[1].depth == 1 && all[1].frames == 2 && all[4].ns == 20 && all[5].in_draw
+    assert all[0].title(20) == "bees" && all[3].title(20) == "weather (1 in 3)" && all[3].title(13) == "wea… (1 in 3)"
+    assert time_in(all, "draw\nbees") == .Some(5) && time_in(all, "draw\nwings") is .None
+}
+
+test "the parts of a build are compared with those of the last" {
+    let s = Speed {}
+    for i in 0..80u64 { s.take(shown(if i < 40 { 1 } else { 2 }, MS), [part("bees", if i < 40 { MS } else { 3 * MS })], MS, i * 16 * MS) }
+    s.settle()
+    assert s.now_parts.len() == 1 && s.now_parts[0].ns == 3 * MS && s.now_parts[0].of == 40 && time_in(s.before_parts, s.now_parts[0].path) == .Some(MS)
 }

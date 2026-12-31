@@ -37,13 +37,14 @@ pub struct Window {
     priv lost_focus: bool
     priv quitting: bool
     priv wanted_size: Option<(f32, f32)>
+    priv timers: Timers
 }
 
 /// Before the first update. `start` is what `Window.time` will be in it.
 priv fn new_window(start: f64, focused: bool, move textures: Textures, move sounds: Sounds) -> Window {
     Window {
         keys: new_keys(), mouse: new_mouse(), textures: move textures, sounds: move sounds, screen: internal.Screen.new(1.0, 1.0, 1.0)
-        time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None
+        time: start, frame: 0, focused, lost_focus: false, quitting: false, wanted_size: .None, timers: Timers {}
     }
 }
 
