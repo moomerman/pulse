@@ -6,7 +6,7 @@
         { "name": "grass", "frames": [0, 0, 1, 2, 3], "mix": true },
         { "name": "flowers", "frames": [4] },
         { "name": "path", "frames": [5, 6, 7], "mix": true, "edges": [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37] },
-        { "name": "water", "frames": [8, 9], "fps": 1.5, "solid": true, "edges": [18, 19, 20, 21, 22, 23, 24, 25] },
+        { "name": "water", "frames": [8, 9], "fps": 1.5, "solid": true, "edges": [18, 19, 20, 21, 22, 23, 24, 25], "shader": { "use": "water" } },
         { "name": "trunk", "frames": [10], "solid": true },
         { "name": "crown", "frames": [11] },
         { "name": "fence", "frames": [12], "solid": true },

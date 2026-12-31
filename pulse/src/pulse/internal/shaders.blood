@@ -2,9 +2,31 @@
 namespace pulse.internal
 
 /// By name. ../shader.blood lists them for games, and README.md too.
-const BUILT_IN_SHADERS: [(str, str); 7] = [
-    ("outline", OUTLINE), ("flash", FLASH), ("sway", SWAY), ("dissolve", DISSOLVE), ("shine", SHINE), ("ghost", GHOST), ("wobble", WOBBLE)
+const BUILT_IN_SHADERS: [(str, str); 8] = [
+    ("outline", OUTLINE), ("flash", FLASH), ("sway", SWAY), ("dissolve", DISSOLVE), ("shine", SHINE), ("ghost", GHOST), ("wobble", WOBBLE), ("water", WATER)
 ]
+
+priv const WATER: str = r#"// Light moves over it, from tile to tile without a seam.
+// for: tile, sprite
+struct Settings {
+    light: vec4f,  // colour = #a9dcff
+    amount: f32,   // 0 to 1 = 0.6
+    speed: f32,    // 0 to 3 = 1
+    grain: f32,    // 1 to 6 = 3, points for each square of light
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    let p = floor(thing.place / s.grain) * s.grain * vec2f(0.022, 0.05);
+    let t = thing.time * s.speed;
+    let a = noise(p + vec2f(t * 0.35, t * 0.2));
+    let b = noise(p * 1.7 - vec2f(t * 0.3, -t * 0.25));
+    let ridge = 1.0 - abs(a - b) * 5.0;
+    let deep = mix(here.rgb, here.rgb * vec3f(0.62, 0.72, 0.88), smoothstep(0.45, 0.7, a));
+    // Only what is blue, so that the bank stays dry.
+    let wet = step(here.r + 0.2, here.b);
+    return vec4f(mix(here.rgb, mix(deep, s.light.rgb, step(0.62, ridge) * 0.7), s.amount * wet), here.a);
+}
+"#
 
 priv const OUTLINE: str = r#"// A line around it, to say that it can be picked up.
 // for: sprite
@@ -25,7 +47,7 @@ fn shade(at: vec2f, s: Settings) -> vec4f {
 "#
 
 priv const FLASH: str = r#"// All of it in one colour, for the moment of a hit.
-// for: sprite, map
+// for: sprite, tile
 struct Settings {
     color: vec4f,  // colour = #ffffff
     amount: f32,   // 0 to 1 = 0.8
@@ -51,7 +73,7 @@ fn shade(at: vec2f, s: Settings) -> vec4f {
 "#
 
 priv const DISSOLVE: str = r#"// Crumbles away, with a glowing edge.
-// for: sprite, map
+// for: sprite, tile
 struct Settings {
     glow: vec4f,  // colour = #ffb03a
     amount: f32,  // 0 to 1 = 0.45

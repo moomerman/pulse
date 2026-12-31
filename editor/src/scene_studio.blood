@@ -30,6 +30,8 @@ struct Arranging {
     ear: Option<pulse.Vec2> = .None
     /// Below the game are shaders for the chosen sprite, and not what can be placed.
     dressing: bool = true
+    /// The same for the tile on the brush, if a map is chosen.
+    dyeing: bool = false
     /// Each `SceneField` as it is typed, and as it is.
     typed: Vec<str> = []
     shown: Vec<str> = []
@@ -470,7 +472,7 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .NewMap(name) => e.new_map(name)
         .Grow(edge) => { if e.map_tile() is .Some(s) { e.do_in_scene(.Change(.Grow(edge, pulse.Vec2 { x: s.width, y: s.height }))) } }
         .Make => { e.arranging.making = true }
-        .Dress(on) => { e.arranging.dressing = on }
+        .Dress(on) => e.show_shaders(on)
         .Wear(name) => e.wear(name)
         .Wearer(name) => e.find_wearer(name)
         .ShaderFile(copy) => e.ask_shader_file(copy)
@@ -486,8 +488,8 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
             e.arranging.typed = e.arranging.shown.clone()
             if e.arranging.scenes[i].is_busy() { e.arranging.scenes[i].give_up() } else if e.brush() is .Some(_) { e.arranging.tool = .None } else { e.arranging.scenes[i].choose(.None) }
         }
-        .Undo => { if e.arranging.front is .Some(i) { e.arranging.scenes[i].step_back() } }
-        .Redo => { if e.arranging.front is .Some(i) { e.arranging.scenes[i].step_forward() } }
+        .Undo => e.step(true)
+        .Redo => e.step(false)
         .Choose(which) => {
             e.apply_typed(true)
             e.arranging.tool = .None
@@ -504,6 +506,15 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         }
     }
     e.show_settings()
+}
+
+/// Undoes the last step, or does it again.
+priv fn Editor.step(mut e: Editor, back: bool) {
+    let .Some(i) = e.arranging.front else { return }
+    let before = e.arranging.scenes[i].now.dyes.clone()
+    if back { e.arranging.scenes[i].step_back() } else { e.arranging.scenes[i].step_forward() }
+    // Only what this step has changed.
+    for y in e.arranging.scenes[i].now.dyes.clone() { for old in before { if old.sprite == y.sprite && old.tile == y.tile && old.text != y.text { e.dye(y) } } }
 }
 
 /// The middle of what is shown is where somebody looks.
@@ -575,7 +586,7 @@ fn Editor.show_settings(mut e: Editor) {
         if t.entry is .Map { map } { now.push("${columns_of(map)}"); now.push("${map.rows.len()}") } else { now.push(""); now.push("") }
         for text in if t.entry is .Sound { sound: s } { [short(s.near), short(s.far), short(s.volume)] } else { ["", "", ""] } { now.push(text.clone()) }
         // For another thing the same words are other ones.
-        now.push("${d.name} ${d.now.chosen ?? 0}")
+        now.push("${d.name} ${d.now.chosen ?? 0} ${if t.entry is .Map { .. } { e.tile() } else { "" }}")
         for text in e.shader_texts() { now.push(text.clone()) }
     } }
     if now != e.arranging.shown {
@@ -694,7 +705,7 @@ fn Editor.scene_line(e: Editor) -> str {
         out.push(", \"${t.name()}\" (${t.file()}) chosen at ${short(t.at().x)}, ${short(t.at().y)}")
         if e.chosen_corners() is .Some(c) { out.push(", shown from ${short(c[0].x)}, ${short(c[0].y)} to ${short(c[2].x)}, ${short(c[2].y)}") }
     }
-    if e.worn() is .Some(w) { out.push("; shader ${w.name}") }
+    if e.worn() is .Some(w) { out.push("; shader ${w.name}${if e.dyed_tile() is .Some(_) { " on all \"${e.tile()}\"" } else { "" }}") }
     if e.listened() is .Some((_, o)) { out.push("; heard at ${short(o.volume * 100.0)}%, ${short(o.pan * 100.0)}% to the right") }
     if e.brush() is .Some(tool) { out.push("; ${tool.words().0} with \"${e.tile()}\"${if e.arranging.under is .Some(c) { " at ${c.column}, ${c.row}" } else { "" }}") }
     out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })

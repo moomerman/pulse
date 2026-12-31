@@ -115,7 +115,10 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "whole", "${std.f32.round(e.arranging.look.x_axis.x * 100.0).to_i32()}%", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.WholeView))
             small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
         }
-        if e.tiles_item() is .Some(i) { tile_palette(e, e.items[i], width, mut v) } else if e.scene() is .Some(d) {
+        if e.tiles_item() is .Some(i) {
+            if e.dyed_tile() is .Some(_) { strip_title(e, mut v, "Click a tile to paint with it") }
+            if e.shows_shaders() { shader_strip(e, width, mut v) } else { tile_palette(e, e.items[i], width, mut v) }
+        } else if e.scene() is .Some(d) {
             let placing = if e.placeable_sounds(d).is_empty() { "Click a sprite to place it in the middle" } else { "Click a sprite or a sound to place it in the middle" }
             if e.has_sprite_chosen() { strip_title(e, mut v, placing) } else { words(mut v, "title", placing, 11.5, ui.FACE_REGULAR, t.subtle) }
             if e.shows_shaders() {
@@ -419,6 +422,10 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
             let tile = e.tile()
             if tile != "" && tile != m.base { scene_button(mut v, "use", "Show $tile", .Change(.Base(tile))) }
             if m.base != "" { scene_button(mut v, "clear", "Nothing", .Change(.Base(""))) }
+        }
+        if e.dyed_tile() is .Some(_) {
+            shader_part(e, mut v)
+            ui.kit.divider_h(mut v, "h7", .Dark)
         }
     }
     if !is_sound || e.has_typed() { v.row("order", ui.Box { gap: 6.0, align: .Center }) { mut v =>

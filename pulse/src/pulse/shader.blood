@@ -324,13 +324,15 @@ priv struct Shading {
     wrong: bool
     /// Where 0, 0 is for the shader, if that is not where it is for the game.
     origin: Vec2 = Vec2.ZERO
+    /// The picture on its texture, if what is drawn is only a part of that.
+    frame: Option<Rect> = .None
 }
 
 /// Draws the sprites and images of `body` with a shader.
 ///
 ///     c.shade(g.frost, time: g.time) { mut c => c.sprite(g.duck, g.at) }
 ///
-/// Each of them is a picture of its own for the shader. Shapes, text and maps are drawn as they always are. In a block in a block, the inner one counts.
+/// Each of them is a picture of its own for the shader. Shapes, text and maps are drawn as they always are: a tile has the shader that its `.sprite` file gives it. In a block in a block, the inner one counts.
 /// Pictures with the same shader and the same settings are one draw call, if nothing else hinders it. Their `time` may differ.
 pub fn Canvas.shade(mut c: Canvas, s: Shader, options: ShadeOptions = .{}, body: |mut Canvas| -> () fails E) fails E {
     let before = c.scope
@@ -366,7 +368,8 @@ priv fn shaded_quad(mut c: Canvas, s: Shading, texture: Texture, corners: [Vec2;
     }
     let size = high.sub(low)
     if !(size.x > 0.0 && size.y > 0.0) { return }
-    let frame = Rect { x: low.x, y: low.y, w: size.x, h: size.y }
+    let frame = s.frame ?? Rect { x: low.x, y: low.y, w: size.x, h: size.y }
+    low = Vec2 { x: frame.x, y: frame.y }
     // The room is around it on the canvas as it is on the picture.
     let (x, y) = (s.room / size.x, s.room / size.y)
     let ways = [Vec2 { x: -x, y: -y }, Vec2 { x, y: -y }, Vec2 { x, y }, Vec2 { x: -x, y }]

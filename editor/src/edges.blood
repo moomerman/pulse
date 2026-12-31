@@ -156,6 +156,16 @@ fn Doc.touch_up_edges(mut d: Doc) {
     d.go_to(first.to_u64())
 }
 
+/// Another shader for a tile. Whoever arranges a scene sees it, and it is undone there: so it is no step here, and not undone with one.
+fn Doc.dye(mut d: Doc, y: Dye) {
+    if !dye_file(mut d.art.file, y) { return }
+    for a in mut d.undo { let _ = dye_file(mut a.file, y) }
+    for a in mut d.redo { let _ = dye_file(mut a.file, y) }
+    if d.failed { d.unsaved_image = true }
+    d.unsaved_file = true
+    d.failed = false
+}
+
 fn Doc.change_solid(mut d: Doc) {
     let .Some(i) = d.art.play else { return }
     let before = d.art.clone()
