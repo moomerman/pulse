@@ -232,7 +232,7 @@ priv fn notes(e: Editor, d: SongDoc, middle: ui.Size, mut v: ui.View<Msg>) {
                 for k in tracks.clone() {
                     let here = d.cursor == (Place { step: s, track: k })
                     let inside = many && s >= from.step && s < to.step && k >= from.track && k < to.track
-                    let back = v.style(ui.Style { bg: .Some(if inside { t.text.with_alpha(0.13) } else { ui.Color.clear() }), radius: if inside { 0.0 } else { 4.0 }, border_w: 1.5, border: .Some(if here { t.text } else { ui.Color.clear() }) })
+                    let back = v.style(ui.Style { bg: .Some(if inside { t.text.with_alpha(0.07) } else { ui.Color.clear() }), radius: if inside { 0.0 } else { 4.0 }, border_w: 1.5, border: .Some(if here { t.text } else { ui.Color.clear() }) })
                     v.row_ix(k, ui.Box { w: fixed_pt(wide), h: .Fill, align: .Center, pad: ui.Insets { left: 6.0 }, style: back }) { mut v => step_cell(d, all[k - d.left][s], k, wide, mut v) }
                 }
             }

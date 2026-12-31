@@ -991,6 +991,31 @@ editor/editor examples/garden --offscreen --do "effect hit; start hit; turn fall
 editor/editor examples/garden --offscreen --do "open wind.sound; mark from 0.5; find-loop; wait 20; print"
 ```
 
+### Writing songs
+
+"Write a song" under the plus beside "Sounds" begins one with a lead, a bass and two drums. It is a [`.song` file](#sound), saved after every change, and `meadow.song` in Garden is one to try. The screen is a tracker: time goes down, and every track plays one note at a time.
+
+A song is made of patterns. "Plays" has them in the order in which they are played: "New" adds an empty one after the one in front, "Copy" one like it that can be changed, and "Repeat" the same one again. A change to a pattern is heard wherever it is played.
+
+| | |
+|---|---|
+| Z to M, with S D G H J as the black keys | Notes from the octave that is chosen, by the instrument that is chosen on the right. Q to P go on an octave higher |
+| Enter, `-` | The instrument at its own pitch, and the end of the note before |
+| Comma, full stop | An octave lower and higher |
+| Delete, Backspace | Makes a step silent. Backspace goes one up |
+| Arrows, Page Up and Down, Home, End | To another step or track, with Shift selecting |
+| Cmd or Ctrl with C, X, V, A, Z | Copies, cuts, pastes, selects the whole pattern, and undoes |
+| Alt and ↑ ↓ | Louder and softer. The bar beside a note can be dragged, too |
+| Cmd or Ctrl and ↑ ↓ | A semitone higher and lower, with Shift an octave |
+| Alt and ← → | The pattern before and the next one |
+| Space, Shift+Space | Plays from the pattern in front, or from the cursor, and stops. "Pattern" instead of "Song" plays only that one, over and over |
+
+What is changed while it plays is heard at once, and the song goes on where it is. "Add" beside "Instruments" has nine to begin with, and every `.sound` and WAV file beside the song can be one. "One pitch, a drum" is for those that are not to be higher or lower, and "Held until the next" for those that go on, such as a flute. Any instrument can play on any track: the notes have its colour.
+
+```sh
+editor/editor examples/garden --offscreen --do "open meadow.song; at 0 2; tap z; pattern copy; listen; wait 60; print"
+```
+
 ### A project
 
 A project is the folder of a game's package. The editor needs to be told nothing else, because:
@@ -1126,7 +1151,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `player/` | The program that runs a game for an editor |
 | `supervisor/` | `Session`: an editor's side, without a window. `builder.blood` watches and builds, `link.blood` talks to a player, `session.blood` puts them together |
 | `watch/` | `supervisor` as a program that prints, without a window |
-| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them |
+| `editor/` | The editor. `desk.blood` is the window, `view.blood` what is in it, `input.blood` turns its events into the game's, `status.blood` words what a session does, `script.blood` is `--do`. For sprites, `doc.blood` is one that is open and what can be done to it, `paint.blood` changes pixels, `library.blood` has the files, `studio.blood` says what clicks and keys do, `sprite_view.blood` is the screen, `pictures.blood` and `icons.blood` make what it shows, and `workshop.blood` connects them. For sounds these are `sound_doc.blood`, `sound_files.blood`, `sound_studio.blood`, `sound_view.blood`, `sound_paint.blood` and `sound_workshop.blood`, and `sound_bench.blood` plays them. For songs they are `song_doc.blood`, `song_files.blood`, `song_studio.blood`, `song_view.blood` and `song_workshop.blood` |
 | `templates/game/`, `tools/new_game.sh` | [A new project](#a-project), and what makes one |
 | `pulse/src/glfw/glfw.blood` | GLFW bindings and `Window`, the same on every system |
 | `pulse/src/glfw/native.blood` | What differs between systems: `Window.native` gives the handles to draw on, the frame loop's autorelease pool, and whether a resize blocks the loop |
