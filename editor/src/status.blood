@@ -123,3 +123,9 @@ fn Editor.words(e: Editor) -> str {
     for p in f.problems(e.seen) { out.push("\n${p.title}: ${p.text}\n${p.advice}") }
     out
 }
+
+/// How fast it goes, for somebody who cannot see the window.
+fn Editor.speed(e: Editor) -> str {
+    let r = e.rates
+    "${fixed(r.pictures, 1)} pictures and ${fixed(r.turns, 1)} turns a second; update ${ms(r.update)}, picture ${ms(r.picture)}, copy ${ms(r.copy)}, upload ${ms(r.upload)}, window ${ms(r.ui)}"
+}

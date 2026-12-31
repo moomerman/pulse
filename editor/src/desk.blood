@@ -29,6 +29,11 @@ struct Desk {
     due_ns: u64 = 0
     /// How often the display has asked for a picture. Never, while nobody can see the window.
     ticks: u64 = 0
+    /// Writes what the window hears, but for ticks and moves of the pointer.
+    trace: bool = false
+    /// How long the last drawing took, and the presenting after it.
+    step_ns: u64 = 0
+    present_ns: u64 = 0
     /// Why the program is to end badly.
     trouble: str = ""
 }
@@ -74,6 +79,7 @@ fn Desk.begin(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Clock, std.sys
     if !d.offscreen { d.due_ns = std.perf.now_ns() }
     for ev in d.events {
         if ev.kind == ui.engine.EV_TICK { d.ticks += 1 }
+        if d.trace && ev.kind != ui.engine.EV_TICK && ev.kind != ui.engine.EV_MOVE && ev.kind != 0 { std.sys.Stdio.eprintln("turn ${d.turns}: event ${ev.kind}, mods ${ev.mods}, a ${ev.a}, b ${ev.b}") }
         e.window_event(ev)
     }
     // From the start, without a click.
@@ -120,6 +126,8 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         }
         .Screenshot(path) => { d.shot = .Some(path) }
         .Print => std.sys.Stdio.eprintln(e.words())
+        .Speed => std.sys.Stdio.eprintln("${e.speed()} (drawing ${ms(d.step_ns)}, presenting ${ms(d.present_ns)})")
+        .Trace => { d.trace = true }
         .Quit => return false
     }
     d.at += 1
@@ -148,9 +156,13 @@ fn Desk.show(mut d: Desk, e: Editor, new: bool, busy: bool) needs { ui.WindowHos
 }
 
 priv fn Desk.draw(mut d: Desk, e: Editor, busy: bool) needs { ui.WindowHost } {
+    let t0 = std.perf.now_ns()
     let kind = d.scene.step_host_with(e, mut d.window, draw)
+    let t1 = std.perf.now_ns()
     let active = busy || d.scene.wants_frame()
     if d.offscreen { let _ = d.window.present_offscreen(mut d.scene, kind, active) } else { let _ = d.window.present(mut d.scene, kind, active) }
+    d.step_ns = t1 - t0
+    d.present_ns = std.perf.now_ns() - t1
 }
 
 /// Keeps the end of the log in sight, unless somebody has scrolled away from it. True if it has moved.

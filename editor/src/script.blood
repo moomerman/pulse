@@ -20,6 +20,10 @@ enum Action {
     Screenshot(str)
     /// Writes what the window says.
     Print
+    /// The rates of the last half second.
+    Speed
+    /// From now on, writes what the window hears.
+    Trace
     Quit
 }
 
@@ -49,6 +53,8 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   resize W H                     the window
   screenshot PATH                the window as a PNG file
   print                          writes what the window says
+  trace                          from now on, writes each event of the window but ticks and moves
+  speed                          writes how fast it goes, and how long the parts of a turn take
   quit"#
 
 fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
@@ -84,6 +90,8 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "resize" if n == 3 => out.push(.Resize { w: count(words[1])?.to_u32(), h: count(words[2])?.to_u32() })
             "screenshot" if n >= 2 => out.push(.Screenshot(raw.trim()["screenshot".len()..raw.trim().len()].trim()))
             "print" if n == 1 => out.push(.Print)
+            "speed" if n == 1 => out.push(.Speed)
+            "trace" if n == 1 => out.push(.Trace)
             "quit" if n == 1 => out.push(.Quit)
             _ => fail BadScript { why: "--do does not know \"${raw.trim()}\"\n$SCRIPT_HELP" }
         }

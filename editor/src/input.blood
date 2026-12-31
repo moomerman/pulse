@@ -31,6 +31,8 @@ fn is_for_editor(e: ui.InputEvent) -> bool {
 }
 
 fn Pad.take(mut p: Pad, e: ui.InputEvent) {
+    // macOS goes on repeating a key for this window when a click gives the keyboard to another program's.
+    if !p.window && e.kind is .Key { .. } | .Text { .. } { return }
     match e.kind {
         .Move => p.move_to(e)
         .Down { button, .. } => {

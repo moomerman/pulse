@@ -86,6 +86,9 @@ test "everything held is let go when another program's window takes over, or ano
             assert !elsewhere || got.contains(.Button { button: .Left, down: false })
             assert r.e.pad.held.is_empty()
             if elsewhere {
+                // macOS repeats a held key for a window that has lost the keyboard to a click.
+                assert r.hear([letter(W, true), key_event(.Right, true)]) == []
+                assert r.e.pad.held.is_empty()
                 // The picture has had the focus all along, so its keys work again at once.
                 assert r.hear([host_event(ui.engine.EV_FOCUS, 0, 0)]) == [.FocusGained]
                 assert r.hear([letter(W, true)]) == [.Key { key: .W, down: true }, .Char { char: W }]
