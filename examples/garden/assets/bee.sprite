@@ -1,0 +1,8 @@
+{
+    "image": "bee.png",
+    "width": 16,
+    "height": 16,
+    "animations": [
+        { "name": "fly", "frames": [0, 1, 2, 1], "fps": 16 }
+    ]
+}

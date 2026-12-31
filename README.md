@@ -69,7 +69,7 @@ blood build sprites.embedded.main -o examples/sprites/sprites-embedded   # the s
 
 `python3 -I tools/draw_sprites.py examples/sprites/assets` draws the files again, from the text in that script. After that, embed them again too: see [asset files](#asset-files).
 
-**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. `python3 -I tools/draw_garden.py examples/garden/assets` draws its picture.
+**Garden**, in `examples/garden`, is a small game in the layout that [an editor](#changing-a-game-while-it-runs) expects: `game.blood`, and one file for each place where it runs. A bee flies with the arrow keys or WASD, a click plants a flower, and a flower in bloom gives nectar. Both are [sprites](#sprites). `python3 -I tools/draw_garden.py examples/garden/assets` draws their pictures.
 
 ```sh
 blood build garden.main -o examples/garden/garden
@@ -186,6 +186,7 @@ A game that should wait for its player pauses itself: see [time](#time).
 | `gradient_rect(rect, top, bottom)`, `gradient_quad(p, q, r, s, start, end)` | |
 | `image(texture, rect)` | [Textures](#textures), with options |
 | `image_quad(texture, corners, source, tint)`, `image_triangle(...)` | The same for any four or three points |
+| `sprite(sprite, at)` | [Sprites](#sprites): pictures with frames and animations, with options |
 | `text(text, at, size, color)` | [Text](#text), with options |
 | `transform(transform) { mut c => ... }` | Moves, turns and scales what the block draws: [transforms](#transforms) |
 | `blend(mode) { mut c => ... }`, `clip(rect) { mut c => ... }` | How it combines with what is there, and where it is cut off: [blending and clipping](#blending-and-clipping) |
@@ -349,6 +350,7 @@ test "the cat walks to the mouse" {
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
 | `texture(name, options)` | A texture of a PNG file. The options are those of `create` |
+| `sprite(name, options)` | A [sprite](#sprites), from a `.sprite` file and its picture |
 | `pixels(name)` | Its pixels, to cut up, change or read as a map |
 | `read(name)` | The bytes of any file |
 | `textures.create`, ... | As in `Window` |
@@ -366,6 +368,69 @@ python3 -I pulse/tools/embed_assets.py pounce/assets pounce.embedded pounce/src/
 Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
 
 **Both.** `examples/sprites` has a program and a browser module for each way. Its `package.blood` has no `entry`, since only that one could be a `main` that opens a window.
+
+### Sprites
+
+A picture that moves is an ordinary PNG file with its frames in rows, and a small file beside it that says what they are, `bee.sprite`:
+
+```json
+{
+    "image": "bee.png",
+    "width": 16,
+    "height": 16,
+    "hold": { "x": 8, "y": 15 },
+    "animations": [
+        { "name": "fly", "frames": [0, 1, 2, 1], "fps": 12 },
+        { "name": "land", "frames": [2, 3], "loops": false }
+    ]
+}
+```
+
+```blood
+namespace hive
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }]
+
+pub struct Hive { bee: pulse.Sprite, time: f64 = 0.0, landed: Option<f64> = .None }
+
+fn Hive.new(mut assets: pulse.Assets) -> Hive fails { pulse.Error } { Hive { bee: assets.sprite("bee.sprite")? } }
+
+fn Hive.update(mut h: Hive, mut w: pulse.Window, _dt: f32) {
+    h.time = w.time()
+    if w.keys.pressed(.Space) { h.landed = .Some(w.time()) }
+}
+
+impl pulse.Game for Hive {
+    fn draw(h: Hive, mut c: pulse.Canvas) {
+        let at = c.bounds().center()
+        if h.landed is .Some(since) {
+            c.sprite(h.bee, at, play: "land", time: h.time - since, scale: 4.0)
+        } else { c.sprite(h.bee, at, play: "fly", time: h.time, scale: 4.0) }
+    }
+}
+```
+
+Both files go in the list. `play` is the name of an animation, and `time` the seconds since it began. The sprite itself keeps no time, so many bees can share one, and `draw` still changes nothing.
+
+| In a `.sprite` file | |
+|---|---|
+| `image` | The PNG file, seen from the folder that this file is in |
+| `width`, `height` | Of a frame, in pixels. Without them, all of the picture is one frame. Frames count from 0, row after row from the top left |
+| `hold` | The point of a frame that `sprite` puts where it is told, and turns it round when it is flipped: between the feet of someone who walks, for instance. Without it, the middle |
+| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame |
+
+Other keys are skipped, so a tool may keep its own there. A mistake is a `pulse.Error` when the game is made: `bee.sprite: "fly" shows frame 7, but the last one in bee.png is 3`.
+
+| Option of `sprite` | |
+|---|---|
+| `play`, `time` | Without `play`, the first animation in the file |
+| `scale` | Points for each pixel: 1.0 |
+| `tint`, `flip_x`, `flip_y` | As for `image` |
+
+`assets.sprite` takes the options of `create` too. A `pulse.Sprite` has `width` and `height`, `bounds`, which takes the arguments of `sprite` and returns the area that it fills, `has(name)`, and `duration(name)`, to know when an animation is over. If `play` names none that there is, `sprite` draws a pink box. To turn a sprite, draw it at `Vec2.ZERO` in a [transform](#transforms). For one without a `.sprite` file, there is `image` with a `source`.
+
+A game with a `.sprite` file takes about 120 KB more in a browser, or 50 KB compressed, for reading JSON. Others do not pay for it.
 
 ### Blending and clipping
 
@@ -644,7 +709,9 @@ blood build watch.main --release -o watch/watch
 watch/watch --name garden --folder examples/garden --output /tmp/garden --player player/player --seconds 60
 ```
 
-`watch` prints what an editor would draw. Change a colour in `examples/garden/src/game.blood` meanwhile.
+`watch` prints what an editor would draw. Change a colour in `examples/garden/src/game.blood` meanwhile, or draw on `examples/garden/assets/bee.png`.
+
+**Assets** need no build. A picture that is saved is in the running game about a tenth of a second later, and nothing else about the game changes. If the picture has another size, or another kind of file has changed, a `.sprite` for instance, the game is made again with the state that it has. A file that cannot be read is told like a mistake in the source, and the game goes on as it was. What a game made of a picture's `pixels` itself stays until the next `reload`.
 
 **A game** needs a file for it, `hot.blood`, and two functions that turn its state into text and back:
 
@@ -676,7 +743,7 @@ Keep what is saved in a struct of its own, `State`, apart from textures and what
 | `supervisor.Session` | |
 |---|---|
 | `open(config)`, `turn`, `close` | |
-| `send(event)`, `play`, `pause`, `step`, `reload`, `restart` | `reload` also reads the assets again. `restart` begins a new game |
+| `send(event)`, `play`, `pause`, `step`, `reload`, `restart` | `reload` makes the game again from its state and assets. `restart` begins a new game |
 | `status` | `.Waiting` for a build that works, `.Starting`, `.Running`, `.Paused`, `.Quit`, or `.GaveUp` after three failures in a row that each came within three seconds of a start |
 | `build` | `.Building`, `.Ready`, or `.Failed` with what the compiler said, or the game if it refused the build |
 | `picture`, `pixels` | The last picture, which stays when the game dies |
@@ -715,6 +782,7 @@ WebGPU carries out all of a frame's buffer and texture writes before its first d
 | `pulse/src/pulse/painter.blood` | `Painter`: many pictures of them, with one graphics device |
 | `pulse/src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
+| `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
 | `pulse/src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
 | `pulse/tools/embed_assets.py` | A folder of files as Blood source |
@@ -774,7 +842,7 @@ The second needs `clang`, and also checks that every size and offset is the same
 - Drawing while a window edge is dragged has been checked on macOS with resizes made by the program, including an animated one that blocks GLFW as a drag does. It has not been checked by hand, nor at all on Windows.
 - One built-in font, with printable ASCII only.
 - Of image files, only PNG can be read. Colour profiles in them are ignored. No mipmaps or drawing into a texture. A clip is always upright.
-- All files are read before the game starts, and stay in memory until it has been made. None can be loaded later, nor again when it changes.
+- All files are read before the game starts, and stay in memory until it has been made. None can be loaded later, nor again when it changes, except [in an editor](#changing-a-game-while-it-runs).
 - The numeric keypad, gamepads, touch and key repeats are not covered. In a browser, how far one wheel step scrolls is a guess.
 - A lost surface is configured again, not created again.
 - In a browser the scene needs WebGPU, on `localhost` or over HTTPS, and has no fallback. After a lost device or any other error it stops and says so; reload to start again.

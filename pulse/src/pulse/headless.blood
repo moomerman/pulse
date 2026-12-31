@@ -15,6 +15,8 @@ pub struct Headless<G> {
     priv events: Vec<Event>
     /// What a graphics device would hold, by slot.
     priv kept: Vec<Kept>
+    /// The assets that it was made with.
+    priv files: Vec<FileDigest>
 }
 
 /// A texture's pixels, as `Textures.bytes` has them. 0 by 0 in an empty slot.
@@ -49,11 +51,40 @@ pub fn Headless.new<G: Game>(new: |mut Assets| -> G fails E, config: Headless.Co
     let (game, textures) = internal.make(config.assets, new)?
     let h = Headless {
         game: move game, width: config.width, height: config.height, scale: config.scale, dt: config.dt
-        window: new_window(config.start, true, move textures), events: [], kept: []
+        window: new_window(config.start, true, move textures), events: [], kept: [], files: digests_of(config.assets)
     }
     h.window.frame = config.frame
     h.run_commands()
     h
+}
+
+/// Goes on with other versions of the files that the game was made with. True if that is all it takes: every file that has
+/// changed is a picture of the same size as before, and its textures have the new pixels now. False, changing nothing, if the
+/// game has to be made again to see the change. So it is with a level, or a `.sprite` file. Fails if one of the pictures cannot be read.
+///
+/// It goes by the textures that `Assets.texture` and `Assets.sprite` made. What a game has made of the same picture by other
+/// means, from its `Assets.pixels` for instance, stays as it is.
+pub fn Headless.swap_assets<G>(mut h: Headless<G>, assets: AssetBundle) -> bool fails { Error } {
+    let files = digests_of(assets)
+    if files.len() != h.files.len() { return false }
+    let changed: Vec<(Texture, Pixels)> = []
+    for i in 0..files.len() {
+        if files[i].name != h.files[i].name { return false }
+        if files[i].digest == h.files[i].digest { continue }
+        let shown = false
+        for f in h.window.textures.files {
+            if f.name != files[i].name { continue }
+            let pixels = pixels_of(assets, f.name)?
+            if pixels.width != f.texture.width || pixels.height != f.texture.height { return false }
+            changed.push((f.texture, move pixels))
+            shown = true
+        }
+        if !shown { return false }
+    }
+    for (texture, pixels) in changed { h.window.textures.update(texture, pixels) }
+    h.run_commands()
+    h.files = move files
+    true
 }
 
 /// Queues input for the next update.

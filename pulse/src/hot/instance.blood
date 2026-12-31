@@ -107,6 +107,17 @@ pub fn Instance.fits(i: Instance, entry: |mut Call| -> bool) -> bool {
     entry(mut call) && call.output != 0
 }
 
+/// Shows the pictures in `folder` as they are now, without making the game again. False, changing nothing, if other files have
+/// changed as well, or the size of a picture: that takes `save` and `open`. Fails if one cannot be read, for instance because it is
+/// just being written, and then the game is as it was.
+@inline
+pub fn Instance.swap_assets(mut i: Instance, folder: str, entry: |mut Call| -> bool) -> bool fails { Error } {
+    let call = Call { op: .Swap, game: i.game, input: boxed(folder.clone()) }
+    if !entry(mut call) { fail call.error() }
+    i.note(call)
+    call.output != 0
+}
+
 /// `entry` is of a build that it fits.
 @inline
 pub fn Instance.close(move i: Instance, entry: |mut Call| -> bool) {

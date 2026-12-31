@@ -1,0 +1,153 @@
+namespace pulse
+
+priv const RUBY: [u8; 4] = [255, 0, 0, 255]
+priv const LIME: [u8; 4] = [0, 255, 0, 255]
+priv const NAVY: [u8; 4] = [0, 0, 128, 255]
+
+priv const WALKER: str = """
+{
+    "image": "walker.png", "width": 2, "height": 4, "hold": { "x": 0.5, "y": 4 },
+    "palette": ["#ff0000"],
+    "animations": [
+        { "name": "walk", "frames": [0, 1, 2, 1], "fps": 4 },
+        { "name": "fall", "frames": [3, 5], "fps": 2, "loops": false },
+        { "name": "all" }
+    ]
+}
+"""
+
+/// Three frames of 2 by 4 in each of two rows. The first is red on the left and green on the right.
+priv fn walker_png() -> Vec<u8> fails { Error } {
+    let p = Pixels.filled(6, 8, NAVY)
+    for y in 0..4u32 {
+        p.set(0, y, RUBY)
+        p.set(1, y, LIME)
+    }
+    p.to_png()?
+}
+
+priv struct Walk { walker: Sprite, play: str = "walk", time: f64 = 0.0, flip_x: bool = false }
+
+priv fn Walk.new(mut a: Assets) -> Walk fails { Error } { Walk { walker: a.sprite("art/walker.sprite")? } }
+priv fn Walk.update(mut _s: Walk, mut _w: Window, _dt: f32) {}
+
+impl Game for Walk {
+    fn draw(s: Walk, mut c: Canvas) { c.sprite(s.walker, .{ x: 20.0, y: 30.0 }, play: s.play, time: s.time, scale: 2.0, flip_x: s.flip_x) }
+}
+
+priv fn files(sprite: str) -> AssetBundle fails { Error } {
+    let b = AssetBundle.new()
+    b.insert("art/walker.sprite", std.bytes.of_str(sprite))
+    b.insert("art/walker.png", walker_png()?)
+    b
+}
+
+priv fn stage(sprite: str) -> Headless<Walk> fails { Error } { Headless.new(Walk.new, .{ width: 40.0, height: 40.0, assets: files(sprite)? })? }
+
+priv fn message(b: AssetBundle) -> str {
+    match try Headless.new(Walk.new, .{ assets: b.clone() }) { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+test "which frame an animation shows, and for how long" {
+    let s = stage(WALKER)?.game.walker
+    let walk: Vec<u32> = [frame_of(s, "walk", t) ?? 99u32 for t in [0.0f64, 0.24, 0.25, 0.5, 0.75, 1.0, 1.3, 1000000.5]]
+    assert walk == [0, 0, 1, 2, 1, 0, 1, 2]
+    // Before it began, too, and a time that is only almost a whole number of frames.
+    assert frame_of(s, "walk", -0.1) == .Some(1) && frame_of(s, "walk", 0.1 + 0.2 - 0.05 - 1.0e-12) == .Some(1)
+    let fall: Vec<u32> = [frame_of(s, "fall", t) ?? 99u32 for t in [-1.0f64, 0.0, 0.49, 0.5, 1.0, 50.0]]
+    assert fall == [3, 3, 3, 5, 5, 5]
+    assert frame_of(s, "all", 0.55) == .Some(5) && frame_of(s, "all", 0.6) == .Some(0)
+    assert frame_of(s, "", 0.25) == .Some(1) && frame_of(s, "fly", 0.0) is .None
+    assert frame_of(s, "walk", std.f64.NAN) == .Some(0)
+    assert s.duration("walk") == 1.0 && s.duration("fall") == 1.0 && s.duration("fly") == 0.0
+    assert s.has("fall") && !s.has("fly") && !s.has("")
+    assert s.width() == 2 && s.height() == 4 && s.texture().width() == 6
+}
+
+/// The top left corner and the bottom right one: where it is, and its place in the picture, in pixels.
+priv fn corners(h: Headless<Walk>) -> [f32; 8] {
+    let v = debug.vertices(h.draw())
+    [v[0], v[1], v[2] * 6.0, v[3] * 8.0, v[16], v[17], v[18] * 6.0, v[19] * 8.0]
+}
+
+priv fn all_near(a: [f32; 8], b: [f32; 8]) -> bool {
+    for i in 0..8u64 { if std.f32.abs(a[i] - b[i]) > 0.001 { return false } }
+    true
+}
+
+test "it is drawn where it is held, from its place in the picture" {
+    let h = stage(WALKER)?
+    assert all_near(corners(h), [19.0, 22.0, 0.0, 0.0, 23.0, 30.0, 2.0, 4.0])
+    h.game.play = "fall"
+    h.game.time = 9.0
+    assert all_near(corners(h), [19.0, 22.0, 4.0, 4.0, 23.0, 30.0, 6.0, 8.0])
+    // The other way round, about the same point.
+    h.game.flip_x = true
+    assert all_near(corners(h), [17.0, 22.0, 6.0, 4.0, 21.0, 30.0, 4.0, 8.0])
+    assert h.game.walker.bounds(.{ x: 20.0, y: 30.0 }, scale: 2.0, flip_x: true) == Rect { x: 17.0, y: 22.0, w: 4.0, h: 8.0 }
+    // A name that it does not have shows: a box, without the picture.
+    h.game.play = "fly"
+    let v = debug.vertices(h.draw())
+    assert v[0] == 17.0 && v[4..8] == [1.0, 0.0, 1.0, 1.0]
+}
+
+test "a picture of it" {
+    provide { std.Unsafe, Offscreen } {
+        let p = stage(WALKER)?.picture()?
+        assert p.at(19, 22) == RUBY && p.at(20, 29) == RUBY && p.at(21, 29) == LIME && p.at(22, 22) == LIME
+        assert p.at(18, 25) == [0, 0, 0, 255] && p.at(23, 25) == [0, 0, 0, 255] && p.at(20, 30) == [0, 0, 0, 255]
+    }
+}
+
+test "a file with only a picture is one frame of all of it, held in the middle" {
+    let s = stage("{ \"image\": \"walker.png\" }")?.game.walker
+    assert s.width() == 6 && s.height() == 8 && frame_of(s, "", 7.0) == .Some(0)
+    assert s.bounds(Vec2.ZERO) == Rect { x: -3.0, y: -4.0, w: 6.0, h: 8.0 }
+}
+
+test "what is wrong with a sprite's file is told, with its name" {
+    let b = files(WALKER)?
+    assert message(b) == ""
+    let gone = AssetBundle.new()
+    assert message(gone) == "art/walker.sprite: not in the game's list of assets"
+    gone.insert("art/walker.sprite", std.bytes.of_str(WALKER))
+    assert message(gone) == "art/walker.sprite: art/walker.png: not in the game's list of assets"
+    let cases = [
+        ("\"width\": 2", "\"width\": 7", "a frame of 7 by 4 pixels does not fit in walker.png, which has 6 by 8")
+        ("\"width\": 2", "\"width\": 0", "a frame of 0 by 4 pixels does not fit in walker.png, which has 6 by 8")
+        ("[3, 5]", "[3, 6]", "\"fall\" shows frame 6, but the last one in walker.png is 5")
+        ("\"fps\": 4", "\"fps\": 0", "the fps of \"walk\" should be more than 0")
+        ("\"all\"", "\"walk\"", "two animations are called \"walk\"")
+    ]
+    for (from, to, expected) in cases {
+        assert WALKER.contains(from)
+        assert message(files(WALKER.replace(from, to))?) == "art/walker.sprite: $expected"
+    }
+    let e = message(files(WALKER.replace("\"fps\": 4", "\"fps\": \"4\""))?)
+    assert e.starts_with("art/walker.sprite: ") && e.contains("fps") && e.contains("5:")
+    assert message(files("no json")?).starts_with("art/walker.sprite: expected")
+}
+
+test "new pixels go in the textures of a file, and anything more takes a new game" {
+    let h = stage(WALKER)?
+    let before = h.kept[h.game.walker.sheet.slot.to_u64()].digest
+    assert h.swap_assets(files(WALKER)?)?
+    assert h.kept[h.game.walker.sheet.slot.to_u64()].digest == before
+    let b = files(WALKER)?
+    b.insert("art/walker.png", Pixels.filled(6, 8, LIME).to_png()?)
+    // Inserted last, as it was before: the order is that of the list.
+    assert h.swap_assets(b)?
+    assert h.kept[h.game.walker.sheet.slot.to_u64()].bytes[0..4] == LIME
+    // The same again changes nothing.
+    assert h.swap_assets(b)?
+
+    let larger = b.clone()
+    larger.insert("art/walker.png", Pixels.filled(6, 9, RUBY).to_png()?)
+    let other = files(WALKER.replace("\"fps\": 4", "\"fps\": 5"))?
+    let fewer = AssetBundle.new()
+    for b in [move larger, move other, move fewer] { assert !h.swap_assets(b)? }
+    let damaged = b.clone()
+    damaged.insert("art/walker.png", b"GIF89a".to_vec())
+    assert (try h.swap_assets(damaged)) is .Err(e) && e.message == "art/walker.png: not a PNG file"
+    assert h.kept[h.game.walker.sheet.slot.to_u64()].bytes[0..4] == LIME
+}

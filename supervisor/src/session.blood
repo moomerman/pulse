@@ -1,6 +1,6 @@
-/// Runs a game for an editor: builds it whenever its source changes, in the background, plays it in a process of its own, and has it
-/// go on from its last snapshot after it has died or hung. An editor calls `turn` once in every turn of its loop, and then draws
-/// what the other functions tell:
+/// Runs a game for an editor: builds it whenever its source changes, in the background, shows it its assets whenever those do,
+/// plays it in a process of its own, and has it go on from its last snapshot after it has died or hung. An editor calls `turn`
+/// once in every turn of its loop, and then draws what the other functions tell:
 ///
 ///     let s = supervisor.Session.open(.{ name: "bat", state: "bat.Bat", folder: "games/bat", output: "build", player: "player/player" })?
 ///     defer s.close()
@@ -100,6 +100,7 @@ pub linear struct Session {
     priv config: Config
     /// Absolute.
     priv assets: str
+    priv watcher: Watcher
     priv builder: Builder
     priv build: Build = Build.Building
     /// What `build` was before the player refused it, until it takes it after all: its assets may be there again.
@@ -128,13 +129,19 @@ pub fn Session.open(config: Config) -> Session needs { std.sys.Fs } fails { std.
     std.sys.Fs.make_dir_all(config.output)?
     let output = std.sys.Fs.resolve(config.output)?
     let assets = std.path.join(std.sys.Fs.resolve(config.folder)?, "assets")
-    Session { builder: Builder.new(config, output), assets, playing: config.playing, config: config.clone() }
+    Session { builder: Builder.new(config, output), watcher: Watcher { folder: assets.clone() }, assets, playing: config.playing, config: config.clone() }
 }
 
 /// Everything that is to be done now. True if there is a new picture. The game has one update for each picture, and the player
 /// makes the next one when this has taken the last. So the game is as fast as this is called, and stands still if it is not.
 pub fn Session.turn(mut s: Session) -> bool needs { std.sys.Fs, std.sys.Process, wire.Posix } {
     s.take_build()
+    if s.watcher.turn() && s.number > 0 {
+        s.say(.Assets { build: s.latest() })
+        // They may be what it died of.
+        s.gave_up = false
+        s.quick = 0
+    }
     if s.link is .None && s.number > 0 && !s.gave_up { s.start() }
     s.tend()
 }

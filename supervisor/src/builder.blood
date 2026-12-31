@@ -32,16 +32,41 @@ fn Builder.new(config: Config, output: str) -> Builder {
 priv fn stamps(c: Config) -> str needs { std.sys.Fs } {
     let all = ""
     add_file(mut all, std.path.join(c.folder, "package.blood"))
-    add_folder(mut all, std.path.join(c.folder, "src"))
-    for folder in c.watch { add_folder(mut all, folder) }
+    add_folder(mut all, std.path.join(c.folder, "src"), ".blood")
+    for folder in c.watch { add_folder(mut all, folder, ".blood") }
     all
 }
 
-priv fn add_folder(mut all: str, folder: str) needs { std.sys.Fs } {
+/// Watches the files that a game reads.
+struct Watcher {
+    folder: str
+    looked: u64 = 0
+    /// What the last look found.
+    there: str = ""
+    /// What the game has.
+    seen: Option<str> = .None
+}
+
+/// True once after every change, as soon as two looks have found the same: a file may take more than one to be written.
+fn Watcher.turn(mut w: Watcher) -> bool needs { std.sys.Fs } {
+    let now = std.perf.now_ns()
+    if now - w.looked < LOOK_NS { return false }
+    w.looked = now
+    let there = ""
+    add_folder(mut there, w.folder, "")
+    let settled = there == w.there
+    w.there = move there
+    if !settled || w.seen == .Some(w.there.clone()) { return false }
+    // The first time there is nothing to compare it with.
+    std.mem.replace(mut w.seen, .Some(w.there.clone())) is .Some(_)
+}
+
+/// Of the files whose names end so.
+priv fn add_folder(mut all: str, folder: str, ending: str) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(folder) catch { _ => return }
     for e in entries {
         let path = std.path.join(folder, e.name)
-        if e.kind is .Dir { add_folder(mut all, path) } else if e.name.ends_with(".blood") { add_file(mut all, path) }
+        if e.kind is .Dir { add_folder(mut all, path, ending) } else if e.name.ends_with(ending) { add_file(mut all, path) }
     }
 }
 

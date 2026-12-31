@@ -1,21 +1,23 @@
 /// A bee in a garden. Arrows or WASD move it, a click plants a flower, and a flower in bloom gives nectar.
 ///
-/// What is saved, `State`, is apart from what is loaded, `art`. So an editor can put the state of one build into the next.
+/// What is saved, `State`, is apart from what is loaded, the sprites. So an editor can put the state of one build into the next.
 namespace garden
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "sprites.png" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }, .{ name: "flower.sprite" }, .{ name: "flower.png" }]
 
 const MEADOW: u32 = 0x2c5a34
 const BEE_SPEED: f32 = 220.0
 /// Seconds from a seed to a bloom.
 const GROWTH: f32 = 3.0
-/// Of a sprite on screen; it has 16 pixels.
-const SIDE: f32 = 48.0
+/// Points for each pixel of a sprite.
+const SCALE: f32 = 3.0
+/// From the middle of a flower to where the bee can reach its nectar.
+const REACH: f32 = 24.0
 
 pub struct Garden {
-    /// Sprites side by side: the bee, a bud and a flower.
-    art: pulse.Texture
+    bee: pulse.Sprite
+    flower: pulse.Sprite
     pub state: State
 }
 
@@ -26,7 +28,7 @@ pub struct State {
     pub goes_left: bool = false
     pub flowers: Vec<Flower> = []
     pub nectar: u32 = 0
-    /// Of the game, in seconds, for the bee's bobbing.
+    /// Of the game, in seconds, for the bee's wings and its bobbing.
     pub time: f64 = 0.0
 }
 
@@ -35,7 +37,9 @@ pub struct Flower { pub at: pulse.Vec2, pub age: f32 = 0.0 }
 
 fn Flower.blooms(f: Flower) -> bool { f.age >= GROWTH }
 
-pub fn Garden.new(mut assets: pulse.Assets) -> Garden fails { pulse.Error } { Garden { art: assets.texture("sprites.png")?, state: State {} } }
+pub fn Garden.new(mut assets: pulse.Assets) -> Garden fails { pulse.Error } {
+    Garden { bee: assets.sprite("bee.sprite")?, flower: assets.sprite("flower.sprite")?, state: State {} }
+}
 
 pub fn Garden.save(g: Garden) -> str { std.json.encode(g.state) }
 pub fn Garden.load(mut g: Garden, text: str) fails { std.json.Bad } { g.state = std.json.decode<State>(text)? }
@@ -55,7 +59,7 @@ pub fn Garden.update(mut g: Garden, mut w: pulse.Window, dt: f32) {
     if w.mouse.pressed(.Left) { s.flowers.push(Flower { at: w.mouse.position() }) }
     for f in mut s.flowers {
         f.age += dt
-        if f.blooms() && f.at.distance(s.bee) < SIDE / 2.0 {
+        if f.blooms() && f.at.distance(s.bee) < REACH {
             f.age = 0.0
             s.nectar += 1
         }
@@ -66,12 +70,9 @@ pub fn Garden.update(mut g: Garden, mut w: pulse.Window, dt: f32) {
 impl pulse.Game for Garden {
     fn draw(g: Garden, mut c: pulse.Canvas) {
         c.clear(pulse.Color.hex(MEADOW))
-        for f in g.state.flowers { c.image(g.art, pulse.Rect.from_center(f.at, SIDE, SIDE), source: .Some(sprite(if f.blooms() { 2 } else { 1 }))) }
+        for f in g.state.flowers { c.sprite(g.flower, f.at, play: if f.blooms() { "bloom" } else { "bud" }, scale: SCALE) }
         let bob = std.f64.sin(g.state.time * 9.0).to_f32() * 3.0
-        c.image(g.art, pulse.Rect.from_center(g.state.bee.add(.{ x: 0.0, y: bob }), SIDE, SIDE), source: .Some(sprite(0)), flip_x: g.state.goes_left)
+        c.sprite(g.bee, g.state.bee.add(.{ x: 0.0, y: bob }), play: "fly", time: g.state.time, scale: SCALE, flip_x: g.state.goes_left)
         c.text("nectar ${g.state.nectar}", .{ x: 16.0, y: 12.0 }, 24.0, pulse.Color.WHITE)
     }
 }
-
-/// Where in `art` the `i`th sprite is.
-fn sprite(i: u32) -> pulse.Rect { pulse.Rect { x: 16.0 * i.to_f32(), y: 0.0, w: 16.0, h: 16.0 } }

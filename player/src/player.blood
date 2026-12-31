@@ -117,6 +117,7 @@ priv fn Player.take(mut p: Player, move m: wire.ToPlayer) needs { std.sys.Fs, st
             p.load(build, false)?
         }
         .Load { build, anew } => p.load(build, anew)?
+        .Assets { build } => if p.game is .None { p.load(build, false)? } else { p.swap_assets()? }
         .Input { event } => p.events.push(event)
         .Play => {
             p.playing = true
@@ -145,6 +146,34 @@ priv fn Player.load(mut p: Player, build: wire.Build, anew: bool) needs { std.sy
     } }
     p.export = export
     p.number = number
+    p.loaded(state, start)?
+}
+
+/// Shows the assets as they are now: in the game that there is if it can, and otherwise in the same one made again.
+priv fn Player.swap_assets(mut p: Player) needs { wire.Posix, Loader, std.Unsafe } fails { Over } {
+    p.say(.Busy)?
+    let start = std.perf.now_ns()
+    let state = p.swap() catch { pulse.hot.Error { message, .. } => {
+        p.say(.Refused { number: p.number, why: message })?
+        return
+    } }
+    let ended = p.ended
+    p.loaded(state, start)?
+    // A game that has quit does not begin again because of a picture.
+    if state is .Carried { p.ended = ended }
+}
+
+priv fn Player.swap(mut p: Player) -> wire.State needs { Loader, std.Unsafe } fails { pulse.hot.Error } {
+    let export = p.export
+    // Out and in again, since what is in an `Option` cannot be written to.
+    let .Some(i) = p.game.take() else { return .Kept }
+    let swapped = try i.swap_assets(p.config.folder) { mut call => Loader.game(export, mut call) }
+    p.game = .Some(move i)
+    if swapped? { .Kept } else { p.change(export, true)? }
+}
+
+/// After every change to the game, which began at `start`.
+priv fn Player.loaded(mut p: Player, state: wire.State, start: u64) needs { wire.Posix } fails { Over } {
     p.dirty = true
     if !(state is .Kept) {
         p.ended = false
@@ -153,7 +182,7 @@ priv fn Player.load(mut p: Player, build: wire.Build, anew: bool) needs { std.sy
     }
     let now = std.perf.now_ns()
     p.updated = now
-    p.say(.Loaded { number, state, took_ns: now - start })?
+    p.say(.Loaded { number: p.number, state: state.clone(), took_ns: now - start })?
 }
 
 /// Puts the game, or a new one, in the hands of the code at `export`. If it fails, the old code still has the old game.
