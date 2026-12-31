@@ -1,0 +1,104 @@
+namespace editor
+
+/// Of 5 by 3 tiles, with a short row in the middle.
+priv fn yard() -> pulse.SceneMap fails { pulse.Error } {
+    let f = pulse.SceneFile.parse(std.bytes.of_str(r#"{ "things": [{ "kind": "map", "name": "yard", "tiles": "ground.sprite", "scale": 2, "base": "grass", "at": { "x": 10, "y": 20 },
+        "key": { "w": "wall", "~": "water" }, "rows": ["wwwww", "w~", "w...w"] }] }"#))?
+    if f.things[0] is .Map { map } { map.clone() } else { pulse.SceneMap { tiles: "" } }
+}
+
+priv fn yard_scene() -> SceneDoc fails { pulse.Error } {
+    let d = SceneDoc { name: "a.scene", now: Placement { things: [Thing { entry: .Map { map: yard()? } }] } }
+    d.choose(.Some(0))
+    d
+}
+
+priv fn rows_of(d: SceneDoc) -> Vec<str> { if d.map() is .Some(m) { m.rows.clone() } else { [] } }
+priv fn mc(column: i32, row: i32) -> MapCell { MapCell { column, row } }
+
+test "a place in a map is found, and what is there" {
+    let m = yard()?
+    let tile = Shape { name: "ground.sprite", width: 16.0, height: 8.0, hold: pulse.Vec2.ZERO }
+    assert cell_of(m, tile, pulse.Vec2 { x: 43.0, y: 37.0 }) == mc(1, 1) && cell_of(m, tile, pulse.Vec2 { x: 9.0, y: 19.0 }) == mc(-1, -1)
+    assert tile_in(m, mc(1, 1)) == "water" && tile_in(m, mc(4, 1)) == "" && shown_in(m, mc(4, 1)) == "grass"
+    assert has_cell(m, mc(4, 1)) && !has_cell(m, mc(5, 1)) && !has_cell(m, mc(0, 3)) && shown_in(m, mc(9, 9)) == ""
+}
+
+test "a stroke has no gaps, stays inside, and is one step to undo" {
+    let d = yard_scene()?
+    d.start_painting(.Brush, "water", mc(1, 2))
+    d.paint_to(mc(4, 1))
+    d.paint_to(mc(9, 1))
+    assert rows_of(d) == ["wwwww", "w~.~~", "w~~.w"] && d.unsaved
+    d.release()
+    d.step_back()
+    assert rows_of(d) == ["wwwww", "w~", "w...w"]
+    d.start_painting(.Brush, "water", mc(1, 2))
+    d.give_up()
+    assert rows_of(d) == ["wwwww", "w~", "w...w"] && d.painting is .None
+    // What shows where there is nothing needs no letter, and neither has the eraser one.
+    d.start_painting(.Brush, "grass", mc(0, 0))
+    d.start_painting(.Eraser, "wall", mc(1, 0))
+    d.release()
+    assert rows_of(d)[0] == "..www" && d.undo.len() == 2
+    // A click that changes nothing is no step.
+    d.start_painting(.Eraser, "", mc(1, 0))
+    d.release()
+    assert d.undo.len() == 2
+}
+
+test "a new tile gets a letter of its name that is free" {
+    let m = yard()?
+    put_tiles(mut m, [mc(1, 2)], "window")
+    put_tiles(mut m, [mc(2, 2)], "wood")
+    put_tiles(mut m, [mc(3, 2)], "window")
+    assert m.rows[2] == "wioiw" && m.key.get("i")? == "window" && m.key.get("o")? == "wood"
+    // The key may have a tile for the dot.
+    m.key.insert(".", "sand")
+    put_tiles(mut m, [mc(0, 2)], "")
+    put_tiles(mut m, [mc(1, 2)], "sand")
+    assert m.rows[2] == " .oiw"
+    // All of them have different ones.
+    for i in 0..120u32 { put_tiles(mut m, [mc(0, 0)], "tile $i") }
+    assert tile_in(m, mc(0, 0)) == "tile 119"
+}
+
+test "a rectangle follows the pointer, and may become smaller again" {
+    let d = yard_scene()?
+    d.start_painting(.Area, "water", mc(3, 2))
+    d.paint_to(mc(-4, -4))
+    assert rows_of(d) == ["~~~~w", "~~~~", "~~~~w"]
+    d.paint_to(mc(2, 1))
+    assert rows_of(d) == ["wwwww", "w~~~", "w.~~w"]
+}
+
+test "what hangs together is filled, also in short rows" {
+    let d = yard_scene()?
+    d.start_painting(.Fill, "wall", mc(3, 1))
+    d.release()
+    assert rows_of(d) == ["wwwww", "w~www", "wwwww"]
+    d.start_painting(.Fill, "water", mc(0, 2))
+    assert rows_of(d) == ["~~~~~", "~~~~~", "~~~~~"]
+}
+
+test "a map becomes larger at every edge, and what is there stays where it is" {
+    let d = yard_scene()?
+    let tile = pulse.Vec2 { x: 16.0, y: 8.0 }
+    assert d.arrange(.Grow(.Left, tile)) == "" && d.arrange(.Grow(.Above, tile)) == ""
+    let .Some(m) = d.map() else { assert false }
+    assert m.rows == ["......", ".wwwww", ".w~...", ".w...w"] && m.at == pulse.Vec2 { x: -22.0, y: 4.0 }
+    assert d.arrange(.Tiles(3, 2)) == "" && rows_of(d) == ["...", ".ww"]
+    assert d.arrange(.Grow(.Right, tile)) == "" && d.arrange(.Grow(.Below, tile)) == "" && rows_of(d) == ["....", ".ww.", "...."]
+    assert d.arrange(.Tiles(0, 2)) != "" && d.arrange(.Tiles(3, 5000)) != "" && rows_of(d).len() == 3
+    assert d.arrange(.Base("")) == "" && d.map() is .Some(b) && b.base == ""
+}
+
+test "a new map is above other maps and below the sprites" {
+    let d = yard_scene()?
+    d.add("hen.sprite", pulse.Vec2.ZERO, 1.0)
+    assert d.add_map("ground.sprite", pulse.Vec2.ZERO, 2.0, 4, 2) == ""
+    assert d.now.chosen == .Some(1) && rows_of(d) == ["....", "...."] && d.now.things[1].name() == "ground" && d.now.things.len() == 3
+    // And it can be read again.
+    let again = SceneDoc.open("a.scene", d.text())?
+    assert again.now.things == d.now.things
+}

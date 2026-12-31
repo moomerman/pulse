@@ -3,6 +3,8 @@ namespace editor
 
 /// While something is dragged the file follows so often, and the game with it.
 priv const WHILE_HELD_NS: u64 = 120_000_000
+/// A brush is to be seen where it is.
+priv const WHILE_PAINTED_NS: u64 = 40_000_000
 const NEW_SCENE: str = "main.scene"
 
 fn read_scene(l: Library, name: str) -> SceneDoc needs { std.sys.Fs } fails { NoDoc } {
@@ -15,7 +17,8 @@ fn read_scene(l: Library, name: str) -> SceneDoc needs { std.sys.Fs } fails { No
 
 /// Writes what has changed, or says in `trouble` why it cannot.
 fn save_scene(l: Library, mut d: SceneDoc, now: u64) needs { std.sys.Fs } {
-    if !d.unsaved || d.held is .Some(_) && now - std.num.min(d.saved, now) < WHILE_HELD_NS { return }
+    let least = if d.held is .Some(_) { WHILE_HELD_NS } else if d.painting is .Some(_) { WHILE_PAINTED_NS } else { 0 }
+    if !d.unsaved || now - std.num.min(d.saved, now) < least { return }
     d.unsaved = false
     d.saved = now
     let text = d.text()
@@ -31,7 +34,7 @@ fn save_scene(l: Library, mut d: SceneDoc, now: u64) needs { std.sys.Fs } {
 
 /// Takes in what another program has done to the file. True if that is so.
 fn follow_scene(l: Library, mut d: SceneDoc) -> bool needs { std.sys.Fs } {
-    if d.unsaved || d.held is .Some(_) { return false }
+    if d.unsaved || d.is_busy() { return false }
     let stamp = stamp_of(l.path(d.name))
     if stamp == d.stamp { return false }
     d.stamp = stamp
