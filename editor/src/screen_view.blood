@@ -38,6 +38,7 @@ fn screen_view(e: Editor, d: ScreenDoc, shares: Shares, mut v: ui.View<Msg>) {
             let (w, h, _) = e.screen_size()
             words(mut v, "points", "${short(w)} × ${short(h)}", 11.5, ui.FACE_MONO, t.muted)
             v.space()
+            ui.kit.button(mut v, "try", "Try from here", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Map(.Try(screen_name(d.name))))
             small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Screen(.Undo))
             small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Screen(.Redo))
         }
@@ -206,6 +207,14 @@ fn screens_part(e: Editor, mut v: ui.View<Msg>) {
             v.on_click(.Open(f.name.clone()))
             v.describe_click_label("Open ${f.name}")
         }
+        if e.screening.files.len() > 1 {
+            v.row("map", ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(e.mapping.front, mut v) }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Grid, 0.7) }
+                v.text_box("name", "Map of screens", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+            }
+            v.on_click(.Map(.Show))
+            v.describe_click_label("Map of screens")
+        }
         look_part(e, mut v)
     }
 }
@@ -345,15 +354,12 @@ priv fn whole_screen(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
 
 /// "escape, p, start on a gamepad: opens pause".
 fn keys_line(k: pulse.ScreenKeys) -> str {
-    let names = k.keys.clone()
-    for p in k.pads { names.push("$p on a gamepad") }
-    if k.left { names.push("leaving the window") }
     let deeds: Vec<str> = []
     if k.open != "" { deeds.push("opens ${k.open}") }
     if k.back { deeds.push("goes back") }
     if k.quit { deeds.push("quits") }
     if k.say != "" { deeds.push("says ${k.say}") }
-    "${std.text.join(names, ", ")}: ${std.text.join(deeds, ", ")}"
+    "${keys_words(k)}: ${std.text.join(deeds, ", ")}"
 }
 
 priv fn part_settings(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: ui.View<Msg>) {

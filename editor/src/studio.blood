@@ -62,6 +62,7 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
     e.leave_song()
     e.leave_screen()
     e.leave_look()
+    e.mapping.front = false
     e.apply_typed(true)
     e.let_scene_go()
 }
@@ -111,7 +112,7 @@ fn Editor.close_import(mut e: Editor) {
     if e.import_front { e.go_to_tab(.None) }
 }
 
-fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None && e.screening.front is .None && !e.looking.front }
+fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None && e.screening.front is .None && !e.looking.front && !e.mapping.front }
 
 /// A click on the picture takes that colour away.
 fn Editor.pick_paper(mut e: Editor, ev: ui.InputEvent) {

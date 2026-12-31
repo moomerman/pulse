@@ -62,6 +62,7 @@ enum Action {
     Shade(str, str)
     Screen(ScreenDo)
     Look(LookDo)
+    Map(MapDo)
     Quit
 }
 
@@ -136,6 +137,8 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   screen hold top-left|top|...   to what the chosen thing holds on, middle for example
   screen flip hidden|outline|back|quit|first|off|on-top|plays|goes-on|slides
   screen new NAME                another one, with a button that leads back
+  map                            how the screens lead to each other
+  map choose|open|try NAME       one of them: what leads to it, its own tab, or the game begun there
   look new                       a file for the look of the screens; "open game.look" opens one
   look set KEY VALUE             such as chosen #50a846, round 8 or like night sky; without VALUE as in what it is like
   look part buttons|paper|texts|sliders|bars|switches
@@ -320,6 +323,16 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                         let field = SCREEN_FIELDS[one_of(SCREEN_WORDS[..].to_vec(), words[2])?]
                         out.push(.Screen(.Change(.Set(field, rest(text, words[2])))))
                     }
+                    _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
+                }
+            }
+            "map" if n == 1 => out.push(.Map(.Show))
+            "map" if n == 3 => {
+                out.push(.Map(.Choose(words[2].clone())))
+                match words[1] {
+                    "choose" => {}
+                    "open" => out.push(.Map(.Open(words[2].clone())))
+                    "try" => out.push(.Map(.Try(words[2].clone())))
                     _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
                 }
             }

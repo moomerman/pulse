@@ -1,0 +1,89 @@
+/// The part of a turn that the map of screens needs: what the game's code says, and small pictures of all screens.
+namespace editor
+
+fn Workshop.turn_map(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs } {
+    let new = false
+    if e.mapping.flipping.take() is .Some(f) {
+        new = true
+        let is_open = false
+        for d in mut e.screening.docs { if d.name == f.0 {
+            is_open = true
+            e.mapping.trouble = d.change(.Flip(f.1), .None)
+            save_screen(w.library, mut d)
+        } }
+        if !is_open { try {
+            let d = open_screen(w.library, f.0)?
+            e.mapping.trouble = d.change(.Flip(f.1), .None)
+            save_screen(w.library, mut d)
+            if d.trouble != "" { e.mapping.trouble = d.trouble.clone() }
+        } catch { NoDoc { why } => { e.mapping.trouble = why } } }
+        let _ = w.library.look(true)
+        e.screening.files = w.library.screens.clone()
+    }
+    if e.mapping.stale || (looked && e.mapping.front) {
+        e.mapping.stale = false
+        let code = CodeSays {}
+        read_code(mut code, std.path.join(w.folder, "src"), 0)
+        if code != e.mapping.code {
+            e.mapping.code = move code
+            new = true
+        }
+    }
+    new
+}
+
+priv fn read_code(mut c: CodeSays, folder: str, depth: u64) needs { std.sys.Fs } {
+    if depth > 6 { return }
+    let entries = std.sys.Fs.list(folder) catch { _ => return }
+    for e in entries {
+        let path = std.path.join(folder, e.name)
+        // A test goes to any screen it likes.
+        if e.kind is .Dir { read_code(mut c, path, depth + 1) } else if e.name.ends_with(".blood") && !e.name.ends_with("_tests.blood") {
+            c.read(std.text.from_utf8_lossy(std.sys.Fs.read(path) catch { _ => continue }))
+        }
+    }
+}
+
+/// Points of the picture of a screen. They are drawn once, and shown smaller.
+priv const MAP_PICTURE: f32 = 260.0
+
+fn Workshop.paint_map(mut w: Workshop, mut e: Editor, mut window: ui.Window) needs { std.sys.Fs, ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    if !e.mapping.front || e.screening.files.is_empty() { return }
+    let m = e.screen_map()
+    let (width, height) = (e.pad.width, e.pad.height)
+    let scale = std.f32.clamp(MAP_PICTURE * e.scale / width, 0.05, 2.0)
+    let made = "$width $height $scale"
+    for f in e.screening.files { made.push(" ${f.name} ${f.stamp}") }
+    for i in e.items { made.push(" ${i.stamp}") }
+    for l in e.looking.files { made.push(" ${stamp_of(w.library.path(l))}") }
+    if w.atlas.shown == made { return }
+    w.atlas.shown = made.clone()
+    e.mapping.trouble = ""
+    let look = e.look_in_use()
+    let all = Scenery { names: [], files: [] }
+    for n in m.nodes { if e.screening.files[n.item].file is .Some(f) {
+        let file = f.clone()
+        for t in mut file.things { t.open = "" }
+        for k in mut file.keys { k.open = "" }
+        file.look = look.clone()
+        all.names.push(e.screening.files[n.item].name.clone())
+        all.files.push(move file)
+    } }
+    if all.names.is_empty() { return }
+    let folder = folder_of(all.names[0])
+    let why = w.atlas.make(w.library, folder, all, made, width, height, scale)
+    if why != "" {
+        e.mapping.trouble = move why
+        return
+    }
+    let .Some(h) = w.atlas.game.take() else { return }
+    while e.pictures.map.len() < e.screening.files.len() { e.pictures.map.push(ui.ImageId.none()) }
+    for n in m.nodes { if e.screening.files[n.item].file is .Some(f) {
+        let stack: Vec<str> = [screen_name(s) for s in stack_of(e.screening.files, e.screening.files[n.item].name, f.on_top)]
+        h.game.screens.look_at(stack, pulse.Rect { x: 0.0, y: 0.0, w: width, h: height }, .Keyboard)
+        let (image, trouble) = w.atlas.paint(h, mut window, e.pictures.map[n.item])
+        e.pictures.map[n.item] = image
+        if trouble != "" { e.mapping.trouble = move trouble }
+    } }
+    w.atlas.game = .Some(move h)
+}

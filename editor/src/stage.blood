@@ -94,6 +94,11 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
         }
     }
     st.e.asked.clear()
+    if !st.e.mapping.trying.is_empty() {
+        s.restart_at(st.e.mapping.trying)
+        st.e.mapping.trying.clear()
+        if !s.is_playing() { s.play() }
+    }
     if st.e.to_show.take() is .Some(number) { s.show(number, st.e.picture_view()) }
     s.look(if st.e.is_arranging() { st.e.arranging.look } else { pulse.Transform.IDENTITY })
     // Its music may be the song that somebody is writing.

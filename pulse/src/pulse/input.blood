@@ -34,6 +34,8 @@ pub enum Event {
     TouchScreen
     /// The window has begun or stopped to fill the whole screen.
     FullScreen { on: bool }
+    /// A tool wants to see a screen: `Screens` goes there, whatever leads to it. `number` is `screen_number` of its name.
+    OpenScreen { number: u64 }
 }
 
 /// What the player plays with.
@@ -131,6 +133,7 @@ priv fn take_events(mut w: Window, events: [Event]) {
     w.mouse.scroll = Vec2.ZERO
     w.lost_focus = false
     w.told_full_screen = false
+    w.asked_screens.clear()
     begin_pads(mut w.pads)
     begin_touches(mut w.touches)
     // A finger is the mouse until the end of the update in which that is released.
@@ -210,6 +213,7 @@ priv fn take_event(mut w: Window, e: Event) {
             w.full_screen = on
             w.told_full_screen = true
         }
+        .OpenScreen { number } => w.asked_screens.push(number)
     }
 }
 

@@ -1,0 +1,84 @@
+namespace editor
+
+priv fn mapped(files: [(str, str)]) -> Vec<ScreenItem> fails { pulse.Error } {
+    let out: Vec<ScreenItem> = []
+    for f in files { out.push(ScreenItem { name: "${f.0}.screen", file: .Some(pulse.ScreenFile.parse(std.bytes.of_str(f.1))?) }) }
+    out
+}
+
+priv fn five_screens() -> Vec<ScreenItem> fails { pulse.Error } {
+    mapped([
+        ("done", r#"{ "things": [{ "kind": "button", "text": "Again", "w": 9, "h": 9, "open": "play" }] }"#)
+        ("pause", r#"{ "on_top": true, "things": [{ "kind": "button", "text": "Leave", "w": 9, "h": 9, "open": "title" }, { "kind": "button", "text": "Settings", "w": 9, "h": 9, "open": "settings" }] }"#)
+        ("play", r#"{ "plays": true, "keys": [{ "keys": ["escape", "p"], "open": "pause" }], "things": [{ "kind": "button", "name": "stop", "w": 9, "h": 9, "open": "pause" }] }"#)
+        ("settings", r#"{ "on_top": true, "things": [{ "kind": "button", "text": "Done", "w": 9, "h": 9, "back": true }] }"#)
+        ("title", r#"{ "things": [{ "kind": "button", "text": "Play", "w": 9, "h": 9, "open": "play" }, { "kind": "button", "text": "Settings", "w": 9, "h": 9, "open": "settings" }] }"#)
+    ])?
+}
+
+test "the code says what it opens" {
+    let c = CodeSays {}
+    c.read("""
+        // g.screens.go("nowhere")
+        let g = Bat { screens: assets.screens("menus/title.screen")? }
+        if over { g.screens.go("done"); h.screens.go("lost") } else { g.screens.go(name) }
+        g.screens.go("done")
+    """)
+    assert c == CodeSays { first: "title", opened: ["done", "lost"] }
+}
+
+test "each screen is after the first that leads to it" {
+    let m = map_of(five_screens()?, CodeSays { first: "title", opened: ["done"] })
+    let at: Vec<str> = ["${n.name} ${n.column} ${n.row}" for n in m.nodes]
+    assert at == ["done 2 0", "pause 2 1", "play 1 0", "settings 1 1", "title 0 0"] && m.columns == 3 && m.rows == 2
+    // Two ways to the pause are one arrow.
+    let ways: Vec<str> = ["${m.nodes[x.from].name} ${m.nodes[x.to].name} ${std.text.join(x.words, "+")}" for x in m.edges]
+    assert ways.contains("play pause stop+escape, p") && ways.contains("play done your code") && ways.contains("pause title Leave") && ways.len() == 7
+    for n in 0..5u64 { assert map_warnings(five_screens()?, m, n).is_empty() }
+}
+
+test "it says what a player cannot reach or leave" {
+    let files = mapped([
+        ("title", r#"{ "things": [{ "kind": "button", "text": "Help", "w": 9, "h": 9, "open": "help" }, { "kind": "button", "text": "More", "w": 9, "h": 9, "open": "more" }] }"#)
+        ("help", r#"{ "things": [{ "kind": "text", "text": "Run!" }] }"#)
+        ("more", r#"{ "on_top": true, "things": [{ "kind": "button", "text": "Quit", "w": 9, "h": 9, "quit": true, "only": "desktop" }] }"#)
+        ("lost", r#"{ "things": [{ "kind": "button", "text": "Back", "w": 9, "h": 9, "open": "titel" }] }"#)
+    ])?
+    let m = map_of(files, CodeSays {})
+    let all: Vec<str> = [std.text.join(map_warnings(files, m, n), " ") for n in 0..4u64]
+    assert all[0] == "" && all[1].starts_with("Nobody can leave it: ") && all[2].starts_with("Nobody can leave it with a finger")
+    assert all[3].starts_with("Nothing leads here") && all[3].contains("titel, which is not there")
+    // It is below the title, where the map begins.
+    assert m.nodes[3].column == 0 && m.nodes[3].row == 1
+    assert map_of([], CodeSays {}).nodes.is_empty()
+}
+
+test "everything has room, and a click finds it" {
+    let e = Editor { name: "bat", pad: Pad { width: 960.0, height: 600.0 } }
+    e.screening.files = five_screens()?
+    e.mapping.code = CodeSays { first: "title", opened: ["done"] }
+    let m = e.screen_map()
+    for room in [ui.Size { w: 900.0, h: 600.0 }, ui.Size { w: 420.0, h: 700.0 }] {
+        let s = m.shape(room, e.game_aspect())
+        for a in 0..m.nodes.len() {
+            let r = s.place(m.nodes[a])
+            assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= room.w && r.y + r.h + MAP_NAME <= room.h
+            for b in 0..a { assert !r.intersects(s.place(m.nodes[b])) }
+        }
+        for x in m.edges { assert arrow(s.place(m.nodes[x.from]), s.place(m.nodes[x.to])).len() == 25 }
+    }
+}
+
+test "trying one opens what is below it, too" {
+    let e = Editor { name: "bat", pad: Pad { width: 960.0, height: 600.0 } }
+    e.screening.files = five_screens()?
+    e.do_on_map(.Show)
+    assert e.mapping.front && !e.shows_game() && e.mapping.stale
+    e.do_on_map(.Try("pause"))
+    assert e.mapping.trying == ["play", "pause"] && e.shows_game() && e.mapping.open
+    // Nothing leads to this one but code.
+    assert stack_of([ScreenItem { name: "won.screen", file: .Some(pulse.ScreenFile { on_top: true }) }, ScreenItem { name: "play.screen", file: .Some(pulse.ScreenFile { plays: true }) }], "won.screen", true) == ["play.screen", "won.screen"]
+    e.do_on_map(.Choose("play"))
+    e.do_on_map(.Flip(.Slides))
+    assert e.mapping.flipping is .Some(f) && f.0 == "play.screen"
+}
