@@ -137,6 +137,9 @@ priv struct Placed { thing: u32, at: Vec2 }
 /// Whether it has this tag.
 pub fn PlacedSprite.has_tag(p: PlacedSprite, tag: str) -> bool { std.slice.any(p.tags) { t => t == tag } }
 
+/// Where the file has it, however far the game has moved it since. For one that the game has added, where it is.
+pub fn PlacedSprite.start(p: PlacedSprite) -> Vec2 { if p.placed is .Some(from) { from.at } else { p.at } }
+
 /// The area that it fills, before it is turned.
 pub fn PlacedSprite.bounds(p: PlacedSprite) -> Rect { p.sprite.bounds(p.at, scale: p.scale, flip_x: p.flip_x, flip_y: p.flip_y) }
 

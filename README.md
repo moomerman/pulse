@@ -90,6 +90,13 @@ blood build village.main -o examples/village/village
 examples/village/village
 ```
 
+**Windfall**, in `examples/windfall`, is a whole game that grows out of the village. The wind took every apple, and they have to be home before dark. Arrow keys, WASD, a gamepad or a thumb move the gardener, whose basket holds five; an apple goes in when it is touched, and all of them come out at the crate beside the door. A full basket is slow, and geese come after it. P, Start or a second finger pauses. Where the apples, the geese and the crate are says `assets/village.scene`, and the rules are in `src/day.blood`. `python3 -I tools/draw_windfall.py examples/windfall/assets` draws the geese, the basket and the crate.
+
+```sh
+blood build windfall.main -o examples/windfall/windfall
+examples/windfall/windfall
+```
+
 **Letters**, in `examples/letters`, is a page of [text](#text) in two fonts from files: in many languages, small and large, turning and zooming, and a menu that knows where the mouse is.
 
 ```sh
@@ -107,11 +114,12 @@ blood build sprites.web --target wasm32-unknown-unknown --emit cdylib -o example
 blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -o examples/sprites/web/sprites-embedded.wasm
 blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples/garden/web/garden.wasm
 blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
+blood build windfall.web --target wasm32-unknown-unknown --emit cdylib -o examples/windfall/web/windfall.wasm
 blood build letters.web --target wasm32-unknown-unknown --emit cdylib -o examples/letters/web/letters.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -587,6 +595,7 @@ A map takes each quarter of a tile from the frame that goes with the tiles besid
 | `need(names)` | Fails if something with one of these names is missing. In the function that makes the game, it finds a name that is not the same in the file and in the code |
 | `get(name)`, `sprites()` | A sprite as it is placed, or all of them, to look for a tag: `s.has_tag("apple")` |
 | `edit(name) { mut s => ... }` | Moves or changes a sprite, if there is one of this name |
+| `s.start()` | Of a placed sprite: where the file has it, however far the game has moved it |
 | `add(sprite)`, `remove(name)` | Another `pulse.PlacedSprite` on top, or one less |
 | `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps. It slides along walls, and nothing is too fast for it |
 | `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
@@ -1360,6 +1369,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `examples/garden/` | A small game with every file that a game can have. The tests of `supervisor` change a copy of it |
 | `examples/letters/` | The page of fonts, which are in `assets/` with their licences |
 | `examples/village/` | A scene with maps, and a game that finds in it what it needs |
+| `examples/windfall/` | A whole game: the rules of a day apart from pictures and keys, so that a test can play it |
 | `pulse/src/hot/` | `pulse.hot`: a `pulse` game as a library that is loaded again after each build. `hot.blood` is the game's side, `instance.blood` the player's |
 | `wire/` | The messages between an editor and a player, and the shared memory for pictures |
 | `player/` | The program that runs a game for an editor |

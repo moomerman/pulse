@@ -1,0 +1,271 @@
+/// The rules of a day: apples, the basket, geese and the sun. Nothing here draws, plays or knows about keys, so a test can live through a
+/// day as fast as it likes.
+///
+/// Where everything begins says the scene: the apples and geese by their tags, the crate and the gardener by their names. An apple with the tag
+/// "later" is still on its tree when the day begins.
+namespace windfall
+
+/// Seconds from morning to dark.
+const DAY: f32 = 100.0
+const BASKET: u64 = 5
+const SPEED: f32 = 165.0
+const SPEED_ON_A_PATH: f32 = 230.0
+/// What each apple in the basket takes of the speed.
+const WEIGHT: f32 = 0.08
+/// From the gardener's feet to an apple, and to the crate.
+const REACH: f32 = 30.0
+const REACH_OF_THE_CRATE: f32 = 54.0
+/// Seconds that an apple falls, and points.
+const FALL: f32 = 0.5
+const FALL_HEIGHT: f32 = 170.0
+/// The last apple falls after this part of the day.
+const LAST_FALL: f32 = 0.65
+
+/// How far a goose sees a basket with something in it.
+const SIGHT: f32 = 170.0
+/// It lets go of someone who is farther away than this, and when it is this far from its own place.
+const LOSES_SIGHT: f32 = 270.0
+const LEASH: f32 = 430.0
+/// An empty basket is faster everywhere, and a full one only on a path.
+const GOOSE_SPEED: f32 = 132.0
+const GOOSE_STROLL: f32 = 40.0
+/// From feet to feet.
+const PECK: f32 = 28.0
+/// Seconds that a goose is proud of itself, and that the gardener has peace from all of them.
+const PROUD: f32 = 3.5
+const PEACE: f32 = 1.6
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Where {
+    /// On its tree, for so many more seconds.
+    Hangs { left: f32 }
+    Falls { left: f32 }
+    Lies
+    Basket
+    Crate
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Apple {
+    /// In the scene.
+    pub name: str
+    /// How far it is from where the scene has it. So one that is moved in the file moves in a day that goes on, too.
+    pub went: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub is_at: Where = .Lies
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Mood {
+    /// Until it thinks of something else to do.
+    Calm { left: f32 }
+    Chases
+    Proud { left: f32 }
+    GoesHome
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Goose {
+    pub name: str
+    pub went: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub mood: Mood = .Calm { left: 1.0 }
+    /// Where it strolls, or zero.
+    pub way: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub goes_right: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Day {
+    /// Seconds of light.
+    pub left: f32 = 100.0
+    pub went: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    /// "down", "up" or "side".
+    pub faces: str = "down"
+    pub goes_left: bool = false
+    pub walks: bool = false
+    pub apples: Vec<Apple> = []
+    pub geese: Vec<Goose> = []
+    /// Apples that geese made the gardener drop.
+    pub lost: u64 = 0
+    /// Seconds without geese.
+    pub peace: f32 = 0.0
+    pub luck: u64 = 1
+}
+
+/// What has happened in an update, for the sounds.
+@derive(Copy, Eq, Show)
+pub enum Happening { Landed { at: pulse.Vec2 }, Picked, BroughtHome, Honked { at: pulse.Vec2 }, Dropped }
+
+/// The morning of a day. The same `luck` makes the same geese.
+pub fn Day.new(village: pulse.Scene, luck: u64) -> Day {
+    let d = Day { left: DAY, luck: luck % 2147483648 }
+    d.meet(village)
+    let later = 0u64
+    for a in d.apples { if hangs_at_first(village, a.name) { later += 1 } }
+    let k = 0u64
+    for a in mut d.apples {
+        if !hangs_at_first(village, a.name) { continue }
+        k += 1
+        a.is_at = .Hangs { left: DAY * LAST_FALL * k.to_f32() / later.to_f32() }
+    }
+    d
+}
+
+fn hangs_at_first(village: pulse.Scene, name: str) -> bool { if village.get(name) is .Some(s) { s.has_tag("later") } else { false } }
+
+/// Takes in what is new in the scene, and forgets what is not there any more. A day that was saved may be older than the scene.
+fn Day.meet(mut d: Day, village: pulse.Scene) {
+    d.apples.retain { a => village.has(a.name) }
+    d.geese.retain { g => village.has(g.name) }
+    for s in village.sprites() {
+        if s.has_tag("apple") && !std.slice.any(d.apples, { a => a.name == s.name }) { d.apples.push(Apple { name: s.name.clone() }) }
+        if s.has_tag("goose") && !std.slice.any(d.geese, { g => g.name == s.name }) { d.geese.push(Goose { name: s.name.clone() }) }
+    }
+}
+
+fn place_of(village: pulse.Scene, name: str) -> pulse.Vec2 { if village.get(name) is .Some(s) { s.start() } else { pulse.Vec2.ZERO } }
+
+fn Day.count(d: Day, is_at: Where) -> u64 {
+    let n = 0u64
+    for a in d.apples { if a.is_at == is_at { n += 1 } }
+    n
+}
+pub fn Day.carried(d: Day) -> u64 { d.count(.Basket) }
+pub fn Day.home(d: Day) -> u64 { d.count(.Crate) }
+pub fn Day.is_over(d: Day) -> bool { d.left <= 0.0 || d.home() == d.apples.len() }
+
+/// None to three.
+pub fn Day.stars(d: Day) -> u64 {
+    let (home, all) = (d.home(), d.apples.len())
+    if home == all { 3 } else if home * 4 >= all * 3 { 2 } else if home * 2 >= all { 1 } else { 0 }
+}
+
+/// From 0 up to, but not, 1.
+fn Day.roll(mut d: Day) -> f32 {
+    d.luck = (d.luck * 1103515245 + 12345) % 2147483648
+    (d.luck / 65536).to_f32() / 32768.0
+}
+fn Day.any_way(mut d: Day) -> pulse.Vec2 { pulse.Vec2.from_angle(d.roll() * std.f32.TAU) }
+
+/// The part of the gardener, or of a goose, that nothing solid gets into.
+fn feet(at: pulse.Vec2) -> pulse.Rect { pulse.Rect { x: at.x - 12.0, y: at.y - 14.0, w: 24.0, h: 14.0 } }
+
+/// How fast the gardener is with so many apples.
+fn speed_with(apples: u64, on_a_path: bool) -> f32 { (if on_a_path { SPEED_ON_A_PATH } else { SPEED }) * (1.0 - WEIGHT * apples.to_f32()) }
+
+/// The day goes on by `dt` seconds. `way` is where the gardener is pushed, at most 1 long. `village` stays as it is: only its walls and
+/// where things begin matter.
+pub fn Day.update(mut d: Day, village: pulse.Scene, way: pulse.Vec2, dt: f32) -> Vec<Happening> {
+    let news: Vec<Happening> = []
+    if d.is_over() { return news }
+    d.left = std.f32.max(d.left - dt, 0.0)
+    d.peace = std.f32.max(d.peace - dt, 0.0)
+    d.walk(village, way, dt)
+    let at = place_of(village, "gardener").add(d.went)
+
+    let room = BASKET - std.num.min(d.carried(), BASKET)
+    let is_home = at.distance(place_of(village, "crate")) < REACH_OF_THE_CRATE
+    let brought = false
+    for a in mut d.apples {
+        let lies_at = place_of(village, a.name).add(a.went)
+        match a.is_at {
+            .Hangs { left } => { a.is_at = if left > dt { .Hangs { left: left - dt } } else { .Falls { left: FALL } } }
+            .Falls { left } => {
+                if left > dt { a.is_at = .Falls { left: left - dt } } else {
+                    a.is_at = .Lies
+                    news.push(.Landed { at: lies_at })
+                }
+            }
+            .Lies => {
+                if room > 0 && lies_at.distance(at) < REACH {
+                    a.is_at = .Basket
+                    room -= 1
+                    news.push(.Picked)
+                }
+            }
+            .Basket => {
+                if is_home {
+                    a.is_at = .Crate
+                    brought = true
+                }
+            }
+            .Crate => {}
+        }
+    }
+    if brought { news.push(.BroughtHome) }
+    for i in 0..d.geese.len() { d.move_goose(i, village, at, mut news, dt) }
+    news
+}
+
+fn Day.walk(mut d: Day, village: pulse.Scene, way: pulse.Vec2, dt: f32) {
+    d.walks = way != pulse.Vec2.ZERO
+    if !d.walks { return }
+    d.faces = if std.f32.abs(way.x) >= std.f32.abs(way.y) { "side" } else if way.y < 0.0 { "up" } else { "down" }
+    d.goes_left = d.faces == "side" && way.x < 0.0
+    let at = place_of(village, "gardener").add(d.went)
+    let on_a_path = if village.map("ground") is .Some(ground) { ground.tile(feet(at).center()) == "path" } else { false }
+    d.went = d.went.add(village.slide(feet(at), way.scale(speed_with(d.carried(), on_a_path) * dt)))
+}
+
+fn Day.move_goose(mut d: Day, i: u64, village: pulse.Scene, gardener: pulse.Vec2, mut news: Vec<Happening>, dt: f32) {
+    let place = place_of(village, d.geese[i].name)
+    let at = place.add(d.geese[i].went)
+    let far = at.distance(gardener)
+    // Only a basket with something in it is of any interest.
+    let tempting = d.carried() > 0 && d.peace <= 0.0
+    let mood = d.geese[i].mood
+    let way = pulse.Vec2.ZERO
+    match mood {
+        .Calm { left } => {
+            way = d.geese[i].way.scale(GOOSE_STROLL)
+            if tempting && far < SIGHT {
+                mood = .Chases
+                news.push(.Honked { at })
+            } else if left > dt { mood = .Calm { left: left - dt } } else {
+                // It stands as often as it strolls, and rather towards its place when that is far.
+                let stands = d.geese[i].way != pulse.Vec2.ZERO
+                let next = d.any_way().scale(60.0).sub(d.geese[i].went.scale(0.7)).normalize_or_zero()
+                d.geese[i].way = if stands { pulse.Vec2.ZERO } else { next }
+                mood = .Calm { left: 0.8 + 1.6 * d.roll() }
+            }
+        }
+        .Chases => {
+            way = gardener.sub(at).normalize_or_zero().scale(GOOSE_SPEED)
+            if !tempting || far > LOSES_SIGHT || d.geese[i].went.length() > LEASH { mood = .GoesHome } else if far < PECK {
+                d.drop_one(village, gardener)
+                news.push(.Dropped)
+                news.push(.Honked { at })
+                mood = .Proud { left: PROUD }
+            }
+        }
+        .Proud { left } => { mood = if left > dt { .Proud { left: left - dt } } else { .GoesHome } }
+        .GoesHome => {
+            way = d.geese[i].went.scale(-1.0).normalize_or_zero().scale(GOOSE_STROLL * 1.6)
+            if d.geese[i].went.length() < 40.0 {
+                d.geese[i].way = pulse.Vec2.ZERO
+                mood = .Calm { left: 1.0 }
+            } else if tempting && far < SIGHT * 0.7 && d.geese[i].went.length() < LEASH * 0.8 {
+                mood = .Chases
+                news.push(.Honked { at })
+            }
+        }
+    }
+    d.geese[i].mood = mood
+    if way.x != 0.0 { d.geese[i].goes_right = way.x > 0.0 }
+    let step = village.slide(feet(at), way.scale(dt))
+    d.geese[i].went = d.geese[i].went.add(step)
+    // A fence is between it and its place: it strolls, and tries again.
+    if mood == .GoesHome && step.length() < way.length() * dt * 0.3 { d.geese[i].mood = .Calm { left: 0.0 } }
+}
+
+/// An apple rolls out of the basket, as far as nothing is in the way.
+fn Day.drop_one(mut d: Day, village: pulse.Scene, gardener: pulse.Vec2) {
+    let rolls = village.slide(feet(gardener), d.any_way().scale(80.0))
+    for a in mut d.apples {
+        if a.is_at != .Basket { continue }
+        a.is_at = .Lies
+        a.went = gardener.add(rolls).sub(place_of(village, a.name))
+        break
+    }
+    d.lost += 1
+    d.peace = PEACE
+}

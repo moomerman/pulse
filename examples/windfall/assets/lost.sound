@@ -1,0 +1,5 @@
+{
+  "effect": { "tone": "triangle", "note": 64, "slide": -14, "hold": 0.05, "fall": 0.25 },
+  "volume": 0.7,
+  "vary": 1
+}

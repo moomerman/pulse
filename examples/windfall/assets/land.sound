@@ -1,0 +1,5 @@
+{
+  "effect": { "tone": "sine", "note": 43, "slide": -8, "hold": 0.02, "fall": 0.14, "punch": 0.5 },
+  "volume": 0.6,
+  "vary": 2
+}

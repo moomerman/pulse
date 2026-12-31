@@ -1,0 +1,12 @@
+{
+    "image": "crate.png",
+    "width": 20,
+    "height": 16,
+    "hold": { "x": 10, "y": 16 },
+    "animations": [
+        { "name": "empty", "frames": [0] },
+        { "name": "some", "frames": [1] },
+        { "name": "many", "frames": [2] },
+        { "name": "full", "frames": [3] }
+    ]
+}
