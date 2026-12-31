@@ -61,6 +61,21 @@ test "every apple can be found" {
     }
 }
 
+test "the pond is heard at its shore, and not at the door of the house" {
+    provide { std.sys.Host } {
+        let h = opened()?
+        let _ = h.run(2, World.update)
+        assert h.played().is_empty()
+        put(mut h.game, 600.0, 330.0)
+        let _ = h.step(World.update)
+        assert h.played() == ["pond.sound"]
+        // It lies on the right, and is loudest at the water.
+        let .Some(pond) = h.game.village.sound("pond") else { assert false }
+        let shore = pond.heard(.{ x: 620.0, y: 330.0 })
+        assert shore.volume > 0.6 && shore.pan > 0.5 && pond.heard(.{ x: 500.0, y: 330.0 }).volume < shore.volume
+    }
+}
+
 test "every way to walk is an animation" {
     provide { std.sys.Host } {
         let h = opened()?

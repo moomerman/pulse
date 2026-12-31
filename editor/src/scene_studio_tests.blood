@@ -268,6 +268,123 @@ test "the window has the scene, its settings and the sprites to place" {
     assert e.asked.len() == 2
 }
 
+/// With a sound among the assets beside the scene, one elsewhere and a song.
+priv fn near_a_brook() -> Editor fails { pulse.Error } {
+    let e = arranging()?
+    e.sound_items = [Item { name: "land/brook.sound", stamp: "1" }, Item { name: "land/dance.song", stamp: "" }, Item { name: "ping.sound", stamp: "" }]
+    e
+}
+
+priv fn chosen_sound(e: Editor) -> pulse.SceneSound {
+    if e.scene() is .Some(d) { if d.chosen() is .Some(t) { if t.entry is .Sound { sound } { return sound.clone() } } }
+    pulse.SceneSound { sound: "" }
+}
+
+test "a sound is placed, moved by its mark and widened by its circles" {
+    let e = near_a_brook()?
+    e.do_in_scene(.Place("land/brook.sound"))
+    let s = chosen_sound(e)
+    // A third of what is shown, which is 200 points of the scene wide.
+    assert s == pulse.SceneSound { name: "brook", sound: "brook.sound", at: pulse.Vec2 { x: 95.0, y: 75.0 }, near: 9.0, far: 70.0 }
+    e.do_in_scene(.Place("land/dance.song"))
+    assert e.arranging.trouble != "" && chosen_name(e) == "brook"
+    e.do_in_scene(.Place("ping.sound"))
+    assert e.arranging.trouble != "" && chosen_name(e) == "brook"
+    // It is at 200, 150 on the canvas. Its mark is above whatever is there.
+    grab(mut e, 210.0, 150.0)
+    hand(mut e, .Move, 230.0, 150.0)
+    let_go(mut e, 230.0, 150.0)
+    assert chosen_sound(e).at == pulse.Vec2 { x: 105.0, y: 75.0 }
+    // The outer circle is 140 points of the canvas away.
+    grab(mut e, 220.0, 288.0)
+    assert e.scene() is .Some(d) && d.held is .Some(h) && h.grip == .Far
+    hand(mut e, .Move, 220.0, 250.0)
+    let_go(mut e, 220.0, 250.0)
+    assert chosen_sound(e).far == 50.0 && chosen_sound(e).near == 9.0 && e.typed_setting(.Far) == "50" && chosen_sound(e).at.x == 105.0
+    // It takes the inner one along.
+    grab(mut e, 320.0, 150.0)
+    let_go(mut e, 226.0, 150.0)
+    assert chosen_sound(e).far == 3.0 && chosen_sound(e).near == 2.0
+    e.do_in_scene(.Undo)
+    assert chosen_sound(e).far == 50.0
+    e.do_in_scene(.Change(.Duplicate))
+    assert chosen_name(e) == "brook 2" && chosen_sound(e).at.x == 121.0
+    // Another one is heard as far.
+    e.do_in_scene(.Place("land/brook.sound"))
+    assert chosen_sound(e).far == 50.0 && chosen_name(e) == "brook 3"
+    e.do_in_scene(.Draw)
+    assert e.wanted == ["land/brook.sound"]
+}
+
+test "what a sound has can be typed, and what it does not have is refused" {
+    let e = near_a_brook()?
+    e.do_in_scene(.Place("land/brook.sound"))
+    e.type_setting(.Near, "80")
+    e.type_setting(.Far, "200")
+    e.type_setting(.Volume, "0.5")
+    e.type_setting(.Tags, "wet")
+    e.do_in_scene(.Apply)
+    let s = chosen_sound(e)
+    assert e.arranging.trouble == "" && s.near == 80.0 && s.far == 200.0 && s.volume == 0.5 && s.tags == ["wet"]
+    e.type_setting(.Near, "300")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble != "" && chosen_sound(e).near == 80.0
+    e.do_in_scene(.LetGo)
+    e.do_in_scene(.Choose(.Some(4)))
+    e.do_in_scene(.Change(.Hide))
+    assert chosen_sound(e).off
+    e.do_in_scene(.Change(.FlipX))
+    assert e.arranging.trouble != ""
+    e.do_in_scene(.Choose(.Some(1)))
+    e.do_in_scene(.Change(.Volume(1.0)))
+    assert e.arranging.trouble != ""
+    // The file says it all, and the lines for the game how it is heard.
+    let .Some(d) = e.scene() else { assert false }
+    let again = SceneDoc.open(d.name, d.text())?
+    assert again.now.things == d.now.things
+    assert d.text().contains("{ \"kind\": \"sound\", \"name\": \"brook\", \"sound\": \"brook.sound\", \"at\": { \"x\": 95, \"y\": 75 }, \"near\": 80, \"far\": 200, \"volume\": 0.5, \"off\": true, \"tags\": [\"wet\"] }")
+    e.do_in_scene(.Choose(.None))
+    assert std.text.join(e.scene_code(), "\n").contains("w.sounds.scene(g.meadow, g.at)")
+}
+
+test "whoever listens hears the sound as it is where the pointer is" {
+    let e = near_a_brook()?
+    e.do_in_scene(.Place("land/brook.sound"))
+    assert e.listened() is .None
+    e.do_in_scene(.Listen)
+    let .Some((name, beside)) = e.listened() else { assert false }
+    assert name == "land/brook.sound" && beside.volume == 1.0 && beside.loops == .Some(true)
+    // To its left, at the edge of what can be heard and beyond.
+    hand(mut e, .Move, 120.0, 150.0)
+    let .Some((_, left)) = e.listened() else { assert false }
+    assert left.volume > 0.0 && left.volume < 0.5 && left.pan > 0.6
+    hand(mut e, .Move, 10.0, 150.0)
+    assert e.listened() is .Some((_, o)) && o.volume == 0.0
+    // Another thing makes no sound, nor does another tab.
+    e.do_in_scene(.Choose(.Some(1)))
+    assert e.listened() is .None
+    e.do_in_scene(.Choose(.Some(4)))
+    assert e.listened() is .Some(_)
+    e.stop_arranging()
+    assert e.listened() is .None && !e.arranging.listening
+}
+
+test "the window has the sounds to place, and marks for those that are" {
+    let e = near_a_brook()?
+    let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(palette_id().child("sound 1")) is .None && scene.rect_of(palette_id().child("sound 2")) is .None && e.sound_marks().is_empty()
+    scene.input_with(mut e, .Activate { id: palette_id().child("sound 0") }, draw, on)
+    assert chosen_name(e) == "brook"
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let marks = e.sound_marks()
+    assert marks.len() == 1 && marks[0].at == pulse.Vec2 { x: 200.0, y: 150.0 } && marks[0].far == 140.0 && marks[0].chosen
+    assert scene.rect_of(settings_id().child("silent")) is .Some(_) && scene.rect_of(settings_id().child("scale")) is .None && scene.rect_of(settings_id().child("order")) is .None
+    scene.input_with(mut e, .Activate { id: settings_id().child("listen").child("play") }, draw, on)
+    assert e.arranging.listening
+}
+
 test "scenes are read, saved and followed" {
     provide { std.sys.Host } {
         let root = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "pulse-scene-test-${std.sys.Process.pid()}")

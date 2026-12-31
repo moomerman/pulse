@@ -1,4 +1,4 @@
-/// Scenes: what is placed where. Sprites and maps, in a small file, `village.scene`:
+/// Scenes: what is placed where. Sprites, maps and sounds, in a small file, `village.scene`:
 ///
 ///     {
 ///         "things": [
@@ -9,7 +9,8 @@
 ///                     "#..~~..#",
 ///                     "########"
 ///                 ] },
-///             { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 96, "y": 84 }, "scale": 3, "tags": ["bird"] }
+///             { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 96, "y": 84 }, "scale": 3, "tags": ["bird"] },
+///             { "kind": "sound", "name": "brook", "sound": "brook.sound", "at": { "x": 200, "y": 60 }, "near": 40, "far": 300 }
 ///         ]
 ///     }
 ///
@@ -26,6 +27,7 @@ pub struct SceneFile { pub things: Vec<SceneEntry> = [] }
 pub enum SceneEntry {
     Sprite { @std.Json(flatten) sprite: SceneSprite }
     Map { @std.Json(flatten) map: SceneMap }
+    Sound { @std.Json(flatten) sound: SceneSound }
 }
 
 /// A sprite in a `SceneFile`.
@@ -69,6 +71,24 @@ pub struct SceneMap {
     pub rows: Vec<str> = []
 }
 
+/// A sound in a `SceneFile`: it goes round and round, and is louder the nearer one is.
+@derive(Eq, std.Json)
+pub struct SceneSound {
+    pub name: str = ""
+    /// The `.sound` file or the recording, seen from the folder that the `.scene` file is in.
+    pub sound: str
+    pub at: Vec2 = Vec2.ZERO
+    /// Up to this far away it is as loud as it gets.
+    pub near: f32 = 40.0
+    /// From this far away on it is not heard.
+    pub far: f32 = 320.0
+    /// Multiplies that of the sound.
+    pub volume: f32 = 1.0
+    /// It is silent until the game changes that.
+    pub off: bool = false
+    pub tags: Vec<str> = []
+}
+
 /// Fails if this is no such JSON. Whether its sprites and tiles are there, `Assets.scene` finds out.
 pub fn SceneFile.parse(bytes: [u8]) -> SceneFile fails { Error } {
     std.json.decode<SceneFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
@@ -81,12 +101,15 @@ pub struct Scene {
     priv file: str
     priv sprites: Vec<PlacedSprite>
     priv maps: Vec<TileMap>
+    priv sounds: Vec<PlacedSound>
+    /// How many sounds the game has added, to tell them apart.
+    priv added: u64
     /// From the lowest to the highest. All of them are here once.
     priv order: Vec<Place>
 }
 
 @derive(Copy, Eq)
-priv enum Place { Sprite { i: u64 }, Map { i: u64 } }
+priv enum Place { Sprite { i: u64 }, Map { i: u64 }, Sound { i: u64 } }
 
 /// A sprite in a `Scene`. The fields are those of `SpriteOptions`, and a few more.
 pub struct PlacedSprite {
@@ -144,21 +167,74 @@ pub fn PlacedSprite.set_color(mut p: PlacedSprite, name: str, value: Color) {
 /// The area that it fills, before it is turned.
 pub fn PlacedSprite.bounds(p: PlacedSprite) -> Rect { p.sprite.bounds(p.at, scale: p.scale, flip_x: p.flip_x, flip_y: p.flip_y) }
 
-/// Makes a scene from a `.scene` file. In the game's list of assets that is enough: the `.sprite` files
-/// that it names come with it, and their pictures, and its shaders.
+/// A sound in a `Scene`, which `Sounds.scene` plays. The fields are those of the file.
+pub struct PlacedSound {
+    pub name: str = ""
+    pub sound: Sound
+    pub at: Vec2
+    pub near: f32 = 40.0
+    pub far: f32 = 320.0
+    pub volume: f32 = 1.0
+    /// Semitones higher, or lower if it is less than 0.
+    pub pitch: f32 = 0.0
+    pub off: bool = false
+    pub tags: Vec<str> = []
+    /// What `Sounds` knows it by from one update to the next, and from one build of the game to another.
+    priv key: u64 = 0
+    priv placed: Option<Placed> = .None
+}
+
+/// Whether it has this tag.
+pub fn PlacedSound.has_tag(p: PlacedSound, tag: str) -> bool { std.slice.any(p.tags) { t => t == tag } }
+
+/// How it is heard from somewhere, not counting whether it is `off`: its volume, which is 0 from `far` on, and from which side.
+pub fn PlacedSound.heard(p: PlacedSound, from: Vec2) -> PlayOptions { PlayOptions { pitch: p.pitch, ..heard_over(p.at.sub(from), p.near, p.far, p.volume) } }
+
+/// The same for one in a file.
+pub fn SceneSound.heard(s: SceneSound, from: Vec2) -> PlayOptions { heard_over(s.at.sub(from), s.near, s.far, s.volume) }
+
+/// A sound that is so far to the right and down.
+priv fn heard_over(away: Vec2, near: f32, far: f32, volume: f32) -> PlayOptions {
+    let distance = away.length()
+    // Ears take a square for even: half way is a quarter.
+    let left = if distance <= near { 1.0f32 } else if distance < far { (far - distance) / (far - near) } else { 0.0f32 }
+    // Close by the side changes slowly, and no ear is ever left without anything.
+    let wide = std.f32.max(std.f32.max(distance, near), far / 4.0)
+    PlayOptions { volume: volume * left * left, pan: if wide > 0.0 { MOST_PAN * away.x / wide } else { 0.0 } }
+}
+
+priv const MOST_PAN: f32 = 0.7
+
+/// Makes a scene from a `.scene` file. In the game's list of assets that is enough: the `.sprite` and
+/// `.sound` files that it names come with it, and their pictures and recordings, and its shaders.
 ///
 ///     Village { village: assets.scene("village.scene")? }
 pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> Scene fails { Error } {
     let bytes = a.read(name)?
     let file = SceneFile.parse(bytes) catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
     let folder = std.path.parent_in(.Posix, name) ?? ""
-    let s = Scene { file: name.clone(), sprites: [], maps: [], order: [] }
+    let s = Scene { file: name.clone(), sprites: [], maps: [], sounds: [], added: 0, order: [] }
     // Many things may be made of the same.
     let names: Vec<str> = []
     let loaded: Vec<Sprite> = []
     let shaders: Vec<(str, Shader)> = []
+    let sound_names: Vec<str> = []
+    let heard: Vec<Sound> = []
     for i in 0..file.things.len() {
-        let wanted = match file.things[i] { .Sprite { sprite } => sprite.sprite.clone(), .Map { map } => map.tiles.clone() }
+        if file.things[i] is .Sound { sound: f } {
+            let path = if folder == "" { f.sound.clone() } else { "$folder/${f.sound}" }
+            let k = 0u64
+            while k < sound_names.len() && sound_names[k] != path { k += 1 }
+            if k == sound_names.len() {
+                heard.push(a.sound(path)?)
+                sound_names.push(move path)
+            }
+            place_sound(mut s, i.to_u32(), f, heard[k]) catch {
+                Error { kind, message } => fail Error { kind, message: "$name: ${called(file.things[i], i)}: $message" }
+            }
+            continue
+        }
+        let wanted = match file.things[i] { .Sprite { sprite } => sprite.sprite.clone(), .Map { map } => map.tiles.clone(), .Sound { sound } => sound.sound.clone() }
         let path = if folder == "" { move wanted } else { "$folder/$wanted" }
         let k = 0u64
         while k < names.len() && names[k] != path { k += 1 }
@@ -167,7 +243,7 @@ pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> 
             names.push(move path)
         }
         try {
-            let shader: Option<Shader> = match file.things[i] { .Sprite { sprite } => placed_shader(mut a, sprite.shader, folder, mut shaders)?, .Map { .. } => .None }
+            let shader: Option<Shader> = match file.things[i] { .Sprite { sprite } => placed_shader(mut a, sprite.shader, folder, mut shaders)?, _ => .None }
             place(mut s, i.to_u32(), file.things[i], loaded[k], move shader)?
         } catch {
             Error { kind, message } => fail Error { kind, message: "$name: ${called(file.things[i], i)}: $message" }
@@ -177,7 +253,7 @@ pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> 
 }
 
 priv fn called(e: SceneEntry, i: u64) -> str {
-    let name = match e { .Sprite { sprite } => sprite.name.clone(), .Map { map } => map.name.clone() }
+    let name = match e { .Sprite { sprite } => sprite.name.clone(), .Map { map } => map.name.clone(), .Sound { sound } => sound.name.clone() }
     if name == "" { "thing ${i + 1}" } else { "\"$name\"" }
 }
 
@@ -256,7 +332,22 @@ priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite, move shad
             s.maps.push(new_map(f, sprite)?)
             s.order.push(.Map { i: s.maps.len() - 1 })
         }
+        // `place_sound` does that: there is no sprite to it.
+        .Sound { .. } => {}
     }
+}
+
+priv fn place_sound(mut s: Scene, thing: u32, f: SceneSound, sound: Sound) fails { Error } {
+    check_place(s, f.name, f.at, 1.0)?
+    if !(f.near >= 0.0 && f.near < f.far && std.f32.is_finite(f.far)) { fail asset_error("it is loud up to ${f.near} and silent from ${f.far}, but the second should be more") }
+    if !(f.volume >= 0.0 && f.volume <= 4.0) { fail asset_error("volume is ${f.volume}, but goes from 0 to 4") }
+    // One with a name is the same after others have come before it in the file.
+    let what = if f.name == "" { "${s.file} $thing" } else { "${s.file} \"${f.name}\"" }
+    s.sounds.push(PlacedSound {
+        name: f.name.clone(), sound, at: f.at, near: f.near, far: f.far, volume: f.volume, off: f.off, tags: f.tags.clone()
+        key: std.hash.wyhash(std.bytes.of_str(what), 0), placed: .Some(Placed { thing, at: f.at })
+    })
+    s.order.push(.Sound { i: s.sounds.len() - 1 })
 }
 
 priv fn check_place(s: Scene, name: str, at: Vec2, scale: f32) fails { Error } {
@@ -282,13 +373,13 @@ priv fn tint_of(text: str) -> Option<Color> {
     .Some(Color { r: parts[0], g: parts[1], b: parts[2], a: parts[3] })
 }
 
-/// Whether there is something of this name, of either kind.
+/// Whether there is something of this name, of any kind.
 pub fn Scene.has(s: Scene, name: str) -> bool { find_place(s, name) is .Some(_) }
 
 priv fn find_place(s: Scene, name: str) -> Option<u64> {
     if name == "" { return .None }
     for k in 0..s.order.len() {
-        let here = match s.order[k] { .Sprite { i } => s.sprites[i].name == name, .Map { i } => s.maps[i].name == name }
+        let here = match s.order[k] { .Sprite { i } => s.sprites[i].name == name, .Map { i } => s.maps[i].name == name, .Sound { i } => s.sounds[i].name == name }
         if here { return .Some(k) }
     }
     .None
@@ -342,6 +433,35 @@ pub fn Scene.edit_map(mut s: Scene, name: str, body: |mut TileMap| -> ()) {
     } }
 }
 
+/// The sound of this name, if there is one.
+pub fn Scene.sound(s: Scene, name: str) -> Option<view PlacedSound> {
+    for p in s.sounds { if p.name == name && name != "" { return .Some(p) } }
+    .None
+}
+
+/// Changes the sound of this name. If there is none, `body` does not run.
+///
+///     g.village.edit_sound("mill") { mut mill => mill.off = !g.wind_blows }
+pub fn Scene.edit_sound(mut s: Scene, name: str, body: |mut PlacedSound| -> ()) {
+    for p in mut s.sounds { if p.name == name && name != "" {
+        body(mut p)
+        return
+    } }
+}
+
+/// All of the sounds, in no particular order.
+pub fn Scene.sounds(s: Scene) -> [PlacedSound] { s.sounds }
+
+/// Adds a sound, which goes round until it is taken away.
+///
+///     g.village.add_sound(.{ name: "fire", sound: g.crackle, at: g.at, far: 200.0 })
+pub fn Scene.add_sound(mut s: Scene, move p: PlacedSound) {
+    s.added += 1
+    p.key = std.hash.wyhash(std.bytes.of_str("${s.file} added ${s.added}"), 0)
+    s.sounds.push(move p)
+    s.order.push(.Sound { i: s.sounds.len() - 1 })
+}
+
 /// Adds a sprite above all others. Nothing hinders two from having the same name; then only the first is found.
 ///
 ///     g.village.add(.{ sprite: g.arrow.clone(), at: g.at, turn: g.aim })
@@ -350,7 +470,7 @@ pub fn Scene.add(mut s: Scene, move p: PlacedSprite) {
     s.order.push(.Sprite { i: s.sprites.len() - 1 })
 }
 
-/// Takes the sprite or the map of this name away. False if there is none.
+/// Takes the sprite, the map or the sound of this name away. False if there is none.
 pub fn Scene.remove(mut s: Scene, name: str) -> bool {
     let .Some(k) = find_place(s, name) else { return false }
     let gone = s.order[k]
@@ -363,6 +483,10 @@ pub fn Scene.remove(mut s: Scene, name: str) -> bool {
         .Map { i } => {
             let _ = try s.maps.remove(i)
             for o in mut s.order { if o is .Map { i: j } { if j > i { o = .Map { i: j - 1 } } } }
+        }
+        .Sound { i } => {
+            let _ = try s.sounds.remove(i)
+            for o in mut s.order { if o is .Sound { i: j } { if j > i { o = .Sound { i: j - 1 } } } }
         }
     }
     true
@@ -396,7 +520,7 @@ pub fn Canvas.scene(mut c: Canvas, s: Scene, options: SceneOptions = .{}) {
     let end = if find_place(s, options.below) is .Some(k) { k } else { s.order.len() }
     c.note_scene(s)
     for k in first..end {
-        match s.order[k] { .Sprite { i } => c.placed(s.sprites[i], options.time), .Map { i } => c.map(s.maps[i], options.time) }
+        match s.order[k] { .Sprite { i } => c.placed(s.sprites[i], options.time), .Map { i } => c.map(s.maps[i], options.time), .Sound { .. } => {} }
     }
 }
 
@@ -406,7 +530,7 @@ pub fn Canvas.scene(mut c: Canvas, s: Scene, options: SceneOptions = .{}) {
 pub struct SceneView {
     pub file: str
     pub transform: Transform
-    /// The sprites of the file that the game has moved since.
+    /// The sprites and sounds of the file that the game has moved since.
     pub moved: Vec<MovedSprite> = []
 }
 
@@ -420,6 +544,7 @@ priv fn Canvas.note_scene(mut c: Canvas, s: Scene) {
     for v in c.scenes { if v.file == s.file && v.transform == transform { return } }
     let moved: Vec<MovedSprite> = []
     for p in s.sprites { if p.placed is .Some(from) { if p.at != from.at { moved.push(MovedSprite { thing: from.thing, by: p.at.sub(from.at) }) } } }
+    for p in s.sounds { if p.placed is .Some(from) { if p.at != from.at { moved.push(MovedSprite { thing: from.thing, by: p.at.sub(from.at) }) } } }
     c.scenes.push(SceneView { file: s.file.clone(), transform, moved })
 }
 

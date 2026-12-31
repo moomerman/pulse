@@ -23,6 +23,11 @@ struct Arranging {
     tile: str = ""
     /// The place in the map under the pointer.
     under: Option<MapCell> = .None
+    /// Points of the window in one of the game's, when the pointer was last there.
+    fine: f32 = 1.0
+    /// The chosen sound is played as it is heard where the pointer is, in the game's points. Without that, right beside it.
+    listening: bool = false
+    ear: Option<pulse.Vec2> = .None
     /// Each `SceneField` as it is typed, and as it is.
     typed: Vec<str> = []
     shown: Vec<str> = []
@@ -33,9 +38,9 @@ struct Arranging {
 
 /// A setting that is typed in.
 @derive(Copy, Eq, Show)
-enum SceneField { Name, X, Y, Scale, Turn, Tint, Tags, Columns, Rows }
+enum SceneField { Name, X, Y, Scale, Turn, Tint, Tags, Columns, Rows, Near, Far, Volume }
 
-const SCENE_FIELDS: [SceneField; 9] = [.Name, .X, .Y, .Scale, .Turn, .Tint, .Tags, .Columns, .Rows]
+const SCENE_FIELDS: [SceneField; 12] = [.Name, .X, .Y, .Scale, .Turn, .Tint, .Tags, .Columns, .Rows, .Near, .Far, .Volume]
 
 fn SceneField.place(f: SceneField) -> u64 {
     for i in 0..SCENE_FIELDS.len() { if SCENE_FIELDS[i] == f { return i } }
@@ -51,7 +56,9 @@ enum SceneDo {
     /// Takes the settings as they are typed.
     Apply
     Undo, Redo, LetGo
-    /// A sprite among the assets, to the middle of what is shown.
+    /// Plays the chosen sound, or stops that.
+    Listen
+    /// A sprite or a sound among the assets, to the middle of what is shown.
     Place(str)
     /// Of the chosen map: a tool or none, a tile for the brush, and a new map of a sprite's tiles.
     Paint(Option<MapTool>), Tile(str), NewMap(str)
@@ -59,7 +66,7 @@ enum SceneDo {
     Grow(MapEdge)
     /// The view: closer by so much, or as the game has it.
     Zoom(f32), WholeView
-    /// The sprite of the chosen thing, in a tab.
+    /// The sprite or sound of the chosen thing, in a tab.
     Draw
     Make
 }
@@ -93,6 +100,7 @@ fn Editor.stop_arranging(mut e: Editor) {
     e.apply_typed(true)
     e.let_scene_go()
     e.arranging.on = false
+    e.arranging.listening = false
     e.arranging.look = pulse.Transform.IDENTITY
 }
 
@@ -146,6 +154,39 @@ fn Editor.view_of(e: Editor, name: str) -> Option<view pulse.SceneView> {
     .None
 }
 
+/// How large a point of the window is in the scene that is shown so.
+fn Editor.grain(e: Editor, v: pulse.SceneView) -> f32 { 1.0 / std.f32.max(v.transform.x_axis.length() * e.arranging.fine, 0.0001) }
+
+/// The chosen sound, and how it is heard where the pointer is, if somebody listens to it.
+fn Editor.listened(e: Editor) -> Option<(str, pulse.PlayOptions)> {
+    if !e.arranging.listening || !e.is_arranging() { return .None }
+    let d = e.scene()?
+    let t = d.chosen()?
+    let s = if t.entry is .Sound { sound } { sound.clone() } else { return .None }
+    let from = s.at
+    if e.view_of(d.name) is .Some(v) && e.arranging.ear is .Some(at) { if point_in(v, at) is .Some(p) { from = p.sub(moved_by(v.moved, d.now.chosen ?? 0)) } }
+    .Some((d.asset_of(s.sound), pulse.PlayOptions { loops: .Some(true), ..s.heard(from) }))
+}
+
+/// A sound as it is marked in the game's picture: its place and its circles, in the game's points.
+struct SoundMark { at: pulse.Vec2, near: f32, far: f32, chosen: bool, off: bool }
+
+/// Those of all scenes that the game shows.
+fn Editor.sound_marks(e: Editor) -> Vec<SoundMark> {
+    let out: Vec<SoundMark> = []
+    for k in 0..e.arranging.scenes.len() {
+        let d = e.arranging.scenes[k]
+        let .Some(v) = e.view_of(d.name) else { continue }
+        let size = v.transform.x_axis.length()
+        for i in 0..d.now.things.len() { if d.now.things[i].entry is .Sound { sound: s } {
+            let chosen = e.arranging.front == .Some(k) && d.now.chosen == .Some(i)
+            let by = if chosen && d.held is .Some(_) { e.arranging.held_by } else { moved_by(v.moved, i) }
+            out.push(SoundMark { at: v.transform.transform_point(s.at.add(by)), near: s.near * size, far: s.far * size, chosen, off: s.off })
+        } }
+    }
+    out
+}
+
 priv fn point_in(v: pulse.SceneView, at: pulse.Vec2) -> Option<pulse.Vec2> { .Some(v.transform.try_inverse()?.transform_point(at)) }
 
 /// The corners of the chosen thing in the game's points, where the game shows it.
@@ -153,7 +194,7 @@ fn Editor.chosen_corners(e: Editor) -> Option<[pulse.Vec2; 4]> {
     let d = e.scene()?
     let v = e.view_of(d.name)?
     let t = d.chosen()?
-    let corners = corners_of(t, e.shapes_for(d))?
+    let corners = corners_of(t, e.shapes_for(d), e.grain(v))?
     let by = if d.held is .Some(_) { e.arranging.held_by } else { moved_by(v.moved, d.now.chosen ?? 0) }
     for c in mut corners { c = v.transform.transform_point(c.add(by)) }
     .Some(corners)
@@ -163,6 +204,8 @@ fn Editor.chosen_corners(e: Editor) -> Option<[pulse.Vec2; 4]> {
 fn Editor.point_at_scene(mut e: Editor, ev: ui.InputEvent) {
     if ev.rect.w < 1.0 || ev.rect.h < 1.0 { return }
     let at = pulse.Vec2 { x: ev.x * e.pad.width / ev.rect.w, y: ev.y * e.pad.height / ev.rect.h }
+    e.arranging.fine = ev.rect.w / e.pad.width
+    if ev.kind is .Down { .. } | .Move { e.arranging.ear = .Some(at) }
     match ev.kind {
         .Down { button, .. } => {
             e.apply_typed(true)
@@ -194,6 +237,7 @@ fn Editor.point_at_scene(mut e: Editor, ev: ui.InputEvent) {
 
 /// Chooses what is under the pointer: a sprite of any scene, or else a map. False if there is nothing to drag.
 priv fn Editor.take_hold(mut e: Editor, at: pulse.Vec2) -> bool {
+    if e.take_circle(at) { return true }
     let best: Option<(u64, u64, u64)> = .None
     let k = e.arranging.views.len()
     while k > 0 {
@@ -203,7 +247,7 @@ priv fn Editor.take_hold(mut e: Editor, at: pulse.Vec2) -> bool {
         for i in 0..e.arranging.scenes.len() {
             let d = e.arranging.scenes[i]
             if d.name != v.file { continue }
-            if d.find_at(p, e.shapes_for(d), v.moved) is .Some(t) {
+            if d.find_at(p, e.shapes_for(d), v.moved, e.grain(v)) is .Some(t) {
                 let is_map = d.now.things[t].entry is .Map { .. }
                 if !is_map || best is .None { best = .Some((k, i, t)) }
                 if !is_map { k = 0 }
@@ -218,9 +262,25 @@ priv fn Editor.take_hold(mut e: Editor, at: pulse.Vec2) -> bool {
     e.arranging.tool = .None
     let v = e.arranging.views[k].clone()
     let shapes = e.shapes_for(e.arranging.scenes[i])
-    if point_in(v, at) is .Some(p) { e.arranging.scenes[i].press(p, shapes, v.moved) }
+    if point_in(v, at) is .Some(p) { e.arranging.scenes[i].press(p, shapes, v.moved, e.grain(v)) }
     e.arranging.held_by = moved_by(v.moved, t)
     e.arranging.scenes[i].held is .Some(_)
+}
+
+/// One of the circles around the chosen sound, if the pointer is on it and on no mark of a sound.
+priv fn Editor.take_circle(mut e: Editor, at: pulse.Vec2) -> bool {
+    let .Some(i) = e.arranging.front else { return false }
+    let v = if e.view_of(e.arranging.scenes[i].name) is .Some(v) { v.to_owned() } else { return false }
+    let .Some(p) = point_in(v, at) else { return false }
+    let d = e.arranging.scenes[i]
+    let by = moved_by(v.moved, d.now.chosen ?? 0)
+    let grain = e.grain(v)
+    if d.find_at(p, [], v.moved, grain) is .Some(_) { return false }
+    let .Some(grip) = d.circle_at(p, 5.0 * grain, by) else { return false }
+    e.arranging.held_by = by
+    // As the file has it, for the distance to its place there.
+    e.arranging.scenes[i].press_circle(p.sub(by), grip)
+    true
 }
 
 priv fn Editor.drag_scene(mut e: Editor, at: pulse.Vec2, free: bool) {
@@ -236,7 +296,10 @@ priv fn Editor.drag_scene(mut e: Editor, at: pulse.Vec2, free: bool) {
     }
     if e.arranging.scenes[i].held is .None { return }
     let to: Option<pulse.Vec2> = if e.view_of(e.arranging.scenes[i].name) is .Some(v) { point_in(v, at) } else { .None }
-    if to is .Some(p) { e.arranging.scenes[i].drag(p, free) }
+    if to is .Some(p) {
+        let is_circle = e.arranging.scenes[i].held is .Some(h) && h.grip != .Place
+        e.arranging.scenes[i].drag(if is_circle { p.sub(e.arranging.held_by) } else { p }, free)
+    }
 }
 
 /// Shows the game from `before`, `by` farther.
@@ -379,7 +442,11 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .Apply => e.apply_typed(false)
         .Zoom(by) => e.zoom_at(pulse.Vec2 { x: e.pad.width / 2.0, y: e.pad.height / 2.0 }, by)
         .WholeView => { e.arranging.look = pulse.Transform.IDENTITY }
-        .Place(name) => e.place_sprite(name)
+        .Place(name) => e.place(name)
+        .Listen => {
+            e.arranging.listening = !e.arranging.listening
+            e.arranging.ear = .None
+        }
         .Paint(tool) => {
             e.apply_typed(true)
             e.let_scene_go()
@@ -425,18 +492,28 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
 }
 
 /// The middle of what is shown is where somebody looks.
-priv fn Editor.place_sprite(mut e: Editor, name: str) {
+priv fn Editor.place(mut e: Editor, name: str) {
     let .Some(i) = e.arranging.front else { return }
     e.apply_typed(true)
     let folder = folder_of(e.arranging.scenes[i].name)
     if !name.starts_with(folder) {
-        e.arranging.trouble = "${e.arranging.scenes[i].name} can have sprites of the folder $folder only."
+        e.arranging.trouble = "${e.arranging.scenes[i].name} can have what is in the folder $folder only."
         return
     }
     let file = name[folder.len()..name.len()].clone()
     let middle = pulse.Vec2 { x: e.pad.width / 2.0, y: e.pad.height / 2.0 }
     let at = middle
     if e.view_of(e.arranging.scenes[i].name) is .Some(v) { if point_in(v, middle) is .Some(p) { at = p } }
+    if is_song(name) {
+        e.arranging.trouble = "A song has no place in a scene. The game plays it with w.sounds.music."
+        return
+    }
+    if is_sound(name) {
+        // A third of what is shown to each side.
+        let far = if e.view_of(e.arranging.scenes[i].name) is .Some(v) { e.pad.width / 3.0 / std.f32.max(v.transform.x_axis.length(), 0.0001) } else { 320.0 }
+        e.arranging.scenes[i].add_placed_sound(file, at, far)
+        return
+    }
     let scale = e.arranging.scenes[i].usual_scale(file)
     e.arranging.scenes[i].add(file, at, scale)
 }
@@ -446,7 +523,7 @@ priv fn SceneDoc.usual_scale(d: SceneDoc, file: str) -> f32 {
     let any = 1.0f32
     let same: Option<f32> = .None
     for t in d.now.things {
-        let scale = match t.entry { .Sprite { sprite } => sprite.scale, .Map { map } => map.scale }
+        let scale = match t.entry { .Sprite { sprite } => sprite.scale, .Map { map } => map.scale, .Sound { .. } => continue }
         any = scale
         if t.file() == file { same = .Some(scale) }
     }
@@ -475,9 +552,11 @@ fn Editor.show_settings(mut e: Editor) {
         let (scale, turn, tint, tags) = match t.entry {
             .Sprite { sprite: s } => (s.scale, s.turn, s.tint.clone(), std.text.join(s.tags.clone(), ", "))
             .Map { map } => (map.scale, 0.0f32, "", "")
+            .Sound { sound: s } => (1.0f32, 0.0f32, "", std.text.join(s.tags.clone(), ", "))
         }
         now = [t.name().to_owned(), short(at.x), short(at.y), short(scale), short(turn), tint, tags]
         if t.entry is .Map { map } { now.push("${columns_of(map)}"); now.push("${map.rows.len()}") } else { now.push(""); now.push("") }
+        for text in if t.entry is .Sound { sound: s } { [short(s.near), short(s.far), short(s.volume)] } else { ["", "", ""] } { now.push(text.clone()) }
         // For another thing the same words are other ones.
         now.push("${d.name} ${d.now.chosen ?? 0}")
     } }
@@ -505,12 +584,17 @@ fn Editor.apply_typed(mut e: Editor, quietly: bool) {
         let rows = std.num.parse_u64(typed[high].trim()) ?? 0
         why = e.arranging.scenes[i].arrange(.Tiles(columns, rows))
     }
-    for field in [SceneField.Name, .Scale, .Turn, .Tint, .Tags] {
+    let (near, far) = (SceneField.Near.place(), SceneField.Far.place())
+    if why == "" && (typed[near] != e.arranging.shown[near] || typed[far] != e.arranging.shown[far]) {
+        why = if number_in(typed[near]) is .Some(a) && number_in(typed[far]) is .Some(b) { e.arranging.scenes[i].arrange(.Reach(a, b)) } else { "How far it is heard is two numbers." }
+    }
+    for field in [SceneField.Name, .Scale, .Turn, .Tint, .Tags, .Volume] {
         let k = field.place()
         if why != "" || typed[k] == e.arranging.shown[k] { continue }
         let text = typed[k].trim().clone()
         let change: Option<Arrange> = match field {
             .Scale => if number_in(text) is .Some(x) { .Some(.Scale(x)) } else { .None }
+            .Volume => if number_in(text) is .Some(x) { .Some(.Volume(x)) } else { .None }
             .Turn => if number_in(text) is .Some(x) { .Some(.Turn(x)) } else { .None }
             .Tint => if Ink.from_hex(text) is .Some(ink) { .Some(.Tint(ink.hex())) } else { .None }
             .Tags => .Some(.Tags([t.trim().clone() for t in text.split(",") if t.trim() != ""]))
@@ -537,20 +621,33 @@ priv fn number_in(text: str) -> Option<f32> {
 fn Editor.scene_code(e: Editor) -> Vec<str> {
     let .Some(d) = e.scene() else { return [] }
     let field = field_name(d.name)
+    // From where the player is.
+    let hears: Vec<str> = if (std.slice.any(d.now.things) { t => t.entry is .Sound { .. } }) { ["// in update", "w.sounds.scene(g.$field, g.at)"] } else { [] }
     if e.view_of(d.name) is .None {
-        return [
+        let all: Vec<str> = [
             "// in ASSETS", ".{ name: \"${d.name}\" }", "// in your game's struct", "$field: pulse.Scene", "// in new", "$field: assets.scene(\"${d.name}\")?"
             "// in draw", "c.scene(g.$field, time: g.time)"
         ]
+        for line in hears { all.push(line.clone()) }
+        return all
     }
-    let .Some(t) = d.chosen() else { return ["// in draw", "c.scene(g.$field, time: g.time)"] }
+    let .Some(t) = d.chosen() else {
+        let all: Vec<str> = ["// in draw", "c.scene(g.$field, time: g.time)"]
+        for line in hears { all.push(line.clone()) }
+        return all
+    }
     let name = t.name()
-    let out: Vec<str> = []
+    let is_sound = t.entry is .Sound { .. }
+    let out: Vec<str> = if is_sound { hears.clone() } else { [] }
     if name == "" { return out }
-    out.push("// in update")
+    if !is_sound { out.push("// in update") }
     if t.entry is .Map { .. } {
         out.push("if g.$field.map(\"$name\") is .Some(m) {")
         out.push("    let below = m.tile(g.at)")
+        out.push("}")
+    } else if is_sound {
+        out.push("g.$field.edit_sound(\"$name\") { mut it =>")
+        out.push("    it.off = g.is_calm")
         out.push("}")
     } else {
         out.push("g.$field.edit(\"$name\") { mut it =>")
@@ -568,6 +665,7 @@ fn Editor.scene_line(e: Editor) -> str {
         out.push(", \"${t.name()}\" (${t.file()}) chosen at ${short(t.at().x)}, ${short(t.at().y)}")
         if e.chosen_corners() is .Some(c) { out.push(", shown from ${short(c[0].x)}, ${short(c[0].y)} to ${short(c[2].x)}, ${short(c[2].y)}") }
     }
+    if e.listened() is .Some((_, o)) { out.push("; heard at ${short(o.volume * 100.0)}%, ${short(o.pan * 100.0)}% to the right") }
     if e.brush() is .Some(tool) { out.push("; ${tool.words().0} with \"${e.tile()}\"${if e.arranging.under is .Some(c) { " at ${c.column}, ${c.row}" } else { "" }}") }
     out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })
     if d.unsaved { out.push(", not saved") }

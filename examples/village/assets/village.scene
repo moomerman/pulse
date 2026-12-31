@@ -33,6 +33,7 @@
         { "kind": "sprite", "name": "apple 4", "sprite": "apple.sprite", "at": { "x": 1080, "y": 792 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
         { "kind": "sprite", "name": "apple 5", "sprite": "apple.sprite", "at": { "x": 72, "y": 792 }, "scale": 3, "tags": ["apple"], "shader": { "use": "shine", "every": 3 } },
         { "kind": "sprite", "name": "gardener", "sprite": "gardener.sprite", "at": { "x": 312, "y": 360 }, "scale": 3 },
+        { "kind": "sound", "name": "pond", "sound": "pond.sound", "at": { "x": 864, "y": 312 }, "near": 190, "far": 520 },
         {
             "kind": "map", "name": "crowns", "tiles": "ground.sprite", "scale": 3,
             "key": { "^": "crown" },

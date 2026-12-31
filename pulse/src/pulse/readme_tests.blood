@@ -440,6 +440,24 @@ test "a hen walks as far as the wall" {
     assert h.game.farm.map("ground") is .Some(m) && m.tile(.{ x: 150.0, y: 60.0 }) == "path"
 }
 
+struct Meadow { meadow: pulse.Scene, at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 } }
+
+fn walk(mut m: Meadow, mut w: pulse.Window) { w.sounds.scene(m.meadow, m.at) }
+
+impl pulse.Game for Meadow { fn draw(m: Meadow, mut c: pulse.Canvas) { c.scene(m.meadow) } }
+
+test "a brook is heard by those who come near" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("meadow.scene", b"{ \"things\": [{ \"kind\": \"sound\", \"name\": \"brook\", \"sound\": \"brook.sound\", \"at\": { \"x\": 200, \"y\": 60 }, \"near\": 40, \"far\": 300 }] }".to_vec())
+    assets.insert("brook.sound", b"{ \"effect\": { \"tone\": \"noise\" } }".to_vec())
+    let h = pulse.Headless.new({ mut a => Meadow { meadow: a.scene("meadow.scene")?, at: .{ x: -200.0, y: 60.0 } } }, .{ assets })?
+    let _ = h.step { mut m, mut w, _dt => walk(mut m, mut w) }
+    assert h.played().is_empty()
+    h.game.at.x = 100.0
+    let _ = h.step { mut m, mut w, _dt => walk(mut m, mut w) }
+    assert h.played() == ["brook.sound"]
+}
+
 struct Bee { at: pulse.Vec2 }
 struct Hive { bees: Vec<Bee> }
 
