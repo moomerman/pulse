@@ -42,6 +42,8 @@ pub enum ToPlayer {
     Pause
     /// One update, when paused.
     Step
+    /// Shows the game from elsewhere: `pulse.Painter.look`. A new player starts with what the game has.
+    Look { view: pulse.Transform }
     /// The picture has been copied, and the memory is the player's again. Without it there is no other picture, and as in a window, no
     /// update either unless there is a picture to follow. This is what paces the player.
     Release
@@ -61,6 +63,8 @@ pub enum ToEditor {
     /// The build cannot be used. If there is a game already, that goes on.
     Refused { number: u32, why: str }
     Picture(Picture)
+    /// Where the game's scenes are in the pictures from the next on. Sent before the first that has them elsewhere than the last.
+    Scenes { all: Vec<pulse.SceneView> }
     /// Sent about once a second while the game moves on, and when it is paused.
     Snapshot { text: str }
     /// The game has quit by itself. Its last picture stays.

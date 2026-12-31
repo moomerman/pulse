@@ -30,6 +30,10 @@ pub struct Canvas {
     priv draws: Vec<internal.Draw>
     /// Whether the next triangle still belongs to the last of `draws`, if it has the same texture and sampler.
     priv open: bool
+    /// The scenes that have been drawn, each once.
+    priv scenes: Vec<SceneView> = []
+    /// Around everything, for an editor that looks elsewhere than the game.
+    priv look: Option<Transform> = .None
 }
 
 /// What the `transform`, `blend` and `clip` blocks around a call have set.
@@ -179,8 +183,9 @@ priv fn plain_vertex(mut c: Canvas, point: Vec2, color: Color) -> u32 { vertex(m
 /// Fills everything, over anything drawn so far. In a `transform`, `blend` or `clip` block, the
 /// rest of the block is drawn as if there were none around it.
 pub fn Canvas.clear(mut c: Canvas, color: Color) {
-    c.scope = Scope {}
+    c.scope = Scope { transform: c.look }
     c.background = color
+    c.scenes.clear()
     c.vertices.clear()
     c.triangles.clear()
     c.draws.clear()

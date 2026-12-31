@@ -116,6 +116,8 @@ pub linear struct Session {
     priv snapshot: Option<str> = .None
     priv pixels: Vec<u8> = []
     priv picture: Option<wire.Picture> = .None
+    priv scenes: Vec<pulse.SceneView> = []
+    priv view: pulse.Transform = pulse.Transform.IDENTITY
     priv loaded: Option<Loaded> = .None
     priv failure: Option<Failure> = .None
     priv failures: u64 = 0
@@ -175,6 +177,13 @@ pub fn Session.pause(mut s: Session) {
     s.say(.Pause)
 }
 
+/// Shows the game from elsewhere, until this is called again: `pulse.Painter.look`.
+pub fn Session.look(mut s: Session, view: pulse.Transform) {
+    if view == s.view { return }
+    s.view = view
+    s.say(.Look { view })
+}
+
 /// One update, after pausing.
 pub fn Session.step(mut s: Session) {
     if s.playing { s.pause() }
@@ -212,6 +221,8 @@ pub fn Session.build(s: Session) -> view Build { s.build }
 
 /// The last picture: `None` before the first. It stays when the game dies.
 pub fn Session.picture(s: Session) -> Option<wire.Picture> { s.picture }
+/// Where the game's scenes are in it.
+pub fn Session.scenes(s: Session) -> [pulse.SceneView] { s.scenes }
 /// Its pixels, sRGB with straight alpha, row after row from the top left.
 pub fn Session.pixels(s: Session) -> [u8] { s.pixels }
 
@@ -267,6 +278,7 @@ priv fn Session.start(mut s: Session) needs { std.sys.Process, wire.Posix } {
             s.to_say.clear()
             s.ended = false
             s.put_link(move l)
+            if s.view != pulse.Transform.IDENTITY { s.say(.Look { view: s.view }) }
         }
         .Err(p) => {
             // Trying again would not help.
@@ -354,6 +366,7 @@ priv fn Session.hear(mut s: Session, mut l: Link, m: wire.ToEditor) -> bool {
             s.picture = .Some(p)
             return true
         }
+        .Scenes { all } => { s.scenes = all.clone() }
         .Snapshot { text } => { s.snapshot = .Some(text.clone()) }
         .Ended => { s.ended = true }
     }

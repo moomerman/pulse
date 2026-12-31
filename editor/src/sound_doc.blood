@@ -670,7 +670,8 @@ fn effect_text(e: pulse.Effect) -> str {
 /// The lines of Blood that play it in a game.
 fn SoundDoc.code(d: SoundDoc) -> Vec<str> {
     let field = field_name(d.name)
-    let files = if d.recording == "" || d.plain { ".{ name: \"${d.name}\" }" } else { ".{ name: \"${d.name}\" }, .{ name: \"${d.recording}\" }" }
+    // Its recording comes with it.
+    let files = ".{ name: \"${d.name}\" }"
     let out = ["// in ASSETS", files, "// in new", "$field: assets.sound(\"${d.name}\")?", "// in update"]
     if d.file.group == "music" { out.push("w.sounds.music(g.$field)") } else {
         out.push("w.sounds.play(g.$field)")

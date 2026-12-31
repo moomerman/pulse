@@ -9,7 +9,12 @@ impl pulse.internal.WebAccess for pulse.internal.Granted {
 
     fn hand_over(call: Call, b: pulse.AssetBundle) {
         let _ = std.hot.try_with_box_mut<Loading, ()>(call.page) { mut l =>
-            for name in l.wanted { pulse.internal.Access.copy_asset<pulse.internal.Granted>(b, name, mut l.bundle) }
+            // What one file names is wanted after it.
+            let i = 0u64
+            while i < l.wanted.len() {
+                if move pulse.internal.Access.bytes_of<pulse.internal.Granted>(b, l.wanted[i]) is .Some(bytes) { take_file(mut l, i, bytes) }
+                i += 1
+            }
         }
     }
 

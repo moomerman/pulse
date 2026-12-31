@@ -88,7 +88,16 @@ fn Facts.problems(f: Facts, seen: u64) -> Vec<Problem> {
     }
     if f.build is .Failed { text } {
         let still = if f.is_live() { "The game goes on with the build before." } else { "" }
-        out.push(Problem { title: "The build failed", text: text.clone(), advice: "$still Saving a change builds again.".trim() })
+        let missing = " not in the game's list of assets"
+        // It is built, but a scene or a sprite names a file that the game does not know.
+        if text.ends_with(missing) {
+            let file = text[0..text.len() - missing.len() - 1].trim().clone()
+            let image = if file.ends_with(".sprite") { ", and one for its picture" } else { "" }
+            out.push(Problem {
+                title: "The game does not know $file yet", text: "Add this line to ASSETS in its source$image:\n\n    .{ name: \"$file\" }"
+                advice: "$still Saving that builds it again.".trim()
+            })
+        } else { out.push(Problem { title: "The build failed", text: text.clone(), advice: "$still Saving a change builds again.".trim() }) }
     }
     if f.failures > seen { if f.failure is .Some(x) {
         let title = match x.kind { .Died => "The game died", .Hung => "The game hung", .NotStarted => "The player did not start" }
@@ -121,6 +130,7 @@ fn Editor.words(e: Editor) -> str {
     let out = "${f.headline().0}; build: ${f.build_line().0}; state: ${f.state_line().0}"
     if f.picture is .Some(p) { out.push("; update ${p.frame}, at ${fixed(p.time, 2)} s, by build ${p.build}") }
     if e.doc() is .Some(d) { out.push("\n${d.line()}") }
+    if e.is_arranging() { out.push("\n${e.scene_line()}") }
     if e.importing is .Some(i) { out.push("\n${i.line()}") }
     if e.song() is .Some(d) {
         out.push("\n${d.line()}, played ${e.hall.played} times")

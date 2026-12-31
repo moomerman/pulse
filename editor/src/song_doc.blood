@@ -654,9 +654,8 @@ fn new_song() -> pulse.SongFile {
 /// The lines for a game that plays it.
 fn SongDoc.code(d: SongDoc) -> Vec<str> {
     let field = field_name(d.name)
-    let files: Vec<str> = [d.name.clone()]
-    for n in d.file.sound_names(d.name) { files.push(n.clone()) }
-    ["// in ASSETS", std.text.join([".{ name: \"$n\" }" for n in files], ", "), "// in new", "$field: assets.song(\"${d.name}\")?", "// in update", "w.sounds.music(g.$field)"]
+    // What it names comes with it.
+    ["// in ASSETS", ".{ name: \"${d.name}\" }", "// in new", "$field: assets.song(\"${d.name}\")?", "// in update", "w.sounds.music(g.$field)"]
 }
 
 fn SongDoc.line(d: SongDoc) -> str {

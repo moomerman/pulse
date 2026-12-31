@@ -358,7 +358,7 @@ test "the cat walks to the mouse" {
 }
 ```
 
-`ASSETS` lists every file that the game needs, by its path in the folder of assets, with `/` on every system. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
+`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite`, `.sound` or `.song` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
 
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
@@ -380,7 +380,7 @@ A file that is missing, damaged or not in the list is a `pulse.Error`, with the 
 python3 -I pulse/tools/embed_assets.py pounce/assets pounce.embedded pounce/src/embedded_assets.blood
 ```
 
-Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
+Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds, but what a file in the program names has to be in the list, as the tool has it. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
 
 **Both.** `examples/sprites` has a program and a browser module for each way. Its `package.blood` has no `entry`, since only that one could be a `main` that opens a window.
 
@@ -405,7 +405,7 @@ A picture that moves is an ordinary PNG file with its frames in rows, and a smal
 namespace hive
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }]
 
 pub struct Hive { bee: pulse.Sprite, time: f64 = 0.0, landed: Option<f64> = .None }
 
@@ -426,7 +426,7 @@ impl pulse.Game for Hive {
 }
 ```
 
-Both files go in the list. `play` is the name of an animation, and `time` the seconds since it began. The sprite itself keeps no time, so many bees can share one, and `draw` still changes nothing.
+The picture comes with the `.sprite` file, so only that goes in the list. `play` is the name of an animation, and `time` the seconds since it began. The sprite itself keeps no time, so many bees can share one, and `draw` still changes nothing.
 
 | In a `.sprite` file | |
 |---|---|
@@ -473,9 +473,7 @@ What is placed where can be in a file as well, `farm.scene`: maps made of tiles,
 namespace farm
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "farm.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "hen.sprite" }, .{ name: "hen.png" }
-]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "farm.scene" }]
 
 pub struct Farm { farm: pulse.Scene, time: f64 = 0.0 }
 
@@ -499,7 +497,7 @@ impl pulse.Game for Farm {
 }
 ```
 
-The `.scene` file, the `.sprite` files that it names and their pictures all go in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
+The `.scene` file brings along the `.sprite` files that it names, and those their pictures, so it is all that goes in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
 
 | A map in a `.scene` file | |
 |---|---|
@@ -578,7 +576,7 @@ The only font so far is built in, and made of dots, ten to the size. It has the 
 namespace frog
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }, .{ name: "pond.mp3" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }]
 
 pub struct Frog { hop: pulse.Sound, pond: pulse.Sound, x: f32 = 100.0 }
 
@@ -622,7 +620,7 @@ or how to make an effect without any recording, `hop.sound`:
 
 | In a `.sound` file | |
 |---|---|
-| `file` or `effect` | The recording, seen from the folder that this file is in, or how to make one. A recording goes in the game's list as well |
+| `file` or `effect` | The recording, seen from the folder that this file is in, or how to make one. A recording comes along, and need not be in the game's list |
 | `volume` | 1 is as it was recorded |
 | `vary` | How many semitones it is higher or lower each time, at most, so that one that is heard often does not tire |
 | `group` | `"effects"`, `"music"` or `"ambience"` |
@@ -659,7 +657,7 @@ Other keys are skipped. `pulse.SoundFile` and `pulse.Effect` are for tools that 
 }
 ```
 
-`assets.song("meadow.song")?` makes a `Sound` of it when the game is made, for `w.sounds.music(g.meadow)` in every update. The sounds that its instruments name go in the game's list too.
+`assets.song("meadow.song")?` makes a `Sound` of it when the game is made, for `w.sounds.music(g.meadow)` in every update. The sounds that its instruments name come with it, and need not be in the game's list.
 
 | In a `.song` file | |
 |---|---|
@@ -895,6 +893,7 @@ The editor builds the player and the game itself, into `.editor/` in the project
 |---|---|---|
 | Pause, Play | F6 | |
 | Step | F7 | One update, and then a pause |
+| Arrange | F8 | Stops the game, and what is in its [scene](#arranging-a-scene) can be moved |
 | Reload | F5 | Builds again if the source has changed, and reads the assets again. The state stays |
 | Restart | Shift+F5 | A new game |
 
@@ -1014,6 +1013,24 @@ What is changed while it plays is heard at once, and the song goes on where it i
 
 ```sh
 editor/editor examples/garden --offscreen --do "open meadow.song; at 0 2; tap z; pattern copy; listen; wait 60; print"
+```
+
+### Arranging a scene
+
+If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.
+
+- Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
+- The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
+- Below the game are the project's sprites. A click places one in the middle of what you see.
+- The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
+- The list on the left has all things, the highest at the top.
+
+A map can be chosen and has a place and a scale, but its rows are still edited as text. A project without a scene gets an empty one from the panel, with the lines that show it.
+
+What the game's code moves is elsewhere than in the file. The panel says how far, and a drag changes the file by as much as you move it. Whether the game takes that over is up to its code: `examples/village` keeps how far its gardener has gone, and not where that is, so the gardener can be moved while the game goes on.
+
+```sh
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
 ```
 
 ### A project

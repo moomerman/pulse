@@ -5,8 +5,8 @@ namespace garden
 
 /// The files in assets/ that the game needs.
 pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "bee.sprite" }, .{ name: "bee.png" }, .{ name: "flower.sprite" }, .{ name: "flower.png" }
-    .{ name: "plant.sound" }, .{ name: "nectar.sound" }, .{ name: "wind.sound" }, .{ name: "wind.wav" }
+    .{ name: "bee.sprite" }, .{ name: "flower.sprite" }
+    .{ name: "plant.sound" }, .{ name: "nectar.sound" }, .{ name: "wind.sound" }
     .{ name: "meadow.song" }
 ]
 
