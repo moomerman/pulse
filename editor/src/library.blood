@@ -288,7 +288,10 @@ fn sprite_text(f: pulse.SpriteFile, before: str) -> str {
         let fields: Vec<str> = ["\"name\": ${std.json.encode(a.name)}", "\"frames\": [$frames]"]
         if a.fps != 10.0 { fields.push("\"fps\": ${number_text(a.fps)}") }
         if !a.loops { fields.push("\"loops\": false") }
-        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops"])
+        if a.solid { fields.push("\"solid\": true") }
+        if a.mix { fields.push("\"mix\": true") }
+        if !a.edges.is_empty() { fields.push("\"edges\": [${std.text.join(["$n" for n in a.edges], ", ")}]") }
+        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops", "solid", "mix", "edges"])
         parts.push("        { ${std.text.join(fields, ", ")} }")
     }
     if !parts.is_empty() { lines.push("\"animations\": [\n${std.text.join(parts, ",\n")}\n    ]") }

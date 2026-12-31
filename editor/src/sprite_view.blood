@@ -193,6 +193,33 @@ fn first_shown(at: u64, count: u64, room: u64) -> u64 {
     std.num.min(if at > room / 2 { at - room / 2 } else { 0 }, count - room)
 }
 
+/// Which of many names to show in so much room: those around the one in hand, as many as fit.
+fn chips_shown(widths: [f32], at: u64, room: f32) -> Chips {
+    if widths.is_empty() { return Chips { start: 0, end: 0 } }
+    let start = std.num.min(at, widths.len() - 1)
+    let end = start + 1
+    let used = widths[start] + 4.0
+    // To both sides in turn, and on to the one that has some left.
+    let more = true
+    while more {
+        more = false
+        if end < widths.len() && used + widths[end] + 4.0 <= room {
+            used += widths[end] + 4.0
+            end += 1
+            more = true
+        }
+        if start > 0 && used + widths[start - 1] + 4.0 <= room {
+            start -= 1
+            used += widths[start] + 4.0
+            more = true
+        }
+    }
+    Chips { start, end }
+}
+
+@derive(Copy, Eq, Show)
+struct Chips { start: u64, end: u64 }
+
 priv fn strip(e: Editor, d: Doc, width: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let frames = d.art.strip()
@@ -200,7 +227,14 @@ priv fn strip(e: Editor, d: Doc, width: f32, mut v: ui.View<Msg>) {
     v.col("frames", ui.Box { h: fixed_pt(STRIP), gap: 6.0, pad: ui.Insets.xy(GAP, 7.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
         v.row("animations", ui.Box { h: fixed_pt(24.0), gap: 4.0, align: .Center }) { mut v =>
             chip(mut v, 0, "All frames", d.art.play is .None, .Show(.None))
-            for i in 0..d.art.file.animations.len() { chip(mut v, i + 1, d.art.file.animations[i].name, d.art.play == .Some(i), .Show(.Some(i))) }
+            let font = ui.Font.sized(12.0, ui.FACE_MEDIUM)
+            let widths: Vec<f32> = [v.measure_text(a.name, font) + 21.0 for a in d.art.file.animations]
+            // Beside the first one, two arrows and six buttons.
+            let room = width - 2.0 * GAP - v.measure_text("All frames", font) - 21.0 - 8.0 * 29.0
+            let shown = chips_shown(widths, d.art.play ?? 0, room)
+            if shown.start > 0 { small_button(e, mut v, "before", .Left, "${shown.start} more", .Do(.Show(.Some(shown.start - 1)))) }
+            for i in shown.start..shown.end { chip(mut v, i + 1, d.art.file.animations[i].name, d.art.play == .Some(i), .Show(.Some(i))) }
+            if shown.end < widths.len() { small_button(e, mut v, "after", .Right, "${widths.len() - shown.end} more", .Do(.Show(.Some(shown.end)))) }
             small_button(e, mut v, "add", .Plus, "New animation", .Do(.AddAnimation))
             v.space()
             small_button(e, mut v, "left", .Left, "Move the frame to the left", .Do(.MoveLeft))
@@ -349,6 +383,16 @@ priv fn animation_part(e: Editor, d: Doc, a: pulse.Animation, mut v: ui.View<Msg
         v.space()
         words(mut v, "loop", "Loops", 12.0, ui.FACE_REGULAR, t.muted)
         ui.kit.checkbox(mut v, "loops", "Loops", if a.loops { .Checked } else { .Unchecked }, .Do(.Loop), .Dark)
+    }
+    v.row("tile", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        label(mut v, "As a tile")
+        ui.kit.checkbox(mut v, "solid", "Solid", if a.solid { .Checked } else { .Unchecked }, .Do(.Solid), .Dark)
+        ui.kit.checkbox(mut v, "mix", "Mix", if a.mix { .Checked } else { .Unchecked }, .Do(.Mix), .Dark)
+    }
+    v.row("edges", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        label(mut v, "")
+        ui.kit.checkbox(mut v, "edges", "Round edges", if a.edges.is_empty() { .Unchecked } else { .Checked }, .Do(.Edges), .Dark)
+        if !a.edges.is_empty() { small_text_button(mut v, "touch", "Touch up", .TouchUp) }
     }
     ui.kit.divider_h(mut v, "h3", .Dark)
 }

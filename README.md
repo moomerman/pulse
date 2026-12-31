@@ -433,7 +433,7 @@ The picture comes with the `.sprite` file, so only that goes in the list. `play`
 | `image` | The PNG file, seen from the folder that this file is in |
 | `width`, `height` | Of a frame, in pixels. Without them, all of the picture is one frame. Frames count from 0, row after row from the top left |
 | `hold` | The point of a frame that `sprite` puts where it is told, and turns it round when it is flipped: between the feet of someone who walks, for instance. Without it, the middle |
-| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame. `solid` and `mix` are for [maps](#scenes-and-maps) |
+| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame. `solid`, `mix` and `edges` are for [maps](#scenes-and-maps) |
 
 Other keys are skipped, so a tool may keep its own there. [The editor](#drawing-sprites) writes such files, and `pulse.SpriteFile` is for other tools that do. A mistake is a `pulse.Error` when the game is made: `bee.sprite: "fly" shows frame 7, but the last one in bee.png is 3`.
 
@@ -514,7 +514,15 @@ The `.scene` file brings along the `.sprite` files that it names, and those thei
 | `play`, `tint`, `flip_x`, `flip_y` | As for `sprite`, and `tint` is like `"#ff8000"` |
 | `hidden`, `tags` | Not drawn. Words of your own |
 
-Two settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
+Three settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
+
+`edges` makes a tile round where it ends, like the shore of a lake. It has four more frames for each of `frames`, which [the editor](#drawing-sprites) draws for you. The first has an edge all around, the second at the left and right, the third at the top and bottom, and the fourth only in the corners:
+
+```json
+{ "name": "water", "frames": [8, 9], "edges": [18, 19, 20, 21, 22, 23, 24, 25] }
+```
+
+A map takes each quarter of a tile from the frame that goes with the tiles beside it, so these are enough for every shape, also after `set`. What is clear in them shows the `base`. Beyond the edge of the map a tile goes on. To `tile`, `is_solid` and `slide` a place is a whole square as before.
 
 | `pulse.Scene` | |
 |---|---|
@@ -987,6 +995,8 @@ A click in the list opens a sprite, and the plus makes a new one, `NAME.sprite` 
 The arrows move the selection or the whole frame by a pixel, and by eight with Shift. Comma and full stop go from frame to frame, and Space stops the preview.
 
 Below the canvas are the frames of an animation, or all that the picture has. In an animation, the bin takes a frame only out of the animation, and the round arrow shows it once more, without a copy. In "All frames" the bin takes it out of the picture, and the animations are numbered anew. On the right are the colours, the animation's name and speed, the size of a frame, and the lines of code that show the sprite in a game: a new one has to be in `ASSETS`, like every asset.
+
+An animation can be a tile of a [map](#scenes-and-maps). "Solid" keeps things out, and "Mix" gives every place one of its frames. "Round edges" draws the frames with its shore, adds them to the picture, and takes them away again. They follow when you draw on the tile. "Touch up" goes to the first of them: one that you have drawn on yourself stays as you left it.
 
 A picture without a `.sprite` file can be drawn on too, and becomes a sprite when you give the size of its frames. A frame can have 256 pixels on a side. Adding, removing or resizing frames puts them all in one row; the editor refuses that if a second `.sprite` file uses the same picture. It writes `.sprite` files with one animation on each line, and leaves keys that it does not know as they are.
 

@@ -377,6 +377,12 @@ priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit
 }
 
 /// What the game is made of. So far these are its sprites, pictures and sounds.
+/// What the list on the left calls a file: without its folder, and without the ending if the part of the list says that already.
+fn listed_name(name: str) -> str {
+    let short = base_name(name)
+    if (std.slice.any([".sprite", ".scene", ".sound", ".song"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
+}
+
 priv fn list(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
@@ -396,7 +402,7 @@ priv fn list(e: Editor, mut v: ui.View<Msg>) {
                 v.row_ix(i, ui.Box { h: fixed_pt(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
                     let id = if i < e.pictures.items.len() { e.pictures.items[i] } else { ui.ImageId.none() }
                     v.image("picture", ui.Size { w: 24.0, h: 24.0 }, id)
-                    v.text_box("name", base_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
+                    v.text_box("name", listed_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
                     words(mut v, "note", if item.problem == "" { item.note } else { "broken" }, 11.0, ui.FACE_REGULAR, t.subtle)
                 }
                 v.on_click(.Open(item.name.clone()))

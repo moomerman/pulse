@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Draws the pictures of examples/village. What their frames are is in the .sprite files beside them, and the map in village.scene.
 
+The round edges of the water and the paths are not from here: the editor has drawn them. After this, take away and put back "Round edges"
+of both in ground.sprite.
+
 usage: python3 -I tools/draw_village.py examples/village/assets
 """
 import random
