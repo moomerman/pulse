@@ -1,0 +1,93 @@
+# What a pull request has to pass, on Linux with a GPU in software and on macOS with Metal. AGENTS.md says how to run the same.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push makes the checks of the one before pointless. On main each commit keeps its own.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install compilers, libraries and a GPU in software
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-20 lld-20 xorg-dev libwayland-dev libxkbcommon-dev \
+            libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev fonts-dejavu-core \
+            mesa-vulkan-drivers xvfb xauth >/dev/null
+          # Blood's ui needs Clang 19 or newer, and Ubuntu's own is 18.
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+
+      - &blood
+        name: Install Blood, the version in package.lock
+        run: |
+          version=$(grep -ohm1 'refs/tags/v[0-9.]*' package.lock | sed 's|.*/v||')
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" \
+            "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$version"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - &native
+        name: Fetch wgpu-native, GLFW and miniaudio
+        run: sh pulse/tools/fetch_native.sh pulse
+
+      - name: Put the headers of wgpu-native where Blood's ui looks
+        run: sudo mkdir -p /usr/local/include && sudo cp -r pulse/vendor/include/webgpu /usr/local/include/
+
+      - &check
+        name: Check
+        run: blood check
+
+      - name: Everything in the public namespaces is pub or priv
+        run: |
+          blood map --sig 'pulse.*' > "$RUNNER_TEMP/map.txt"
+          ! grep -v ' pub \| impl \|internal\|^pulse/src' "$RUNNER_TEMP/map.txt"
+
+      - name: Test
+        run: xvfb-run -a blood test
+
+      # llvmpipe, which draws the tests above, is wrong by half a pixel beside a clip, and the tests allow for it (see
+      # on_llvmpipe in texture_tests.blood). SwiftShader, which Chrome brings along, is exact, but cannot open windows.
+      - name: Test clips again, to the pixel
+        run: |
+          export VK_DRIVER_FILES=/opt/google/chrome/vk_swiftshader_icd.json
+          test -f "$VK_DRIVER_FILES"
+          blood test -k clip
+
+      - name: Build everything, for a browser and other systems too
+        run: sh tools/build_all.sh "$RUNNER_TEMP/build"
+
+  macos:
+    name: macOS
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *blood
+      - *native
+      - *check
+      - name: Test
+        run: blood test
+      - name: Build everything that runs here
+        run: sh tools/build_all.sh "$RUNNER_TEMP/build" native
