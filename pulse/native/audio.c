@@ -424,6 +424,27 @@ uint32_t pulse_audio_is_heard(void *audio) {
     return a && a->has_device && a->device.pContext->backend != ma_backend_null;
 }
 
+// A file for somebody who wants to look at it: `info` gets its channels, its rate, and how many numbers there are, and the numbers wait
+// for `pulse_audio_unpacked`. NULL if it cannot be decoded.
+void *pulse_audio_unpack(const uint8_t *bytes, size_t byte_count, uint32_t *info, size_t info_count) {
+    if (info_count < 3) return NULL;
+    ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+    ma_uint64 frames = 0;
+    void *out = NULL;
+    if (ma_decode_memory(bytes, byte_count, &config, &frames, &out) != MA_SUCCESS) return NULL;
+    if (frames * config.channels > 0xffffffffu) { ma_free(out, NULL); return NULL; }
+    info[0] = config.channels;
+    info[1] = config.sampleRate;
+    info[2] = (uint32_t)(frames * config.channels);
+    return out;
+}
+
+// Copies them, and gives back their memory.
+void pulse_audio_unpacked(void *unpacked, float *out, size_t count) {
+    memcpy(out, unpacked, count * sizeof(float));
+    ma_free(unpacked, NULL);
+}
+
 // For tests, without a device: the next `count / 2` frames, 48000 a second, left and right in turn. Waits for files to be decoded.
 void pulse_audio_render(void *audio, float *out, size_t count) {
     Audio *a = audio;

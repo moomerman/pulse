@@ -1,0 +1,111 @@
+/// Pictures of sounds: how loud a recording is over its time, and the curves of an effect. `ui` would need a shape for each bar.
+namespace editor
+
+priv const AMBER: [u8; 3] = [226, 168, 84]
+priv const DIM_AMBER: [u8; 3] = [112, 84, 46]
+priv const BLUE: [u8; 3] = [138, 180, 248]
+priv const BACK: [u8; 3] = [24, 24, 27]
+priv const LOOP_BACK: [u8; 3] = [50, 40, 32]
+priv const GRAPH_BACK: [u8; 3] = [16, 16, 18]
+
+/// Opaque, `w` by `h`, as the window takes it.
+struct Drawing { w: u32, h: u32, bytes: Vec<u8> }
+
+/// One bar for so many points of the window's width.
+priv const BAR: f32 = 3.0
+
+/// The recording in front: brighter where it is played, on another ground where it goes round.
+fn wave_drawing(d: SoundDoc, w: u32, h: u32, scale: f32) -> Drawing {
+    let whole = d.seconds()
+    let (from, to) = d.file.part(whole)
+    let (loop_from, loop_to) = d.file.round(whole)
+    bars(d.wave, whole, w, h, scale) { at =>
+        let inside = d.file.loops && at >= loop_from && at < loop_to
+        (if at >= from && at <= to { AMBER } else { DIM_AMBER }, if inside { LOOP_BACK } else { BACK })
+    }
+}
+
+/// One that is like the sound in front, on the time of the longest of them.
+fn like_drawing(wave: Wave, longest: f64, w: u32, h: u32, scale: f32) -> Drawing { bars(wave, longest, w, h, scale) { _at => (AMBER, GRAPH_BACK) } }
+
+/// `shade` says for a time which colour the bar has, and the ground.
+priv fn bars(wave: Wave, seconds: f64, w: u32, h: u32, scale: f32, shade: |f64| -> ([u8; 3], [u8; 3])) -> Drawing {
+    let pitch = std.num.max(std.f32.round(BAR * scale).to_u32(), 2)
+    let thick = pitch - std.num.max(pitch / 3, 1)
+    let peaks = wave.peaks(0.0, seconds, std.num.max(w / pitch, 1).to_u64())
+    let half = h.to_f32() / 2.0
+    // For each column: half of the bar's height, and both colours.
+    let columns: Vec<(f32, [u8; 3], [u8; 3])> = []
+    columns.reserve(w.to_u64())
+    for x in 0..w {
+        let (ink, back) = shade(seconds * x.to_f64() / w.to_f64())
+        let k = (x / pitch).to_u64()
+        let tall = if x % pitch < thick && k < peaks.len() { std.f32.max(std.f32.min(peaks[k], 1.0) * (half - 3.0 * scale), 0.5 * scale) } else { -1.0f32 }
+        columns.push((tall, ink, back))
+    }
+    let bytes = Vec.with_capacity<u8>(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h {
+        let far = std.f32.abs(y.to_f32() + 0.5 - half)
+        for x in 0..w.to_u64() {
+            let (tall, ink, back) = columns[x]
+            let c = if far <= tall { ink } else { back }
+            bytes.push_bytes([c[0], c[1], c[2], 255][..])
+        }
+    }
+    Drawing { w, h, bytes }
+}
+
+/// How loud an effect is over its time.
+fn shape_drawing(e: pulse.Effect, w: u32, h: u32, scale: f32) -> Drawing {
+    let whole = std.f64.max(e.duration(), 0.001)
+    curve(w, h, scale, AMBER) { x => e.level(x * whole) }
+}
+
+/// Its note over its time, with some room around what it goes through.
+fn pitch_drawing(e: pulse.Effect, w: u32, h: u32, scale: f32) -> Drawing {
+    let whole = std.f64.max(e.duration(), 0.001)
+    let (low, high) = (e.note - 6.0, e.note + 6.0)
+    for i in 0..33u32 {
+        let n = e.pitch(whole * i.to_f64() / 32.0)
+        low = std.f64.min(low, n - 2.0)
+        high = std.f64.max(high, n + 2.0)
+    }
+    curve(w, h, scale, BLUE) { x => (e.pitch(x * whole) - low) / (high - low) }
+}
+
+/// A line through what `at` says for 0 to 1, from the bottom to the top.
+priv fn curve(w: u32, h: u32, scale: f32, ink: [u8; 3], at: |f64| -> f64) -> Drawing {
+    let edge = 8.0 * scale
+    let thick = 1.0 * scale
+    let bytes: Vec<u8> = []
+    bytes.reserve(w.to_u64() * h.to_u64() * 4)
+    for _ in 0..w.to_u64() * h.to_u64() { bytes.push_bytes([GRAPH_BACK[0], GRAPH_BACK[1], GRAPH_BACK[2], 255][..]) }
+    let before: Option<f32> = .None
+    let (left, right) = (edge.to_u32(), std.num.max(w, edge.to_u32()) - edge.to_u32())
+    for x in left..right {
+        let part = (x - left).to_f64() / std.num.max(right - left, 1).to_f64()
+        let y = h.to_f32() - edge - std.f64.clamp(at(part), 0.0, 1.0).to_f32() * (h.to_f32() - 2.0 * edge)
+        let last = before ?? y
+        let first = std.f32.max(std.f32.min(y, last) - thick, 0.0).to_u32()
+        let end = std.num.min(std.f32.max(std.f32.max(y, last) + thick, 0.0).to_u32() + 1, h)
+        for row in first..end {
+            let i = (row.to_u64() * w.to_u64() + x.to_u64()) * 4
+            for k in 0..3u64 { bytes[i + k] = ink[k] }
+        }
+        before = .Some(y)
+    }
+    Drawing { w, h, bytes }
+}
+
+/// Times to write below the picture of a sound: as many as there is room for.
+fn axis_times(seconds: f64, width: f32) -> Vec<f64> {
+    let most = std.num.max((width / 70.0).to_u64(), 1)
+    let step = 600.0f64
+    for s in [0.01f64, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0] {
+        if seconds / s <= most.to_f64() {
+            step = s
+            break
+        }
+    }
+    [step * i.to_f64() for i in 0..(seconds * 0.96 / step).to_u64() + 1]
+}

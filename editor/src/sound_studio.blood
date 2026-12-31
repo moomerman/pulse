@@ -1,0 +1,169 @@
+/// What a click or a key does while a sound is open. Nothing here draws, is heard, or touches a file.
+namespace editor
+
+/// The form for a new sound.
+struct NewSound { name: str = "", path: str = "", trouble: str = "" }
+
+/// What the buttons and keys of a sound ask for.
+@derive(Copy, Eq, Show)
+enum SoundDo {
+    PlayOrStop, Silence, Undo, Redo
+    Group(u64), Autoplay
+    // Of a recording.
+    Loop, TrimSilence, EvenOut, FindLoop, ApplyTime(Span)
+    // Of an effect.
+    Tone(u64), Preset(u64), Surprise, Again, Like(u64)
+}
+
+/// What the loop is to play.
+@derive(Copy, Eq, Show)
+enum Listening {
+    Silence
+    /// The sound in front, from its cursor.
+    Whole
+    /// It has been changed: it goes on from where it is.
+    OnFrom(f64)
+    /// One of those that are like it.
+    Like(u64)
+}
+
+/// What is heard, whichever sound is open.
+struct Ears {
+    /// For the loop.
+    ask: Option<Listening> = .None
+    /// An effect is played after each change.
+    autoplay: bool = true
+    /// The version that has been heard, or need not be.
+    rev: u64 = 0
+    /// Where the sound in front is now, if it is playing.
+    at: Option<f64> = .None
+    /// The one that is like it and under the pointer.
+    over: Option<u64> = .None
+    /// How often something has been played.
+    played: u64 = 0
+}
+
+const GROUPS: [str; 3] = ["effects", "music", "ambience"]
+
+/// The sound whose tab is in front.
+fn Editor.sound(e: Editor) -> Option<view SoundDoc> {
+    let i = e.sound_front?
+    if i < e.sounds.len() { .Some(e.sounds[i]) } else { .None }
+}
+
+fn Editor.go_to_sound(mut e: Editor, i: u64) {
+    if i >= e.sounds.len() { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.sound_front = .Some(i)
+    e.ears.rev = e.sounds[i].rev
+}
+
+/// What is heard ends with the tab.
+fn Editor.leave_sound(mut e: Editor) {
+    if e.sound_front is .Some(i) {
+        if i < e.sounds.len() { e.sounds[i].let_go() }
+        e.ears.ask = .Some(.Silence)
+        e.ears.over = .None
+    }
+    e.sound_front = .None
+    e.new_sound = .None
+}
+
+fn Editor.close_sound(mut e: Editor, i: u64) {
+    if i >= e.sounds.len() { return }
+    let front = e.sound_front
+    if front is .Some(_) { e.leave_sound() }
+    let _ = try e.sounds.remove(i)
+    let .Some(f) = front else { return }
+    if e.sounds.is_empty() { e.go_to_tab(.None) } else { e.go_to_sound(if f > i || f == e.sounds.len() { f - 1 } else { f }) }
+}
+
+fn SoundDoc.let_go(mut d: SoundDoc) {
+    if d.held is .Some(_) { d.last = "" }
+    d.held = .None
+}
+
+/// How far from a mark it can be taken hold of, in points.
+priv const REACH: f32 = 8.0
+
+/// The pointer on the picture of the recording.
+fn Editor.point_at_wave(mut e: Editor, ev: ui.InputEvent, now: u64) {
+    let .Some(i) = e.sound_front else { return }
+    if ev.rect.w < 1.0 || ev.rect.h < 1.0 { return }
+    let x = (ev.x / ev.rect.w).to_f64()
+    let at = x * e.sounds[i].seconds()
+    match ev.kind {
+        .Down { .. } => {
+            let mark: Option<Mark> = if e.sounds[i].is_effect() { .None } else { e.sounds[i].mark_at(x, (ev.y / ev.rect.h).to_f64(), (REACH / ev.rect.w).to_f64()) }
+            if mark is .Some(_) {
+                e.sounds[i].last = ""
+                e.sounds[i].held = mark
+                return
+            }
+            let (from, to) = e.sounds[i].file.part(e.sounds[i].seconds())
+            e.sounds[i].cursor = if at <= from || at >= to { .None } else { .Some(at) }
+            e.ears.ask = .Some(.Whole)
+        }
+        .Move => { if e.sounds[i].held is .Some(m) { e.sounds[i].move_mark(m, at, now) } }
+        .Up { .. } | .Cancel => e.sounds[i].let_go()
+        _ => {}
+    }
+}
+
+/// The pointer on one that is like the sound: it is heard when it comes there, and kept with a click.
+fn Editor.point_at_like(mut e: Editor, k: u64, ev: ui.InputEvent, now: u64) {
+    match ev.kind {
+        .Down { .. } => e.do_sound(.Like(k), now)
+        .Move => {
+            if e.ears.over == .Some(k) { return }
+            e.ears.over = .Some(k)
+            e.ears.ask = .Some(.Like(k))
+        }
+        .Leave => { if e.ears.over == .Some(k) { e.ears.over = .None } }
+        _ => {}
+    }
+}
+
+fn Editor.turn_sound(mut e: Editor, k: Knob, place: f32, now: u64) { if e.sound_front is .Some(i) { e.sounds[i].turn_knob(k, k.value_at(place), now) } }
+
+fn Editor.type_time(mut e: Editor, s: Span, move text: str) { if e.sound_front is .Some(i) { e.sounds[i].typed[s.place()] = move text } }
+
+fn Editor.do_sound(mut e: Editor, what: SoundDo, now: u64) {
+    if what == .Autoplay { e.ears.autoplay = !e.ears.autoplay }
+    let .Some(i) = e.sound_front else { return }
+    let rng = std.rand.seeded(now)
+    match what {
+        .PlayOrStop => { e.ears.ask = .Some(if e.ears.at is .Some(_) { .Silence } else { .Whole }) }
+        .Silence => {
+            e.sounds[i].cursor = .None
+            e.ears.ask = .Some(.Silence)
+        }
+        .Undo => e.sounds[i].step_back(now)
+        .Redo => e.sounds[i].step_forward(now)
+        .Group(k) => e.sounds[i].set_group(GROUPS[k], now)
+        .Loop => e.sounds[i].toggle_loop(now)
+        .TrimSilence => e.sounds[i].trim_silence(now)
+        .EvenOut => e.sounds[i].even_out(now)
+        .FindLoop => e.sounds[i].find_loop(now)
+        .ApplyTime(s) => e.sounds[i].apply_time(s, now)
+        .Tone(k) => e.sounds[i].set_tone(pulse.Effect.TONES[k], now)
+        .Preset(k) => e.sounds[i].set_effect(preset(k, mut rng), now)
+        .Surprise => e.sounds[i].set_effect(surprise(mut rng), now)
+        .Again => e.sounds[i].more_like_this()
+        .Like(k) => { if k < e.sounds[i].likes.len() {
+            let other = e.sounds[i].likes[k].effect.clone()
+            e.sounds[i].set_effect(other, now)
+        } }
+        .Autoplay => {}
+    }
+}
+
+/// Once in each turn: whether what has been changed is to be heard now.
+fn Editor.listen_to_changes(mut e: Editor, now: u64) {
+    let (rev, effect, ready) = if e.sound() is .Some(d) { (d.rev, d.is_effect(), d.held is .None && now - std.num.min(d.changed_ns, now) >= SETTLED_NS) } else { return }
+    if rev == e.ears.rev || !ready { return }
+    e.ears.rev = rev
+    if e.ears.ask is .Some(_) { return }
+    if effect { if e.ears.autoplay { e.ears.ask = .Some(.Whole) } } else if e.ears.at is .Some(at) { e.ears.ask = .Some(.OnFrom(at)) }
+}

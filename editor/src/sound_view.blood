@@ -1,0 +1,367 @@
+/// The screens for a sound: one for a recording, and one that makes an effect.
+namespace editor
+
+priv const EDGE: f32 = 16.0
+priv const BETWEEN: f32 = 12.0
+priv const BUTTONS: f32 = 30.0
+priv const AXIS: f32 = 20.0
+/// Of the cards below a recording, and below an effect.
+priv const TIMES: f32 = 92.0
+priv const CURVES: f32 = 252.0
+priv const NOTE: f32 = 18.0
+priv const GRAPH: f32 = 70.0
+/// Of one of those that are like it.
+priv const LIKE: f32 = 46.0
+
+fn sound_id() -> ui.Id { ui.key("root").child("body").child("sound") }
+fn wave_id() -> ui.Id { sound_id().child("wave").child("picture") }
+/// Another one for each sound, or the switches of one would slide to where those of the next are.
+priv fn side_key(d: SoundDoc) -> str { "hearing ${d.name}" }
+fn side_panel_id(d: SoundDoc) -> ui.Id { ui.key("root").child("body").child(side_key(d)).child("panel") }
+fn like_id(d: SoundDoc, k: u64) -> ui.Id { side_panel_id(d).child("likes").index(k / 2).index(k % 2) }
+
+/// Without room for three cards side by side they are below each other.
+priv fn is_narrow(middle: ui.Size) -> bool { middle.w < 660.0 }
+
+/// The rows of buttons to begin an effect with.
+priv fn preset_rows(middle: ui.Size) -> u64 { if middle.w >= 760.0 { 1 } else if middle.w >= 430.0 { 2 } else { 3 } }
+
+/// The picture of the sound, in points.
+fn wave_size(middle: ui.Size, effect: bool) -> ui.Size {
+    let others = if effect { preset_rows(middle).to_f32() * (BUTTONS + BETWEEN) + BUTTONS + CURVES } else { BUTTONS + TIMES }
+    ui.Size { w: std.f32.max(middle.w - 2.0 * EDGE, 24.0), h: std.f32.clamp(middle.h - others - AXIS - NOTE - 2.0 * EDGE - 4.0 * BETWEEN, 90.0, 420.0) }
+}
+
+priv fn card_width(middle: ui.Size) -> f32 {
+    let w = wave_size(middle, true).w
+    if is_narrow(middle) { w } else { (w - 2.0 * BETWEEN) / 3.0 }
+}
+fn graph_size(middle: ui.Size) -> ui.Size { ui.Size { w: std.f32.max(card_width(middle) - 24.0, 24.0), h: GRAPH } }
+fn like_size() -> ui.Size { ui.Size { w: (SIDE - 24.0 - 8.0) / 2.0, h: LIKE } }
+
+/// Shortcuts. A field that is typed in comes first.
+fn sound_keys(mut v: ui.View<Msg>) {
+    v.key(.Space, ui.Mods {}, .Hear(.PlayOrStop))
+    v.key(.Escape, ui.Mods {}, .Hear(.Silence))
+    let mods = ui.Mods { cmd: true }
+    v.key(.Char { ch: 122 }, mods, .Hear(.Undo))
+    v.key(.Char { ch: 121 }, mods, .Hear(.Redo))
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Hear(.Redo))
+}
+
+fn sound_view(e: Editor, d: SoundDoc, shares: Shares, mut v: ui.View<Msg>) {
+    v.scroll("sound", ui.Box { h: .Fill, gap: BETWEEN, style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
+        if d.is_effect() { maker(e, d, shares.middle, mut v) } else { recording(e, d, shares.middle, mut v) }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge4", .Dark)
+        sound_side(e, d, mut v)
+    }
+}
+
+/// A button with a picture, the main one in the accent colour.
+priv fn icon_button(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, lit: bool, label: str, what: SoundDo) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style {
+        bg: .Some(if lit { t.accent } else { t.surface }), hover_bg: .Some(if lit { t.accent } else { t.border }), radius: 6.0
+        border_w: 1.0, border: .Some(t.subtle.with_alpha(if lit { 0.0 } else { 0.25 }))
+    })
+    v.row(key, ui.Box { w: fixed_pt(BUTTONS), h: fixed_pt(BUTTONS), align: .Center, justify: .Center, style: back }) { mut v => icon(e, mut v, "icon", which, if lit { 1.0 } else { 0.75 }) }
+    v.on_click(.Hear(what))
+    v.describe_click_label(label)
+}
+
+priv fn play_button(e: Editor, mut v: ui.View<Msg>) {
+    let on = e.ears.at is .Some(_)
+    icon_button(e, mut v, "play", if on { .Stop } else { .Play }, true, if on { "Stop" } else { "Play" }, .PlayOrStop)
+}
+
+priv fn plain_button(mut v: ui.View<Msg>, key: str, text: str, what: SoundDo) { ui.kit.button(mut v, key, text, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Hear(what)) }
+
+/// `7.2 of 24.0`, with as many digits as one can read while it runs.
+priv fn time_line(e: Editor, d: SoundDoc) -> str {
+    let whole = d.seconds()
+    let at = e.ears.at ?? d.cursor ?? d.at(.From)
+    let digits: u64 = if whole < 10.0 { 2 } else { 1 }
+    "${clock(at, digits)} of ${clock(whole, digits)}"
+}
+
+/// With the minutes, if there are any.
+priv fn clock(x: f64, digits: u64) -> str {
+    if x < 60.0 { return "${fixed(x, digits)} s" }
+    let rest = x - (x / 60.0).to_u64().to_f64() * 60.0
+    "${(x / 60.0).to_u64()}:${if rest < 10.0 { "0" } else { "" }}${fixed(rest, digits)}"
+}
+
+/// The picture of the sound with what is over it.
+priv fn wave(e: Editor, d: SoundDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let size = wave_size(middle, d.is_effect())
+    let whole = std.f64.max(d.seconds(), 0.001)
+    let (w, h) = (size.w, size.h)
+    v.col("wave", ui.Box { w: fixed_pt(w), h: .Hug, gap: 3.0 }) { mut v =>
+        v.stack("picture", ui.Box { w: fixed_pt(w), h: fixed_pt(h), style: v.style(ui.Style { bg: .Some(t.surface), radius: 6.0, clip_children: true }) }) { mut v =>
+            v.image("image", size, e.pictures.wave)
+            if !d.is_effect() {
+                if d.file.loops {
+                    mark(mut v, "loop from", d.at(.LoopFrom) / whole, size, true, d.held == .Some(.LoopFrom))
+                    mark(mut v, "loop to", d.at(.LoopTo) / whole, size, true, d.held == .Some(.LoopTo))
+                }
+                mark(mut v, "from", d.at(.From) / whole, size, false, d.held == .Some(.From))
+                mark(mut v, "to", d.at(.To) / whole, size, false, d.held == .Some(.To))
+            }
+            if d.cursor is .Some(at) { upright(mut v, "cursor", at / whole, size, 1.0, 0.0, h, t.accent.with_alpha(0.7)) }
+            if e.ears.at is .Some(at) { upright(mut v, "now", std.f64.min(at / whole, 1.0), size, 2.0, 0.0, h, ui.Color.from_rgb(0xf87171, 1.0)) }
+        }
+        v.on_input { move ev => if ev.kind is .Down { .. } | .Move | .Up { .. } | .Cancel { .Send(.Wave(ev)) } else { .Pass } }
+        v.stack("axis", ui.Box { w: fixed_pt(w), h: fixed_pt(AXIS - 3.0) }) { mut v =>
+            let times = axis_times(whole, w)
+            for i in 0..times.len() {
+                v.row_ix(i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: (times[i] / whole).to_f32() * w } }) { mut v => words(mut v, "at", time_text(times[i]), 10.5, ui.FACE_MONO, t.subtle) }
+            }
+        }
+    }
+}
+
+/// A line from top to bottom, at a part of the width.
+priv fn upright(mut v: ui.View<Msg>, key: str, at: f64, size: ui.Size, wide: f32, top: f32, tall: f32, color: ui.Color) {
+    let left = std.f32.clamp(at.to_f32() * size.w - wide / 2.0, 0.0, size.w - wide)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top } }) { mut v => v.rect("line", ui.Box { w: fixed_pt(wide), h: fixed_pt(tall), style: v.style(ui.Style { bg: .Some(color), radius: if wide > 3.0 { wide / 2.0 } else { 0.0 } }) }) }
+}
+
+/// The grips of the loop are lower than those of what is played: both can be at one place.
+priv fn mark(mut v: ui.View<Msg>, key: str, at: f64, size: ui.Size, goes_round: bool, held: bool) {
+    let color = if goes_round { ui.Color.from_rgb(0xe2a854, 1.0) } else { ui.Theme.dark().text }
+    upright(mut v, key, at, size, 1.5, 0.0, size.h, color)
+    let tall = std.f32.min(size.h * 0.3, 44.0)
+    upright(mut v, "$key grip", at, size, if held { 9.0 } else { 7.0 }, size.h * (if goes_round { 0.75 } else { 0.25 }) - tall / 2.0, tall, color)
+}
+
+priv fn note(mut v: ui.View<Msg>, d: SoundDoc, text: str) {
+    let t = ui.Theme.dark()
+    v.text_box("note", if d.trouble != "" { d.trouble } else { text }, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if d.trouble != "" { tone_color(.Bad) } else { t.muted }) }))
+}
+
+// A recording.
+
+priv fn recording(e: Editor, d: SoundDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("top", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        play_button(e, mut v)
+        icon_button(e, mut v, "loop", .Loop, d.file.loops, if d.file.loops { "Play it once" } else { "Go round" }, .Loop)
+        if !is_narrow(middle) { words(mut v, "time", time_line(e, d), 12.0, ui.FACE_MONO, t.muted) }
+        v.space()
+        plain_button(mut v, "trim", "Trim silence", .TrimSilence)
+        plain_button(mut v, "even", if is_narrow(middle) { "Even out" } else { "Even out the level" }, .EvenOut)
+        plain_button(mut v, "find", "Find a loop", .FindLoop)
+    }
+    wave(e, d, middle, mut v)
+    cards(mut v, middle) { mut v =>
+        times_card(d, middle, mut v, "keep", "Keep", "From, to", .From, .To, "The rest stays in the file.", true)
+        times_card(d, middle, mut v, "round", "Loop", "From, to", .LoopFrom, .LoopTo, if d.file.loops { "Plays the start once, then goes round." } else { "Off. The button above turns it on." }, d.file.loops)
+        times_card(d, middle, mut v, "fade", "Fade", "In, out", .FadeIn, .FadeOut, "Seconds, when a game starts or stops it.", true)
+    }
+    let file = if d.plain { d.later } else { d.name }
+    note(mut v, d, "Nothing here changes ${d.recording}. The marks are saved beside it, in $file, so a better recording can take its place later.")
+}
+
+priv fn cards(mut v: ui.View<Msg>, middle: ui.Size, body: |mut ui.View<Msg>| -> ()) {
+    if is_narrow(middle) { v.col("cards", ui.Box { gap: BETWEEN }) { mut v => body(mut v) } } else { v.row("cards", ui.Box { h: .Hug, gap: BETWEEN }) { mut v => body(mut v) } }
+}
+
+priv fn card(mut v: ui.View<Msg>, middle: ui.Size, key: str, title: str, tall: f32, body: |mut ui.View<Msg>| -> ()) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(12.0) })
+    v.col(key, ui.Box { w: fixed_pt(card_width(middle)), h: fixed_pt(tall), gap: 8.0, style: back }) { mut v =>
+        head(mut v, "title", title)
+        body(mut v)
+    }
+}
+
+priv fn times_card(d: SoundDoc, middle: ui.Size, mut v: ui.View<Msg>, key: str, title: str, what: str, first: Span, second: Span, why: str, on: bool) {
+    let t = ui.Theme.dark()
+    card(mut v, middle, key, title, TIMES) { mut v =>
+        v.row("times", ui.Box { h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text_box("what", what, fixed_pt(56.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+            for (name, s) in [("first", first), ("second", second)] {
+                if on {
+                    v.field(name, "seconds", d.typed[s.place()], field_spec(mut v, .Fill)) { move text => .Time(s, move text) }
+                    v.on_key(.Enter, ui.Mods {}, .Hear(.ApplyTime(s)))
+                } else { v.text_box(name, "–", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.subtle) })) }
+            }
+        }
+        v.text_box("why", why, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) }))
+    }
+}
+
+// An effect.
+
+priv fn maker(e: Editor, d: SoundDoc, middle: ui.Size, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let rows = preset_rows(middle)
+    let each = (PRESETS.len() + rows) / rows
+    v.col("begin", ui.Box { h: .Hug, gap: BETWEEN }) { mut v =>
+        for r in 0..rows {
+            v.row_ix(r, ui.Box { h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                if r == 0 { words(mut v, "from", "Start from", 12.5, ui.FACE_REGULAR, t.muted) }
+                for i in r * each..std.num.min((r + 1) * each, PRESETS.len()) { plain_button(mut v, PRESETS[i], PRESETS[i], .Preset(i)) }
+                if r + 1 == rows {
+                    v.space()
+                    plain_button(mut v, "surprise", "Surprise me", .Surprise)
+                }
+            }
+        }
+    }
+    v.row("top", ui.Box { h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        play_button(e, mut v)
+        if !is_narrow(middle) { words(mut v, "time", time_line(e, d), 12.0, ui.FACE_MONO, t.muted) }
+        v.space()
+        v.row("auto", ui.Box { w: fixed_pt(236.0), h: .Hug, align: .Center }) { mut v => ui.kit.switch_compact(mut v, "switch", "Play after every change", e.ears.autoplay, .Hear(.Autoplay), .Dark) }
+    }
+    wave(e, d, middle, mut v)
+    let f = d.effect()
+    let graph = graph_size(middle)
+    cards(mut v, middle) { mut v =>
+        card(mut v, middle, "shape", "Shape", CURVES) { mut v =>
+            v.image("graph", graph, e.pictures.shape)
+            for k in [Knob.Rise, .Hold, .Fall, .Punch] { knob(d, mut v, k, card_width(middle) - 24.0) }
+        }
+        card(mut v, middle, "pitch", "Pitch", CURVES) { mut v =>
+            v.image("graph", graph, e.pictures.pitch)
+            for k in [Knob.Note, .Slide, .Jump, .JumpAt] { knob(d, mut v, k, card_width(middle) - 24.0) }
+        }
+        card(mut v, middle, "tone", "Tone", CURVES) { mut v =>
+            let names: Vec<str> = ["${t[0..1].upper()}${t[1..t.len()]}" for t in pulse.Effect.TONES]
+            let chosen = 6u64
+            for i in 0..pulse.Effect.TONES.len() { if pulse.Effect.TONES[i] == f.tone { chosen = i } }
+            for half in 0..2u64 {
+                let part = names[3 * half..3 * half + 3].to_vec()
+                ui.kit.segments(mut v, "tones$half", part, if chosen / 3 == half { chosen % 3 } else { 3 }, card_width(middle) - 24.0, .Dark) { i => .Hear(.Tone(3 * half + i)) }
+            }
+            let knobs: Vec<Knob> = [.LowCut, .HighCut, .Wobble, .WobbleSpeed]
+            // Only this one has a width.
+            if f.tone == "square" { knobs = [.Width, .LowCut, .HighCut, .Wobble, .WobbleSpeed] }
+            for k in knobs { if k != .WobbleSpeed || f.wobble != 0.0 { knob(d, mut v, k, card_width(middle) - 24.0) } }
+        }
+    }
+    note(mut v, d, "${d.name} is ${d.text.len()} bytes of settings. The game makes the samples when it loads.")
+}
+
+/// A slider with its name and what it says, so wide together.
+priv fn knob(d: SoundDoc, mut v: ui.View<Msg>, k: Knob, width: f32) {
+    let t = ui.Theme.dark()
+    v.row(k.name(), ui.Box { h: fixed_pt(22.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("name", k.name(), fixed_pt(68.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+        ui.kit.slider(mut v, "slider", k.name(), k.place(d.file), ui.kit.SliderSpec { width: std.f32.max(width - 68.0 - 58.0 - 12.0, 40.0) }, .Dark) { x => .Turn(k, x) }
+        v.space()
+        words(mut v, "n", k.text(d.file), 11.5, ui.FACE_MONO, t.text)
+    }
+}
+
+// Beside both.
+
+priv fn sound_side(e: Editor, d: SoundDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let inside = SIDE - 24.0
+    v.col(side_key(d), ui.Box { w: fixed_pt(SIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+        v.scroll("panel", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
+            words(mut v, "title", without_ending(base_name(d.name)), 14.0, ui.FACE_SEMIBOLD, t.text)
+            if d.is_effect() { likes(e, d, mut v) } else { v.text_box("about", d.about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) })) }
+            ui.kit.divider_h(mut v, "h1", .Dark)
+            head(mut v, "game", "In the game")
+            for k in [Knob.Volume, .Vary] { knob(d, mut v, k, inside) }
+            let chosen = 0u64
+            for i in 0..GROUPS.len() { if GROUPS[i] == d.file.group { chosen = i } }
+            ui.kit.segments(mut v, "group", ["Effects", "Music", "Ambience"], chosen, inside, .Dark) { i => .Hear(.Group(i)) }
+            ui.kit.divider_h(mut v, "h2", .Dark)
+            v.row("code head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                head(mut v, "title", "In your game")
+                v.space()
+                ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .CopyCode)
+            }
+            let code = d.code()
+            v.col("code", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0, pad: ui.Insets.all(8.0) }) }) { mut v =>
+                for i in 0..code.len() { v.item_styled(i, code[i], v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(if code[i].starts_with("//") { t.subtle } else { t.text }) })) }
+            }
+        }
+    }
+}
+
+priv fn likes(e: Editor, d: SoundDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.row("more", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        head(mut v, "title", "More like this")
+        v.space()
+        plain_button(mut v, "again", "Again", .Again)
+    }
+    let size = like_size()
+    v.col("likes", ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+        for r in 0..(d.likes.len() + 1) / 2 {
+            v.row_ix(r, ui.Box { h: .Hug, gap: 8.0 }) { mut v =>
+                for k in 2 * r..std.num.min(2 * r + 2, d.likes.len()) {
+                    let lit = e.ears.over == .Some(k)
+                    let back = v.style(ui.Style { bg: .Some(t.bg), radius: 5.0, clip_children: true, border_w: 1.5, border: .Some(if lit { t.accent } else { t.border }) })
+                    v.col_ix(k % 2, ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), align: .Center, justify: .Center, style: back }) { mut v =>
+                        let id = if k < e.pictures.likes.len() { e.pictures.likes[k] } else { ui.ImageId.none() }
+                        v.image("image", ui.Size { w: size.w - 8.0, h: size.h - 8.0 }, id)
+                    }
+                    v.on_input { move ev => if ev.kind is .Down { .. } | .Move | .Leave { .Send(.OverLike(k, ev)) } else { .Pass } }
+                }
+            }
+        }
+    }
+    words(mut v, "how", "Point to hear one, click to keep it.", 11.5, ui.FACE_REGULAR, t.muted)
+    v.row("far", ui.Box { h: fixed_pt(22.0), gap: 6.0, align: .Center }) { mut v =>
+        v.text_box("name", "Change", fixed_pt(68.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+        ui.kit.slider(mut v, "slider", "Change", d.how_far, ui.kit.SliderSpec { width: 150.0 }, .Dark) { x => .HowFar(x) }
+        v.space()
+        words(mut v, "n", far_words(d.how_far), 11.5, ui.FACE_MONO, t.text)
+    }
+}
+
+// In the list on the left.
+
+fn new_sound_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("sounds").child("new").child("name") }
+
+fn sound_list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("sounds", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Sounds", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            small_button(e, mut v, "plus", if e.new_sound is .Some(_) { .Close } else { .Plus }, "New sound", .PlusSound)
+        }
+        if e.new_sound is .Some(n) { new_sound_form(n, mut v) }
+        if e.sound_items.is_empty() { v.text_box("none", "This project has no sounds yet. The plus makes one.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+        for i in 0..e.sound_items.len() {
+            let item = e.sound_items[i]
+            let lit = e.sound() is .Some(d) && d.name == item.name
+            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", if item.made { .Wave } else { .Speaker }, 0.7) }
+                v.text_box("name", base_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
+                words(mut v, "note", if item.problem == "" { item.note } else { "broken" }, 11.0, ui.FACE_REGULAR, t.subtle)
+            }
+            v.on_click(.Open(item.name.clone()))
+            v.describe_click_label("Open ${item.name}")
+        }
+    }
+}
+
+priv fn new_sound_form(n: NewSound, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let back = v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
+    v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: back }) { mut v =>
+        v.field("name", "Name", n.name, field_spec(mut v, .Fill)) { move s => .NewSoundName(move s) }
+        v.on_key(.Enter, ui.Mods {}, .CreateSound)
+        v.on_key(.Escape, ui.Mods {}, .PlusSound)
+        ui.kit.button(mut v, "create", "Make an effect", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .CreateSound)
+        ui.kit.divider_h(mut v, "or", .Dark)
+        words(mut v, "from", "Or from a recording", 12.0, ui.FACE_REGULAR, t.muted)
+        ui.kit.button(mut v, "choose", "Choose a file…", ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, .ChooseSound)
+        v.field("path", "or paste its path", n.path, field_spec(mut v, .Fill)) { move s => .SoundPath(move s) }
+        v.on_key(.Enter, ui.Mods {}, .TakeSoundPath)
+        v.on_key(.Escape, ui.Mods {}, .PlusSound)
+        if n.trouble != "" { v.text_box("why", n.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) })) }
+    }
+}

@@ -24,18 +24,23 @@ struct Workshop {
     source: str = ""
     made: str = ""
     beside: str = ""
+    /// The same for the sound in front.
+    wave: str = ""
+    likes: str = ""
+    bench: Bench = Bench {}
     began: u64 = 0
 }
 
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns() } }
 
-fn Workshop.close(move w: Workshop) needs { std.sys.Process } {
-    let Workshop { chooser, .. } = move w
+fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
+    let Workshop { chooser, bench, .. } = move w
+    Bench.close(move bench)
     if move chooser is .Some(c) { c.close() }
 }
 
 /// Does what has been asked for, and saves. True if the window has to be drawn again.
-fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost } {
+fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, ui.WindowHost, pulse.Offscreen } {
     let new = w.turn_import(mut e)
     if e.to_clipboard.take() is .Some(text) { let _ = window.clipboard_write(text) }
     let made = new
@@ -52,7 +57,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     }
     for name in e.wanted {
         new = true
-        try { w.add_tab(mut e, w.library.open(name)?) } catch { NoDoc { why } => { e.refused = "$name: $why" } }
+        try { if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
     }
     e.wanted.clear()
     for i in 0..e.docs.len() {
@@ -64,6 +69,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     if w.library.look(made) {
         new = true
         e.items = w.library.items.clone()
+        e.sound_items = w.library.sounds.clone()
     }
     if looked != w.library.looked {
         for i in 0..e.docs.len() {
@@ -73,6 +79,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
             if e.docs[i].rev != rev { new = true }
         }
     }
+    if w.turn_sounds(mut e, looked != w.library.looked) { new = true }
     e.seconds = (std.perf.now_ns() - w.began).to_f64() / 1.0e9
     let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else if e.import_front && e.importing is .Some(i) { i.shown(e.seconds).to_u64() } else { 0 }
     if k != w.previewed {
@@ -90,9 +97,10 @@ priv fn Workshop.add_tab(mut w: Workshop, mut e: Editor, move d: Doc) needs { st
 }
 
 /// The part of a sprite from a picture. True if the window has to be drawn again.
-priv fn Workshop.turn_import(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn Workshop.turn_import(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, pulse.Offscreen } {
     let new = false
     let asked = std.mem.replace(mut e.choosing, false)
+    let for_sound = std.mem.replace(mut e.choosing_sound, false)
     let kept: Option<Chooser> = match move w.chooser.take() {
         // Another click while it is open does nothing.
         .Some(c) => match move c.turn() {
@@ -114,8 +122,8 @@ priv fn Workshop.turn_import(mut w: Workshop, mut e: Editor) -> bool needs { std
             }
         }
         .None => {
-            let c: Option<Chooser> = if asked { Chooser.start("Choose a picture for a sprite", "public.image", PICTURE_ENDINGS) } else { .None }
-            if asked && c is .None {
+            let c: Option<Chooser> = if asked { Chooser.start("Choose a picture for a sprite", "public.image", PICTURE_ENDINGS) } else if for_sound { Chooser.start("Choose a recording", "public.audio", SOUND_ENDINGS) } else { .None }
+            if (asked || for_sound) && c is .None {
                 e.say_no_chooser()
                 new = true
             }
@@ -126,14 +134,14 @@ priv fn Workshop.turn_import(mut w: Workshop, mut e: Editor) -> bool needs { std
     if e.wanted_picture.take() is .Some(typed) {
         new = true
         let path = whole_path(typed, std.sys.Env.var("HOME") ?? "/", w.library.folder)
-        try {
+        if is_foreign_sound(path) { try { w.take_recording(mut e, path)? } catch { NoDoc { why } => e.complain(why) } } else { try {
             let p = read_picture(path)?
             let i = Import.new(base_name(path), w.library.free_name(plain_name(path)), move p, w.library.inks())
             w.imports += 1
             e.refused = ""
             e.importing = .Some(move i)
             e.go_to_import()
-        } catch { NoDoc { why } => e.complain(why) }
+        } catch { NoDoc { why } => e.complain(why) } }
     }
     if e.importing.take() is .Some(i) {
         if i.work() { new = true }
@@ -157,7 +165,7 @@ priv fn Workshop.turn_import(mut w: Workshop, mut e: Editor) -> bool needs { std
 
 /// Beside the form, if it is there.
 priv fn Editor.complain(mut e: Editor, why: str) {
-    if e.new_sprite.take() is .Some(n) { e.new_sprite = .Some(NewSprite { trouble: why.clone(), ..n }) } else { e.refused = why.clone() }
+    if e.new_sprite.take() is .Some(n) { e.new_sprite = .Some(NewSprite { trouble: why.clone(), ..n }) } else if e.new_sound.take() is .Some(n) { e.new_sound = .Some(NewSound { trouble: why.clone(), ..n }) } else { e.refused = why.clone() }
 }
 
 priv fn Editor.say_no_chooser(mut e: Editor) { e.complain("This system has no window to choose a file (zenity or kdialog). Paste its path instead.") }
@@ -169,6 +177,7 @@ fn Workshop.paint(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle:
     }
     w.paint_items(mut e, mut window)
     if e.import_front { w.paint_import(mut e, mut window, middle) }
+    w.paint_sound(mut e, mut window, middle)
     let .Some(i) = e.front else { return }
     let of = Seen { name: e.docs[i].name.clone(), rev: e.docs[i].rev }
     if w.inks_of != of && e.docs[i].stroke is .None {

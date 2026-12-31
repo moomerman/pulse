@@ -11,15 +11,21 @@ enum Action {
     Up(ui.KeyIn, ui.Mods)
     /// Writes in the field that has the keyboard.
     Write(str)
-    /// The tab of the game, or of a sprite, which is opened if it is not yet.
+    /// The tab of the game, or of a sprite or sound, which is opened if it is not yet.
     Tab(Option<str>)
     NewSprite { name: str, side: u32 }
     Import(str)
     Setting(Setting)
     AddImport
+    NewSound(str)
+    Hear(SoundDo)
+    /// A slider of the sound in front, and what it is to say.
+    Turn(Knob, f64)
+    /// An end of what is played or goes round, in seconds.
+    Mark(Mark, f64)
     Do(Do)
     Size { w: str, h: str }
-    /// In the game's points, or in pixels of the sprite in front.
+    /// In the game's points, in pixels of the sprite in front, or in seconds of the sound and from 0 to 1 down.
     Move { x: f32, y: f32 }
     Button { down: bool, right: bool = false }
     /// Steps of a wheel, positive away from the user.
@@ -58,11 +64,21 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   down KEY, up KEY, tap KEY      a, 1, space, enter, tab, escape, backspace, delete, left, right, up, down, f1 to f12;
                                  with cmd+, ctrl+, alt+ or shift+ before it
   write TEXT                     in the field that has the keyboard
-  move X Y, click X Y            in the game's points, or in pixels of the sprite in front, from 0
+  move X Y, click X Y            in the game's points, or in pixels of the sprite in front, from 0; on a sound X is seconds,
+                                 and Y goes from 0 to 1
   press [right], release [right] the left button, or the right one
-  open NAME, game                the tab of a sprite or a picture, such as bee.sprite, and of the game
+  open NAME, game                the tab of a sprite, a picture or a sound, such as bee.sprite, and of the game
   new NAME [N]                   a new sprite of N by N pixels, 16 without N
-  import PATH                    makes a sprite from a picture; then, as often as you like:
+  effect NAME                    a new sound that is made
+  listen, silence, loop          plays the sound in front or stops it, ends all of it, and lets it go round or not
+  start pickup|jump|laser|hit|explosion|power-up|blip|step|surprise
+                                 begins the effect in front anew
+  tone NAME, like N, again       its tone, one of the 8 that are like it, from 0, and 8 others
+  turn NAME X                    a slider: volume, vary-pitch, rise, hold, fall, punch, note, slide, jump, jump-at, width,
+                                 low-cut, high-cut, wobble, how-fast
+  mark from|to|loop-from|loop-to SECONDS
+  trim-silence, even-out, find-loop
+  import PATH                    takes in a recording, or makes a sprite from a picture; then, as often as you like:
   sheet C R, one                 its columns and rows, or one frame
   pixels N, colours N            of the longer side, and at most; 0 leaves them as they are
   reach N, paper RRGGBB, keep    how much background goes, from 0 to 100, which colour, and none
@@ -112,6 +128,25 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 let .Some(ink) = Ink.from_hex(words[1]) else { fail BadScript { why: "--do: \"${words[1]}\" is no colour" } }
                 out.push(.Do(.Ink(ink)))
             }
+            "effect" if n == 2 => out.push(.NewSound(words[1].clone()))
+            "listen" if n == 1 => out.push(.Hear(.PlayOrStop))
+            "silence" if n == 1 => out.push(.Hear(.Silence))
+            "loop" if n == 1 => out.push(.Hear(.Loop))
+            "trim-silence" if n == 1 => out.push(.Hear(.TrimSilence))
+            "even-out" if n == 1 => out.push(.Hear(.EvenOut))
+            "find-loop" if n == 1 => out.push(.Hear(.FindLoop))
+            "again" if n == 1 => out.push(.Hear(.Again))
+            "like" if n == 2 => out.push(.Hear(.Like(count(words[1])?)))
+            "start" if n == 2 => out.push(.Hear(if words[1] == "surprise" { .Surprise } else { .Preset(one_of([p.lower().replace(" ", "-") for p in PRESETS], words[1])?) }))
+            "tone" if n == 2 => out.push(.Hear(.Tone(one_of([t.clone() for t in pulse.Effect.TONES], words[1])?)))
+            "turn" if n == 3 => {
+                let .Some(knob) = knob_named(words[1]) else { fail BadScript { why: "--do: a sound has no slider \"${words[1]}\"" } }
+                out.push(.Turn(knob, number(words[2])?.to_f64()))
+            }
+            "mark" if n == 3 => {
+                let marks: [Mark; 4] = [.From, .To, .LoopFrom, .LoopTo]
+                out.push(.Mark(marks[one_of(["from", "to", "loop-from", "loop-to"], words[1])?], std.num.parse_f64(words[2]) catch { _ => fail BadScript { why: "--do: \"${words[2]}\" is no number" } }))
+            }
             "import" if n >= 2 => out.push(.Import(raw.trim()["import".len()..raw.trim().len()].trim()))
             "sheet" if n == 3 => {
                 out.push(.Setting(.Sheet(true)))
@@ -155,6 +190,11 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
         }
     }
     out
+}
+
+priv fn one_of(names: Vec<str>, name: str) -> u64 fails { BadScript } {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    fail BadScript { why: "--do: \"$name\" is none of ${std.text.join(names.clone(), ", ")}" }
 }
 
 priv fn is_on(s: str) -> bool fails { BadScript } { if s == "on" { true } else if s == "off" { false } else { fail BadScript { why: "--do: \"$s\" is neither on nor off" } } }

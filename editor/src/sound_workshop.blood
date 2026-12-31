@@ -1,0 +1,104 @@
+/// The part of a turn that sounds need: files, the speaker, and images for the window.
+namespace editor
+
+/// Does what has been asked for, saves, and plays. True if the window has to be drawn again. `looked` if it is time to look at files.
+fn Workshop.turn_sounds(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs, std.sys.Process, pulse.Offscreen } {
+    let new = false
+    let now = std.perf.now_ns()
+    if std.mem.replace(mut e.creating_sound, false) {
+        new = true
+        if e.new_sound.take() is .Some(form) {
+            try {
+                let d = create_sound(w.library, form.name, 0, now)?
+                w.add_sound(mut e, move d)
+                e.ears.ask = .Some(.Whole)
+            } catch { NoDoc { why } => { e.new_sound = .Some(NewSound { trouble: why, ..form }) } }
+        }
+    }
+    for i in 0..e.sounds.len() {
+        let before = (e.sounds[i].saves, e.sounds[i].trouble.clone())
+        save_sound(w.library, mut e.sounds[i], now)
+        if before != (e.sounds[i].saves, e.sounds[i].trouble.clone()) { new = true }
+    }
+    if looked {
+        for i in 0..e.sounds.len() {
+            let rev = e.sounds[i].rev
+            follow_sound(w.library, mut e.sounds[i])
+            if e.sounds[i].rev != rev { new = true }
+        }
+    }
+    e.listen_to_changes(now)
+    let was = e.ears.at
+    if e.ears.ask.take() is .Some(what) { w.play(mut e, what, now) }
+    let _ = w.bench.turn(now)
+    e.ears.at = if e.sound() is .Some(d) { w.bench.place(d.name, now) } else { .None }
+    e.ears.played = w.bench.played
+    new || was != e.ears.at
+}
+
+fn Workshop.add_sound(mut w: Workshop, mut e: Editor, move d: SoundDoc) {
+    e.refused = ""
+    e.sounds.push(move d)
+    e.go_to_sound(e.sounds.len() - 1)
+}
+
+/// A recording from outside, or one of the assets.
+fn Workshop.take_recording(mut w: Workshop, mut e: Editor, path: str) needs { std.sys.Fs, std.sys.Process, pulse.Offscreen } fails { NoDoc } {
+    let name = import_sound(w.library, path)?
+    for i in 0..e.sounds.len() { if e.sounds[i].name == name {
+        e.go_to_sound(i)
+        return
+    } }
+    w.add_sound(mut e, open_sound(w.library, name)?)
+}
+
+priv fn Workshop.play(mut w: Workshop, mut e: Editor, what: Listening, now: u64) needs { pulse.Offscreen } {
+    if what == .Silence || e.sound() is .None {
+        w.bench.stop()
+        return
+    }
+    let .Some(d) = e.sound() else { return }
+    match what {
+        .Whole => w.bench.play(d.name, d.file, d.seconds(), d.bytes, d.cursor, now)
+        .OnFrom(at) => w.bench.play(d.name, d.file, d.seconds(), d.bytes, .Some(at), now)
+        .Like(k) => { if k < d.likes.len() {
+            let effect = d.likes[k].effect.clone()
+            let seconds = effect.duration()
+            w.bench.play("", pulse.SoundFile { effect: .Some(move effect), ..d.file.clone() }, seconds, [], .None, now)
+        } }
+        .Silence => {}
+    }
+}
+
+priv fn put_drawing(mut window: ui.Window, id: ui.ImageId, d: Drawing) -> ui.ImageId needs { ui.WindowHost } { window.replace_image(id, d.bytes, d.w.to_u64(), d.h.to_u64()) }
+
+priv fn pixels(points: f32, scale: f32) -> u32 { std.num.max(std.f32.round(points * scale).to_u32(), 1) }
+
+/// Brings the images of the sound in front up to what is to be drawn.
+fn Workshop.paint_sound(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) needs { ui.WindowHost } {
+    let .Some(i) = e.sound_front else { return }
+    let d = e.sounds[i]
+    let scale = e.scale
+    let size = wave_size(middle, d.is_effect())
+    let what = "${d.name} ${d.rev} ${size.w} ${size.h} $scale"
+    if w.wave != what {
+        w.wave = move what
+        e.pictures.wave = put_drawing(mut window, e.pictures.wave, wave_drawing(d, pixels(size.w, scale), pixels(size.h, scale), scale))
+        if d.file.effect is .Some(f) {
+            let g = graph_size(middle)
+            e.pictures.shape = put_drawing(mut window, e.pictures.shape, shape_drawing(f, pixels(g.w, scale), pixels(g.h, scale), scale))
+            e.pictures.pitch = put_drawing(mut window, e.pictures.pitch, pitch_drawing(f, pixels(g.w, scale), pixels(g.h, scale), scale))
+        }
+    }
+    let others = "${d.name} ${d.round} $scale"
+    if !d.is_effect() || w.likes == others { return }
+    w.likes = move others
+    let longest = 0.05f64
+    for l in d.likes { longest = std.f64.max(longest, l.wave.seconds()) }
+    let g = like_size()
+    for k in 0..d.likes.len() {
+        let id = if k < e.pictures.likes.len() { e.pictures.likes[k] } else { ui.ImageId.none() }
+        let made = put_drawing(mut window, id, like_drawing(d.likes[k].wave, longest, pixels(g.w - 8.0, scale), pixels(g.h - 8.0, scale), scale))
+        if k < e.pictures.likes.len() { e.pictures.likes[k] = made } else { e.pictures.likes.push(made) }
+    }
+}
