@@ -17,7 +17,7 @@
         { "kind": "text", "text": "Daylight to spare", "at": { "x": -154, "y": 40 }, "align": "left", "size": 22, "color": "#8a5a40" },
         { "kind": "text", "name": "spare", "text": "0:24", "at": { "x": 154, "y": 40 }, "align": "right", "size": 24 },
         { "kind": "text", "name": "new best", "text": "A new best!", "at": { "x": 154, "y": 72 }, "align": "right", "size": 22, "color": "#d12f2e" },
-        { "kind": "button", "name": "leave", "text": "Leave", "at": { "x": -84, "y": 124 }, "w": 142, "h": 48, "open": "title" },
+        { "kind": "button", "name": "places", "text": "Places", "at": { "x": -84, "y": 124 }, "w": 142, "h": 48, "open": "places" },
         { "kind": "button", "name": "again", "text": "Again", "at": { "x": 84, "y": 124 }, "w": 142, "h": 48, "first": true, "open": "play", "say": "begin" }
     ]
 }

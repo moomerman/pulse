@@ -6,12 +6,24 @@ namespace windfall
 
 /// The files in assets/ that the game needs.
 pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "village.scene" }, .{ name: "title.screen" }, .{ name: "done.screen" }
-    .{ name: "pick.sound" }, .{ name: "land.sound" }, .{ name: "honk.sound" }, .{ name: "home.sound" }, .{ name: "lost.sound" }, .{ name: "evening.sound" }
+    .{ name: "village.scene" }, .{ name: "orchard.scene" }, .{ name: "old_wall.scene" }, .{ name: "title.screen" }, .{ name: "done.screen" }
+    .{ name: "pick.sound" }, .{ name: "land.sound" }, .{ name: "honk.sound" }, .{ name: "home.sound" }, .{ name: "lost.sound" }, .{ name: "evening.sound" }, .{ name: "star.sound" }
+    .{ name: "title.song" }, .{ name: "day.song" }, .{ name: "dusk.song" }
 ]
 
+/// As the buttons of places.screen call them. Each has a scene of its own.
+const PLACES: [str; 3] = ["village", "orchard", "old wall"]
+/// The last place opens with so many stars from the others.
+const LAST: u64 = 2
+const STARS_FOR_THE_LAST: u64 = 6
+/// The music hurries when less than this part of the day is left.
+const DUSK: f32 = 0.25
+/// Seconds from one star to the next, when a day is done.
+const STAR_AFTER_STAR: f64 = 0.45
+
 pub struct Windfall {
-    village: pulse.Scene
+    /// One for each of PLACES.
+    scenes: Vec<pulse.Scene>
     pub screens: pulse.Screens
     sounds: Sounds
     /// For a touch screen.
@@ -20,34 +32,50 @@ pub struct Windfall {
 }
 
 @derive(Copy)
-struct Sounds { pick: pulse.Sound, land: pulse.Sound, honk: pulse.Sound, home: pulse.Sound, lost: pulse.Sound, evening: pulse.Sound }
+struct Sounds { pick: pulse.Sound, land: pulse.Sound, honk: pulse.Sound, home: pulse.Sound, lost: pulse.Sound, evening: pulse.Sound, star: pulse.Sound, title_song: pulse.Sound, day_song: pulse.Sound, dusk_song: pulse.Sound }
 
 /// A new field needs a default, or a state that was saved before it was there cannot be loaded.
 @derive(Eq, Show, std.Json)
 pub struct State {
     pub screens: pulse.ScreensState = pulse.ScreensState {}
     pub day: Day = Day {}
-    /// The most apples in a day, ever.
-    pub best: u64 = 0
+    /// Which of PLACES the day is in.
+    pub place: u64 = 0
+    /// The most apples in a day, ever, for each place.
+    pub bests: Vec<u64> = []
     /// Whether that was the last one.
     pub is_best: bool = false
+    /// Whether it has opened the last place.
+    pub opened: bool = false
+    /// When the day ended, by `time`, and how many of its stars have appeared since.
+    pub ended: f64 = 0.0
+    pub appeared: u64 = 0
     /// For what moves in the picture. It stands still in a pause.
     pub time: f64 = 0.0
 }
 
 pub fn Windfall.new(mut assets: pulse.Assets) -> Windfall fails { pulse.Error } {
-    let village = assets.scene("village.scene")?
-    village.need(["ground", "gardener", "basket", "crate"])?
-    let day = Day.new(village, 1)
+    let scenes: Vec<pulse.Scene> = []
+    for name in ["village.scene", "orchard.scene", "old_wall.scene"] {
+        let scene = assets.scene(name)?
+        scene.need(["ground", "gardener", "basket", "crate"])?
+        scenes.push(move scene)
+    }
+    let day = Day.new(scenes[0], 1)
+    // Before there were other places, a best day was one in the village.
+    let before = assets.kept.number("best") ?? 0.0
+    let bests: Vec<u64> = [(assets.kept.number("best $p") ?? (if p == "village" { before } else { 0.0 })).to_u64() for p in PLACES]
     let g = Windfall {
-        village: move village, screens: assets.screens("title.screen")?
+        scenes: move scenes, screens: assets.screens("title.screen")?
         sounds: Sounds {
             pick: assets.sound("pick.sound")?, land: assets.sound("land.sound")?, honk: assets.sound("honk.sound")?
-            home: assets.sound("home.sound")?, lost: assets.sound("lost.sound")?, evening: assets.sound("evening.sound")?
+            home: assets.sound("home.sound")?, lost: assets.sound("lost.sound")?, evening: assets.sound("evening.sound")?, star: assets.sound("star.sound")?
+            title_song: assets.song("title.song")?, day_song: assets.song("day.song")?, dusk_song: assets.song("dusk.song")?
         }
-        stick: pulse.TouchStick.new(), state: State { day: move day, best: (assets.kept.number("best") ?? 0.0).to_u64() }
+        stick: pulse.TouchStick.new(), state: State { day: move day, bests: move bests }
     }
-    g.screens.need(["best", "basket", "carried", "home", "sun", "verdict", "star 1", "star 2", "star 3", "brought", "lost", "spare", "new best"])?
+    g.screens.need(["stars", "basket", "carried", "home", "sun", "verdict", "star 1", "star 2", "star 3", "brought", "lost", "spare", "new best"])?
+    for p in PLACES { g.screens.need([p.clone(), "$p picture", "$p best", "$p star 1", "$p star 2", "$p star 3"])? }
     g.arrange()
     g
 }
@@ -56,33 +84,71 @@ pub fn Windfall.save(g: Windfall) -> str { std.json.encode(State { screens: g.sc
 pub fn Windfall.load(mut g: Windfall, text: str) fails { std.json.Bad } {
     g.state = std.json.decode<State>(text)?
     g.screens.restore(g.state.screens)
-    g.state.day.meet(g.village)
+    // It may have been saved when there were fewer places.
+    while g.state.bests.len() < PLACES.len() { g.state.bests.push(0) }
+    g.state.place = std.num.min(g.state.place, LAST)
+    g.state.day.meet(g.scenes[g.state.place])
     g.arrange()
     g.write_down()
 }
 
+/// Where the day is.
+fn Windfall.scene(g: Windfall) -> view pulse.Scene { g.scenes[g.state.place] }
+
+/// All that the best days have earned.
+fn Windfall.stars(g: Windfall) -> u64 {
+    let n = 0u64
+    for i in 0..PLACES.len() { n += g.stars_at(i) }
+    n
+}
+fn Windfall.stars_at(g: Windfall, i: u64) -> u64 { stars_for(g.state.bests[i], apples_in(g.scenes[i])) }
+fn Windfall.is_last_open(g: Windfall) -> bool { g.stars() >= STARS_FOR_THE_LAST }
+
 fn Windfall.begin(mut g: Windfall) {
     // Every day has other geese.
-    g.state.day = Day.new(g.village, g.state.day.luck + 1 + (g.state.time * 1000.0).to_u64())
+    g.state.day = Day.new(g.scenes[g.state.place], g.state.day.luck + 1 + (g.state.time * 1000.0).to_u64())
 }
 
 pub fn Windfall.update(mut g: Windfall, mut w: pulse.Window, dt: f32) {
     g.screens.update(mut w)
+    for i in 0..PLACES.len() { if g.screens.said(PLACES[i]) {
+        g.state.place = i
+        g.begin()
+    } }
     if g.screens.said("begin") { g.begin() }
     if g.screens.is_playing() { g.play(mut w, dt) } else { g.stick = pulse.TouchStick.new() }
     // Only a pause stops the ducks and the pond.
     let waits = g.screens.is_open("play") && g.screens.top() != "play" && g.screens.top() != "done"
     if !waits { g.state.time += dt.to_f64() }
+    if g.screens.top() == "done" && g.state.appeared < g.state.day.stars() && g.state.time - g.state.ended >= STAR_AFTER_STAR * (g.state.appeared + 1).to_f64() {
+        w.sounds.play(g.sounds.star, pitch: 2.0 * g.state.appeared.to_f32())
+        g.state.appeared += 1
+    }
     g.arrange()
     g.write_down()
-    if !waits && !g.screens.has_scene() { w.sounds.scene(g.village, g.gardener()) }
+    if !waits && !g.screens.has_scene() { w.sounds.scene(g.scene(), g.gardener()) }
+    let in_a_day = g.screens.is_open("play") && !g.state.day.is_over()
+    w.sounds.music(if !in_a_day { g.sounds.title_song } else if g.state.day.left < DAY * DUSK { g.sounds.dusk_song } else { g.sounds.day_song })
 }
 
 /// Puts the numbers on the screens.
 fn Windfall.write_down(mut g: Windfall) {
     let d = g.state.day.clone()
     let (carried, home, all) = (d.carried(), d.home(), d.apples.len())
-    g.screens.set_text("best", if g.state.best > 0 { "Best day: ${g.state.best} apples" } else { "" })
+    let stars = g.stars()
+    g.screens.set_text("stars", if stars > 0 { "$stars of ${3 * PLACES.len()} stars" } else { "" })
+    let is_shut = !g.is_last_open()
+    for i in 0..PLACES.len() {
+        let (p, best, won) = (PLACES[i].clone(), g.state.bests[i], g.stars_at(i))
+        let shut = i == LAST && is_shut
+        g.screens.edit(p) { mut b => b.off = shut }
+        g.screens.edit("$p picture") { mut b => b.play = if shut { "$p shut" } else { p.clone() } }
+        g.screens.set_text("$p best", if shut { "Opens with $STARS_FOR_THE_LAST stars" } else if best > 0 { "Best day: $best of ${apples_in(g.scenes[i])}" } else { "Not tried yet" })
+        for k in 1..4u64 { g.screens.edit("$p star $k") { mut b => {
+            b.play = if won >= k { "won" } else { "missed" }
+            b.hidden = shut
+        } } }
+    }
     g.screens.edit("basket") { mut p => p.play = "$carried" }
     g.screens.edit("carried") { mut p => {
         p.text = "$carried"
@@ -92,13 +158,17 @@ fn Windfall.write_down(mut g: Windfall) {
     g.screens.set_value("sun", 1.0 - d.left / DAY)
 
     g.screens.set_text("verdict", if home == all { "Home before dark!" } else { "It is dark" })
-    for i in 1..4u64 { g.screens.edit("star $i") { mut p => p.play = if d.stars() >= i { "won" } else { "missed" } } }
+    let appeared = g.state.appeared
+    for i in 1..4u64 { g.screens.edit("star $i") { mut p => p.play = if appeared >= i { "won" } else { "missed" } } }
     g.screens.set_text("brought", "$home of $all")
     g.screens.set_text("lost", "${d.lost}")
     let seconds = d.left.to_u64()
     g.screens.set_text("spare", "${seconds / 60}:${if seconds % 60 < 10 { "0" } else { "" }}${seconds % 60}")
-    let is_best = g.state.is_best
-    g.screens.edit("new best") { mut p => p.hidden = !is_best }
+    let (is_best, opened) = (g.state.is_best, g.state.opened)
+    g.screens.edit("new best") { mut p => {
+        p.hidden = !is_best
+        p.text = if opened { "The old wall is open!" } else { "A new best!" }
+    } }
 }
 
 /// Where keys, a stick or a thumb push the gardener.
@@ -118,7 +188,7 @@ fn Windfall.way(mut g: Windfall, w: pulse.Window) -> pulse.Vec2 {
 fn Windfall.play(mut g: Windfall, mut w: pulse.Window, dt: f32) {
     let way = g.way(w)
     g.state.day.gentle = g.screens.is_on("gentle geese")
-    let news = g.state.day.update(g.village, way, dt)
+    let news = g.state.day.update(g.scenes[g.state.place], way, dt)
     let here = g.gardener()
     let sounds = g.sounds
     for what in news {
@@ -132,9 +202,14 @@ fn Windfall.play(mut g: Windfall, mut w: pulse.Window, dt: f32) {
     }
     if g.state.day.is_over() {
         let home = g.state.day.home()
-        g.state.is_best = home > g.state.best
-        g.state.best = std.num.max(g.state.best, home)
-        w.kept.set_number("best", g.state.best.to_f64())
+        let i = g.state.place
+        let was_open = g.is_last_open()
+        g.state.is_best = home > g.state.bests[i]
+        g.state.bests[i] = std.num.max(g.state.bests[i], home)
+        g.state.opened = !was_open && g.is_last_open()
+        g.state.ended = g.state.time
+        g.state.appeared = 0
+        w.kept.set_number("best ${PLACES[i]}", g.state.bests[i].to_f64())
         g.screens.go("done")
         w.sounds.play(sounds.evening)
     }
@@ -143,14 +218,15 @@ fn Windfall.play(mut g: Windfall, mut w: pulse.Window, dt: f32) {
 fn loudness(at: pulse.Vec2, from: pulse.Vec2) -> f32 { std.f32.clamp(1.2 - at.distance(from) / 700.0, 0.15, 1.0) }
 fn side_of(at: pulse.Vec2, from: pulse.Vec2) -> f32 { std.f32.clamp((at.x - from.x) / 500.0, -0.7, 0.7) }
 
-fn Windfall.gardener(g: Windfall) -> pulse.Vec2 { place_of(g.village, "gardener").add(g.state.day.went) }
+fn Windfall.gardener(g: Windfall) -> pulse.Vec2 { place_of(g.scene(), "gardener").add(g.state.day.went) }
 
 /// Puts the day into the scene.
 fn Windfall.arrange(mut g: Windfall) {
     let d = g.state.day.clone()
     let at = g.gardener()
+    let i = g.state.place
     let play = if d.walks { "walk ${d.faces}" } else { "stand ${d.faces}" }
-    g.village.edit("gardener") { mut s => {
+    g.scenes[i].edit("gardener") { mut s => {
         s.at = at
         s.play = play.clone()
         s.flip_x = d.goes_left
@@ -158,16 +234,16 @@ fn Windfall.arrange(mut g: Windfall) {
     let carried = d.carried()
     // In the hand that is in front, and behind the gardener's back when that is what we see.
     let hand = pulse.Vec2 { x: if d.faces == "side" { if d.goes_left { -15.0 } else { 15.0 } } else { 18.0 }, y: -3.0 }
-    g.village.edit("basket") { mut s => {
+    g.scenes[i].edit("basket") { mut s => {
         s.at = at.add(hand)
         s.play = "$carried"
         s.scale = 2.0
     } }
     let home = d.home()
     let full = if home == 0 { "empty" } else if home * 3 < d.apples.len() { "some" } else if home < d.apples.len() { "many" } else { "full" }
-    g.village.edit("crate") { mut s => s.play = full.clone() }
+    g.scenes[i].edit("crate") { mut s => s.play = full.clone() }
     for a in d.apples {
-        g.village.edit(a.name) { mut s => {
+        g.scenes[i].edit(a.name) { mut s => {
             s.at = s.start().add(a.went)
             s.hidden = false
             match a.is_at {
@@ -182,7 +258,7 @@ fn Windfall.arrange(mut g: Windfall) {
         } }
     }
     for goose in d.geese {
-        g.village.edit(goose.name) { mut s => {
+        g.scenes[i].edit(goose.name) { mut s => {
             s.at = s.start().add(goose.went)
             s.flip_x = goose.goes_right
             s.play = match goose.mood {

@@ -180,7 +180,7 @@ test "the editor makes its picture of a screen, and not the game" {
     provide { std.Unsafe, pulse.Offscreen, std.sys.SystemFs } {
         let l = Library { folder: "examples/windfall/assets", staging: "/tmp" }
         let _ = l.look(true)
-        assert l.screens.len() == 5 && (std.slice.all(l.screens) { s => s.problem == "" })
+        assert l.screens.len() == 6 && (std.slice.all(l.screens) { s => s.problem == "" })
         let e = Editor { name: "windfall", pad: Pad { width: 960.0, height: 600.0 } }
         e.items = l.items.clone()
         e.screening.files = l.screens.clone()

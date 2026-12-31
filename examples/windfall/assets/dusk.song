@@ -1,0 +1,27 @@
+{
+    "tempo": 126,
+    "beat": 4,
+    "volume": 0.3,
+    "instruments": [
+        { "name": "whistle", "effect": { "tone": "triangle", "rise": 0.02, "hold": 0.08, "fall": 0.3, "wobble": 0.15, "wobble_speed": 6 }, "volume": 0.8 },
+        { "name": "pluck", "effect": { "tone": "square", "width": 0.25, "fall": 0.14, "high_cut": 1600 }, "volume": 0.35 },
+        { "name": "bass", "effect": { "tone": "triangle", "hold": 0.04, "fall": 0.18, "high_cut": 900 } },
+        { "name": "shaker", "effect": { "tone": "noise", "fall": 0.05, "low_cut": 5000 }, "volume": 0.2, "drum": true }
+    ],
+    "tracks": [{ "instrument": "whistle" }, { "instrument": "pluck" }, { "instrument": "bass" }, { "instrument": "shaker" }],
+    "patterns": [
+        { "name": "A", "steps": 32, "tracks": [
+            "E5 . . . | B4 . G4 . | A4 . B4 . | E4 . . . | G4 . . . | A4 . C5 . | B4 . . . | . . . .",
+            "E4 . G4 . | B4 . G4 . | E4 . G4 . | B4 . G4 . | C4 . E4 . | A4 . E4 . | D#4 . F#4 . | B4 . F#4 .",
+            "E2 . E2 . | E2 . E3 . | E2 . E2 . | E2 . E3 . | A2 . A2 . | A2 . A2 . | B2 . B2 . | B2 . B2 .",
+            "shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker ."
+        ] },
+        { "name": "B", "steps": 32, "tracks": [
+            "C5 . . . | E5 . C5 . | D5 . . . | F#5 . D5 . | E5 . . . | G5 . F#5 . | E5 . . . | . . . .",
+            "C4 . E4 . | G4 . E4 . | D4 . F#4 . | A4 . F#4 . | E4 . G4 . | B4 . G4 . | E4 . G4 . | B4 . G4 .",
+            "C3 . C3 . | C3 . C3 . | D3 . D3 . | D3 . D3 . | E2 . E2 . | E2 . E3 . | E2 . E2 . | E2 . E3 .",
+            "shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker . | shaker . shaker ."
+        ] }
+    ],
+    "order": ["A", "B"]
+}

@@ -1,0 +1,11 @@
+{
+    "image": "places.png",
+    "width": 60,
+    "height": 38,
+    "animations": [
+        { "name": "village", "frames": [0] },
+        { "name": "orchard", "frames": [1] },
+        { "name": "old wall", "frames": [2] },
+        { "name": "old wall shut", "frames": [3] }
+    ]
+}

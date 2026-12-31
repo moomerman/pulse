@@ -15,21 +15,23 @@ priv fn opened() -> pulse.Headless<Windfall> needs { std.sys.Fs } fails { pulse.
 priv fn begun() -> pulse.Headless<Windfall> needs { std.sys.Fs } fails { pulse.Error } {
     let h = opened()?
     h.game.screens.press("play")
+    let _ = h.step(Windfall.update)
+    h.game.screens.press("village")
     let _ = h.run(2, Windfall.update)
     h
 }
 
-priv fn put(mut h: pulse.Headless<Windfall>, at: pulse.Vec2) { h.game.state.day.went = at.sub(place_of(h.game.village, "gardener")) }
+priv fn put(mut h: pulse.Headless<Windfall>, at: pulse.Vec2) { h.game.state.day.went = at.sub(place_of(h.game.scene(), "gardener")) }
 priv fn far_geese(mut h: pulse.Headless<Windfall>) { h.game.state.day.geese.clear() }
 
 test "an apple goes into the basket and then into the crate" {
     provide { std.sys.Host } {
         let h = begun()?
         far_geese(mut h)
-        put(mut h, place_of(h.game.village, "apple 6"))
+        put(mut h, place_of(h.game.scene(), "apple 6"))
         let _ = h.step(Windfall.update)
         assert h.game.state.day.carried() == 1 && h.game.state.day.home() == 0
-        put(mut h, place_of(h.game.village, "crate"))
+        put(mut h, place_of(h.game.scene(), "crate"))
         let _ = h.step(Windfall.update)
         assert h.game.state.day.carried() == 0 && h.game.state.day.home() == 1
         assert std.slice.any(h.played()) { s => s == "pick.sound" }
@@ -42,7 +44,7 @@ test "five apples fill the basket, and each makes the gardener slower" {
         let h = begun()?
         far_geese(mut h)
         for i in 0..6u64 { h.game.state.day.apples[i].is_at = if i < 5 { .Basket } else { .Lies } }
-        put(mut h, place_of(h.game.village, h.game.state.day.apples[5].name))
+        put(mut h, place_of(h.game.scene(), h.game.state.day.apples[5].name))
         let _ = h.step(Windfall.update)
         assert h.game.state.day.carried() == BASKET
         for n in 0..5u64 { assert speed_with(n + 1, false) < speed_with(n, false) }
@@ -54,7 +56,7 @@ test "five apples fill the basket, and each makes the gardener slower" {
 test "a goose goes after a basket with something in it, and makes the gardener drop one" {
     provide { std.sys.Host } {
         let h = begun()?
-        let goose = place_of(h.game.village, "goose 1")
+        let goose = place_of(h.game.scene(), "goose 1")
         put(mut h, goose.add(.{ x: 100.0, y: 0.0 }))
         let _ = h.run(20, Windfall.update)
         assert !std.slice.any(h.game.state.day.geese) { g => g.mood == .Chases }
@@ -84,7 +86,7 @@ test "a day ends in the dark, and another one can begin" {
         let _ = h.run(6, Windfall.update)
         assert h.game.screens.top() == "done" && h.game.state.day.stars() == 1 && !h.game.screens.is_playing()
         let .Some(brought) = h.game.screens.get("brought") else { return }
-        assert brought.text == "7 of 12" && h.kept().number("best") == .Some(7.0)
+        assert brought.text == "7 of 12" && h.kept().number("best village") == .Some(7.0)
         // Again is chosen already.
         h.tap(.Space)
         let _ = h.run(2, Windfall.update)
@@ -126,12 +128,51 @@ test "the best day and the settings are there again next time" {
         let assets = files()?
         let kept = pulse.Kept.new()
         kept.set_number("best", 11.0)
+        kept.set_number("best orchard", 16.0)
         kept.set_number("setting music", 0.25)
         let h = pulse.Headless.new(Windfall.new, .{ assets, kept })?
         let _ = h.step(Windfall.update)
-        assert h.game.state.best == 11 && h.game.screens.setting("music") == 0.25 && h.game.screens.setting("effects") == 1.0
-        let .Some(best) = h.game.screens.get("best") else { return }
-        assert best.text == "Best day: 11 apples"
+        assert h.game.state.bests == [11, 16, 0] && h.game.screens.setting("music") == 0.25 && h.game.screens.setting("effects") == 1.0
+        let .Some(best) = h.game.screens.get("village best") else { return }
+        let .Some(stars) = h.game.screens.get("stars") else { return }
+        assert best.text == "Best day: 11 of 12" && stars.text == "5 of 9 stars"
+    }
+}
+
+test "the old wall opens with six stars, which appear one after another" {
+    provide { std.sys.Host } {
+        let assets = files()?
+        let kept = pulse.Kept.new()
+        kept.set_number("best village", 11.0)
+        let h = pulse.Headless.new(Windfall.new, .{ dt: 0.03125, assets, kept })?
+        h.game.state.bests[1] = 8
+        for name in ["play", "old wall"] {
+            h.game.screens.press(name)
+            let _ = h.step(Windfall.update)
+        }
+        assert h.game.screens.top() == "places"
+        h.game.screens.press("orchard")
+        let _ = h.run(2, Windfall.update)
+        assert h.game.screens.top() == "play" && h.game.state.place == 1
+        // Two stars and one: nothing opens yet. With all apples home there would be five.
+        for a in mut h.game.state.day.apples { a.is_at = .Crate }
+        let _ = h.run(3, Windfall.update)
+        assert h.game.state.appeared == 0 && !h.game.state.opened && h.game.stars() == 5
+        let _ = h.run(60, Windfall.update)
+        assert h.game.state.appeared == 3
+        h.game.screens.press("places")
+        let _ = h.step(Windfall.update)
+        h.game.screens.press("village")
+        let _ = h.run(2, Windfall.update)
+        assert h.game.state.place == 0
+        for a in mut h.game.state.day.apples { a.is_at = .Crate }
+        let _ = h.run(3, Windfall.update)
+        assert h.game.state.opened && h.game.is_last_open()
+        for name in ["places", "old wall"] {
+            h.game.screens.press(name)
+            let _ = h.step(Windfall.update)
+        }
+        assert h.game.state.place == 2 && h.game.screens.top() == "play"
     }
 }
 
@@ -223,7 +264,8 @@ priv fn play_day(village: pulse.Scene, luck: u64, most: u64) -> Day {
             for a in d.apples {
                 if a.is_at != .Lies { continue }
                 let lies = place_of(village, a.name).add(a.went)
-                let all = steps_to(ground, lies)
+                // An apple that rolled against a wall lies on its edge.
+                let all = steps_to(ground, feet(lies).center())
                 if all[here.to_u64()] < nearest {
                     nearest = all[here.to_u64()]
                     target = lies
@@ -250,14 +292,12 @@ priv fn play_day(village: pulse.Scene, luck: u64, most: u64) -> Day {
     d
 }
 
-test "whoever knows the way wins a day with time to spare, however many apples they carry" {
+test "whoever knows the way wins a day with time to spare, in every place, and in the first even with one apple at a time" {
     provide { std.sys.Host } {
         let h = opened()?
-        for most in [1u64, 3, 5] {
-            for luck in 1..3u64 {
-                let d = play_day(h.game.village, luck, most)
-                assert d.stars() == 3 && d.left > 10.0 && d.left < 40.0 && d.lost > 0
-            }
-        }
+        for i in 0..PLACES.len() { for most in [1u64, 3, 5] { for luck in 1..3u64 {
+            let d = play_day(h.game.scenes[i], luck, most)
+            if i > 0 && most == 1 { assert d.stars() > 0 && d.left < 10.0 } else { assert d.stars() == 3 && d.left > 10.0 && d.left < 40.0 && d.lost > 0 }
+        } } }
     }
 }

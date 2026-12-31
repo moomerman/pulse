@@ -1,12 +1,12 @@
-/// The pictures: the village as far as it is in sight, the light of the day over it, and the screens over that.
+/// The pictures: the place as far as it is in sight, the light of the day over it, and the screens over that.
 namespace windfall
 
 const FOREST: u32 = 0x173a22
 
-/// How much of the village is always in sight, in points of the scene.
+/// How much of a place is always in sight, in points of the scene.
 const VIEW: pulse.Vec2 = pulse.Vec2 { x: 960.0, y: 600.0 }
 
-/// How large the village is shown: as much as VIEW, or less where that would leave a border. Its pixels stay whole ones.
+/// How large a place is shown: as much as VIEW, or less where that would leave a border. Its pixels stay whole ones.
 fn zoom_for(width: f32, height: f32, scale: f32, area: pulse.Rect) -> f32 {
     let zoom = std.f32.max(std.f32.min(width / VIEW.x, height / VIEW.y), std.f32.max(width / area.w, height / area.h))
     let pixel = 3.0 * scale
@@ -17,9 +17,9 @@ fn scrolled(view_size: f32, size: f32, middle: f32) -> f32 {
     if view_size > size { (view_size - size) / 2.0 } else { std.f32.clamp(view_size / 2.0 - middle, view_size - size, 0.0) }
 }
 
-/// From the scene to the window. It follows the gardener, but not beyond the edges of the village.
+/// From the scene to the window. It follows the gardener, but not beyond its edges.
 fn Windfall.camera(g: Windfall, c: pulse.Canvas) -> pulse.Transform {
-    let .Some(ground) = g.village.map("ground") else { return pulse.Transform.IDENTITY }
+    let .Some(ground) = g.scene().map("ground") else { return pulse.Transform.IDENTITY }
     let area = ground.bounds()
     let zoom = zoom_for(c.width(), c.height(), c.scale(), area)
     let at = g.gardener()
@@ -40,10 +40,10 @@ fn light(left: f32) -> pulse.Color {
 
 impl pulse.Game for Windfall {
     fn draw(g: Windfall, mut c: pulse.Canvas) {
-        // The title has a village of its own.
+        // The title and the choice of a place have a village of their own.
         if !g.screens.has_scene() {
             c.clear(pulse.Color.hex(FOREST))
-            c.transform(g.camera(c)) { mut c => c.scene(g.village, time: g.state.time) }
+            c.transform(g.camera(c)) { mut c => c.scene(g.scene(), time: g.state.time) }
             c.blend(.Multiply) { mut c => c.rect(c.bounds(), light(g.state.day.left / DAY)) }
         }
         c.screens(g.screens)
