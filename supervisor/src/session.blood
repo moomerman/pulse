@@ -119,6 +119,8 @@ pub linear struct Session {
     priv scenes: Vec<pulse.SceneView> = []
     priv view: pulse.Transform = pulse.Transform.IDENTITY
     priv muted: bool = false
+    /// The game has the keyboard. A player that starts later has to hear of it, or it leaves the gamepads alone.
+    priv focused: bool = false
     priv parts: Vec<wire.Part> = []
     priv past: Option<wire.Past> = .None
     priv loaded: Option<Loaded> = .None
@@ -167,7 +169,11 @@ pub fn Session.close(move s: Session) needs { std.sys.Process, wire.Posix } {
 }
 
 /// Gives the game input, which it gets with its next update. There is nobody to take it while the game is not there.
-pub fn Session.send(mut s: Session, event: pulse.Event) { s.say(.Input { event }) }
+pub fn Session.send(mut s: Session, event: pulse.Event) {
+    if event is .FocusGained { s.focused = true }
+    if event is .FocusLost { s.focused = false }
+    s.say(.Input { event })
+}
 
 pub fn Session.play(mut s: Session) {
     s.playing = true
@@ -300,6 +306,7 @@ priv fn Session.start(mut s: Session) needs { std.sys.Process, wire.Posix } {
             s.to_say.clear()
             s.ended = false
             s.put_link(move l)
+            if s.focused { s.say(.Input { event: .FocusGained }) }
             if s.muted { s.say(.Mute { on: true }) }
             if s.view != pulse.Transform.IDENTITY { s.say(.Look { view: s.view }) }
         }

@@ -147,7 +147,7 @@ priv fn update_boxed<G: pulse.Game + std.Storable>(mut s: Session, update: |mut 
 }
 
 /// How the gamepads are now. GLFW notices in `poll_events` that one is plugged in.
-priv fn plugged_in() -> Vec<PadReading> needs { glfw.Glfw } {
+fn plugged_in() -> Vec<PadReading> needs { glfw.Glfw } {
     let found: Vec<PadReading> = []
     for joystick in 0..glfw.JOYSTICKS {
         let state = glfw.GamepadState {}

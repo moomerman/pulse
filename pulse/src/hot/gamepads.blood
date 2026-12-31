@@ -1,0 +1,41 @@
+/// Gamepads for a player, whose window belongs to the editor, another process. A gamepad reaches every process, so the player asks GLFW
+/// itself; it never opens a window with it.
+namespace pulse.hot
+
+/// What `Gamepads` needs.
+pub layer GamepadInput = { glfw.Glfw }
+
+/// The gamepads of this process. One is enough, since GLFW starts once.
+pub struct Gamepads { priv works: bool, priv reader: pulse.internal.PadReader }
+
+/// Starts GLFW, which may take a moment. On the main thread, as all of this. Without a display there are never any gamepads, and nothing else is
+/// wrong.
+pub fn Gamepads.open() -> Gamepads needs { GamepadInput } {
+    Gamepads { works: glfw.start_without_window(), reader: pulse.internal.PadReader {} }
+}
+
+pub fn Gamepads.close(move g: Gamepads) needs { GamepadInput } { if g.works { glfw.Glfw.terminate() } }
+
+/// For a game that has been made again: it has heard of none, so `read` tells it everything once more.
+pub fn Gamepads.forget(mut g: Gamepads) { g.reader = pulse.internal.PadReader {} }
+
+/// Adds what has changed since the last time to `events`, for the next update. While the game has not got the keyboard, `focused`, every pad
+/// counts as let go.
+pub fn Gamepads.read(mut g: Gamepads, focused: bool, mut events: Vec<pulse.Event>) needs { GamepadInput } {
+    if !g.works { return }
+    // Without this macOS and Linux do not notice what is plugged in.
+    glfw.Glfw.poll_events()
+    g.reader.read(pulse.internal.plugged_in(), focused, mut events)
+}
+
+test "without a gamepad there is nothing to hear" {
+    provide { GamepadInput } {
+        let g = Gamepads.open()
+        let events: Vec<pulse.Event> = []
+        g.read(true, mut events)
+        g.read(false, mut events)
+        // Whoever runs this may have one plugged in.
+        assert std.slice.all(events) { e => e is .PadConnected { .. } | .PadStick { .. } | .PadTrigger { .. } | .PadButton { .. } }
+        g.close()
+    }
+}
