@@ -14,8 +14,8 @@ Package {
             // exports of src/web, for the browser build
             "web_*",
             "glfw*",
-            // libc, for wgpu.Mem and the callbacks
-            "calloc", "free", "strlen", "write", "_write",
+            // libc, for wgpu.Mem, the callbacks and Gpu.read_pixels
+            "calloc", "free", "memcpy", "strlen", "write", "_write",
             // Win32
             "GetModuleHandleW",
             // Objective-C runtime, classes and selectors

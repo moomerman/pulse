@@ -1,10 +1,12 @@
 namespace wgpu
 
-/// C heap calls behind `Mem` and the callbacks.
+/// C memory calls behind `Mem`, the callbacks and `Gpu.read_pixels`.
 pub extern service CMem {
     fn calloc(count: u64, size: u64) -> u64 = "calloc"
     fn free(p: u64) = "free"
     fn strlen(p: std.ffi.Ptr<u8>) -> u64 = "strlen"
+    /// `n` is at most `out.len()`. wgpu-native 29 panics in its own `wgpuBufferReadMappedRange`.
+    fn memcpy(@ptr mut out: [u8], from: std.ffi.Ptr<u8>, n: u64) -> u64 = "memcpy"
 }
 
 @target(os: "macos")

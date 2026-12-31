@@ -287,10 +287,9 @@ pub fn Gpu.read_pixels(g: Gpu, t: Texture, width: u32, height: u32) -> Vec<u8> n
     let _ = take_reply("map_async", out, text)?
     let p = need(Api.buffer_get_const_mapped_range(staging, 0, size), "get_mapped_range")?
     let packed = width.to_u64() * 4
-    let pixels = Vec.with_capacity<u8>(packed * height.to_u64())
-    for y in 0..height.to_u64() {
-        for x in 0..packed { pixels.push(p.read_at(y * row.to_u64() + x)) }
-    }
+    let pixels = Vec.zeroed_u8(packed * height.to_u64())
+    // Without the padding at the end of each row.
+    for y in 0..height.to_u64() { let _ = CMem.memcpy(mut pixels[y * packed..(y + 1) * packed], p.add(y * row.to_u64()), packed) }
     Api.buffer_unmap(staging)
     pixels
 }

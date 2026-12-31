@@ -64,3 +64,19 @@ test "the remaining offscreen calls run without validation errors" {
         Api.device_destroy(g.device)
     }
 }
+
+test "read_pixels leaves out the padding of rows, and nothing else" {
+    provide { std.Unsafe, Api, CMem } {
+        let g = Gpu.open(new_instance()?, .None)?
+        defer Gpu.release(move g)
+        // Rows of 252, 256 and 260 bytes, which wgpu pads to 256, 256 and 512.
+        for width in [63u32, 64, 65] {
+            let t = g.texture_2d("rows", TextureUsage.COPY_SRC | TextureUsage.COPY_DST, TextureFormat.RGBA8_UNORM, width, 3)?
+            defer Api.texture_release(t)
+            let texels: Vec<u8> = [(i % 251).to_u8() for i in 0..width.to_u64() * 4 * 3]
+            g.write_pixels(t, 0, 0, width, 3, texels)
+            assert g.read_pixels(t, width, 3)? == texels
+        }
+        assert g.error_count() == 0
+    }
+}
