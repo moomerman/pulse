@@ -1051,6 +1051,12 @@ The panel has the usual time of each, a median, beside that of the build before;
 
 **One frame.** Click a bar and the game pauses and shows that very frame, from before a new build too. Drag along the graph, or press Left and Right, with Shift for ten at a time. The panel then has what this frame took beside what is usual for its build, so you see what made it slow. Play goes on from the newest frame, not from the one you look at. The player keeps the last 600 frames, or as many as go into 256 MB, as what was drawn and not as pixels. When the game has died or been restarted, those from before are gone, but not their times.
 
+**Calls.** This tab stops the game and shows the frame as its draw calls, each in the colour of its kind and with its number. The list has them in order, and why each could not be part of the one before: another picture, blend mode, filter or clip. Click one in the list or in the picture, and go on with Up and Down. "Draw only up to" shows the picture as it was after that one. Below is how many there would be less if all pictures were in one file.
+
+**Layers.** This tab shows how often each pixel is painted, from dark blue for only the background to white for the most, and what paints how much. Where many see-through things lie on top of each other, the graphics card does the most work.
+
+Both are of the newest frame, or of the one that you have clicked in the graph. Left and Right go to the next, Step makes a new one, and Play leaves them.
+
 **Parts.** To see where the time goes inside `update` and `draw`, give a piece of them a name:
 
 ```blood

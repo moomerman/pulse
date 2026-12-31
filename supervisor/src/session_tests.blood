@@ -198,8 +198,11 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         s.show(newest - 1)
         until(mut s, "the picture before", { s => s.past() is .Some(p) && p.number == newest - 1 && p.width == 800 })
         assert color(s, CORNER) == MEADOW && s.picture is .Some(p) && p.number == newest
+        s.show(newest, .Layers)
+        until(mut s, "its layers", { s => s.past() is .Some(p) && p.number == newest && p.view == .Layers })
+        assert s.study() is .Some(x) && x.deepest >= 2 && x.kinds.len() == 3 && x.kinds[0].name.ends_with(".png") && color(s, CORNER) == [33, 36, 70, 255]
         s.show(newest)
-        until(mut s, "the newest again", { s => s.past() is .Some(p) && p.number == newest })
+        until(mut s, "the newest again", { s => s.past() is .Some(p) && p.number == newest && p.view == .Picture })
         assert color(s, CORNER) == [0x5a, 0x2c, 0x34, 255]
         s.show(newest + 100)
         until(mut s, "that there is no such picture", { s => s.past() is .Some(p) && p.number == newest + 100 && p.width == 0 })

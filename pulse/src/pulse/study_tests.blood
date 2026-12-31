@@ -1,0 +1,89 @@
+namespace pulse
+
+priv struct Pile { stripes: Option<Texture> = .None }
+priv fn Pile.new(mut a: Assets) -> Pile { Pile { stripes: .Some(a.textures.create(Pixels.filled(8, 8, [0, 200, 0, 255]))) } }
+priv fn Pile.update(mut _p: Pile, mut _w: Window, _dt: f32) {}
+impl Game for Pile {
+    fn draw(p: Pile, mut c: Canvas) {
+        c.rect(area(0.0, 0.0, 10.0, 10.0), RED)
+        c.rect(area(5.0, 5.0, 10.0, 10.0), RED)
+        if p.stripes is .Some(t) { c.image(t, area(6.0, 6.0, 2.0, 2.0)) }
+        c.blend(.Additive) { mut c =>
+            for _i in 0..3u32 { c.rect(area(7.0, 7.0, 1.0, 1.0), RED) }
+            c.clip(area(0.0, 0.0, 20.0, 1.0)) { mut c => c.rect(area(0.0, 0.0, 20.0, 20.0), RED) }
+        }
+    }
+}
+
+test "a study counts draw calls, pixels and layers" {
+    let h = Headless.new(Pile.new, .{ width: 20.0, height: 20.0, scale: 2.0 })
+    let _ = h.step(Pile.update)
+    let s = debug.study(h.draw(), [(1u32, "stripes.png")])
+    assert [(k.pixels, k.calls, k.name == "stripes.png", k.plain) == (800u64, 1u32, false, true) for k in s.kinds][0]
+    assert s.width == 40 && s.calls.len() == 4 && s.kinds.len() == 3 && [k.name.clone() for k in s.kinds] == ["", "stripes.png", ""]
+    assert [c.pixels for c in s.calls] == [800, 16, 12, 80] && [c.kind for c in s.calls] == [0, 1, 2, 2] && [c.triangles for c in s.calls] == [4, 2, 6, 2]
+    assert s.kinds[2].blend == .Additive && s.kinds[2].calls == 2 && s.kinds[2].pixels == 92 && s.calls[3].clip_height == 2
+    // The background, both squares, the picture, and three times the light.
+    assert s.deepest == 7 && s.deepest_x == 14 && s.deepest_y == 14 && s.deepest_call == .Some(2) && s.deepest_by == 3
+    assert s.calls[1].label == Vec2 { x: 0.35, y: 0.3 }
+}
+
+priv struct Wheel { turn: f32 = 0.0 }
+priv fn Wheel.update(mut w: Wheel, mut _w: Window, _dt: f32) { w.turn += 0.37 }
+impl Game for Wheel { fn draw(w: Wheel, mut c: Canvas) { c.transform(Transform.from_translation(.{ x: 50.3, y: 49.9 }).rotated(w.turn)) { mut c =>
+    c.circle(Vec2.ZERO, 40.0, RED)
+    c.rect(area(-30.0, -30.0, 60.0, 60.0), RED)
+} } }
+
+test "triangles with a common edge neither overlap nor leave a gap" {
+    let h = Headless.new({ _ => Wheel {} }, .{ width: 100.0, height: 100.0 })
+    for _i in 0..20u32 {
+        let _ = h.step(Wheel.update)
+        let s = debug.study(h.draw(), [])
+        // One layer each for the background, the circle and the square: nowhere more.
+        assert s.deepest == 3
+        let painted = s.calls[0].pixels.to_f64()
+        assert std.f64.abs(painted - 3600.0 - 1600.0 * std.f64.PI) < 40.0
+    }
+}
+
+test "nothing drawn is one layer" {
+    let h = Headless.new({ _ => Pile {} }, .{ width: 0.0, height: 0.0 })
+    assert debug.study(h.draw(), []).deepest == 1
+}
+
+/// The colour of a point.
+priv fn seen_at(p: Pixels, x: u64, y: u64) -> [u8; 3] {
+    let i = (y * p.width().to_u64() + x) * 4
+    let all = p.as_rgba()
+    [all[i], all[i + 1], all[i + 2]]
+}
+
+test "a past picture can be shown as its draw calls, up to one of them, and as its layers" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        painter.keep(1 << 20)
+        let h = Headless.new(Pile.new, .{ width: 20.0, height: 20.0, scale: 2.0 })
+        let _ = h.step(Pile.update)
+        let plain = painter.picture(h)?
+        // The light is red on green.
+        assert seen_at(plain, 14, 14) == [255, 200, 0] || seen_at(plain, 14, 14)[1] == 200
+        let .Some((up_to, .Some(a))) = painter.past_view(1, .UpTo { call: 0 })? else { assert false }
+        assert seen_at(up_to, 13, 13) == seen_at(plain, 4, 4) && seen_at(up_to, 13, 13) != seen_at(plain, 13, 13) && a.calls.len() == 4 && a.chosen == .Some(0)
+        let .Some((all, .Some(_))) = painter.past_view(1, .UpTo { call: 9 })? else { assert false }
+        assert all.as_rgba() == plain.as_rgba()
+        let .Some((calls, .Some(b))) = painter.past_view(1, .Calls { pick: .At(.{ x: 0.35, y: 0.35 }) })? else { assert false }
+        assert b.chosen == .Some(2) && seen_at(calls, 14, 14)[0] > 200 && seen_at(calls, 30, 38) == [20, 20, 20]
+        let .Some((_, .Some(none))) = painter.past_view(1, .Calls { pick: .At(.{ x: 0.9, y: 0.9 }) })? else { assert false }
+        assert none.chosen is .None
+        let .Some((layers, .Some(d))) = painter.past_view(1, .Layers)? else { assert false }
+        assert seen_at(layers, 14, 14)[0] > seen_at(layers, 6, 6)[0] && seen_at(layers, 6, 6) != seen_at(layers, 38, 38) && d.deepest == 7
+        // The picture itself is what it was.
+        assert painter.past_picture(1)? is .Some(p) && p.as_rgba() == plain.as_rgba()
+    }
+}
+
+test "heat goes from the first colour to the last" {
+    assert debug.heat(1, 20) == 0x18234a && debug.heat(20, 20) == 0xffe9e4 && debug.heat(99, 20) == 0xffe9e4 && debug.heat(2, 2) != debug.heat(1, 2) && debug.heat(0, 1) == 0x18234a
+}

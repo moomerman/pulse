@@ -77,10 +77,14 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
     }
     for ask in st.e.asked {
         // All of these go on from the newest frame.
-        if !(ask is .Copy) { st.e.speed.picked = .None }
+        if !(ask is .Copy) {
+            st.e.speed.picked = .None
+            st.e.to_show = .None
+        }
         match ask {
             .PlayPause => if s.is_playing() { s.pause() } else {
                 st.e.stop_arranging()
+                st.e.end_study()
                 s.play()
             }
             .Step => s.step()
@@ -90,7 +94,7 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
         }
     }
     st.e.asked.clear()
-    if st.e.to_show.take() is .Some(number) { s.show(number) }
+    if st.e.to_show.take() is .Some(number) { s.show(number, st.e.picture_view()) }
     s.look(if st.e.is_arranging() { st.e.arranging.look } else { pulse.Transform.IDENTITY })
     // Its music may be the song that somebody is writing.
     s.mute(st.e.song_front is .Some(_))
@@ -99,13 +103,17 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
 
     let turn = Turn { fresh: s.turn() }
     let t0 = std.perf.now_ns()
-    if turn.fresh { if s.past() is .Some(p) { if p.width > 0 { st.desk.upload(p.width, p.height, s.pixels()) } } else if s.picture() is .Some(p) {
+    if turn.fresh { if s.past() is .Some(p) {
+        st.e.take_study(if s.study() is .Some(x) { .Some(x.to_owned()) } else { .None })
+        if p.width > 0 { st.desk.upload(p.width, p.height, s.pixels()) }
+    } else if s.picture() is .Some(p) {
         // The picked frame has been on show until now.
         if st.e.facts.past is .Some(_) { st.e.speed.picked = .None }
         st.desk.upload(p.width, p.height, s.pixels())
         turn = Turn { update: p.update_ns, picture: p.picture_ns, copy: p.copy_ns, ..turn }
         // While a scene is arranged, these are the same moment from elsewhere.
         if !st.e.is_arranging() { st.e.speed.take(p, s.parts(), std.perf.now_ns() - t0 + st.own_ns, t0) }
+        st.e.study_newest(p.number)
         if st.e.arranging.views.view_of() != s.scenes() { st.e.arranging.views = s.scenes().to_vec() }
     } }
     // Neither a pause nor loading is the game's slowness.

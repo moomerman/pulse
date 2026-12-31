@@ -3,7 +3,7 @@
 namespace pulse
 
 /// How what is drawn combines with what is there already.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, bind.Pack)
 pub enum BlendMode {
     /// Covers it, as far as it is opaque.
     Alpha

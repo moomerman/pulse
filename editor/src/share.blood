@@ -35,7 +35,7 @@ fn Editor.do_share(mut e: Editor, what: ShareDo) {
     if what == .Begin {
         e.go_to_tab(.None)
         e.stop_arranging()
-        e.panel = .Share
+        e.show_panel(.Share)
         // Once is enough.
         if e.sharing.shared is .Working { return }
         e.sharing.shared = .Working

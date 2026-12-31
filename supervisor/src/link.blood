@@ -99,7 +99,7 @@ fn Link.next(mut l: Link, mut pixels: Vec<u8>) -> Option<wire.ToEditor> needs { 
     if m is .Some(.Mapped) { wire.unlink(l.memory) }
     let (width, height) = match m {
         .Some(.Picture { picture, .. }) => (picture.width, picture.height)
-        .Some(.Past(p)) => (p.width, p.height)
+        .Some(.Past { past, .. }) => (past.width, past.height)
         _ => (0u32, 0u32)
     }
     if width > 0 {

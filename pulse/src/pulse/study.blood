@@ -1,0 +1,304 @@
+/// What a picture is made of: its draw calls, and how often each pixel is painted. Worked out from the canvas, without a graphics device.
+namespace pulse.debug
+
+/// How `pulse.Painter.past_view` is to show a picture.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum View {
+    Picture
+    /// Dark, and what each draw call paints in the colour of its kind.
+    Calls { pick: Pick }
+    /// The picture itself, as far as it is after this draw call.
+    UpTo { call: u32 }
+    /// How often each pixel is painted, from dark blue to white.
+    Layers
+}
+
+/// A draw call that stands out.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Pick {
+    None
+    Call(u32)
+    /// The one that has painted last at this place, from 0 to 1 across and down.
+    At(pulse.Vec2)
+}
+
+@derive(Eq, Show, bind.Pack)
+pub struct Study {
+    pub width: u32
+    pub height: u32
+    pub calls: Vec<Call>
+    pub kinds: Vec<Kind>
+    /// The one of `Pick`.
+    pub chosen: Option<u32>
+    /// The most layers that there are, with the background, and where, in pixels.
+    pub deepest: u32
+    pub deepest_x: u32
+    pub deepest_y: u32
+    /// The draw call that has the most of them there, and how many. There is none if nothing is drawn.
+    pub deepest_call: Option<u32>
+    pub deepest_by: u32
+}
+
+/// One draw call. It is another one than the one before since at least one of the first four differs.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Call {
+    pub texture: u32
+    pub sampler: u32
+    pub blend: u32
+    /// In pixels: x, y, width and height.
+    pub clip_x: u32
+    pub clip_y: u32
+    pub clip_width: u32
+    pub clip_height: u32
+    /// A place in `Study.kinds`.
+    pub kind: u32
+    pub triangles: u32
+    /// Pixels that it paints. One that it paints twice counts twice.
+    pub pixels: u64
+    /// Where a label for it can be, from 0 to 1 across and down: above its first shape.
+    pub label: pulse.Vec2
+}
+
+/// Draw calls with the same texture and blend mode.
+@derive(Eq, Show, bind.Pack)
+pub struct Kind {
+    pub texture: u32
+    pub blend: pulse.BlendMode
+    /// The file of the texture, or "" if it is from none.
+    pub name: str
+    /// Whether it is shapes without a texture.
+    pub plain: bool
+    pub calls: u32
+    pub triangles: u32
+    pub pixels: u64
+}
+
+/// The colour of each of `Study.kinds`, which begin again after the last.
+pub const KIND_COLORS: [u32; 8] = [0xc4a1ff, 0xffd34d, 0xf472a0, 0x6fe3e1, 0x7ddc7a, 0xff9a56, 0x6ea8ff, 0xd9d9d9]
+
+/// What is found besides: for each pixel, the place of the draw call that has painted it last plus 1, and its layers.
+priv struct Found { top: Vec<u32>, layers: Vec<u16> }
+
+/// The pixels of a triangle whose middle is in it, row by row. Two triangles with a common edge share none, and leave none out.
+@inline
+priv fn spans(c: pulse.Canvas, d: pulse.internal.Draw, corners: [u32; 3], body: |u64, u64, u64| -> ()) {
+    let (sx, sy) = (c.screen.pixel_width.to_f64() / c.screen.width.to_f64(), c.screen.pixel_height.to_f64() / c.screen.height.to_f64())
+    let p: [(f64, f64); 3] = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+    for i in 0..3u64 {
+        let at = c.vertices[corners[i].to_u64()].at
+        p[i] = (at.x.to_f64() * sx, at.y.to_f64() * sy)
+    }
+    let low = std.f64.min(p[0].1, std.f64.min(p[1].1, p[2].1))
+    let high = std.f64.max(p[0].1, std.f64.max(p[1].1, p[2].1))
+    let (left, right) = (d.clip.x.to_f64(), (d.clip.x + d.clip.width).to_f64())
+    let (top, bottom) = (d.clip.y.to_f64(), (d.clip.y + d.clip.height).to_f64())
+    let first = std.f64.clamp(std.f64.ceil(low - 0.5), top, bottom).to_u64()
+    let last = std.f64.clamp(std.f64.ceil(high - 0.5), top, bottom).to_u64()
+    for y in first..last {
+        let middle = y.to_f64() + 0.5
+        let (from, to) = (std.f64.INFINITY, std.f64.NEG_INFINITY)
+        for i in 0..3u64 {
+            // Always from the upper end, so that a common edge gives the same number.
+            let (a, b) = if p[i].1 < p[(i + 1) % 3].1 || p[i].1 == p[(i + 1) % 3].1 && p[i].0 < p[(i + 1) % 3].0 { (p[i], p[(i + 1) % 3]) } else { (p[(i + 1) % 3], p[i]) }
+            if !(a.1 <= middle && middle < b.1) { continue }
+            let x = a.0 + (middle - a.1) * (b.0 - a.0) / (b.1 - a.1)
+            from = std.f64.min(from, x)
+            to = std.f64.max(to, x)
+        }
+        if !(from < to) { continue }
+        let start = std.f64.clamp(std.f64.ceil(from - 0.5), left, right).to_u64()
+        let end = std.f64.clamp(std.f64.ceil(to - 0.5), left, right).to_u64()
+        if start < end { body(y, start, end) }
+    }
+}
+
+/// What `c` is made of. `names` are the files of textures, by slot.
+pub fn study(c: pulse.Canvas, names: [(u32, str)]) -> Study {
+    let (s, _) = look_into(c, names)
+    s
+}
+
+priv fn look_into(c: pulse.Canvas, names: [(u32, str)]) -> (Study, Found) {
+    let (width, height) = (c.screen.pixel_width, c.screen.pixel_height)
+    let wide = width.to_u64()
+    let f = Found { top: Vec.filled(wide * height.to_u64(), 0u32), layers: Vec.filled(wide * height.to_u64(), 1u16) }
+    let s = Study { width, height, calls: [], kinds: [], chosen: .None, deepest: 1, deepest_x: 0, deepest_y: 0, deepest_call: .None, deepest_by: 0 }
+    for i in 0..c.draws.len() {
+        let d = pulse.internal.draw_at(c, i)
+        let mark = i.to_u32() + 1
+        let pixels = 0u64
+        let first = d.first_index.to_u64() / 3
+        let triangles = d.index_count.to_u64() / 3
+        for t in first..first + triangles {
+            spans(c, d, c.triangles[t]) { y, from, to =>
+                pixels += to - from
+                for at in y * wide + from..y * wide + to {
+                    f.top[at] = mark
+                    if f.layers[at] < 60_000 { f.layers[at] += 1 }
+                }
+            }
+        }
+        let kind = kind_of(mut s, d, names)
+        s.kinds[kind].calls += 1
+        s.kinds[kind].triangles += triangles.to_u32()
+        s.kinds[kind].pixels += pixels
+        s.calls.push(Call {
+            texture: d.texture, sampler: d.sampler, blend: d.blend, clip_x: d.clip.x, clip_y: d.clip.y, clip_width: d.clip.width, clip_height: d.clip.height
+            kind: kind.to_u32(), triangles: triangles.to_u32(), pixels, label: label_of(c, first, triangles)
+        })
+    }
+    for at in 0..f.layers.len() { if f.layers[at].to_u32() > s.deepest {
+        s.deepest = f.layers[at].to_u32()
+        s.deepest_x = (at % wide).to_u32()
+        s.deepest_y = (at / wide).to_u32()
+    } }
+    if s.deepest > 1 { find_deepest(c, mut s) }
+    (move s, move f)
+}
+
+/// Which draw call has the most layers at the deepest place.
+priv fn find_deepest(c: pulse.Canvas, mut s: Study) {
+    let (x, y) = (s.deepest_x.to_u64(), s.deepest_y.to_u64())
+    for i in 0..c.draws.len() {
+        let whole = pulse.internal.draw_at(c, i)
+        if y < whole.clip.y.to_u64() || y >= (whole.clip.y + whole.clip.height).to_u64() { continue }
+        let row = pulse.internal.Draw { clip: pulse.internal.PixelRect { y: s.deepest_y, height: 1, ..whole.clip }, ..whole }
+        let n = 0u32
+        for t in whole.first_index.to_u64() / 3..(whole.first_index + whole.index_count).to_u64() / 3 {
+            spans(c, row, c.triangles[t]) { _y, from, to => if from <= x && x < to { n += 1 } }
+        }
+        if n > s.deepest_by {
+            s.deepest_by = n
+            s.deepest_call = .Some(i.to_u32())
+        }
+    }
+}
+
+priv fn kind_of(mut s: Study, d: pulse.internal.Draw, names: [(u32, str)]) -> u64 {
+    let blend: pulse.BlendMode = match d.blend % 3 { 0 => .Alpha, 1 => .Additive, _ => .Multiply }
+    for i in 0..s.kinds.len() { if s.kinds[i].texture == d.texture && s.kinds[i].blend == blend { return i } }
+    let name = ""
+    for (slot, n) in names { if slot == d.texture { name = n.clone() } }
+    s.kinds.push(Kind { texture: d.texture, blend, name, plain: d.texture == 0, calls: 0, triangles: 0, pixels: 0 })
+    s.kinds.len() - 1
+}
+
+/// The middle of the upper edge of the first two triangles, which are a whole sprite.
+priv fn label_of(c: pulse.Canvas, first: u64, triangles: u64) -> pulse.Vec2 {
+    let (left, right, top) = (std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.INFINITY)
+    for t in first..first + std.num.min(triangles, 2) {
+        for v in c.triangles[t] {
+            let at = c.vertices[v.to_u64()].at
+            left = std.f32.min(left, at.x)
+            right = std.f32.max(right, at.x)
+            top = std.f32.min(top, at.y)
+        }
+    }
+    if !(left <= right) { return pulse.Vec2.ZERO }
+    pulse.Vec2 { x: std.f32.clamp((left + right) / 2.0 / c.screen.width, 0.0, 1.0), y: std.f32.clamp(top / c.screen.height, 0.0, 1.0) }
+}
+
+/// Makes `rgba`, the picture of `c`, one of its draw calls.
+priv fn paint_calls(c: pulse.Canvas, s: Study, mut rgba: Vec<u8>) {
+    let wide = s.width.to_u64()
+    for at in 0..rgba.len() / 4 {
+        let i = at * 4
+        // Grey and dark: the colours are for the draw calls.
+        let grey = (rgba[i].to_u32() * 3 + rgba[i + 1].to_u32() * 6 + rgba[i + 2].to_u32()) / 10
+        let v = (20 + grey * 3 / 10).to_u8()
+        rgba[i] = v
+        rgba[i + 1] = v
+        rgba[i + 2] = v
+        rgba[i + 3] = 255
+    }
+    let inside: Vec<u32> = Vec.filled(wide * s.height.to_u64(), 0u32)
+    for i in 0..s.calls.len() { paint_call(c, i, KIND_COLORS[s.calls[i].kind.to_u64() % KIND_COLORS.len()], 110, 1, mut inside, mut rgba, wide) }
+    // Over all that hides it.
+    if s.chosen is .Some(k) {
+        inside = Vec.filled(inside.len(), 0u32)
+        paint_call(c, k.to_u64(), 0xffffff, 90, std.num.max(s.height / 300, 2), mut inside, mut rgba, wide)
+    }
+}
+
+/// Lays `color` over the pixels of a draw call, `strength` of 255, once however often it paints them, and a line of `line` pixels around them.
+priv fn paint_call(c: pulse.Canvas, i: u64, color: u32, strength: u32, line: u32, mut inside: Vec<u32>, mut rgba: Vec<u8>, wide: u64) {
+    let d = pulse.internal.draw_at(c, i)
+    let mark = i.to_u32() + 1
+    let all: Vec<u32> = []
+    for t in d.first_index.to_u64() / 3..(d.first_index + d.index_count).to_u64() / 3 {
+        spans(c, d, c.triangles[t]) { y, from, to =>
+            for at in y * wide + from..y * wide + to {
+                if inside[at] == mark { continue }
+                inside[at] = mark
+                all.push(at.to_u32())
+            }
+        }
+    }
+    let n = line.to_u64()
+    let high = inside.len() / wide
+    for place in all {
+        let at = place.to_u64()
+        let (x, y) = (at % wide, at / wide)
+        let is_edge = x < n || y < n || x + n >= wide || y + n >= high || inside[at - n] != mark || inside[at + n] != mark || inside[at - n * wide] != mark || inside[at + n * wide] != mark
+        lay_over(mut rgba, at * 4, color, if is_edge { 230 } else { strength })
+    }
+}
+
+priv fn lay_over(mut rgba: Vec<u8>, i: u64, color: u32, strength: u32) {
+    for (k, shift) in [(0u64, 16u32), (1, 8), (2, 0)] {
+        let new = color >> shift & 255
+        rgba[i + k] = ((rgba[i + k].to_u32() * (255 - strength) + new * strength) / 255).to_u8()
+    }
+}
+
+/// From one layer to the most.
+priv const HEAT: [u32; 8] = [0x18234a, 0x1f5a94, 0x2a9d95, 0x6cc24a, 0xf2d13c, 0xf28a2e, 0xe8392f, 0xffe9e4]
+
+/// The colour of `layers` where the most are `most`. Few layers are told apart even if there are many somewhere.
+pub fn heat(layers: u32, most: u32) -> u32 {
+    let top = std.num.max(most, 5) - 1
+    let at = std.f32.sqrt((std.num.min(std.num.max(layers, 1) - 1, top)).to_f32() / top.to_f32()) * 7.0
+    let i = std.num.min(at.to_u64(), 6)
+    let part = at - i.to_f32()
+    let out = 0u32
+    for shift in [16u32, 8, 0] {
+        let (a, b) = ((HEAT[i] >> shift & 255).to_f32(), (HEAT[i + 1] >> shift & 255).to_f32())
+        out |= std.f32.round(a + (b - a) * part).to_u32() << shift
+    }
+    out
+}
+
+/// Makes `rgba`, the picture, one of its layers.
+priv fn paint_layers(f: Found, most: u32, mut rgba: Vec<u8>) {
+    let colors = [heat(n, most) for n in 0..most + 1]
+    for at in 0..f.layers.len() {
+        // A little of the picture stays, to see where one is.
+        lay_over(mut rgba, at * 4, colors[std.num.min(f.layers[at].to_u64(), most.to_u64())], 220)
+        rgba[at * 4 + 3] = 255
+    }
+}
+
+/// Changes `rgba`, the picture of `c`, into `view`, and tells what `c` is made of.
+pub fn show_view(c: pulse.Canvas, names: [(u32, str)], view: View, mut rgba: Vec<u8>) -> Study {
+    let (s, f) = look_into(c, names)
+    match view {
+        .Picture => {}
+        .UpTo { call } => { if call.to_u64() < s.calls.len() { s.chosen = .Some(call) } }
+        .Calls { pick } => {
+            let n = s.calls.len().to_u32()
+            s.chosen = match pick {
+                .None => .None
+                .Call(k) => if k < n { .Some(k) } else { .None }
+                .At(p) => {
+                    let x = std.num.min((std.f32.max(p.x, 0.0) * s.width.to_f32()).to_u64(), s.width.to_u64() - 1)
+                    let y = std.num.min((std.f32.max(p.y, 0.0) * s.height.to_f32()).to_u64(), s.height.to_u64() - 1)
+                    let top = f.top[y * s.width.to_u64() + x]
+                    if top > 0 { .Some(top - 1) } else { .None }
+                }
+            }
+            paint_calls(c, s, mut rgba)
+        }
+        .Layers => paint_layers(f, s.deepest, mut rgba)
+    }
+    s
+}

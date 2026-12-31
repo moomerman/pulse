@@ -13,8 +13,8 @@ priv struct Past {
 }
 
 priv struct PastFrame { number: u64, canvas: Canvas, bytes: u64, held: Vec<Held> }
-/// `last` is the newest picture that has it.
-priv struct PastTexture { held: Held, pixels: Vec<u8>, last: u64 }
+/// `last` is the newest picture that has it. `name` is that of its file, or "".
+priv struct PastTexture { held: Held, name: str, pixels: Vec<u8>, last: u64 }
 
 /// Even small ones are not kept for ever.
 priv const MOST_PAST: u64 = 600
@@ -22,7 +22,7 @@ priv const MOST_PAST: u64 = 600
 priv fn new_past() -> Past { Past { frames: std.VecDeque.new<PastFrame>() } }
 
 /// Takes in the picture of `c`, for which the device had the textures of `kept`, and forgets the oldest if there is no room.
-priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Kept]) {
+priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Kept], files: [FileTexture]) {
     let number = p.next
     p.next += 1
     if p.room == 0 { return }
@@ -34,7 +34,9 @@ priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Kept]) {
             known = true
         } }
         if known { continue }
-        p.textures.push(PastTexture { held: held[i], pixels: kept[i].bytes.clone(), last: number })
+        let name = ""
+        for f in files { if f.texture.slot.to_u64() == i { name = f.name.clone() } }
+        p.textures.push(PastTexture { held: held[i], name, pixels: kept[i].bytes.clone(), last: number })
         p.bytes += kept[i].bytes.len()
     }
     let bytes = c.vertices.len() * internal.VERTEX_STRIDE + c.triangles.len() * 12 + c.draws.len() * 36 + (c.generations.len() + 4 * held.len()) * 8
@@ -100,6 +102,12 @@ pub fn Painter.number(p: Painter) -> u64 { p.past.next - 1 }
 
 /// A picture that it has made before, again, to the byte. `.None` if it is not kept. The game is not asked, and may be gone.
 pub fn Painter.past_picture(mut p: Painter, number: u64) -> Option<Pixels> needs { std.Unsafe, Offscreen } fails { Error } {
+    let .Some((pixels, _)) = p.past_view(number, .Picture)? else { return .None }
+    .Some(pixels)
+}
+
+/// `past_picture`, or what it is made of. The `Study` is there for every view but `.Picture`.
+pub fn Painter.past_view(mut p: Painter, number: u64, view: debug.View) -> Option<(Pixels, Option<debug.Study>)> needs { std.Unsafe, Offscreen } fails { Error } {
     let past = std.mem.replace(mut p.past, new_past())
     defer { p.past = move past }
     let .Some(first) = past.frames.front() else { return .None }
@@ -108,6 +116,23 @@ pub fn Painter.past_picture(mut p: Painter, number: u64) -> Option<Pixels> needs
     let pool = glfw.frame_pool_push()
     defer glfw.frame_pool_pop(pool)
     let kept = textures_of(past, f, p.held)
-    let rgba = try { paint_kept(mut p, f.canvas, f.canvas.generations, kept)? } catch { e => fail internal.gpu_error(e) }
-    .Some(from_multiplied(f.canvas.screen.pixel_width, f.canvas.screen.pixel_height, move rgba))
+    let (width, height) = (f.canvas.screen.pixel_width, f.canvas.screen.pixel_height)
+    let rgba = try {
+        if view is .UpTo { call } { paint_kept(mut p, first_draws(f.canvas, call.to_u64() + 1), f.canvas.generations, kept)? } else { paint_kept(mut p, f.canvas, f.canvas.generations, kept)? }
+    } catch { e => fail internal.gpu_error(e) }
+    if view is .Picture { return .Some((from_multiplied(width, height, move rgba), .None)) }
+    let names: Vec<(u32, str)> = []
+    for i in 0..f.held.len() { for t in past.textures { if t.held == f.held[i] && t.name != "" { names.push((i.to_u32(), t.name.clone())) } } }
+    let study = debug.show_view(f.canvas, names, view, mut rgba)
+    .Some((from_multiplied(width, height, move rgba), .Some(move study)))
+}
+
+/// The same without what comes after its first `n` draw calls.
+priv fn first_draws(c: Canvas, n: u64) -> Canvas {
+    let out = c.clone()
+    if n < c.draws.len() {
+        out.triangles.truncate(c.draws[n].first_index.to_u64() / 3)
+        out.draws.truncate(n)
+    }
+    out
 }

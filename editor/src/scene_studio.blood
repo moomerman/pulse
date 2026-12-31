@@ -74,12 +74,14 @@ fn Editor.scene(e: Editor) -> Option<view SceneDoc> {
 
 fn Editor.start_arranging(mut e: Editor) {
     e.go_to_tab(.None)
+    // Nor is a frame taken apart meanwhile.
+    if e.studies() { e.end_study() }
+    e.arranging.on = true
     // The game would hear a key that is held for ever.
     e.pad.set_focus(false, e.pad.window)
-    e.arranging.on = true
     e.arranging.trouble = ""
     // It is arranged on the picture of now, not on one from before.
-    if e.speed.picked is .Some(_) {
+    if e.speed.picked is .Some(_) || e.facts.past is .Some(_) {
         e.speed.picked = .None
         if e.facts.picture is .Some(p) { e.to_show = .Some(p.number) }
     }

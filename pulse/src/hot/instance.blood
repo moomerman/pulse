@@ -82,10 +82,10 @@ pub fn PainterBox.number(b: PainterBox) -> u64 {
     number
 }
 
-/// `pulse.Painter.past_picture`.
-pub fn PainterBox.past_picture(b: PainterBox, number: u64) -> Option<pulse.Pixels> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+/// `pulse.Painter.past_view`.
+pub fn PainterBox.past_view(b: PainterBox, number: u64, view: pulse.debug.View) -> Option<(pulse.Pixels, Option<pulse.debug.Study>)> needs { std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
     let .Some(painter) = std.hot.try_box_take<pulse.Painter>(b.handle) else { return .None }
-    let made = try painter.past_picture(number)
+    let made = try painter.past_view(number, view)
     std.hot.box_put(b.handle, move painter)
     made?
 }

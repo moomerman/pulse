@@ -51,8 +51,8 @@ pub enum ToPlayer {
     /// The picture has been copied, and the memory is the player's again. Without it there is no other picture, and as in a window, no
     /// update either unless there is a picture to follow. This is what paces the player.
     Release
-    /// Sends a picture that it has made before, once more. For a game that is paused.
-    Show { number: u64 }
+    /// Sends a picture that it has made before, once more, or what it is made of. For a game that is paused.
+    Show { number: u64, view: pulse.debug.View }
     Quit
 }
 
@@ -74,7 +74,7 @@ pub enum ToEditor {
     Picture { picture: Picture, parts: Vec<Part> }
     /// The answer to `Show`. The picture is in the shared memory as with `Picture`, but if it is not kept any more, the size is 0 and there is
     /// nothing.
-    Past(Past)
+    Past { past: Past, study: Option<pulse.debug.Study> }
     /// Sent about once a second while the game moves on, and when it is paused.
     Snapshot { text: str }
     /// The game has quit by itself. Its last picture stays.
@@ -128,7 +128,7 @@ pub struct Picture {
 
 /// A picture that was made before.
 @derive(Copy, Eq, Show, bind.Pack)
-pub struct Past { pub number: u64, pub width: u32, pub height: u32 }
+pub struct Past { pub number: u64, pub width: u32, pub height: u32, pub view: pulse.debug.View }
 
 /// `pulse.Part`.
 @derive(Eq, Show, bind.Pack)

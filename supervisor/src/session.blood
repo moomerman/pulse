@@ -121,6 +121,7 @@ pub linear struct Session {
     priv muted: bool = false
     priv parts: Vec<wire.Part> = []
     priv past: Option<wire.Past> = .None
+    priv study: Option<pulse.debug.Study> = .None
     priv loaded: Option<Loaded> = .None
     priv failure: Option<Failure> = .None
     priv failures: u64 = 0
@@ -202,9 +203,9 @@ pub fn Session.step(mut s: Session) {
 
 /// Pauses the game, and asks for a picture that it has made before, by its number. It comes as `past`, with a turn that is true like that of a
 /// new one. Only the last pictures can be shown again, and only those of the game that is there now.
-pub fn Session.show(mut s: Session, number: u64) {
+pub fn Session.show(mut s: Session, number: u64, view: pulse.debug.View = .Picture) {
     if s.playing { s.pause() }
-    s.say(.Show { number })
+    s.say(.Show { number, view })
 }
 
 /// Makes the game again from its state as it is, which reads its assets again. Also gives a game another try that has been
@@ -244,6 +245,8 @@ pub fn Session.scenes(s: Session) -> [pulse.SceneView] { s.scenes }
 pub fn Session.parts(s: Session) -> [wire.Part] { s.parts }
 /// The picture from before that `show` has brought. `.None` again as soon as there is a new one.
 pub fn Session.past(s: Session) -> Option<wire.Past> { s.past }
+/// What it is made of, if `show` was asked for a view that tells.
+pub fn Session.study(s: Session) -> Option<view pulse.debug.Study> { if s.study is .Some(x) { .Some(x) } else { .None } }
 /// The pixels of `past` if there is one with a size, and otherwise of `picture`: sRGB with straight alpha, row after row from the top left.
 pub fn Session.pixels(s: Session) -> [u8] { s.pixels }
 
@@ -389,11 +392,13 @@ priv fn Session.hear(mut s: Session, mut l: Link, m: wire.ToEditor) -> bool {
             s.picture = .Some(picture)
             s.parts = parts.clone()
             s.past = .None
+            s.study = .None
             return true
         }
-        .Past(past) => {
+        .Past { past, study } => {
             l.busy = false
             s.past = .Some(past)
+            s.study = study.clone()
             return true
         }
         .Scenes { all } => { s.scenes = all.clone() }

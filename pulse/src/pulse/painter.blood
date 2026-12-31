@@ -91,7 +91,7 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     p.parts = h.window.timers.parts.clone()
     let first = p.parts.len().to_u32()
     for part in c.timers.parts { p.parts.push(Part { inside: if part.inside is .Some(i) { .Some(first + i) } else { .None }, ..part.clone() }) }
-    remember(mut p.past, c, p.held, h.kept)
+    remember(mut p.past, c, p.held, h.kept, h.window.textures.files)
     from_multiplied(width, height, move rgba)
 }
 
