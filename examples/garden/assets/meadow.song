@@ -1,0 +1,32 @@
+{
+    "tempo": 84,
+    "beat": 4,
+    "volume": 0.35,
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "hold": 0.02, "fall": 1.1, "wobble": 0.08, "wobble_speed": 5 }, "volume": 0.8 },
+        { "name": "bass", "effect": { "tone": "triangle", "rise": 0.01, "hold": 0.08, "fall": 0.7, "high_cut": 900 } },
+        { "name": "flute", "effect": { "tone": "triangle", "rise": 0.06, "fall": 0.25, "wobble": 0.15, "wobble_speed": 5, "high_cut": 2500 }, "volume": 0.5, "sustain": true }
+    ],
+    "tracks": [
+        { "instrument": "bell" },
+        { "instrument": "bass" },
+        { "instrument": "flute" }
+    ],
+    "patterns": [
+        { "name": "A", "steps": 32, "tracks": [
+            "D5 . . . | B4 . G4/70 . | . . A4/80 . | B4 . . . | E5 . . . | B4 . G4/70 . | . . A4/80 . | G4",
+            "G2 . . . | . . D3/60 . | G3/70 . . . | D3/60 . . . | E2 . . . | . . B2/60 . | E3/70 . . . | B2/60"
+        ] },
+        { "name": "B", "steps": 32, "tracks": [
+            "C5 . . . | E5 . G5/80 . | . . E5/80 . | C5 . . . | D5 . . . | F#5 . A5/80 . | . . F#5/80 . | D5",
+            "C3 . . . | . . G2/60 . | E3/70 . . . | G2/60 . . . | D3 . . . | . . A2/60 . | F#3/70 . . . | A2/60",
+            "E4 . . . | . . . . | G4 . . . | . . - . | F#4 . . . | . . . . | A4 . . . | . . -"
+        ] },
+        { "name": "C", "steps": 32, "tracks": [
+            "D5 . B4/70 . | G4 . B4/70 . | D5 . . . | G5/80 . . . | E5 . C5/70 . | A4 . C5/70 . | D5 . . . | . . . .",
+            "G2 . . . | . . D3/60 . | B2/70 . . . | D3/60 . . . | C3 . . . | . . E3/60 . | D3 . . . | D2/70",
+            "B4/80 . . . | . . . . | D5/80 . . . | . . - . | C5/80 . . . | . . . . | A4/80 . . . | . . -"
+        ] }
+    ],
+    "order": ["A", "A", "B", "A", "C", "B", "C", "A"]
+}

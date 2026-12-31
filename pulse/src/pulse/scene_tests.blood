@@ -197,6 +197,29 @@ test "things are drawn in their order, and a game can draw in between" {
     assert frames_drawn(h).len() == all
 }
 
+test "a picture knows where its scenes are, however many parts they are drawn in" {
+    let h = yard_of(YARD)?
+    h.game.zoom = 2.0
+    h.game.from = Vec2 { x: 5.0, y: 0.0 }
+    let c = h.draw()
+    let place = Transform.IDENTITY.scaled(2.0).translated(h.game.from)
+    assert c.scenes == [SceneView { file: "yard/yard.scene", transform: place }]
+    // Whoever looks from elsewhere finds them there, and what the game has moved.
+    let look = Transform.from_translation(.{ x: 7.0, y: 0.0 })
+    h.game.yard.edit("hen") { mut hen => hen.at.x += 3.0 }
+    let far = draw_from(h, look)
+    assert far.scenes == [SceneView { file: "yard/yard.scene", transform: look.mul(place), moved: [MovedSprite { thing: 1, by: Vec2 { x: 3.0, y: 0.0 } }] }]
+    let there = debug.vertices(far)
+    assert there[0] == debug.vertices(h.draw())[0] + 7.0
+    h.game.yard.edit("hen") { mut hen => hen.at.x -= 3.0 }
+    let t = new_canvas()
+    t.scene(h.game.yard, below: "hen")
+    t.scene(h.game.yard, above: "hen")
+    assert t.scenes == [SceneView { file: "yard/yard.scene", transform: Transform.IDENTITY }]
+    t.transform(place) { mut c => c.scene(h.game.yard) }
+    assert t.scenes.len() == 2
+}
+
 test "sprites can be moved, added and taken away" {
     let h = yard_of(YARD)?
     h.game.yard.edit("hen") { mut hen => {

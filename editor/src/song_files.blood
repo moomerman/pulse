@@ -1,0 +1,80 @@
+/// Songs among the assets of a project.
+namespace editor
+
+fn is_song(name: str) -> bool { name.ends_with(".song") }
+
+priv fn read_song(l: Library, name: str) -> (pulse.SongFile, str) needs { std.sys.Fs } fails { NoDoc } {
+    let bytes = l.read(name)?
+    try {
+        let f = pulse.SongFile.parse(bytes)?
+        f.check()?
+        (move f, std.text.from_utf8_lossy(bytes))
+    } catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+}
+
+/// A row in the list.
+fn read_song_item(l: Library, name: str, stamp: str) -> Item needs { std.sys.Fs } {
+    try {
+        let (f, _) = read_song(l, name)?
+        Item { name: name.clone(), stamp: stamp.clone(), note: length_text(f.seconds()) }
+    } catch { NoDoc { why } => Item { name: name.clone(), stamp: stamp.clone(), problem: why } }
+}
+
+fn open_song(l: Library, name: str) -> SongDoc needs { std.sys.Fs } fails { NoDoc } {
+    let (f, text) = read_song(l, name)?
+    let d = SongDoc.open(name, move f, text)
+    d.stamp = stamp_of(l.path(name))
+    d
+}
+
+/// Writes what is not saved yet, once nothing has changed for a moment: the game loads each version.
+fn save_song(l: Library, mut d: SongDoc, now: u64) needs { std.sys.Fs } {
+    if !d.unsaved || now - std.num.min(d.changed_ns, now) < SETTLED_NS { return }
+    let text = song_text(d.file, d.text)
+    if !l.write(d.name, std.bytes.of_str(text)) {
+        d.failed_to_save("cannot write ${d.name}")
+        return
+    }
+    d.text = move text
+    d.unsaved = false
+    d.stamp = stamp_of(l.path(d.name))
+    d.saves += 1
+}
+
+/// Takes in what another program has done to it.
+fn follow_song(l: Library, mut d: SongDoc) needs { std.sys.Fs } {
+    if d.unsaved || d.failed { return }
+    let stamp = stamp_of(l.path(d.name))
+    if stamp == d.stamp { return }
+    let newer = open_song(l, d.name) catch { NoDoc { .. } => return }
+    d.reload(move newer)
+    d.stamp = stamp
+}
+
+fn create_song(l: Library, typed: str) -> SongDoc needs { std.sys.Fs } fails { NoDoc } {
+    let name = "${plain_path(if is_song(typed.trim()) { without_ending(typed.trim()) } else { typed.trim().clone() })?}.song"
+    if std.sys.Fs.exists(l.path(name)) ?? false { fail NoDoc { why: "There is a $name already." } }
+    let d = SongDoc.open(name, new_song(), "{}")
+    d.unsaved = true
+    save_song(l, mut d, SETTLED_NS)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    d
+}
+
+/// What its instruments are made of, as far as it can be read. What is missing says the song itself when it is played.
+fn band_of(l: Library, f: pulse.SongFile, name: str) -> pulse.AssetBundle needs { std.sys.Fs } {
+    let out = pulse.AssetBundle.new()
+    for n in f.sound_names(name) {
+        let bytes = l.read(n) catch { NoDoc { .. } => continue }
+        out.insert(n, move bytes)
+        let recording = if n.ends_with(".sound") { recording_of(l, n) } else { "" }
+        if recording != "" { if (try l.read(recording)) is .Ok(b) { out.insert(recording, b.clone()) } }
+    }
+    out
+}
+
+/// The game's sounds that a song in this file can play, as it names them: they have to be in its folder.
+fn sounds_for(song: str, items: [Item]) -> Vec<str> {
+    let folder = song[0..song.len() - base_name(song).len()]
+    [i.name[folder.len()..i.name.len()].clone() for i in items if i.name.starts_with(folder) && i.problem == "" && (i.name.ends_with(".sound") || i.name.ends_with(".wav"))]
+}

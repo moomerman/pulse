@@ -253,7 +253,7 @@ test "and in a browser" {
 namespace readme.frog
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }, .{ name: "pond.mp3" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "hop.sound" }, .{ name: "pond.sound" }]
 
 pub struct Frog { hop: pulse.Sound, pond: pulse.Sound, x: f32 = 100.0 }
 
@@ -302,7 +302,7 @@ priv const BEE: str = """
 """
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }, .{ name: "bee.png" }]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "bee.sprite" }]
 
 pub struct Hive { bee: pulse.Sprite, time: f64 = 0.0, landed: Option<f64> = .None }
 
@@ -367,9 +367,7 @@ priv const GROUND: str = """
 """
 
 /// The files in assets/ that the game needs.
-pub const ASSETS: Vec<pulse.Asset> = [
-    .{ name: "farm.scene" }, .{ name: "ground.sprite" }, .{ name: "ground.png" }, .{ name: "hen.sprite" }, .{ name: "hen.png" }
-]
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "farm.scene" }]
 
 pub struct Farm { farm: pulse.Scene, time: f64 = 0.0 }
 
@@ -427,4 +425,42 @@ test "a game with named parts runs as without" {
     let h = pulse.Headless.new({ _ => Hive { bees: [Bee { at: pulse.Vec2 { x: 5.0, y: 5.0 } }] } }, .{ dt: 0.5 })
     assert h.run(3, Hive.update) == 3 && h.game.bees[0].at.x == 65.0
     assert pulse.debug.draw_calls(h.draw()) == 1
+}
+
+namespace readme.meadow
+
+priv const MEADOW_SONG: str = """
+{
+    "tempo": 84,
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "fall": 1.1 } },
+        { "name": "frog", "sound": "hop.sound", "volume": 0.5 }
+    ],
+    "tracks": [{ "instrument": "bell" }, { "instrument": "frog" }],
+    "patterns": [
+        { "name": "A", "steps": 16, "tracks": ["D5 . . . | B4 . G4/70 . | . . A4 . | B4", ". . . . | frog . . . | . . . . | frog"] },
+        { "name": "B", "steps": 16, "tracks": ["C5 . . . | E5 . G5/80 . | . . E5 . | -"] }
+    ],
+    "order": ["A", "A", "B", "A"]
+}
+"""
+
+pub struct Meadow { meadow: pulse.Sound }
+
+fn Meadow.new(mut assets: pulse.Assets) -> Meadow fails { pulse.Error } { Meadow { meadow: assets.song("meadow.song")? } }
+fn Meadow.update(mut g: Meadow, mut w: pulse.Window, _dt: f32) { w.sounds.music(g.meadow) }
+
+impl pulse.Game for Meadow { fn draw(_: Meadow, mut c: pulse.Canvas) { c.clear(pulse.Color.WHITE) } }
+
+test "the meadow has a song" {
+    let bundle = pulse.AssetBundle.new()
+    bundle.insert("hop.sound", b"{ \"effect\": { \"tone\": \"sine\" } }".to_vec())
+    bundle.insert("meadow.song", std.bytes.of_str(MEADOW_SONG))
+    let s = pulse.SongFile.parse(std.bytes.of_str(MEADOW_SONG))?
+    s.check()?
+    // Four patterns of four beats.
+    assert (s.seconds() - 16.0 * 60.0 / 84.0).abs() < 0.001
+    let h = pulse.Headless.new(Meadow.new, .{ assets: bundle })?
+    let _ = h.run(3, Meadow.update)
+    assert h.played() == ["meadow.song"]
 }

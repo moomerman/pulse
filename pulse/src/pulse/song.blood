@@ -1,0 +1,425 @@
+/// Music that is written down and not recorded. A `.song` file has instruments, which are effects or other sounds of the game, and
+/// patterns of notes for them. `Assets.song` makes one sound of it, for `Sounds.music`:
+///
+///     {
+///         "tempo": 110,
+///         "instruments": [
+///             { "name": "flute", "effect": { "tone": "triangle", "rise": 0.02, "fall": 0.3 }, "sustain": true },
+///             { "name": "kick", "sound": "kick.sound" }
+///         ],
+///         "tracks": [{ "instrument": "flute" }, { "instrument": "kick" }],
+///         "patterns": [{ "name": "A", "steps": 8, "tracks": ["C5 . . . | E5 . - .", "kick . . . | kick/50 . . ."] }],
+///         "order": ["A", "A"]
+///     }
+///
+/// The samples of all of it are worked out when the game loads. They go round without a seam: what still rings at the end goes on
+/// over the start.
+namespace pulse
+
+/// What is in a `.song` file. A game has no need of it: it is for tools that write them. Keys that are not here are skipped.
+@derive(Eq, std.Json)
+pub struct SongFile {
+    /// Beats in a minute, and steps in a beat.
+    pub tempo: f64 = 120.0
+    pub beat: u32 = 4
+    pub volume: f64 = 0.7
+    /// `"effects"`, `"music"` or `"ambience"`.
+    pub group: str = "music"
+    pub loops: bool = true
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 1.0
+    pub instruments: Vec<Instrument> = []
+    /// Each plays one note at a time: the next one ends it.
+    pub tracks: Vec<Track> = []
+    pub patterns: Vec<Pattern> = []
+    /// Names of patterns, one after the other.
+    pub order: Vec<str> = []
+}
+
+@derive(Eq, std.Json)
+pub struct Instrument {
+    /// Letters, digits and `_`, but not what is a note, such as `a4`.
+    pub name: str
+    /// There is either this, with another `note` for each that is played,
+    pub effect: Option<Effect> = .None
+    /// or a `.sound` or `.wav` file, seen from the folder of the song.
+    pub sound: Option<str> = .None
+    /// The note of a recording as it is. The others are faster or slower.
+    pub note: f64 = 60.0
+    pub volume: f64 = 1.0
+    /// An effect holds until the next note of its track, or a `-`, and only then falls.
+    pub sustain: bool = false
+    /// It has its own pitch, whichever note is written.
+    pub drum: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct Track {
+    /// For notes that name none.
+    pub instrument: str
+    pub volume: f64 = 1.0
+    pub muted: bool = false
+}
+
+@derive(Eq, std.Json)
+pub struct Pattern {
+    pub name: str
+    pub steps: u32 = 16
+    /// For each track of the song what it does in each step, with spaces between: `.` for nothing, `-` to be silent, `E5` or `F#4` for a
+    /// note, `kick` for an instrument at its own pitch, `E5:bass` for both, and `/50` after it for half as loud. A `|` between two
+    /// steps is only for the eye. What is missing at the end is silent.
+    pub tracks: Vec<str> = []
+}
+
+/// One step of one track.
+@derive(Eq, Show)
+pub enum Cell { Nothing, Stop, Play(Note) }
+
+@derive(Eq, Show)
+pub struct Note {
+    /// As in `Effect.note`. Without it the instrument has its own pitch.
+    pub note: Option<f64> = .None
+    /// Nothing for the track's.
+    pub instrument: str = ""
+    /// From 0 to 100.
+    pub volume: u32 = 100
+}
+
+/// The longest there can be, in seconds.
+pub const SongFile.LONGEST: f64 = 300.0
+pub const SongFile.MOST_TRACKS: u64 = 16
+pub const Pattern.MOST_STEPS: u32 = 256
+
+priv const NOTE_NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+/// `C4` for 60, in the middle of a piano, and `F#4` for 66.
+pub fn note_name(note: f64) -> str {
+    let n = std.f64.round(std.f64.clamp(note, 12.0, 131.0)).to_u64()
+    "${NOTE_NAMES[n % 12]}${n / 12 - 1}"
+}
+
+/// The other way round, from `C0` to `B9`. Also with small letters, and with a `b` for a semitone lower.
+pub fn note_named(name: str) -> Option<f64> {
+    let n = name.len()
+    if n < 2 || n > 3 { return .None }
+    let place = match name.byte(0) { 'C' | 'c' => 0u64, 'D' | 'd' => 2, 'E' | 'e' => 4, 'F' | 'f' => 5, 'G' | 'g' => 7, 'A' | 'a' => 9, 'B' | 'b' => 11, _ => return .None }
+    let octave = name.byte(n - 1)
+    if octave < '0' || octave > '9' { return .None }
+    let by = if n == 2 { 0.0f64 } else { match name.byte(1) { '#' => 1.0, 'b' => -1.0, _ => return .None } }
+    .Some(12.0 * ((octave - '0').to_f64() + 1.0) + place.to_f64() + by)
+}
+
+/// As it is written in a pattern.
+pub fn Cell.text(c: Cell) -> str {
+    let .Play(n) = c else { return if c is .Stop { "-" } else { "." } }
+    let out = ""
+    if n.note is .Some(x) { out.push(note_name(x)) }
+    if n.instrument != "" { out.push("${if n.note is .Some(_) { ":" } else { "" }}${n.instrument}") }
+    if n.volume != 100 { out.push("/${n.volume}") }
+    out
+}
+
+pub fn Cell.parse(text: str) -> Cell fails { Error } {
+    if text == "." { return .Nothing }
+    if text == "-" { return .Stop }
+    let parts = text.split("/")
+    let volume = if parts.len() == 1 { 100u32 } else { (std.num.parse_u64(parts[1]) ?? 101).to_u32() }
+    let words = parts[0].split(":")
+    if parts.len() > 2 || volume > 100 || words.len() > 2 || parts[0] == "" { fail asset_error("\"$text\" is no step: one is \".\", \"-\", \"E5\", \"kick\", \"E5:bass\" or \"E5/50\"") }
+    let note = note_named(words[0])
+    if words.len() == 2 && note is .None { fail asset_error("\"${words[0]}\" in \"$text\" is no note") }
+    let instrument = if words.len() == 2 { words[1].clone() } else if note is .None { words[0].clone() } else { "" }
+    .Play(Note { note, instrument, volume })
+}
+
+/// What one of its tracks does, as many as there are steps.
+pub fn Pattern.cells(p: Pattern, track: u64) -> Vec<Cell> fails { Error } {
+    let out: Vec<Cell> = []
+    if track < p.tracks.len() { for word in p.tracks[track].split(" ") {
+        if word == "" || word == "|" { continue }
+        out.push(Cell.parse(word)?)
+    } }
+    if out.len() > p.steps.to_u64() { fail asset_error("pattern \"${p.name}\" has ${p.steps} steps, but ${out.len()} in track ${track + 1}") }
+    while out.len() < p.steps.to_u64() { out.push(.Nothing) }
+    out
+}
+
+/// Writes them back, with a `|` after every `beat` steps.
+pub fn Pattern.set_cells(mut p: Pattern, track: u64, cells: [Cell], beat: u32) {
+    while p.tracks.len() <= track { p.tracks.push("") }
+    let last = cells.len()
+    while last > 0 && cells[last - 1] is .Nothing { last -= 1 }
+    let words: Vec<str> = []
+    for i in 0..last {
+        if i > 0 && beat > 0 && i % beat.to_u64() == 0 { words.push("|") }
+        words.push(cells[i].text())
+    }
+    p.tracks[track] = std.text.join(words, " ")
+}
+
+pub fn SongFile.parse(bytes: [u8]) -> SongFile fails { Error } {
+    std.json.decode<SongFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+}
+
+priv fn find_pattern(s: SongFile, name: str) -> Option<u64> { std.slice.find_index(s.patterns[..]) { p => p.name == name } }
+priv fn find_instrument(s: SongFile, name: str) -> Option<u64> { std.slice.find_index(s.instruments[..]) { i => i.name == name } }
+
+/// Whether an instrument can have this name.
+pub fn Instrument.is_name(name: str) -> bool {
+    if name == "" || note_named(name) is .Some(_) { return false }
+    for b in std.bytes.of_str(name) { if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_') { return false } }
+    true
+}
+
+/// Fails if its numbers or names make no sense. It does not look at its sounds.
+pub fn SongFile.check(s: SongFile) fails { Error } {
+    if group_named(s.group) is .None { fail asset_error("there is no group \"${s.group}\", only ${std.text.join(GROUPS[..].to_vec(), ", ")}") }
+    let numbers: [(view str, f64, f64, f64); 5] = [("tempo", s.tempo, 20.0, 400.0), ("beat", s.beat.to_f64(), 1.0, 16.0), ("volume", s.volume, 0.0, 4.0), ("fade_in", s.fade_in, 0.0, 60.0), ("fade_out", s.fade_out, 0.0, 60.0)]
+    for (name, x, least, most) in numbers { if !(x >= least && x <= most) { fail asset_error("$name is $x, but goes from $least to $most") } }
+    for i in 0..s.instruments.len() {
+        let x = s.instruments[i]
+        if !Instrument.is_name(x.name) { fail asset_error("an instrument cannot be called \"${x.name}\": only letters, digits and _, and not a note") }
+        if find_instrument(s, x.name) != .Some(i) { fail asset_error("two instruments are called \"${x.name}\"") }
+        if !(x.volume >= 0.0 && x.volume <= 4.0) || !(x.note >= 0.0 && x.note <= 135.0) { fail asset_error("the volume or the note of \"${x.name}\" makes no sense") }
+        if x.effect is .Some(e) {
+            if x.sound is .Some(_) { fail asset_error("\"${x.name}\" has an effect and a sound, but can be only one of them") }
+            e.check() catch { Error { kind, message } => fail Error { kind, message: "\"${x.name}\": $message" } }
+        } else if x.sound is .None { fail asset_error("\"${x.name}\" has neither an effect nor a sound") }
+    }
+    if s.tracks.len() > SongFile.MOST_TRACKS { fail asset_error("it has ${s.tracks.len()} tracks, but at most ${SongFile.MOST_TRACKS} can play") }
+    for t in s.tracks {
+        if find_instrument(s, t.instrument) is .None { fail asset_error("a track is for \"${t.instrument}\", but no instrument is called that") }
+        if !(t.volume >= 0.0 && t.volume <= 4.0) { fail asset_error("the volume of a track is ${t.volume}, but goes from 0 to 4") }
+    }
+    for i in 0..s.patterns.len() {
+        let p = s.patterns[i]
+        if find_pattern(s, p.name) != .Some(i) { fail asset_error("two patterns are called \"${p.name}\"") }
+        if p.steps < 1 || p.steps > Pattern.MOST_STEPS { fail asset_error("pattern \"${p.name}\" has ${p.steps} steps, but one has from 1 to ${Pattern.MOST_STEPS}") }
+        if p.tracks.len() > s.tracks.len() { fail asset_error("pattern \"${p.name}\" has ${p.tracks.len()} tracks, but the song only ${s.tracks.len()}") }
+        for k in 0..p.tracks.len() { for c in p.cells(k)? {
+            if c is .Play(n) && n.instrument != "" && find_instrument(s, n.instrument) is .None { fail asset_error("pattern \"${p.name}\" plays \"${n.instrument}\", but no instrument is called that") }
+        } }
+    }
+    for name in s.order { if find_pattern(s, name) is .None { fail asset_error("the order has \"$name\", but no pattern is called that") } }
+    if s.order.is_empty() { fail asset_error("its order has no patterns, so there is nothing to play") }
+    if s.seconds() > SongFile.LONGEST { fail asset_error("it takes ${std.f64.round(s.seconds())} seconds, but at most ${SongFile.LONGEST} can be played") }
+}
+
+/// How long one step is.
+pub fn SongFile.step_seconds(s: SongFile) -> f64 { 60.0 / s.tempo / s.beat.to_f64() }
+
+/// Steps from its start to its end.
+pub fn SongFile.steps(s: SongFile) -> u64 {
+    let n = 0u64
+    for name in s.order { if find_pattern(s, name) is .Some(i) { n += s.patterns[i].steps.to_u64() } }
+    n
+}
+
+/// How long it is, once through, without what still rings at the end.
+pub fn SongFile.seconds(s: SongFile) -> f64 { s.steps().to_f64() * s.step_seconds() }
+
+/// The names of the sounds among the assets that it needs, if its own is `name`.
+pub fn SongFile.sound_names(s: SongFile, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in s.instruments { if x.sound is .Some(file) {
+        let whole = beside_asset(name, file)
+        if !out.contains(whole) { out.push(whole) }
+    } }
+    out
+}
+
+/// A file that is named in `name`, among the assets.
+priv fn beside_asset(name: str, file: str) -> str {
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    if folder == "" { file.clone() } else { "$folder/$file" }
+}
+
+// Playing.
+
+/// What an instrument is made of.
+priv enum Timbre {
+    /// How loud its `.sound` file has it, and whether its own pitch is that of the effect.
+    Made { effect: Effect, volume: f64 }
+    Recorded { samples: Vec<f32>, rate: f64, note: f64, volume: f64 }
+}
+
+/// All of a song as samples, `Effect.RATE` a second, and where they go round.
+priv struct Rendered { samples: Vec<f32>, loop_from: u64 }
+
+/// A note where it is played.
+@derive(Copy)
+priv struct SongNote {
+    start: u64
+    instrument: u64
+    note: Option<f64>
+    gain: f64
+    /// Until when an instrument with `sustain` holds, and until when it can be heard at all.
+    release: u64
+    cut: u64
+}
+
+/// How long one takes to make room for the next, in samples: just so long that it does not click.
+priv const CUT: u64 = 176
+
+/// Fails for a song that `check` does not pass.
+priv fn render_song(s: SongFile, timbres: [Timbre]) -> Rendered fails { Error } {
+    let round = std.f64.round(s.seconds() * Effect.RATE.to_f64()).to_u64()
+    let events = events_of(s, round)?
+    // One of each note that there is.
+    let voices: Map<str, u64> = Map.new()
+    let made: Vec<Vec<f32>> = []
+    let which: Vec<u64> = []
+    let tail = 0u64
+    for e in events {
+        let x = s.instruments[e.instrument]
+        let hold = if x.sustain { e.release - e.start } else { 0 }
+        let note: Option<f64> = if x.drum { .None } else { e.note }
+        let key = "${e.instrument} ${note ?? -1.0} $hold"
+        let k = if (try voices.get(key)) is .Ok(k) { k } else {
+            made.push(voice_samples(x, timbres[e.instrument], note, hold))
+            voices.insert(key, made.len() - 1)
+            made.len() - 1
+        }
+        which.push(k)
+        let end = std.num.min(e.start + made[k].len(), e.cut + CUT)
+        if end > round { tail = std.num.max(tail, end - round) }
+    }
+    let total = round + tail
+    let out = Vec.filled(total, 0.0f32)
+    let again = 0u64
+    while again < total {
+        for i in 0..events.len() {
+            let e = events[i]
+            let start = again + e.start
+            if start >= total { continue }
+            let voice = made[which[i]]
+            let whole = std.num.min(voice.len(), e.cut - e.start + CUT)
+            let gain = e.gain.to_f32()
+            let fades = if voice.len() > e.cut - e.start { e.cut - e.start } else { whole }
+            for k in 0..std.num.min(whole, total - start) {
+                let left = if k < fades { 1.0f32 } else { 1.0 - (k - fades).to_f32() / CUT.to_f32() }
+                out[start + k] += voice[k] * gain * left
+            }
+        }
+        // One that does not go round is over with what rings.
+        if !s.loops { break }
+        again += round
+    }
+    for x in mut out { x = limited(x) }
+    Rendered { samples: move out, loop_from: if s.loops { tail } else { 0 } }
+}
+
+/// Many loud notes at once are softened instead of cut off.
+priv fn limited(x: f32) -> f32 {
+    let loud = std.f32.abs(x)
+    if loud <= 0.8 { return x }
+    let y = 1.0 - 0.2 * std.f32.exp(-(loud - 0.8) / 0.2)
+    if x < 0.0 { -y } else { y }
+}
+
+/// The notes of one round, in the order of their tracks.
+priv fn events_of(s: SongFile, round: u64) -> Vec<SongNote> fails { Error } {
+    let out: Vec<SongNote> = []
+    let step = s.step_seconds() * Effect.RATE.to_f64()
+    for t in 0..s.tracks.len() {
+        if s.tracks[t].muted { continue }
+        // Where something happens, and what: also the silences.
+        let marks: Vec<(u64, Cell)> = []
+        let first = 0u64
+        for name in s.order {
+            let .Some(p) = find_pattern(s, name) else { continue }
+            let cells = s.patterns[p].cells(t)?
+            for i in 0..cells.len() { if !(cells[i] is .Nothing) { marks.push((std.f64.round((first + i).to_f64() * step).to_u64(), cells[i].clone())) } }
+            first += cells.len()
+        }
+        for i in 0..marks.len() {
+            let .Play(n) = marks[i].1 else { continue }
+            let start = marks[i].0
+            let k = find_instrument(s, if n.instrument == "" { s.tracks[t].instrument } else { n.instrument }) ?? 0
+            let release = round
+            let cut = if s.loops { start + round } else { ENDLESS }
+            if s.loops { release = start + round }
+            // The next ones, over the end to the start of the next round.
+            let passed = false
+            for j in 1..marks.len() + 1 {
+                if !s.loops && i + j >= marks.len() { break }
+                let next = marks[(i + j) % marks.len()]
+                let at = next.0 + (if i + j >= marks.len() { round } else { 0 })
+                if !passed { release = at }
+                passed = true
+                if next.1 is .Play(_) || !s.instruments[k].sustain {
+                    cut = at
+                    break
+                }
+            }
+            let gain = s.volume * s.tracks[t].volume * s.instruments[k].volume * n.volume.to_f64() / 100.0
+            out.push(SongNote { start, instrument: k, note: n.note, gain, release, cut })
+        }
+    }
+    out
+}
+
+priv const ENDLESS: u64 = 1_000_000_000_000
+
+/// One note of an instrument. `hold` is how many samples it is held, for one that sustains.
+priv fn voice_samples(x: Instrument, timbre: Timbre, note: Option<f64>, hold: u64) -> Vec<f32> {
+    match timbre {
+        .Made { effect, volume } => {
+            let e = effect.clone()
+            if note is .Some(n) { e.note = n }
+            if x.sustain { e.hold = std.f64.clamp(hold.to_f64() / Effect.RATE.to_f64() - e.rise, 0.0, std.f64.max(Effect.LONGEST - e.rise - e.fall, 0.0)) }
+            if e.duration() <= 0.0 { return [] }
+            [(y.to_f64() * volume).to_f32() for y in e.samples()]
+        }
+        .Recorded { samples, rate, note: own, volume } => {
+            let speed = rate / Effect.RATE.to_f64() * std.f64.exp2(((note ?? own) - own) / 12.0)
+            let n = std.f64.min(samples.len().to_f64() / speed, SongFile.LONGEST * Effect.RATE.to_f64()).to_u64()
+            let out = Vec.with_capacity<f32>(n)
+            for i in 0..n {
+                let at = i.to_f64() * speed
+                let k = at.to_u64()
+                if k >= samples.len() { break }
+                let next = if k + 1 < samples.len() { samples[k + 1] } else { 0.0f32 }
+                let part = (at - k.to_f64()).to_f32()
+                out.push((samples[k] + (next - samples[k]) * part) * volume.to_f32())
+            }
+            out
+        }
+    }
+}
+
+/// Reads what the instruments are made of.
+priv fn timbres_of(b: AssetBundle, s: SongFile, name: str) -> Vec<Timbre> fails { Error } {
+    let out: Vec<Timbre> = []
+    for x in s.instruments {
+        let .Some(file) = x.sound else {
+            out.push(.Made { effect: x.effect.clone() ?? Effect {}, volume: 1.0 })
+            continue
+        }
+        let whole = beside_asset(name, file)
+        let bytes = contents_of(b, whole)?
+        try { out.push(timbre_of(b, x, whole, bytes)?) } catch { Error { kind, message } => fail Error { kind, message: "$whole: $message" } }
+    }
+    out
+}
+
+priv fn timbre_of(b: AssetBundle, x: Instrument, name: str, bytes: [u8]) -> Timbre fails { Error } {
+    if !name.ends_with(".sound") { return wav_timbre(bytes, x.note, SoundFile {})? }
+    let f = SoundFile.parse(bytes)?
+    if f.effect is .Some(e) {
+        e.check()?
+        return .Made { effect: e.clone(), volume: f.volume }
+    }
+    let .Some(recording) = f.recording_name(name) else { fail asset_error("it has neither a file nor an effect") }
+    wav_timbre(contents_of(b, recording)?, x.note, f)?
+}
+
+priv fn wav_timbre(bytes: [u8], note: f64, f: SoundFile) -> Timbre fails { Error } {
+    let .Some(w) = internal.decode_wav(bytes) else { fail asset_error("an instrument of a song has to be an effect or a WAV file") }
+    let rate = w.rate.to_f64()
+    let seconds = w.samples.len().to_f64() / rate
+    f.check(seconds)?
+    let (from, to) = f.part(seconds)
+    let last = std.num.min((to * rate).to_u64(), w.samples.len())
+    .Recorded { samples: w.samples[std.num.min((from * rate).to_u64(), last)..last].to_vec(), rate, note, volume: f.volume }
+}

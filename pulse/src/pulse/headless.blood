@@ -189,8 +189,12 @@ priv fn Headless.screen<G>(h: Headless<G>) -> internal.Screen {
 }
 
 /// Draws the game as it is now, for `picture` or to check that it can be drawn. Needs no GPU.
-pub fn Headless.draw<G: Game>(h: Headless<G>) -> Canvas {
+pub fn Headless.draw<G: Game>(h: Headless<G>) -> Canvas { draw_from(h, Transform.IDENTITY) }
+
+/// With `look` around all that it draws.
+priv fn draw_from<G: Game>(h: Headless<G>, look: Transform) -> Canvas {
     let c = new_canvas()
+    if look != Transform.IDENTITY { c.look = .Some(look) }
     draw_on(h, mut c)
     c
 }

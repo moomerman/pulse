@@ -36,10 +36,38 @@ fn Bench.play(mut b: Bench, name: str, file: pulse.SoundFile, seconds: f64, byte
         Listen { sound }
     }, .{ assets })
     let .Ok(h) = move made else { return }
+    b.begin(move h, name, file, seconds, at ?? file.part(seconds).0, now)
+}
+
+/// The same with a song, from so many seconds on. `assets` has what its instruments need. Says why it cannot be played.
+fn Bench.play_song(mut b: Bench, name: str, song: pulse.SongFile, move assets: pulse.AssetBundle, at: f64, now: u64) -> str needs { pulse.Offscreen } {
+    assets.insert(name, std.bytes.of_str(std.json.encode(song)))
+    let round = song.seconds()
+    let made = try pulse.Headless.new({ mut a =>
+        let sound = a.song(name)?
+        // What rings at the end is over the start of every round but the first.
+        let ends = song.loops && at > 0.0 && at < a.sounds.duration(sound) - round
+        a.sounds.play(sound, at: .Some(if ends { at + round } else { at }))
+        Listen { sound }
+    }, .{ assets })
+    match move made {
+        .Ok(h) => {
+            b.begin(move h, name, pulse.SoundFile { loops: song.loops }, round, at, now)
+            ""
+        }
+        .Err(e) => {
+            b.stop()
+            let pulse.Error { message, .. } = e
+            message
+        }
+    }
+}
+
+priv fn Bench.begin(mut b: Bench, move h: pulse.Headless<Listen>, name: str, file: pulse.SoundFile, seconds: f64, at: f64, now: u64) needs { pulse.Offscreen } {
     b.game = .Some(move h)
     b.file = file.clone()
     b.seconds = seconds
-    b.at = at ?? file.part(seconds).0
+    b.at = at
     b.began = now
     b.before = now
     b.name = name.clone()

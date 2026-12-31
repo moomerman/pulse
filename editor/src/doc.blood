@@ -601,12 +601,12 @@ fn Doc.code(d: Doc) -> Vec<str> {
     }
     let play = if d.art.animation() is .Some(a) { "play: \"${a.name}\", time: g.state.time, " } else { "" }
     [
-        "// in ASSETS", ".{ name: \"${d.name}\" }, .{ name: \"${d.image}\" }", "// in new", "$field: assets.sprite(\"${d.name}\")?"
+        "// in ASSETS", ".{ name: \"${d.name}\" }", "// in new", "$field: assets.sprite(\"${d.name}\")?"
         "// in draw", "c.sprite(g.$field, at, ${play}scale: 3.0)"
     ]
 }
 
-priv fn field_name(name: str) -> str {
+fn field_name(name: str) -> str {
     let out = ""
     for c in without_ending(base_name(name)).chars() {
         let n: u32 = c
