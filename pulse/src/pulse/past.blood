@@ -39,7 +39,7 @@ priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Stored], files: [F
         p.textures.push(PastTexture { held: held[i], name, pixels: kept[i].bytes.clone(), last: number })
         p.bytes += kept[i].bytes.len()
     }
-    let bytes = c.vertices.len() * internal.VERTEX_STRIDE + c.triangles.len() * 12 + c.draws.len() * 36 + (c.generations.len() + 4 * held.len()) * 8
+    let bytes = c.vertices.len() * internal.VERTEX_STRIDE + c.triangles.len() * 12 + c.draws.len() * 44 + c.settings.len() * 4 + (c.generations.len() + 4 * held.len()) * 8
     // The memory of the oldest does for the newest.
     let canvas = new_canvas()
     while p.frames.len() > 0 && (p.frames.len() >= MOST_PAST || p.bytes + bytes > p.room) {
@@ -57,6 +57,8 @@ priv fn remember(mut p: Past, c: Canvas, held: [Held], kept: [Stored], files: [F
     canvas.generations.append_copy(c.generations)
     canvas.vertices.clear()
     canvas.vertices.append_copy(c.vertices)
+    canvas.settings.clear()
+    canvas.settings.append_copy(c.settings)
     canvas.triangles.clear()
     canvas.triangles.append_copy(c.triangles)
     canvas.draws.clear()
@@ -118,7 +120,7 @@ pub fn Painter.past_view(mut p: Painter, number: u64, view: debug.View) -> Optio
     let kept = textures_of(past, f, p.held)
     let (width, height) = (f.canvas.screen.pixel_width, f.canvas.screen.pixel_height)
     let rgba = try {
-        if view is .UpTo { call } { paint_kept(mut p, first_draws(f.canvas, call.to_u64() + 1), f.canvas.generations, kept)? } else { paint_kept(mut p, f.canvas, f.canvas.generations, kept)? }
+        if view is .UpTo { call } { paint_kept(mut p, first_draws(f.canvas, call.to_u64() + 1), f.canvas.generations, kept, true)? } else { paint_kept(mut p, f.canvas, f.canvas.generations, kept, true)? }
     } catch { e => fail internal.gpu_error(e) }
     if view is .Picture { return .Some((from_multiplied(width, height, move rgba), .None)) }
     let names: Vec<(u32, str)> = []

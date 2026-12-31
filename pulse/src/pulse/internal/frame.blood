@@ -2,7 +2,7 @@
 /// so with wgpu-native and web/host.js with a browser's WebGPU, both in the same steps:
 ///
 /// 1. Carry out the `TextureCommand`s that have come in since the last picture (../texture.blood).
-/// 2. Upload the vertices, the indices and the uniform: once for the whole frame.
+/// 2. Upload the vertices, the indices, the settings of shaders and the uniform: once for the whole frame.
 /// 3. Clear, and then for each `Draw`, in order, set what it names and draw its indices.
 ///
 /// They decide nothing. What goes into one draw, what is cut off and what is not drawn at all has been settled
@@ -46,6 +46,10 @@ struct Draw {
     blend: u32
     /// Never empty.
     clip: PixelRect
+    /// The slot of the shader that draws it, or 0 for none. With one, the numbers of its triangles' corners count pairs of vertices: shade.blood.
+    shader: u32 = 0
+    /// Which part of `Canvas.settings` is the shader's.
+    settings: u32 = 0
 }
 
 const SAMPLER_COUNT: u32 = 6
@@ -139,7 +143,7 @@ const UNIFORM_BYTES: u64 = 16
 /// Something to do to the texture in a slot, in order. Every field is a `u32`: host.js reads them by position.
 @repr(C) @derive(Copy, Eq, Show)
 struct TextureCommand {
-    /// One of the three below.
+    /// One of the four below.
     op: u32
     slot: u32
     x: u32 = 0
@@ -157,12 +161,15 @@ const TextureCommand.CREATE: u32 = 0
 const TextureCommand.WRITE: u32 = 1
 /// Leaves `slot` empty.
 const TextureCommand.DESTROY: u32 = 2
+/// Puts a shader in `slot`, which is empty or holds another. Its text is `width` bytes, from `first_byte` on.
+const TextureCommand.SHADER: u32 = 3
 
 fn byte_count(width: u32, height: u32) -> u64 { width.to_u64() * height.to_u64() * 4 }
 
-/// The pixels of a `WRITE`.
+/// The pixels of a `WRITE`, or the text of a `SHADER`.
 fn bytes_of(t: pulse.Textures, c: TextureCommand) -> [u8] {
-    t.bytes[c.first_byte.to_u64()..c.first_byte.to_u64() + byte_count(c.width, c.height)]
+    let first = c.first_byte.to_u64()
+    t.bytes[first..first + (if c.op == TextureCommand.SHADER { c.width.to_u64() } else { byte_count(c.width, c.height) })]
 }
 
 // What the executors read of a canvas.
@@ -176,6 +183,9 @@ fn draw_at(c: pulse.Canvas, i: u64) -> Draw {
     let end = if i + 1 < c.draws.len() { c.draws[i + 1].first_index } else { index_count(c) }
     Draw { index_count: end - d.first_index, ..d }
 }
+
+/// Where a corner of one of the triangles of `d` is, in points.
+fn corner_at(c: pulse.Canvas, d: Draw, corner: u32) -> pulse.Vec2 { c.vertices[corner.to_u64() * (if d.shader == 0 { 1 } else { 2 })].at }
 
 /// The contents of the shader's `Screen` uniform: from points to clip space, scale and then offset.
 fn uniform_of(c: pulse.Canvas) -> [f32; 4] { [2.0 / c.screen.width, -2.0 / c.screen.height, -1.0, 1.0] }

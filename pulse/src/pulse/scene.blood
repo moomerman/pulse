@@ -48,6 +48,10 @@ pub struct SceneSprite {
     pub tint: str = "#ffffff"
     pub hidden: bool = false
     pub tags: Vec<str> = []
+    /// The text of an object, for `ShaderChoice.parse`, or "" for none. Its `use` is the shader, and all else in it are settings of that, numbers or colours
+    /// like the tint: `{ "use": "outline", "color": "#ffd34d", "width": 2 }`.
+    @std.Json(raw: true, omit_empty)
+    pub shader: str = ""
 }
 
 /// A map in a `SceneFile`.
@@ -127,6 +131,8 @@ pub struct PlacedSprite {
     pub hidden: bool = false
     /// Words of the game's own, to find those that have something in common.
     pub tags: Vec<str> = []
+    /// What it is drawn with. `set` changes its settings.
+    pub shader: Option<Shader> = .None
     /// Which thing it is in the file, and where that has it. `.None` for one that the game has added.
     priv placed: Option<Placed> = .None
 }
@@ -136,6 +142,27 @@ priv struct Placed { thing: u32, at: Vec2 }
 
 /// Whether it has this tag.
 pub fn PlacedSprite.has_tag(p: PlacedSprite, tag: str) -> bool { std.slice.any(p.tags) { t => t == tag } }
+
+/// `Shader.set` for the shader that it has. Does nothing if it has none.
+///
+///     g.village.edit("duck") { mut duck => duck.set("amount", g.cold) }
+pub fn PlacedSprite.set(mut p: PlacedSprite, name: str, value: f32) {
+    // Out and in again, since what is in an `Option` cannot be written to.
+    if move p.shader.take() is .Some(s) {
+        let s = move s
+        s.set(name, value)
+        p.shader = .Some(move s)
+    }
+}
+
+/// `Shader.set_color` in the same way.
+pub fn PlacedSprite.set_color(mut p: PlacedSprite, name: str, value: Color) {
+    if move p.shader.take() is .Some(s) {
+        let s = move s
+        s.set_color(name, value)
+        p.shader = .Some(move s)
+    }
+}
 
 /// Where the file has it, however far the game has moved it since. For one that the game has added, where it is.
 pub fn PlacedSprite.start(p: PlacedSprite) -> Vec2 { if p.placed is .Some(from) { from.at } else { p.at } }
@@ -182,7 +209,7 @@ priv fn heard_over(away: Vec2, near: f32, far: f32, volume: f32) -> PlayOptions 
 priv const MOST_PAN: f32 = 0.7
 
 /// Makes a scene from a `.scene` file. In the game's list of assets that is enough: the `.sprite` and
-/// `.sound` files that it names come with it, and their pictures and recordings.
+/// `.sound` files that it names come with it, and their pictures and recordings, and its shaders.
 ///
 ///     Village { village: assets.scene("village.scene")? }
 pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> Scene fails { Error } {
@@ -193,6 +220,7 @@ pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> 
     // Many things may be made of the same.
     let names: Vec<str> = []
     let loaded: Vec<Sprite> = []
+    let shaders: Vec<(str, Shader)> = []
     let sound_names: Vec<str> = []
     let heard: Vec<Sound> = []
     for i in 0..file.things.len() {
@@ -217,7 +245,10 @@ pub fn Assets.scene(mut a: Assets, name: str, options: TextureOptions = .{}) -> 
             loaded.push(a.sprite(path, options)?)
             names.push(move path)
         }
-        place(mut s, i.to_u32(), file.things[i], loaded[k]) catch {
+        try {
+            let shader: Option<Shader> = match file.things[i] { .Sprite { sprite } => placed_shader(mut a, sprite.shader, folder, mut shaders)?, _ => .None }
+            place(mut s, i.to_u32(), file.things[i], loaded[k], move shader)?
+        } catch {
             Error { kind, message } => fail Error { kind, message: "$name: ${called(file.things[i], i)}: $message" }
         }
     }
@@ -229,7 +260,66 @@ priv fn called(e: SceneEntry, i: u64) -> str {
     if name == "" { "thing ${i + 1}" } else { "\"$name\"" }
 }
 
-priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite) fails { Error } {
+/// The shader of a thing, with its settings. `loaded` are those that others have.
+priv fn placed_shader(mut a: Assets, text: str, folder: str, mut loaded: Vec<(str, Shader)>) -> Option<Shader> fails { Error } {
+    if text == "" { return .None }
+    let wanted = ShaderChoice.parse(text)?
+    let path = if folder == "" || !wanted.name.ends_with(".wgsl") { wanted.name.clone() } else { "$folder/${wanted.name}" }
+    let found: Option<Shader> = .None
+    for (n, s) in loaded { if n == path { found = .Some(s.clone()) } }
+    if found is .None {
+        found = .Some(a.shader(path)?)
+        if found is .Some(s) { loaded.push((path.clone(), s.clone())) }
+    }
+    let .Some(s) = move found else { return .None }
+    for (key, value) in wanted.settings {
+        match value { .Number(x) => s.set(key, x), .Color(x) => s.set_color(key, x) }
+        if s.wrong { fail asset_error("${wanted.name} has no such setting: \"$key\". It has ${std.text.join([x.name.clone() for x in s.file.settings], ", ")}") }
+    }
+    .Some(s)
+}
+
+/// What the `shader` of a `SceneSprite` says.
+@derive(Eq, Show)
+pub struct ShaderChoice {
+    /// A `.wgsl` file, seen from the folder that the `.scene` file is in, or the name of one of Pulse's own.
+    pub name: str
+    /// Those that differ from what the shader starts with.
+    pub settings: Vec<(str, ShaderValue)> = []
+}
+
+@derive(Copy, Eq, Show)
+pub enum ShaderValue { Number(f32), Color(Color) }
+
+pub fn ShaderChoice.parse(text: str) -> ShaderChoice fails { Error } {
+    let c = try read_choice(std.bytes.of_str(text))
+    if move c is .Ok(c) { if c.name != "" { return c } }
+    fail asset_error("the shader should look like { \"use\": \"outline\" }, and what else is in it should be a number or a colour like \"#ff8000\"")
+}
+
+priv fn read_choice(bytes: [u8]) -> ShaderChoice fails { std.json.Bad } {
+    let c = ShaderChoice { name: "" }
+    let p = std.json.Pull.new(bytes)
+    p.enter_object()?
+    while p.next_field_key()? is .Some(raw) {
+        let key = std.json.key_str(raw)?
+        if p.peek_kind()? == .Number {
+            c.settings.push((move key, .Number(p.read_f64()?.to_f32())))
+            continue
+        }
+        let text = p.read_str()?
+        if key == "use" {
+            c.name = move text
+            continue
+        }
+        // Then it is none.
+        let .Some(color) = tint_of(text) else { return ShaderChoice { name: "" } }
+        c.settings.push((move key, .Color(color)))
+    }
+    c
+}
+
+priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite, move shader: Option<Shader>) fails { Error } {
     match e {
         .Sprite { sprite: f } => {
             check_place(s, f.name, f.at, f.scale)?
@@ -237,7 +327,7 @@ priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite) fails { E
             let .Some(tint) = tint_of(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
             s.add(PlacedSprite {
                 name: f.name.clone(), sprite: sprite.clone(), at: f.at, scale: f.scale, turn: f.turn * std.f32.PI / 180.0
-                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, tags: f.tags.clone(), placed: .Some(Placed { thing, at: f.at })
+                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, tags: f.tags.clone(), shader: move shader, placed: .Some(Placed { thing, at: f.at })
             })
         }
         .Map { map: f } => {
@@ -464,10 +554,18 @@ priv fn Canvas.note_scene(mut c: Canvas, s: Scene) {
 /// Draws a sprite as it is placed.
 pub fn Canvas.placed(mut c: Canvas, p: PlacedSprite, time: f64 = 0.0) {
     if p.hidden { return }
+    if p.shader is .Some(s) { c.shade(s, time: time) { mut c => c.plainly_placed(p, time) } } else { c.plainly_placed(p, time) }
+}
+
+priv fn Canvas.plainly_placed(mut c: Canvas, p: PlacedSprite, time: f64) {
     let options = SpriteOptions { play: p.play, time: time - p.since, scale: p.scale, tint: p.tint, flip_x: p.flip_x, flip_y: p.flip_y }
     if p.turn == 0.0 {
         c.sprite(p.sprite, p.at, options)
         return
     }
-    c.transform(Transform.from_translation(p.at).rotated(p.turn)) { mut c => c.sprite(p.sprite, Vec2.ZERO, options) }
+    c.transform(Transform.from_translation(p.at).rotated(p.turn)) { mut c =>
+        // It is drawn at 0, 0, but that is not where it is.
+        if c.scope.shade is .Some(s) { c.scope.shade = .Some(Shading { origin: p.at, ..s }) }
+        c.sprite(p.sprite, Vec2.ZERO, options)
+    }
 }

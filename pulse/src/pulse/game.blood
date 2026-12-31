@@ -112,6 +112,8 @@ pub enum Error.Kind {
     Asset
     /// What should be a picture is not one, or has the wrong size.
     Image
+    /// The graphics device found a mistake in a shader. `message` has the line.
+    Shader
 }
 
 impl Show for Error { fn show(e: Error, mut s: str) { s.push(e.message) } }

@@ -126,7 +126,7 @@ pub fn handle<G: pulse.Game + std.Storable>(
                     match move made {
                         .Ok(pixels) => { call.output = boxed(move pixels) }
                         .Err(e) => {
-                            call.kind = if e.kind == .Gpu { .Gpu } else { .Image }
+                            call.kind = match e.kind { .Gpu => .Gpu, .Shader => .Shader, _ => .Image }
                             done = call.refuse(e.message)
                         }
                     }

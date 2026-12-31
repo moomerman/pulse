@@ -1,0 +1,406 @@
+/// Shaders: small programs for the graphics device that say what colour each pixel of a picture becomes. One is a `.wgsl` file with a function
+/// `shade`, and the settings that it has:
+///
+///     // Turns it to ice.
+///     // for: sprite
+///     struct Settings {
+///         color: vec4f,  // colour = #bfe8ff
+///         amount: f32,   // 0 to 1 = 0.6
+///     }
+///     fn shade(at: vec2f, s: Settings) -> vec4f {
+///         let here = pixel(at);
+///         return vec4f(mix(here.rgb, s.color.rgb, s.amount), here.a);
+///     }
+///
+/// `at` is a place in the picture, in its own pixels, and `pixel` its colour there. internal/shade.blood has that, and all else that such a file may use.
+namespace pulse
+
+/// What the comments of a `.wgsl` file say about it. A game has no need of it: `Assets.shader` reads one. It is for tools that show them.
+@derive(Eq, Show)
+pub struct ShaderFile {
+    /// What it does, in a sentence: the first line.
+    pub about: str = ""
+    /// What it is made for: `sprite`, `tile`, `map` or `picture`. It is only a hint. Empty if it does not say.
+    pub suits: Vec<str> = []
+    /// How many pixels further out than the picture it draws, on every side.
+    pub room: u32 = 0
+    pub settings: Vec<ShaderSetting> = []
+}
+
+/// One field of a shader's `Settings`.
+@derive(Eq, Show)
+pub struct ShaderSetting {
+    pub name: str
+    pub kind: ShaderSetting.Kind
+    /// What else its comment says, such as "in pixels".
+    pub note: str = ""
+    /// Its place among the `f32`s of the shader's settings.
+    priv at: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum ShaderSetting.Kind {
+    /// `// 0 to 1 = 0.6`. A game may go beyond `low` and `high`: they are for a slider.
+    Number { low: f32, high: f32, start: f32 }
+    /// `// colour = #bfe8ff`
+    Color { start: Color }
+}
+
+/// The most pixels that `// room:` may say.
+priv const MOST_ROOM: u64 = internal.MOST_ROOM.to_u64()
+
+/// Reads the comments, and refuses what a browser would refuse although a desktop does not. Whether the rest is right, the graphics device finds out.
+/// The message says in which line it is wrong.
+pub fn ShaderFile.parse(text: str) -> ShaderFile fails { Error } {
+    check_words(text)?
+    let out = ShaderFile {}
+    let floats = 0u64
+    let inside = false
+    let lines = std.text.lines_views(text)
+    for i in 0..lines.len() {
+        let l = std.text.trim_view(lines[i])
+        if inside {
+            if l.starts_with("}") { break }
+            if l == "" || l.starts_with("//") { continue }
+            let s = read_setting(l) catch { BadSetting { why } => fail asset_error("line ${i + 1}: $why") }
+            // A `vec4f` begins at a multiple of its size.
+            if s.kind is .Color { .. } { floats = (floats + 3) / 4 * 4 }
+            let end = floats + (if s.kind is .Color { .. } { 4 } else { 1 })
+            if end > internal.SETTINGS_FLOATS { fail asset_error("line ${i + 1}: these are more settings than there is room for") }
+            for x in out.settings { if x.name == s.name { fail asset_error("line ${i + 1}: there is a \"${s.name}\" already") } }
+            out.settings.push(ShaderSetting { at: floats, ..s })
+            floats = end
+        } else if l.starts_with("struct Settings") {
+            if !l.ends_with("{") { fail asset_error("line ${i + 1}: \"struct Settings {\" should be a line of its own, and each setting too") }
+            inside = true
+        } else if l.starts_with("//") {
+            let words = std.text.trim_view(l[2..l.len()])
+            if words.starts_with("for:") {
+                let list = words[4..words.len()].clone()
+                for w in std.text.split(list, ",") { out.suits.push(std.text.trim(w)) }
+            } else if words.starts_with("room:") {
+                let n = std.text.parse_u64(std.text.trim_view(words[5..words.len()])) catch { _ => MOST_ROOM + 1 }
+                if n > MOST_ROOM { fail asset_error("line ${i + 1}: the room should be a whole number of pixels, at most $MOST_ROOM") }
+                out.room = n.to_u32()
+            } else if i == 0 { out.about = words.to_owned() }
+        }
+    }
+    if !(has_word(text, "shade")) { fail asset_error("it has no \"fn shade(at: vec2f, s: Settings) -> vec4f\"") }
+    out
+}
+
+priv struct BadSetting { why: str }
+
+/// `amount: f32,  // 0 to 1 = 0.6, how much of it`
+priv fn read_setting(line: str) -> ShaderSetting fails { BadSetting } {
+    let (code, comment) = parted(line, "//") ?? (line.clone(), "")
+    let .Some((name, kind)) = parted(code, ":") else { fail BadSetting { why: "a setting should look like \"amount: f32,  // 0 to 1 = 0.5\"" } }
+    let of = std.text.trim(std.text.trim_matches(kind, ","))
+    if of == "vec4f" {
+        for start in ["colour = ", "color = "] {
+            if !comment.starts_with(start) { continue }
+            let (value, note) = value_and_note(comment[start.len()..comment.len()])
+            if tint_of(value) is .Some(color) { return ShaderSetting { name, kind: .Color { start: color }, note } }
+        }
+        fail BadSetting { why: "the comment after \"$name\" should give a colour to start with: // colour = #ff8000" }
+    }
+    if of != "f32" { fail BadSetting { why: "\"$name\" should be a f32, which is a number, or a vec4f, which is a colour" } }
+    let wrong = "the comment after \"$name\" should say how far it goes, and where it starts: // 0 to 1 = 0.5"
+    let .Some((range, rest)) = parted(comment, " = ") else { fail BadSetting { why: wrong } }
+    let .Some((low, high)) = parted(range, " to ") else { fail BadSetting { why: wrong } }
+    let (value, note) = value_and_note(rest)
+    let numbers: [f32; 3] = [0.0, 0.0, 0.0]
+    let texts = [move low, move high, move value]
+    for i in 0..3u64 { numbers[i] = std.num.parse_f32(texts[i]) catch { std.Malformed { .. } => fail BadSetting { why: wrong } } }
+    if !(numbers[0] < numbers[1]) { fail BadSetting { why: wrong } }
+    ShaderSetting { name, kind: .Number { low: numbers[0], high: numbers[1], start: numbers[2] }, note }
+}
+
+/// `0.6, how much of it`
+priv fn value_and_note(text: str) -> (str, str) {
+    parted(text, ",") ?? (std.text.trim(text), "")
+}
+
+/// What is before the first `by`, and what after it.
+priv fn parted(text: str, by: str) -> Option<(str, str)> {
+    let at = std.text.find(text, by) catch { std.NotFound { .. } => return .None }
+    .Some((std.text.trim(text[0..at]), std.text.trim(text[at + by.len()..text.len()])))
+}
+
+/// Goes through the names in `text`, without its comments, until `body` returns true for one: of its line, counted from 1, and whether there is an `@`
+/// before it. Whether it did.
+priv fn any_word(text: str, body: |str, u64, bool| -> bool) -> bool {
+    let bytes = std.bytes.of_str(text)
+    let line = 1u64
+    let i = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == '/' && i + 1 < bytes.len() && bytes[i + 1] == '/' {
+            while i < bytes.len() && bytes[i] != '\n' { i += 1 }
+            continue
+        }
+        if b == '/' && i + 1 < bytes.len() && bytes[i + 1] == '*' {
+            i += 2
+            while i < bytes.len() && !(bytes[i - 1] == '*' && bytes[i] == '/') {
+                if bytes[i] == '\n' { line += 1 }
+                i += 1
+            }
+            i += 1
+            continue
+        }
+        if b == '\n' { line += 1 }
+        if !is_in_word(b) {
+            i += 1
+            continue
+        }
+        let start = i
+        while i < bytes.len() && is_in_word(bytes[i]) { i += 1 }
+        if body(std.text.from_utf8_lossy(bytes[start..i]), line, start > 0 && bytes[start - 1] == '@') { return true }
+    }
+    false
+}
+
+priv fn is_in_word(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' }
+
+priv fn has_word(text: str, word: str) -> bool { any_word(text) { w, _line, _at => w == word } }
+
+/// A desktop draws with some shaders that a browser refuses. So nobody gets to use what only one of the two takes.
+priv fn check_words(text: str) fails { Error } {
+    let why = ""
+    let _ = any_word(text) { w, line, attribute =>
+        why = if attribute { "line $line: \"@$w\" is not for these shaders: they have only \"shade\", and functions of their own" }
+            else if w.starts_with("texture") { "line $line: \"$w\" is not for these shaders: pixel(at) is the colour of the picture at a place in it" }
+            else if w.starts_with("dpdx") || w.starts_with("dpdy") || w.starts_with("fwidth") { "line $line: \"$w\" does not work in every browser" }
+            else if w.starts_with("pulse_") || w.starts_with("PULSE_") { "line $line: names that begin with \"pulse_\" are Pulse's own" }
+            else { "" }
+        why != ""
+    }
+    if why != "" { fail asset_error(why) }
+}
+
+/// A shader and what its settings are, from `Assets.shader`. A game keeps it, and draws with it in a `Canvas.shade` block, or gives it to something in a
+/// scene: `PlacedSprite.shader`. A copy has settings of its own.
+pub struct Shader {
+    /// As in a `Texture`.
+    priv slot: u32
+    priv generation: u32
+    priv file: ShaderFile
+    /// `internal.SETTINGS_FLOATS` of them.
+    priv values: Vec<f32>
+    /// Somebody has set something that it does not have.
+    priv wrong: bool = false
+}
+
+/// A shader that all of `Textures.commands` before made, for `Headless.swap_assets`.
+priv struct FileShader { name: str, slot: u32, file: ShaderFile }
+
+/// Makes a shader from a `.wgsl` file, or one of those that come with Pulse, which have names without an ending: `outline`, `flash`, `sway`, `dissolve`,
+/// `shine`, `ghost` and `wobble`.
+///
+///     Bat { frost: assets.shader("frost.wgsl")?, flash: assets.shader("flash")? }
+///
+/// Fails if its comments cannot be read. If the graphics device finds a mistake in it, that is an `Error` of kind `.Shader`, before the first picture.
+pub fn Assets.shader(mut a: Assets, name: str) -> Shader fails { Error } {
+    let text = shader_text(a.bundle, name)?
+    let file = parse_shader(name, text)?
+    let slot = add_shader(mut a.textures, internal.whole_shader(name, text, file.room.to_f32(), !file.settings.is_empty()))
+    a.textures.shaders.push(FileShader { name: name.clone(), slot, file: file.clone() })
+    let values = [0.0f32 for _ in 0..internal.SETTINGS_FLOATS]
+    for s in file.settings {
+        match s.kind {
+            .Number { start, .. } => { values[s.at] = start }
+            .Color { start } => { put_color(mut values, s.at, start) }
+        }
+    }
+    Shader { slot, generation: a.textures.generations[slot.to_u64()], file: move file, values: move values }
+}
+
+priv fn put_color(mut values: Vec<f32>, at: u64, c: Color) {
+    values[at] = c.r
+    values[at + 1] = c.g
+    values[at + 2] = c.b
+    values[at + 3] = c.a
+}
+
+priv fn parse_shader(name: str, text: str) -> ShaderFile fails { Error } {
+    ShaderFile.parse(text) catch { Error { kind, message } => fail Error { kind, message: if message.starts_with("line ") { "$name, $message" } else { "$name: $message" } } }
+}
+
+priv fn shader_text(b: AssetBundle, name: str) -> str fails { Error } {
+    if name.ends_with(".wgsl") { return std.text.from_utf8_lossy(contents_of(b, name)?) }
+    built_in_shader(name) ?? fail asset_error("there is no shader called \"$name\": a file ends in .wgsl, and Pulse itself has ${std.text.join(built_in_shaders(), ", ")}")
+}
+
+/// The names of the shaders that come with Pulse.
+pub fn built_in_shaders() -> Vec<str> { [n.clone() for (n, _) in internal.BUILT_IN_SHADERS] }
+
+/// The text of one of them: a file to begin with, for a shader of a game's own. `.None` if there is none of this name.
+pub fn built_in_shader(name: str) -> Option<str> {
+    for (n, text) in internal.BUILT_IN_SHADERS { if n == name { return .Some(text.clone()) } }
+    .None
+}
+
+/// Returns its slot.
+priv fn add_shader(mut t: Textures, whole: str) -> u32 {
+    let slot = take_slot(mut t)
+    write_shader(mut t, slot, whole)
+    slot
+}
+
+priv fn write_shader(mut t: Textures, slot: u32, whole: str) {
+    let first_byte = t.bytes.len().to_u32()
+    t.bytes.push_bytes(std.bytes.of_str(whole))
+    t.commands.push(internal.TextureCommand { op: internal.TextureCommand.SHADER, slot, width: whole.len().to_u32(), first_byte })
+}
+
+/// What its file says of it.
+pub fn Shader.about(s: Shader) -> view ShaderFile { s.file }
+
+/// Changes one of its numbers. What is drawn with a shader after its game has set something that it does not have is a pink box, so that somebody
+/// notices.
+///
+///     g.frost.set("amount", g.cold)
+pub fn Shader.set(mut s: Shader, name: str, value: f32) {
+    for x in s.file.settings { if x.name == name && x.kind is .Number { .. } {
+        s.values[x.at] = value
+        return
+    } }
+    s.wrong = true
+}
+
+/// The same for a colour.
+pub fn Shader.set_color(mut s: Shader, name: str, value: Color) {
+    for x in s.file.settings { if x.name == name && x.kind is .Color { .. } {
+        put_color(mut s.values, x.at, value)
+        return
+    } }
+    s.wrong = true
+}
+
+/// A copy with one number changed, for `draw`, or for one thing of many:
+///
+///     c.shade(g.flash.with("amount", g.hurt)) { mut c => c.sprite(g.duck, g.at) }
+pub fn Shader.with(s: Shader, name: str, value: f32) -> Shader {
+    let out = s.clone()
+    out.set(name, value)
+    out
+}
+
+/// The same for a colour.
+pub fn Shader.with_color(s: Shader, name: str, value: Color) -> Shader {
+    let out = s.clone()
+    out.set_color(name, value)
+    out
+}
+
+/// One of its numbers as it is now. `.None` if it has none of this name.
+pub fn Shader.get(s: Shader, name: str) -> Option<f32> {
+    for x in s.file.settings { if x.name == name && x.kind is .Number { .. } { return .Some(s.values[x.at]) } }
+    .None
+}
+
+/// The same for a colour.
+pub fn Shader.get_color(s: Shader, name: str) -> Option<Color> {
+    for x in s.file.settings { if x.name == name && x.kind is .Color { .. } {
+        return .Some(Color { r: s.values[x.at], g: s.values[x.at + 1], b: s.values[x.at + 2], a: s.values[x.at + 3] })
+    } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct ShadeOptions {
+    /// Seconds, for a shader that moves: `Window.time`, or that less the time when it began.
+    pub time: f64 = 0.0
+}
+
+/// The `Shader` of a `shade` block, on its canvas.
+@derive(Copy, Eq)
+priv struct Shading {
+    slot: u32
+    /// Which part of `Canvas.settings` it has.
+    settings: u32
+    room: f32
+    time: f32
+    wrong: bool
+    /// Where 0, 0 is for the shader, if that is not where it is for the game.
+    origin: Vec2 = Vec2.ZERO
+}
+
+/// Draws the sprites and images of `body` with a shader.
+///
+///     c.shade(g.frost, time: g.time) { mut c => c.sprite(g.duck, g.at) }
+///
+/// Each of them is a picture of its own for the shader. Shapes, text and maps are drawn as they always are. In a block in a block, the inner one counts.
+/// Pictures with the same shader and the same settings are one draw call, if nothing else hinders it. Their `time` may differ.
+pub fn Canvas.shade(mut c: Canvas, s: Shader, options: ShadeOptions = .{}, body: |mut Canvas| -> () fails E) fails E {
+    let before = c.scope
+    let shade = shading_of(mut c, s, options.time)
+    enter(mut c, .{ shade, ..before })
+    defer { enter(mut c, before) }
+    body(mut c)?
+}
+
+/// `.None` for one that the canvas does not know, which is one of another game.
+priv fn shading_of(mut c: Canvas, s: Shader, time: f64) -> Option<Shading> {
+    let slot = s.slot.to_u64()
+    if slot >= c.generations.len() || c.generations[slot] != s.generation { return .None }
+    let n = internal.SETTINGS_FLOATS
+    let count = c.settings.len() / n
+    // Usually many in a row have the same.
+    let same = count > 0 && c.settings[(count - 1) * n..count * n] == s.values
+    if !same { c.settings.append_copy(s.values) }
+    .Some(Shading { slot: s.slot, settings: (if same { count - 1 } else { count }).to_u32(), room: s.file.room.to_f32(), time: time.to_f32(), wrong: s.wrong })
+}
+
+/// `Canvas.image_quad` in a `shade` block. `source` is a rectangle, perhaps turned over.
+priv fn shaded_quad(mut c: Canvas, s: Shading, texture: Texture, corners: [Vec2; 4], source: [Vec2; 4], tint: Color) {
+    if s.wrong {
+        c.quad(corners[0], corners[1], corners[2], corners[3], MISSING)
+        return
+    }
+    if !begin_shaded(mut c, texture, s) { return }
+    let (low, high) = (source[0], source[0])
+    for p in source {
+        low = Vec2 { x: std.f32.min(low.x, p.x), y: std.f32.min(low.y, p.y) }
+        high = Vec2 { x: std.f32.max(high.x, p.x), y: std.f32.max(high.y, p.y) }
+    }
+    let size = high.sub(low)
+    if !(size.x > 0.0 && size.y > 0.0) { return }
+    let frame = Rect { x: low.x, y: low.y, w: size.x, h: size.y }
+    // The room is around it on the canvas as it is on the picture.
+    let (x, y) = (s.room / size.x, s.room / size.y)
+    let ways = [Vec2 { x: -x, y: -y }, Vec2 { x, y: -y }, Vec2 { x, y }, Vec2 { x: -x, y }]
+    let first = 0u32
+    for i in 0..4u64 {
+        let at = further(corners, corners[i], ways[i])
+        let v = shaded_vertex(mut c, at, further(source, source[i], ways[i]).sub(low), frame, tint, at.add(s.origin), s.time)
+        if i == 0 { first = v }
+    }
+    face(mut c, first, first + 1, first + 2)
+    face(mut c, first, first + 2, first + 3)
+}
+
+/// `p` and so much of the upper and of the left edge of a quad.
+priv fn further(quad: [Vec2; 4], p: Vec2, way: Vec2) -> Vec2 {
+    if way.x == 0.0 && way.y == 0.0 { return p }
+    let (along, down) = (quad[1].sub(quad[0]), quad[3].sub(quad[0]))
+    Vec2 { x: p.x + along.x * way.x + down.x * way.y, y: p.y + along.y * way.x + down.y * way.y }
+}
+
+/// `begin` for `shaded_vertex`.
+priv fn begin_shaded(mut c: Canvas, texture: Texture, s: Shading) -> bool {
+    let sampler = sampler_of(texture)
+    if c.open {
+        let last = c.draws[c.draws.len() - 1]
+        if last.texture == texture.slot && last.sampler == sampler && last.shader == s.slot && last.settings == s.settings { return true }
+    }
+    begin_draw(mut c, texture.slot, sampler, internal.blend_index(c.scope.blend, false), s.slot, s.settings)
+}
+
+/// Appends the two vertices of a corner, as internal/shade.blood says, and returns the number of the pair.
+priv fn shaded_vertex(mut c: Canvas, point: Vec2, at: Vec2, frame: Rect, tint: Color, place: Vec2, time: f32) -> u32 {
+    if c.vertices.len() % 2 == 1 { let _ = vertex(mut c, Vec2.ZERO, Vec2.ZERO, tint) }
+    let i = vertex(mut c, point, at, tint)
+    c.vertices.push(internal.Vertex { at: Vec2 { x: frame.x, y: frame.y }, uv: Vec2 { x: frame.w, y: frame.h }, color: Color { r: time, g: place.x, b: place.y, a: 0.0 } })
+    i / 2
+}

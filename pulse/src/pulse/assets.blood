@@ -62,12 +62,13 @@ priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8])
     }
 }
 
-/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `scene`, `look` and `font` in JSON text, and the screens that `open` names. Without `std.json`, which would make every game's
+/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `scene`, `look` and `font` in JSON text, of `use` if that is a `.wgsl` file, and the screens that `open` names. Without `std.json`, which would make every game's
 /// module for a browser 120 KB larger. What is no JSON is found out later.
 priv fn named_files(bytes: [u8]) -> Vec<str> {
     let out: Vec<str> = []
     let is_file = false
     let is_screen = false
+    let is_shader = false
     let i = 0u64
     while i < bytes.len() {
         if bytes[i] != '"' {
@@ -82,9 +83,13 @@ priv fn named_files(bytes: [u8]) -> Vec<str> {
         if i >= bytes.len() { break }
         let text = std.text.from_utf8_lossy(bytes[start..i])
         i += 1
-        if is_file && text != "" && !text.contains("\\") { out.push(if is_screen { "$text.screen" } else { text.clone() }) }
+        // Pulse's own shaders have no ending, and are no files.
+        if is_file && text != "" && !text.contains("\\") && (!is_shader || text.ends_with(".wgsl")) {
+            out.push(if is_screen { "$text.screen" } else { text.clone() })
+        }
         is_screen = text == "open"
-        is_file = !is_file && (is_screen || std.slice.any(["sprite", "tiles", "image", "file", "sound", "scene", "look", "font"]) { key => key == text })
+        is_shader = text == "use"
+        is_file = !is_file && (is_screen || is_shader || std.slice.any(["sprite", "tiles", "image", "file", "sound", "scene", "look", "font"]) { key => key == text })
     }
     out
 }

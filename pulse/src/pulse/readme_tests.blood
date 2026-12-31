@@ -539,6 +539,42 @@ test "the meadow has a song" {
     assert h.played() == ["meadow.song"]
 }
 
+pub struct Pond { duck: pulse.Texture, frost: pulse.Shader, outline: pulse.Shader, cold: f32, time: f64 }
+
+fn Pond.new(mut assets: pulse.Assets) -> Pond fails { pulse.Error } {
+    Pond { duck: assets.texture("duck.png")?, frost: assets.shader("frost.wgsl")?, outline: assets.shader("outline")?, cold: 0.0, time: 0.0 }
+}
+
+impl pulse.Game for Pond {
+    fn draw(p: Pond, mut c: pulse.Canvas) {
+        c.shade(p.frost.with("amount", p.cold), time: p.time) { mut c => c.image(p.duck, .{ x: 40.0, y: 40.0, w: 72.0, h: 60.0 }) }
+        c.shade(p.outline) { mut c => c.image(p.duck, .{ x: 160.0, y: 40.0, w: 72.0, h: 60.0 }) }
+    }
+}
+
+priv const FROST: str = r#"// Turns it to ice.
+// for: sprite
+struct Settings {
+    color: vec4f,  // colour = #bfe8ff
+    amount: f32,   // 0 to 1 = 0.6
+}
+
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    let grey = dot(here.rgb, vec3f(0.3, 0.59, 0.11));
+    let glint = step(0.93, random(floor(at) + floor(thing.time * 3.0)));
+    return vec4f(mix(here.rgb, s.color.rgb * (0.4 + grey) + glint, s.amount), here.a);
+}
+"#
+
+test "a shader is drawn with in a block" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("frost.wgsl", std.bytes.of_str(FROST))
+    assets.insert("duck.png", pulse.Pixels.filled(12, 10, [255, 200, 60, 255]).to_png()?)
+    let h = pulse.Headless.new(Pond.new, .{ assets })?
+    assert pulse.debug.draw_calls(h.draw()) == 2
+}
+
 namespace readme.moths
 
 pub const ASSETS: Vec<pulse.Asset> = [.{ name: "title.screen" }, .{ name: "dawn.screen" }]

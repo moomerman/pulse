@@ -65,7 +65,8 @@ pub fn Painter.release(move p: Painter) needs { Offscreen } {
 }
 
 /// The game as it is now: the same pixels as `Headless.picture`, unless `look` has said something else. An `Error` of kind `.Image` says that the game's area
-/// has no pixels, or a side of more than `MAX_TEXTURE_SIDE`; the painter can go on. After one of kind `.Gpu`, `release` it
+/// has no pixels, or a side of more than `MAX_TEXTURE_SIDE`, and one of kind `.Shader` that a shader has a mistake. The painter can go on: it says that once of each
+/// version of a shader, and then draws with the last one that was right, or without any. After one of kind `.Gpu`, `release` it
 /// and make another.
 pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs { std.Unsafe, Offscreen } fails { Error } {
     let c = std.mem.replace(mut p.canvas, new_canvas())
@@ -82,7 +83,7 @@ pub fn Painter.picture<G: Game>(mut p: Painter, h: Headless<G>) -> Pixels needs 
     }
     let pool = glfw.frame_pool_push()
     defer glfw.frame_pool_pop(pool)
-    let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.stored)? } catch { e => fail internal.gpu_error(e) }
+    let rgba = try { paint_kept(mut p, c, h.window.textures.generations, h.stored, false)? } catch { e => fail internal.gpu_error(e) }
     p.cost = Cost {
         draw_ns: recorded - start, graphics_ns: p.renderer.done_ns - recorded
         draw_calls: c.draws.len().to_u32(), triangles: c.triangles.len().to_u32()
@@ -108,9 +109,13 @@ pub fn Painter.cost(p: Painter) -> Cost { p.cost }
 /// The parts that the game has named in that `draw`, and before them those of the last `update`. Empty without `Headless.Config.parts`.
 pub fn Painter.parts(p: Painter) -> [Part] { p.parts }
 
-priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Stored]) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
-    p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?
+/// `again` if it is a picture of before, whose shaders have been refused then.
+priv fn paint_kept(mut p: Painter, c: Canvas, generations: [u32], kept: [Stored], again: bool) -> Vec<u8> needs { std.Unsafe, Offscreen } fails { wgpu.Error } {
+    let refused = p.renderer.run_commands(p.gpu, changes(p.held, generations, kept))?
+    // Also with a shader that was refused, so that the next picture is made without it.
     p.held = [held_of(k) for k in kept]
+    if again { return p.renderer.render_offscreen(p.gpu, c)? }
+    if move refused is .Some(why) { fail internal.shader_error(why) }
     p.renderer.render_offscreen(p.gpu, c)?
 }
 
@@ -124,6 +129,13 @@ priv fn changes(held: [Held], generations: [u32], kept: [Stored]) -> Textures {
         let new = if i < kept.len() { held_of(kept[i]) } else { Held {} }
         if old == new { continue }
         let slot = i.to_u32()
+        // A shader. One that is refused leaves the one before it where it is.
+        if new.height == 0 && new.width != 0 {
+            if old.height != 0 { t.commands.push(internal.TextureCommand { op: internal.TextureCommand.DESTROY, slot }) }
+            t.commands.push(internal.TextureCommand { op: internal.TextureCommand.SHADER, slot, width: new.width, first_byte: t.bytes.len().to_u32() })
+            t.bytes.push_bytes(kept[i].bytes)
+            continue
+        }
         let Held { width, height, .. } = new
         if old.width != width || old.height != height {
             if old.width != 0 { t.commands.push(internal.TextureCommand { op: internal.TextureCommand.DESTROY, slot }) }

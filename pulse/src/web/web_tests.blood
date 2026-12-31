@@ -70,8 +70,10 @@ test "a picture is the native canvas, value for value" {
             let vertices = [NO_VERTEX for _ in 0..c.vertices.len()]
             let triangles = [[0u32, 0, 0] for _ in 0..f.triangle_count]
             let draws = [NO_DRAW for _ in 0..f.draw_count]
+            assert f.setting_floats == 0
+            let settings: [f32; 0] = []
             let uniform: [f32; 4] = [9.0, 9.0, 9.0, 9.0]
-            assert copy_picture(call.page, mut vertices, mut triangles, mut draws, mut uniform) == 1
+            assert copy_picture(call.page, mut vertices, mut triangles, mut draws, mut settings, mut uniform) == 1
             assert vertices == c.vertices
             assert triangles == c.triangles
             // The page has two pixels for each point, and the native canvas one.
@@ -155,8 +157,9 @@ test "closed handles and wrong lengths are refused" {
         let short: [pulse.internal.Vertex; 1] = [NO_VERTEX]
         let triangle: [[u32; 3]; 1] = [[7, 7, 7]]
         let draws: [pulse.internal.Draw; 1] = [NO_DRAW]
+        let settings: [f32; 0] = []
         let uniform: [f32; 4] = [7.0, 7.0, 7.0, 7.0]
-        assert copy_picture(call.page, mut short, mut triangle, mut draws, mut uniform) == 0
+        assert copy_picture(call.page, mut short, mut triangle, mut draws, mut settings, mut uniform) == 0
         assert short == [NO_VERTEX]
         assert run(mut call, .Close)
         for page in [call.page, 0] {
@@ -316,12 +319,12 @@ test "gamepads and fingers reach the game" {
 }
 
 test "structs have the sizes host.js reads" {
-    assert std.mem.size_of<Setup>() == 76
-    assert std.mem.size_of<FrameInfo>() == 56
+    assert std.mem.size_of<Setup>() == 92
+    assert std.mem.size_of<FrameInfo>() == 60
     // `page` at 24, after 5 four-byte fields and a gap; `picture` at 52, after 3 of eight bytes and `focused`.
     assert std.mem.size_of<Call>() == 112
     assert std.mem.size_of<pulse.internal.Vertex>() == pulse.internal.VERTEX_STRIDE && std.mem.size_of<[u32; 3]>() == 12
-    assert std.mem.size_of<pulse.internal.Draw>() == 36
+    assert std.mem.size_of<pulse.internal.Draw>() == 44
     assert std.mem.size_of<pulse.internal.TextureCommand>() == 28
     assert std.mem.size_of<pulse.internal.SoundCommand>() == 64
 }

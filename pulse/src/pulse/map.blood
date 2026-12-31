@@ -191,6 +191,10 @@ priv fn area_of(m: TileMap, x: u32, y: u32) -> Rect {
 /// `Canvas.scene` draws all that is in a scene.
 pub fn Canvas.map(mut c: Canvas, m: TileMap, time: f64 = 0.0) {
     let .Some(seen) = in_view(c) else { return }
+    // A tile may be drawn in quarters, which are no pictures.
+    let before = c.scope
+    enter(mut c, .{ shade: .None, ..before })
+    defer { enter(mut c, before) }
     let size = tile_size(m)
     // Of each tile, but for a mix.
     let places: Vec<u64> = [nth_place(m.tiles, i, time) for i in 0..m.tiles.animations.len()]

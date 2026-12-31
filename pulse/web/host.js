@@ -20,11 +20,11 @@
 /// `Op` in web.blood.
 const LOAD = 0, OPEN = 1, UPDATE = 2, DRAW = 3, CLOSE = 4
 /// `TextureCommand.op` in frame.blood.
-const CREATE = 0, WRITE = 1, DESTROY = 2
+const CREATE = 0, WRITE = 1, DESTROY = 2, SHADER = 3
 /// `SoundCommand.op` in audio.blood. `CREATE` is 0 there, too.
 const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
 /// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
-const CALL_BYTES = 112, SETUP_BYTES = 76, INFO_FIELDS = 14, DRAW_FIELDS = 9, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
+const CALL_BYTES = 112, SETUP_BYTES = 92, INFO_FIELDS = 15, DRAW_FIELDS = 11, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
 /// Of `PadReading` in pad_reader.blood, and the most that are passed on.
 const PAD_FIELDS = 8, PADS = 16
 /// `phase` of `web_touch` in web.blood.
@@ -60,6 +60,7 @@ class GameModule {
     this.vertices = { ptr: 0, bytes: 0 }
     this.triangles = { ptr: 0, bytes: 0 }
     this.draws = { ptr: 0, bytes: 0 }
+    this.settings = { ptr: 0, bytes: 0 }
     // `Call` in web.blood. `call` writes the fields before `page`, and `time`; `web_game` writes `page`.
     this.bytes(this.callPtr, CALL_BYTES).fill(0)
   }
@@ -182,7 +183,8 @@ class GameModule {
   setup() {
     const ptr = this.alloc(SETUP_BYTES)
     this.exports.web_setup(ptr)
-    const [shaderBytes, vertexStride, positionOffset, uvOffset, colorOffset, uniformBytes, samples, ...factors] =
+    const [shaderBytes, vertexStride, positionOffset, uvOffset, colorOffset, uniformBytes, samples,
+      shadedStride, shadedFrameOffset, shadedMoreOffset, settingsBytes, ...factors] =
       new Uint32Array(this.exports.memory.buffer, ptr, SETUP_BYTES / 4)
     this.exports.blood_free(ptr, SETUP_BYTES)
     const blends = []
@@ -194,7 +196,10 @@ class GameModule {
     this.exports.blood_free(text, shaderBytes)
 
     this.uniform = { ptr: this.alloc(uniformBytes), bytes: uniformBytes }
-    return { shader, vertexStride, positionOffset, uvOffset, colorOffset, uniformBytes, samples, blends }
+    return {
+      shader, vertexStride, positionOffset, uvOffset, colorOffset, uniformBytes, samples,
+      shadedStride, shadedFrameOffset, shadedMoreOffset, settingsBytes, blends,
+    }
   }
 
   /// Makes `buffer` at least `bytes` long; its contents are lost if it has to grow.
@@ -251,7 +256,7 @@ class GameModule {
     this.call(DRAW, 0, area)
     // `Call.picture`, a `FrameInfo` in web.blood.
     const info = this.callPtr + 52
-    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit, keptBytes, fullScreen] =
+    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit, settingFloats, keptBytes, fullScreen] =
       new Uint32Array(this.exports.memory.buffer, info, INFO_FIELDS)
     const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 28, 4)
     if (commandCount > 0) this.textures(commandCount, textureBytes, runCommands)
@@ -261,8 +266,9 @@ class GameModule {
     this.reserve(this.vertices, vertexFloats * 4)
     this.reserve(this.triangles, triangleCount * 12)
     this.reserve(this.draws, drawCount * DRAW_FIELDS * 4)
+    this.reserve(this.settings, settingFloats * 4)
     this.check(this.exports.web_copy(this.handle, this.vertices.ptr, vertexFloats / 8, this.triangles.ptr, triangleCount,
-      this.draws.ptr, drawCount, this.uniform.ptr, this.uniform.bytes / 4), 'web_copy')
+      this.draws.ptr, drawCount, this.settings.ptr, settingFloats, this.uniform.ptr, this.uniform.bytes / 4), 'web_copy')
     return {
       quit: quit !== 0,
       fullScreen,
@@ -270,6 +276,7 @@ class GameModule {
       vertices: this.bytes(this.vertices.ptr, vertexFloats * 4),
       indices: this.bytes(this.triangles.ptr, triangleCount * 12),
       draws: new Uint32Array(this.exports.memory.buffer, this.draws.ptr, drawCount * DRAW_FIELDS),
+      settings: this.bytes(this.settings.ptr, settingFloats * 4),
       uniform: this.bytes(this.uniform.ptr, this.uniform.bytes),
     }
   }
@@ -303,8 +310,11 @@ const ADDRESS_MODES = ['clamp-to-edge', 'repeat', 'mirror-repeat']
 
 /// The browser's counterpart of src/pulse/internal/renderer.blood, step for step. Change both together.
 class Renderer {
-  constructor(device, context, format, setup) {
+  /// `onRefused(message)` is called if the browser finds a mistake in a shader of the game's.
+  constructor(device, context, format, setup, onRefused) {
     this.device = device
+    this.setup = setup
+    this.onRefused = onRefused
     this.context = context
     this.format = format
     this.samples = setup.samples
@@ -313,6 +323,8 @@ class Renderer {
     this.indices = null
     // By slot.
     this.textures = []
+    // By slot, too: a pipeline for each blend mode.
+    this.shaders = []
     // Opaque, like the native window. The preferred format is never an `-srgb` one, so the module's
     // sRGB colours are stored unchanged.
     context.configure({ device, format, alphaMode: 'opaque' })
@@ -327,41 +339,28 @@ class Renderer {
     this.textureLayout = device.createBindGroupLayout({
       entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }],
     })
+    // Of shaders alone: shade.blood.
+    this.frameLayout = frameLayout
+    this.settingsLayout = device.createBindGroupLayout({
+      entries: [{
+        binding: 0,
+        visibility: GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: setup.settingsBytes },
+      }],
+    })
+    this.settings = null
+    this.settingsGroup = null
     this.uniform = device.createBuffer({
       label: 'pulse screen',
       size: setup.uniformBytes,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
     // By the `blend` of a draw: see FRAGMENT_MAINS in frame.blood.
-    this.pipelines = ['fs_main', 'fs_text'].flatMap((entryPoint) => setup.blends.map(([srcColor, dstColor, srcAlpha, dstAlpha]) => device.createRenderPipeline({
-      label: 'pulse',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.textureLayout] }),
-      vertex: {
-        module,
-        entryPoint: 'vs_main',
-        buffers: [{
-          arrayStride: setup.vertexStride,
-          attributes: [
-            { shaderLocation: 0, offset: setup.positionOffset, format: 'float32x2' },
-            { shaderLocation: 1, offset: setup.uvOffset, format: 'float32x2' },
-            { shaderLocation: 2, offset: setup.colorOffset, format: 'float32x4' },
-          ],
-        }],
-      },
-      fragment: {
-        module,
-        entryPoint,
-        targets: [{
-          format,
-          blend: {
-            color: { operation: 'add', srcFactor: BLEND_FACTORS[srcColor], dstFactor: BLEND_FACTORS[dstColor] },
-            alpha: { operation: 'add', srcFactor: BLEND_FACTORS[srcAlpha], dstFactor: BLEND_FACTORS[dstAlpha] },
-          },
-        }],
-      },
-      primitive: { topology: 'triangle-list' },
-      multisample: { count: setup.samples },
-    })))
+    this.pipelines = ['fs_main', 'fs_text'].flatMap((entryPoint) => this.blendPipelines('pulse', module, entryPoint, setup.vertexStride, [
+      { shaderLocation: 0, offset: setup.positionOffset, format: 'float32x2' },
+      { shaderLocation: 1, offset: setup.uvOffset, format: 'float32x2' },
+      { shaderLocation: 2, offset: setup.colorOffset, format: 'float32x4' },
+    ], [frameLayout, this.textureLayout]))
     this.frameGroups = ADDRESS_MODES.flatMap((wrap) => FILTER_MODES.map((filter) => device.createBindGroup({
       layout: frameLayout,
       entries: [
@@ -372,6 +371,50 @@ class Renderer {
         },
       ],
     })))
+  }
+
+  /// One for each of the module's blend modes.
+  blendPipelines(label, module, entryPoint, arrayStride, attributes, bindGroupLayouts) {
+    const layout = this.device.createPipelineLayout({ bindGroupLayouts })
+    return this.setup.blends.map(([srcColor, dstColor, srcAlpha, dstAlpha]) => this.device.createRenderPipeline({
+      label,
+      layout,
+      vertex: { module, entryPoint: 'vs_main', buffers: [{ arrayStride, attributes }] },
+      fragment: {
+        module,
+        entryPoint,
+        targets: [{
+          format: this.format,
+          blend: {
+            color: { operation: 'add', srcFactor: BLEND_FACTORS[srcColor], dstFactor: BLEND_FACTORS[dstColor] },
+            alpha: { operation: 'add', srcFactor: BLEND_FACTORS[srcAlpha], dstFactor: BLEND_FACTORS[dstAlpha] },
+          },
+        }],
+      },
+      primitive: { topology: 'triangle-list' },
+      multisample: { count: this.samples },
+    }))
+  }
+
+  /// The pipelines of a game's shader. The browser says later whether it takes it.
+  shaderPipelines(code) {
+    const name = code.slice(code.lastIndexOf('\n// ') + 4)
+    const setup = this.setup
+    this.device.pushErrorScope('validation')
+    const module = this.device.createShaderModule({ label: name, code })
+    const pipelines = this.blendPipelines(name, module, 'pulse_shade', setup.shadedStride, [
+      { shaderLocation: 0, offset: setup.positionOffset, format: 'float32x2' },
+      { shaderLocation: 1, offset: setup.uvOffset, format: 'float32x2' },
+      { shaderLocation: 2, offset: setup.colorOffset, format: 'float32x4' },
+      { shaderLocation: 3, offset: setup.shadedFrameOffset, format: 'float32x4' },
+      { shaderLocation: 4, offset: setup.shadedMoreOffset, format: 'float32x4' },
+    ], [this.frameLayout, this.textureLayout, this.settingsLayout])
+    Promise.all([this.device.popErrorScope(), module.getCompilationInfo()]).then(([error, info]) => {
+      if (!error) return
+      const mistake = info.messages.find((m) => m.type === 'error')
+      this.onRefused(mistake ? `${name}, line ${mistake.lineNum}: ${mistake.message}` : `${name}: ${error.message}`)
+    }, () => {})
+    return pipelines
   }
 
   /// Carries out `TextureCommand`s. Call it between two frames.
@@ -391,8 +434,11 @@ class Renderer {
         this.device.queue.writeTexture({ texture: this.textures[slot].texture, origin: [x, y] }, bytes,
           { offset: firstByte, bytesPerRow: width * 4, rowsPerImage: height }, [width, height])
       } else if (op === DESTROY) {
-        this.textures[slot].texture.destroy()
+        this.textures[slot]?.texture.destroy()
         this.textures[slot] = null
+        this.shaders[slot] = null
+      } else if (op === SHADER) {
+        this.shaders[slot] = this.shaderPipelines(new TextDecoder().decode(bytes.subarray(firstByte, firstByte + width)))
       }
     }
   }
@@ -420,6 +466,15 @@ class Renderer {
     const queue = this.device.queue
     this.vertices = this.fit(this.vertices, frame.vertices.byteLength, GPUBufferUsage.VERTEX, 'pulse vertices')
     this.indices = this.fit(this.indices, frame.indices.byteLength, GPUBufferUsage.INDEX, 'pulse indices')
+    if (frame.settings.byteLength > 0) {
+      const before = this.settings
+      this.settings = this.fit(before, frame.settings.byteLength, GPUBufferUsage.UNIFORM, 'pulse settings')
+      if (this.settings !== before) {
+        const buffer = { buffer: this.settings, size: this.setup.settingsBytes }
+        this.settingsGroup = this.device.createBindGroup({ layout: this.settingsLayout, entries: [{ binding: 0, resource: buffer }] })
+      }
+      queue.writeBuffer(this.settings, 0, frame.settings)
+    }
     queue.writeBuffer(this.uniform, 0, frame.uniform)
     queue.writeBuffer(this.vertices, 0, frame.vertices)
     queue.writeBuffer(this.indices, 0, frame.indices)
@@ -437,8 +492,10 @@ class Renderer {
     pass.setVertexBuffer(0, this.vertices)
     pass.setIndexBuffer(this.indices, 'uint32')
     for (let i = 0; i < frame.draws.length; i += DRAW_FIELDS) {
-      const [firstIndex, indexCount, texture, sampler, blend, x, y, width, height] = frame.draws.subarray(i, i + DRAW_FIELDS)
-      pass.setPipeline(this.pipelines[blend])
+      const [firstIndex, indexCount, texture, sampler, blend, x, y, width, height, shader, settings] = frame.draws.subarray(i, i + DRAW_FIELDS)
+      // Slot 0 holds the white pixel, so there is never a shader.
+      pass.setPipeline(shader === 0 ? this.pipelines[blend] : this.shaders[shader][blend])
+      if (shader !== 0) pass.setBindGroup(2, this.settingsGroup, [settings * this.setup.settingsBytes])
       pass.setBindGroup(0, this.frameGroups[sampler])
       pass.setBindGroup(1, this.textures[texture].group)
       pass.setScissorRect(x, y, width, height)
@@ -838,7 +895,8 @@ async function start(canvas, wasmUrl, assets, onQuit, onError) {
 
     const game = await GameModule.load(wasmUrl, assets, frozen ?? 0, seed)
     const context = canvas.getContext('webgpu')
-    const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), game.setup())
+    const renderer = new Renderer(device, context, navigator.gpu.getPreferredCanvasFormat(), game.setup(),
+      (message) => stop(new Error(message)))
 
     // Live, like `size`.
     const area = {

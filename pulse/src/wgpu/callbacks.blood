@@ -3,26 +3,31 @@
 namespace wgpu
 
 pub const REPLY_TEXT_MAX: u64 = 1024
+/// The text of an error may have a whole shader in it.
+pub const ERROR_TEXT_MAX: u64 = 16384
 
 /// What a request/map callback reports. `status == 0` means "not called yet".
 @derive(Copy) @repr(C)
 pub struct Reply { status: u32 = 0, text_len: u32 = 0, handle: u64 = 0 }
 
-/// Counts uncaptured errors; `userdata1` of the device's error callback.
+/// Counts uncaptured errors; `userdata1` of the device's error callback, whose `userdata2` has room for `ERROR_TEXT_MAX` bytes.
+/// While `catching` is 1 they are not counted or printed: the text of the first is kept instead, and `text_len` is its length.
 @derive(Copy) @repr(C)
-pub struct ErrorCount { errors: u32 = 0, lost: u32 = 0 }
+pub struct ErrorCount { errors: u32 = 0, lost: u32 = 0, catching: u32 = 0, caught: u32 = 0, text_len: u32 = 0 }
 
 /// `ud1`: MutPtr<Reply>; `ud2`: MutPtr<u8> with REPLY_TEXT_MAX bytes. The message dies with the callback.
 priv fn reply(status: u32, handle: u64, msg: StringView, ud1: u64, ud2: u64) needs { std.Unsafe, CMem } {
     if ud1 == 0 { return }
-    let n: u64 = 0
-    if !msg.data.is_null() && ud2 != 0 {
-        n = if msg.length == STRLEN { CMem.strlen(msg.data) } else { msg.length }
-        n = std.num.min(n, REPLY_TEXT_MAX)
-        let dst = std.ffi.MutPtr.from_raw<u8>(ud2)
-        for i in 0..n { dst.write_at(i, msg.data.read_at(i)) }
-    }
-    std.ffi.MutPtr.from_raw<Reply>(ud1).write(Reply { status, text_len: n.to_u32(), handle })
+    std.ffi.MutPtr.from_raw<Reply>(ud1).write(Reply { status, text_len: keep_text(msg, ud2, REPLY_TEXT_MAX), handle })
+}
+
+/// Copies what fits of `msg` to `to`, which has `room` for so many bytes, and returns how many those are.
+priv fn keep_text(msg: StringView, to: u64, room: u64) -> u32 needs { std.Unsafe, CMem } {
+    if msg.data.is_null() || to == 0 { return 0 }
+    let n = std.num.min(if msg.length == STRLEN { CMem.strlen(msg.data) } else { msg.length }, room)
+    let dst = std.ffi.MutPtr.from_raw<u8>(to)
+    for i in 0..n { dst.write_at(i, msg.data.read_at(i)) }
+    n.to_u32()
 }
 
 @c_fn("blood_wgpu_on_adapter")
@@ -71,12 +76,18 @@ pub fn on_lost(device: u64, reason: u32, move message: StringView, ud1: u64, ud2
 @c_fn("blood_wgpu_on_error")
 pub fn on_error(device: u64, kind: u32, move message: StringView, ud1: u64, ud2: u64) {
     provide { std.Unsafe, CMem, DarwinWrite, LinuxWrite, WindowsWrite } {
-        complain(if kind == ErrorType.VALIDATION { c"wgpu validation error: " } else { c"wgpu error: " }, message)
         if ud1 != 0 {
             let p = std.ffi.MutPtr.from_raw<ErrorCount>(ud1)
             let e = p.read()
+            if e.catching != 0 {
+                if e.caught == 0 { e.text_len = keep_text(message, ud2, ERROR_TEXT_MAX) }
+                e.caught += 1
+                p.write(e)
+                return
+            }
             e.errors += 1
             p.write(e)
         }
+        complain(if kind == ErrorType.VALIDATION { c"wgpu validation error: " } else { c"wgpu error: " }, message)
     }
 }

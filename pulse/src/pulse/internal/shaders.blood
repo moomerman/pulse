@@ -1,0 +1,114 @@
+/// The shaders that come with Pulse. Each is what the file of a game's own would be, to begin one with.
+namespace pulse.internal
+
+/// By name. ../shader.blood lists them for games, and README.md too.
+const BUILT_IN_SHADERS: [(str, str); 7] = [
+    ("outline", OUTLINE), ("flash", FLASH), ("sway", SWAY), ("dissolve", DISSOLVE), ("shine", SHINE), ("ghost", GHOST), ("wobble", WOBBLE)
+]
+
+priv const OUTLINE: str = r#"// A line around it, to say that it can be picked up.
+// for: sprite
+// room: 2
+struct Settings {
+    color: vec4f,  // colour = #ffffff
+    width: f32,    // 1 to 2 = 1, in pixels
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    var near = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let turn = f32(i) * 0.785398;
+        near = max(near, pixel(at + vec2f(cos(turn), sin(turn)) * s.width).a);
+    }
+    return mix(vec4f(s.color.rgb, s.color.a * step(0.5, near)), here, step(0.5, here.a));
+}
+"#
+
+priv const FLASH: str = r#"// All of it in one colour, for the moment of a hit.
+// for: sprite, map
+struct Settings {
+    color: vec4f,  // colour = #ffffff
+    amount: f32,   // 0 to 1 = 0.8
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    return vec4f(mix(here.rgb, s.color.rgb, s.amount), here.a);
+}
+"#
+
+priv const SWAY: str = r#"// Bends in the wind, and stays where it stands.
+// for: sprite
+// room: 6
+struct Settings {
+    reach: f32,  // 0 to 6 = 2, in pixels
+    speed: f32,  // 0 to 4 = 1
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let height = 1.0 - (floor(at.y) + 0.5) / thing.size.y;
+    let wind = sin(thing.time * s.speed * 2.0 + thing.place.x * 0.01);
+    return pixel(at - vec2f(round(wind * s.reach * height * height), 0.0));
+}
+"#
+
+priv const DISSOLVE: str = r#"// Crumbles away, with a glowing edge.
+// for: sprite, map
+struct Settings {
+    glow: vec4f,  // colour = #ffb03a
+    amount: f32,  // 0 to 1 = 0.45
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    let grain = noise(floor(at) * 0.45) * 0.7 + random(floor(at)) * 0.3;
+    let left = grain - s.amount * 1.02;
+    let color = mix(here.rgb, s.glow.rgb, step(left, 0.09));
+    return vec4f(color, here.a * step(0.0, left));
+}
+"#
+
+priv const SHINE: str = r#"// A band of light runs over it now and then.
+// for: sprite, picture
+struct Settings {
+    color: vec4f,  // colour = #fff6d0
+    every: f32,    // 0.5 to 6 = 2, in seconds
+    width: f32,    // 0.05 to 0.5 = 0.18
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let here = pixel(at);
+    let cell = floor(at) + 0.5;
+    let along = (cell.x + cell.y) / (thing.size.x + thing.size.y);
+    let band = fract(thing.time / s.every) * 2.0 - 0.5;
+    let light = step(abs(along - band), s.width * 0.5);
+    return vec4f(mix(here.rgb, s.color.rgb, light * 0.75), here.a);
+}
+"#
+
+priv const GHOST: str = r#"// Half there: pale, striped and drifting.
+// for: sprite
+// room: 2
+struct Settings {
+    color: vec4f,  // colour = #7fe3ff
+    clear: f32,    // 0 to 1 = 0.35
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let shift = round(sin(thing.time * 3.0 + floor(at.y) * 0.8) * 0.8);
+    let here = pixel(at + vec2f(shift, 0.0));
+    let grey = dot(here.rgb, vec3f(0.3, 0.59, 0.11));
+    let stripe = 0.75 + 0.25 * step(1.0, (floor(at.y) + floor(thing.time * 4.0)) % 2.0);
+    return vec4f(s.color.rgb * (0.35 + grey), here.a * (1.0 - s.clear) * stripe);
+}
+"#
+
+priv const WOBBLE: str = r#"// As if seen through water or hot air.
+// for: picture, sprite
+// room: 2
+struct Settings {
+    reach: f32,  // 0 to 10 = 4, in points
+    size: f32,   // 10 to 200 = 60, in points
+    speed: f32,  // 0 to 4 = 1
+}
+fn shade(at: vec2f, s: Settings) -> vec4f {
+    let t = thing.time * s.speed * 2.0;
+    let way = vec2f(sin(at.y / s.size * 6.2832 + t), cos(at.x / s.size * 6.2832 + t * 0.8));
+    return pixel(clamp(at + way * s.reach, vec2f(0.5), thing.size - 0.5));
+}
+"#
