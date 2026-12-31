@@ -94,7 +94,7 @@ test "what can be done to a sprite" {
         assert d.arrange(what) == ""
     }
     assert d.undo.len() == 10
-    assert d.text().contains("{ \"kind\": \"sprite\", \"name\": \"drake\", \"sprite\": \"duck.sprite\", \"at\": { \"x\": 1, \"y\": 2 }, \"scale\": 3, \"turn\": 270, \"flip_x\": true, \"flip_y\": true, \"play\": \"swim\", \"tint\": \"#00ff00\", \"hidden\": true, \"note\": {\"by\":\"me\"} }")
+    assert d.text().contains("{ \"kind\": \"sprite\", \"name\": \"drake\", \"sprite\": \"duck.sprite\", \"at\": { \"x\": 1, \"y\": 2 }, \"scale\": 3, \"turn\": 270, \"flip_x\": true, \"flip_y\": true, \"play\": \"swim\", \"tint\": \"#00ff00\", \"hidden\": true, \"shader\": { \"use\": \"outline\", \"width\": 2 }, \"note\": {\"by\":\"me\"} }")
     assert d.arrange(.Rename("ground")) == "Another thing in this scene is called ground." && d.arrange(.Scale(0.0)) != ""
     d.choose(.Some(0))
     assert d.arrange(.FlipX) == "A map does not have that." && d.arrange(.Scale(3.0)) == ""
