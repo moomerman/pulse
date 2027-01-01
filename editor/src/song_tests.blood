@@ -312,26 +312,28 @@ test "it is played from the pattern in front, goes on after a change, and the pi
         e.go_to_song(0)
         e.do_song(.Go(1), 0)
         e.do_song(.PlayOrStop, 0)
-        let _ = w.turn_songs(mut e, false)
+        // A time of its own: a slow machine would be past the end of the song.
+        let now = 10 * SEC
+        let _ = w.turn_songs(mut e, false, now)
         let .Some(at) = e.hall.at else { assert false }
         assert at >= 1.2 && at < 1.8 && e.songs[0].at == 1
         // Later it is in the next pattern, and the picture too.
-        w.stage.began -= SEC
-        let _ = w.turn_songs(mut e, false)
+        now += SEC
+        let _ = w.turn_songs(mut e, false, now)
         assert e.songs[0].at == 2 && e.hall.at is .Some(b) && b >= 2.2
-        e.do_song(.Key(0), std.perf.now_ns() - SEC)
-        let _ = w.turn_songs(mut e, false)
+        e.do_song(.Key(0), now - SEC)
+        let _ = w.turn_songs(mut e, false, now)
         assert e.hall.at is .Some(c) && c >= 2.2 && w.stage.played == 2 && w.keys.played == 1 && e.songs[0].saves == 1
         // Alone it goes round in itself.
         e.do_song(.Only(true), 0)
-        let _ = w.turn_songs(mut e, false)
+        let _ = w.turn_songs(mut e, false, now)
         assert e.hall.alone == "A" && e.hall.at is .Some(d) && d < 1.2
         // What an instrument needs may be gone.
-        e.songs[0].add_sound("gone.sound", std.perf.now_ns() - SEC)
-        let _ = w.turn_songs(mut e, false)
+        e.songs[0].add_sound("gone.sound", now - SEC)
+        let _ = w.turn_songs(mut e, false, now)
         assert e.songs[0].trouble.contains("gone.sound") && e.hall.at is .None
         e.leave_song()
-        let _ = w.turn_songs(mut e, false)
+        let _ = w.turn_songs(mut e, false, now)
         w.close()
     }
 }
