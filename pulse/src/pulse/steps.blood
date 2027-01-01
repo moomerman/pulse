@@ -1,0 +1,149 @@
+/// Movement in steps, for games on a grid: one for each press or swipe, and more while it is held.
+namespace pulse
+
+/// One of the four ways on a grid.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Way { Left, Right, Up, Down }
+
+priv const WAYS: [Way; 4] = [.Left, .Right, .Up, .Down]
+
+/// One step that way: -1, 0 or 1, right and down.
+pub fn Way.step(w: Way) -> (i32, i32) { match w { .Left => (-1, 0), .Right => (1, 0), .Up => (0, -1), .Down => (0, 1) } }
+/// The same as a point, to scale to the size of a tile.
+pub fn Way.to_vec2(w: Way) -> Vec2 {
+    let (x, y) = w.step()
+    Vec2 { x: x.to_f32(), y: y.to_f32() }
+}
+pub fn Way.opposite(w: Way) -> Way { match w { .Left => .Right, .Right => .Left, .Up => .Down, .Down => .Up } }
+/// The way that `by` mostly goes, if it is at least `least` long that way. `.None` close to half way between two.
+pub fn Way.of(by: Vec2, least: f32 = 0.0) -> Option<Way> {
+    let (x, y) = (std.f32.abs(by.x), std.f32.abs(by.y))
+    if std.f32.max(x, y) < least || std.f32.abs(x - y) <= 0.1 * std.f32.max(x, y) { return .None }
+    .Some(if x > y { if by.x < 0.0 { Way.Left } else { .Right } } else if by.y < 0.0 { .Up } else { .Down })
+}
+
+/// Says when something that is held happens again, as a key does in a text. For undo, for instance:
+///
+///     if g.undoing.update(w.keys.is_held(.Z) || w.pads.is_held(.West), dt) { g.undo() }
+@derive(Copy)
+pub struct Repeat {
+    priv first: f32
+    priv next: f32
+    priv held: bool = false
+    priv left: f32 = 0.0
+}
+
+/// `first` is how many seconds it has to be held to happen again, and `next` how many pass from then on.
+pub fn Repeat.new(first: f32 = 0.35, next: f32 = 0.1) -> Repeat { Repeat { first, next } }
+
+/// Whether it happens in this update: when it is first held, and again and again after that. In every update, and at most once in each.
+pub fn Repeat.update(mut r: Repeat, held: bool, dt: f32) -> bool {
+    let began = held && !r.held
+    r.held = held
+    if !held { return false }
+    if began {
+        r.left = r.first
+        return true
+    }
+    r.left -= dt
+    if r.left > 0.0 { return false }
+    // What is over counts for the next, but a long update is not made up for.
+    r.left = std.f32.max(r.left + r.next, 0.0)
+    true
+}
+
+/// Where the player wants to go on a grid, step by step: with the arrow keys or WASD, a directional pad, a stick, or a finger that swipes
+/// and may stay there to go on.
+///
+///     for way in g.steps.update(w, dt) { g.walk(way) }
+@derive(Copy)
+pub struct Steps {
+    priv first: f32
+    priv next: f32
+    /// The last one, as long as it is held, and how long until it comes again.
+    priv held: Option<Way> = .None
+    priv left: f32 = 0.0
+    priv stick: Option<Way> = .None
+    priv finger: Option<u32> = .None
+    /// From where the finger has to go `SWIPE` to turn, and where it went.
+    priv from: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+    priv swipe: Option<Way> = .None
+}
+
+/// How far a finger has to go for a swipe. One that goes less far is a tap: `Touch.is_tap`.
+priv const SWIPE: f32 = 24.0
+
+/// `first` is how many seconds a way has to be held to go on, and `next` how many each step takes from then on: as long as the game takes to
+/// show one.
+pub fn Steps.new(first: f32 = 0.22, next: f32 = 0.14) -> Steps { Steps { first, next } }
+
+/// The steps since the last update, first to last. In every update, also while they lead nowhere.
+pub fn Steps.update(mut s: Steps, w: Window, dt: f32) -> Vec<Way> {
+    let all: Vec<Way> = []
+    for key in w.keys.presses() { if way_of_key(key) is .Some(way) { all.push(way) } }
+    for way in WAYS { if w.pads.pressed(button_of(way)) { all.push(way) } }
+    let stick = Way.of(w.pads.stick(.Left), 0.5)
+    if stick != s.stick && stick is .Some(way) { all.push(way) }
+    s.stick = stick
+    s.follow(w.touches, mut all)
+    if !all.is_empty() {
+        s.held = .Some(all[all.len() - 1])
+        s.left = s.first
+        return all
+    }
+    if s.held is .Some(way) { if s.is_held(w, way) {
+        s.left -= dt
+        if s.left <= 0.0 {
+            s.left = std.f32.max(s.left + s.next, 0.0)
+            all.push(way)
+        }
+        return all
+    } }
+    // Whoever lets go of one key may still hold another.
+    s.held = .None
+    for way in WAYS { if s.held is .None && s.is_held(w, way) {
+        s.held = .Some(way)
+        s.left = s.next
+    } }
+    all
+}
+
+priv fn Steps.is_held(s: Steps, w: Window, way: Way) -> bool {
+    let keys: [Key; 2] = match way { .Left => [.Left, .A], .Right => [.Right, .D], .Up => [.Up, .W], .Down => [.Down, .S] }
+    w.keys.any_held(keys) || w.pads.is_held(button_of(way)) || s.stick == .Some(way) || s.swipe == .Some(way)
+}
+
+/// The finger that came first. It can turn without being lifted.
+priv fn Steps.follow(mut s: Steps, touches: Touches, mut all: Vec<Way>) {
+    if s.finger is .Some(id) { if !(touches.get(id) is .Some(f) && !f.began) {
+        s.finger = .None
+        s.swipe = .None
+    } }
+    if s.finger is .None { for f in touches.all() { if f.began && s.finger is .None {
+        s.finger = .Some(f.id)
+        s.from = f.start
+    } } }
+    let .Some(id) = s.finger else { return }
+    let .Some(f) = touches.get(id) else { return }
+    if Way.of(f.at.sub(s.from), SWIPE) is .Some(way) {
+        // Going on the same way is no new step: that comes by itself.
+        s.from = f.at
+        if s.swipe != .Some(way) { all.push(way) }
+        s.swipe = .Some(way)
+    }
+    if f.ended {
+        s.finger = .None
+        s.swipe = .None
+    }
+}
+
+priv fn way_of_key(key: Key) -> Option<Way> {
+    match key {
+        .Left | .A => .Some(.Left)
+        .Right | .D => .Some(.Right)
+        .Up | .W => .Some(.Up)
+        .Down | .S => .Some(.Down)
+        _ => .None
+    }
+}
+priv fn button_of(way: Way) -> PadButton { match way { .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down } }

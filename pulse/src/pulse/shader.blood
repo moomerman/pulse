@@ -201,10 +201,17 @@ priv struct FileShader { name: str, slot: u32, file: ShaderFile }
 ///
 /// Fails if its comments cannot be read. If the graphics device finds a mistake in it, that is an `Error` of kind `.Shader`, before the first picture.
 pub fn Assets.shader(mut a: Assets, name: str) -> Shader fails { Error } {
+    // Many scenes may have the same one, which then differs only in its settings.
+    for f in a.textures.shaders { if f.name == name { return new_shader(f.slot, a.textures.generations[f.slot.to_u64()], f.file) } }
     let text = shader_text(a.bundle, name)?
     let file = parse_shader(name, text)?
     let slot = add_shader(mut a.textures, internal.whole_shader(name, text, file.room.to_f32(), !file.settings.is_empty()))
     a.textures.shaders.push(FileShader { name: name.clone(), slot, file: file.clone() })
+    new_shader(slot, a.textures.generations[slot.to_u64()], file)
+}
+
+/// With the settings that its file says.
+priv fn new_shader(slot: u32, generation: u32, file: ShaderFile) -> Shader {
     let values = [0.0f32 for _ in 0..internal.SETTINGS_FLOATS]
     for s in file.settings {
         match s.kind {
@@ -212,7 +219,7 @@ pub fn Assets.shader(mut a: Assets, name: str) -> Shader fails { Error } {
             .Color { start } => { put_color(mut values, s.at, start) }
         }
     }
-    Shader { slot, generation: a.textures.generations[slot.to_u64()], file: move file, values: move values }
+    Shader { slot, generation, file: file.clone(), values: move values }
 }
 
 priv fn put_color(mut values: Vec<f32>, at: u64, c: Color) {

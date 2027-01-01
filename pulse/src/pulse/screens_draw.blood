@@ -111,7 +111,17 @@ priv fn draw_thing(mut c: Canvas, s: Screens, p: Placement, area: Rect, width: f
                 paper(mut c, l, face, if chosen { l.chosen } else { l.button }, if chosen { l.chosen_shade } else { l.button_shade }, lip)
             }
             let ink = if chosen { l.chosen_ink } else if state == .Off { Color.mix(l.ink, l.button, 0.6) } else { p.color ?? l.ink }
-            write(mut c, t.text, .{ x: face.x + face.w / 2.0, y: face.y + (face.h - lip) / 2.0 }, t.size, ink, .None, .{ align: .Center, vertical: .Middle, font: if s.font is .Some(f) { .Some(f) } else { .None } })
+            let middle = Vec2 { x: face.x + face.w / 2.0, y: face.y + (face.h - lip) / 2.0 }
+            let options = TextOptions { align: .Center, vertical: .Middle, font: if s.font is .Some(f) { .Some(f) } else { .None } }
+            if p.sprite is .Some(sprite) {
+                // Before the letters, with both together in the middle.
+                let wide = sprite.width.to_f32() * t.scale
+                let rest = if t.text == "" { 0.0f32 } else { text_bounds(t.text, Vec2.ZERO, t.size, options).w + t.size * 0.3 }
+                let pale = if state == .Off { 0.5f32 } else { 1.0f32 }
+                picture_at(mut c, sprite, t.play, t.scale, .{ x: middle.x - rest / 2.0, y: middle.y }, s.time, Color.WHITE.with_alpha(pale))
+                middle.x += (wide + t.size * 0.3) / 2.0
+            }
+            write(mut c, t.text, middle, t.size, ink, .None, options)
         }
         .Slider => {
             let part = std.f32.clamp((s.setting(t.setting) - t.low) / (t.high - t.low), 0.0, 1.0)
@@ -165,9 +175,10 @@ priv fn draw_thing(mut c: Canvas, s: Screens, p: Placement, area: Rect, width: f
 }
 
 /// With its middle at `at`.
-priv fn knob(mut c: Canvas, s: Sprite, play: str, scale: f32, at: Vec2, time: f64) {
+priv fn knob(mut c: Canvas, s: Sprite, play: str, scale: f32, at: Vec2, time: f64) { picture_at(mut c, s, play, scale, at, time, Color.WHITE) }
+priv fn picture_at(mut c: Canvas, s: Sprite, play: str, scale: f32, at: Vec2, time: f64, tint: Color) {
     let middle = s.bounds(Vec2.ZERO, scale: scale).center()
-    c.sprite(s, at.sub(middle), play: play, time: time, scale: scale)
+    c.sprite(s, at.sub(middle), play: play, time: time, scale: scale, tint: tint)
 }
 
 priv fn write(mut c: Canvas, text: str, at: Vec2, size: f32, color: Color, outline: Option<Color>, options: TextOptions) {

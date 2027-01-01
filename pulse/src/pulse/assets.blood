@@ -170,8 +170,10 @@ pub struct Assets {
     priv bundle: view AssetBundle
 }
 
-/// Makes a texture from a PNG file.
+/// Makes a texture from a PNG file. The same file again is the same texture, so that many scenes can have the same tiles: a game that wants to
+/// change one of two makes that with `textures.create(assets.pixels(name)?)`.
 pub fn Assets.texture(mut a: Assets, name: str, options: TextureOptions = .{}) -> Texture fails { Error } {
+    for f in a.textures.files { if f.name == name && a.textures.contains(f.texture) { return Texture { options, ..f.texture } } }
     let pixels = a.pixels(name)?
     if std.num.max(pixels.width, pixels.height) > MAX_TEXTURE_SIDE {
         fail image_error("$name: ${pixels.width} by ${pixels.height} pixels are too many for a texture, whose sides have at most $MAX_TEXTURE_SIDE")
