@@ -342,7 +342,7 @@ fn Mossback.draw_words(g: Mossback, mut c: pulse.Canvas, width: f32, height: f32
 
     let hint = g.hint()
     if hint != "" {
-        let text = pulse.wrap_text(hint, std.f32.min(width - 360.0, 560.0), 18.0, .{ font: .Some(g.font) })
+        let text = pulse.wrap_text(hint, std.f32.min(width - 360.0, 600.0), 18.0, .{ font: .Some(g.font) })
         // Above the buttons.
         let at = pulse.Vec2 { x: width - 24.0, y: height - 76.0 }
         let area = pulse.text_bounds(text, at, 18.0, .{ font: .Some(g.font), align: .Right, vertical: .Bottom })

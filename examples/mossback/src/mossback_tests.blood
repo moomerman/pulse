@@ -11,19 +11,6 @@ priv fn begun() -> pulse.Headless<Mossback> needs { std.sys.Fs } fails { pulse.E
     h
 }
 
-/// Where a point of the back is in the window.
-priv fn seen(h: pulse.Headless<Mossback>, at: pulse.Vec2) -> pulse.Vec2 { h.game.camera().transform(h.game.bounds, h.game.scale).transform_point(at) }
-
-priv fn drag(mut h: pulse.Headless<Mossback>, a: pulse.Vec2, b: pulse.Vec2) {
-    h.send(.MouseMove { to: a })
-    h.send(.Button { button: .Left, down: true })
-    let _ = h.step(Mossback.update)
-    h.send(.MouseMove { to: b })
-    let _ = h.step(Mossback.update)
-    h.send(.Button { button: .Left, down: false })
-    let _ = h.step(Mossback.update)
-}
-
 test "a tent from the list is built where the mouse puts it" {
     provide { std.sys.Host } {
         let h = begun()?

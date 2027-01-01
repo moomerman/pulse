@@ -104,7 +104,7 @@ blood build bloom.main -o examples/bloom/bloom
 examples/bloom/bloom
 ```
 
-**Mossback**, in `examples/mossback`, is a small colony sim. Five people live on the back of something large that walks to the sea. They eat, sleep, warm themselves and work as they see fit; you mark what is felled, choose what is built, and say who does what first. Everything can be done with the mouse or with fingers, and B, M, J, Space, 1 to 3 and WASD are quicker. What there is, from the berries to the blizzard, is in ten files that anybody can change: nine [tables](#tables), and `back.scene` with what grows where. The rules in `src/colony.blood` and `src/mind.blood` go in fixed steps from a seed and know nothing of pictures, and `src/steward.blood` plays by itself, for the tests and for `--shots DIR`, which saves pictures of a journey. `python3 -I tools/draw_mossback.py examples/mossback/assets` draws the pictures.
+**Mossback**, in `examples/mossback`, is a small colony sim. Five people live on the back of something large that walks to the sea. They eat, sleep, warm themselves and work as they see fit; you mark what is felled, choose what is built, and say who does what first. Everything can be done with the mouse or with fingers, and B, M, J, Space, 1 to 3 and WASD are quicker. What there is, from the berries to the blizzard, is in ten files that anybody can change: nine [tables](#tables), and `back.scene` with what grows where. The rules in `src/colony.blood` and `src/mind.blood` go in fixed steps from a seed and know nothing of pictures, and `src/steward.blood` plays by itself, for the tests and for the [tour](#time). `python3 -I tools/draw_mossback.py examples/mossback/assets` draws the pictures.
 
 ```sh
 blood build mossback.main -o examples/mossback/mossback

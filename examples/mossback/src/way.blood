@@ -1,0 +1,16 @@
+/// What a player does with the mouse, for the tests and for the tour.
+namespace mossback
+
+/// Where a point of the back is in the window.
+fn seen(h: pulse.Headless<Mossback>, at: pulse.Vec2) -> pulse.Vec2 { h.game.camera().transform(h.game.bounds, h.game.scale).transform_point(at) }
+
+/// Presses the left button at one point of the window, and lets it go at another.
+fn drag(mut h: pulse.Headless<Mossback>, a: pulse.Vec2, b: pulse.Vec2) {
+    h.send(.MouseMove { to: a })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(Mossback.update)
+    h.send(.MouseMove { to: b })
+    let _ = h.step(Mossback.update)
+    h.send(.Button { button: .Left, down: false })
+    let _ = h.step(Mossback.update)
+}
