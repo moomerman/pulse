@@ -1,0 +1,214 @@
+/// The part of a turn that starts Claude Code, hears what it does, and puts files back.
+namespace editor
+
+/// Claude Code at work.
+linear struct Asked {
+    child: std.sys.IoChild
+    /// What is not a whole line yet.
+    said: std.bytes.Bytes
+    /// The project as it was.
+    before: Vec<(str, Vec<u8>)>
+    /// When it was told to stop, or 0.
+    stopped: u64 = 0
+}
+
+/// It has so long to end by itself, and to end what it has started.
+priv const PATIENCE_NS: u64 = 3_000_000_000
+/// A larger file is not kept, and so not put back.
+priv const MOST_KEPT: u64 = 64 * 1024 * 1024
+/// Folders that are made, or are not the game's own.
+priv const OTHERS: [str; 4] = ["engine", "share", "node_modules", "vendor"]
+
+/// All files of the project that somebody writes, by their paths in it.
+fn project_files(folder: str) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } {
+    let out: Vec<(str, Vec<u8>)> = []
+    add_files(mut out, folder, "", 0)
+    out
+}
+
+priv fn add_files(mut out: Vec<(str, Vec<u8>)>, folder: str, prefix: str, depth: u64) needs { std.sys.Fs } {
+    if depth > 8 { return }
+    let entries = std.sys.Fs.list(folder) catch { _ => return }
+    for e in entries {
+        if e.name.starts_with(".") || depth == 0 && (std.slice.any(OTHERS) { o => o == e.name }) || e.name.ends_with(".wasm") { continue }
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir { add_files(mut out, path, "$prefix${e.name}/", depth + 1) } else if e.kind is .File {
+            // The built game has no ending.
+            if depth == 0 && !e.name.contains(".") { continue }
+            if (try std.sys.Fs.stat(path)) is .Ok(st) { if st.len > MOST_KEPT { continue } }
+            if (try std.sys.Fs.read(path)) is .Ok(bytes) { out.push(("$prefix${e.name}", bytes)) }
+        }
+    }
+}
+
+/// Puts back what a request has changed, but no file that is different since. Returns those.
+fn put_back(folder: str, changes: [Change]) -> Vec<str> needs { std.sys.Fs } {
+    let kept: Vec<str> = []
+    for c in changes {
+        let path = std.path.join(folder, c.path)
+        let now: Option<Vec<u8>> = match try std.sys.Fs.read(path) { .Ok(bytes) => .Some(bytes), .Err(_) => .None }
+        if now != c.after {
+            kept.push(c.path.clone())
+            continue
+        }
+        try {
+            if c.before is .Some(bytes) {
+                std.sys.Fs.make_dir_all(std.path.parent(path) catch { _ => folder })?
+                std.sys.Fs.write_atomic(path, bytes)?
+            } else { std.sys.Fs.remove(path)? }
+        } catch { std.sys.IoError { .. } => kept.push(c.path.clone()) }
+    }
+    kept
+}
+
+priv fn Workshop.sessions_path(w: Workshop) -> str { std.path.join(w.folder, ".editor/conversations") }
+
+/// Claude Code where its installer puts it, for a PATH that does not have it.
+priv fn claude_program() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = "${std.sys.Env.var("HOME") ?? ""}/.local/bin/claude"
+    for folder in (std.sys.Env.var("PATH") ?? "").split(":") { if folder != "" && (std.sys.Fs.exists("$folder/claude") ?? false) { return "claude" } }
+    if std.sys.Fs.exists(home) ?? false { home } else { "claude" }
+}
+
+/// What it may run without somebody's leave: Blood, the game's own snapshot, and this editor without a window.
+priv fn Workshop.tools(w: Workshop, name: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = ["Bash(blood *)", "Bash(./$name --snapshot *)"]
+    let mine = if std.sys.Env.arg0_bytes() is .Some(b) { std.text.from_utf8_lossy(b) } else { "" }
+    if mine.contains("/") { if (try std.sys.Fs.resolve(mine)) is .Ok(path) { out.push("Bash($path * --offscreen *)") } }
+    out
+}
+
+priv fn Workshop.start_asked(w: Workshop, e: Editor, t: Talk) -> Option<Asked> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let c = std.sys.command(if w.claude.is_empty() { claude_program() } else { w.claude[0].clone() })
+    for k in 1..std.num.max(w.claude.len(), 1) { std.sys.arg(mut c, w.claude[k]) }
+    for a in claude_args(t, e.asking.session_of(t.scene), w.tools(e.name)) { std.sys.arg(mut c, a) }
+    std.sys.in_dir(mut c, w.folder)
+    let options = std.sys.SpawnOptions { stderr: std.sys.Stream.MergeStdout, stdin: std.sys.StdinMode.Null, ..std.sys.SpawnOptions.piped() }
+    let _ = try std.sys.Fs.remove(w.library.wrote_path())
+    let before = project_files(w.folder)
+    let child = std.sys.spawn_io(c, options) catch { _ => return .None }
+    .Some(Asked { child: move child, said: std.bytes.Bytes.new(), before })
+}
+
+fn Asked.close(move a: Asked) needs { std.sys.Process } {
+    let Asked { child, .. } = move a
+    let goes_on = (child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) }) is .None
+    if goes_on {
+        tell_to_end(child.pid())
+        let _ = try child.wait_within(1_000_000_000)
+    }
+    child.abort()
+}
+
+/// With time to end what it has started itself. One that has ended has the number 0, and that would be this program and all of its own.
+priv fn tell_to_end(pid: u32) needs { std.sys.Process } {
+    if pid == 0 { return }
+    let c = std.sys.command("kill")
+    for a in ["-TERM", "$pid"] { std.sys.arg(mut c, a) }
+    let _ = std.sys.Process.run(c) catch { _ => return }
+}
+
+/// Hears what it says. `.Some` if it has ended, and whether that was as it should be.
+priv fn Asked.turn(mut a: Asked, mut t: Talk) -> Option<bool> {
+    while true {
+        let n = a.child.read_stdout_within(mut a.said, 0) catch { _ => 0 }
+        if n == 0 { break }
+    }
+    a.hear(mut t)
+    match a.child.try_wait() catch { _ => .Some(std.sys.Exit.Unknown) } {
+        .None => .None
+        .Some(code) => {
+            while (a.child.read_stdout_within(mut a.said, 0) catch { _ => 0 }) > 0 {}
+            a.said.push_byte(10)
+            a.hear(mut t)
+            .Some(code is .Code { code: 0 })
+        }
+    }
+}
+
+/// The whole lines.
+priv fn Asked.hear(mut a: Asked, mut t: Talk) {
+    let bytes = a.said.view_of()
+    let end = bytes.len()
+    while end > 0 && bytes[end - 1] != 10 { end -= 1 }
+    if end == 0 { return }
+    let text = std.text.from_utf8_lossy(bytes[0..end])
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(bytes[end..bytes.len()])
+    a.said = move rest
+    for line in text.lines() { t.hear(line) }
+}
+
+/// True if the window has to be drawn again.
+fn Workshop.turn_ask(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let new = false
+    if !w.knows_sessions {
+        w.knows_sessions = true
+        let text = std.sys.Fs.read_text(w.sessions_path()) catch { _ => "" }
+        for l in text.lines() {
+            let at = l.find("\t") catch { _ => continue }
+            e.asking.sessions.push((l[0..at].clone(), l[at + 1..l.len()].clone()))
+        }
+        w.sessions_rev = e.asking.sessions_rev
+    }
+    if std.mem.replace(mut e.asking.undoing, false) { if e.asking.undoable() is .Some(k) {
+        new = true
+        let kept = put_back(w.folder, e.asking.talks[k].changes)
+        e.asking.talks[k].state = .Undone
+        if !kept.is_empty() { e.asking.talks[k].note = "${std.text.join(kept, ", ")} stayed as it is, since it was changed after that." }
+    } }
+    if w.asked is .None { if e.asking.next() is .Some(k) {
+        // What is not in the file yet would be lost.
+        let waits = std.slice.any(e.arranging.scenes) { d => d.unsaved || d.is_busy() }
+        if !waits {
+            new = true
+            let started = w.start_asked(e, e.asking.talks[k])
+            if started is .None {
+                e.asking.talks[k].state = .Failed
+                e.asking.talks[k].answer = "Claude Code is not installed on this computer, or not where programs are looked for. https://claude.com/claude-code says how to get it. Then run claude once in a terminal, and sign in."
+            } else { e.asking.talks[k].state = .Working }
+            if move std.mem.replace(mut w.asked, move started) is .Some(old) { old.close() }
+        }
+    } }
+    let kept: Option<Asked> = match move w.asked.take() {
+        .Some(a) => {
+            if e.asking.current() is .Some(k) {
+                let doing = e.asking.talks[k].line()
+                let now = std.perf.now_ns()
+                if e.asking.talks[k].state == .Stopping && a.stopped == 0 {
+                    a.stopped = now
+                    tell_to_end(a.child.pid())
+                }
+                let ended = a.turn(mut e.asking.talks[k])
+                if ended is .None && a.stopped != 0 && now - a.stopped > PATIENCE_NS { ended = .Some(false) }
+                if ended is .Some(ok) {
+                    let scene = e.asking.talks[k].scene.clone()
+                    let session = e.asking.talks[k].session.clone()
+                    e.asking.talks[k].end(ok)
+                    // One that it no longer knows would fail every time.
+                    e.asking.keep_session(scene, if e.asking.talks[k].state == .Failed { "" } else if session != "" { session } else { e.asking.session_of(scene) })
+                    let wrote = std.sys.Fs.read_text(w.library.wrote_path()) catch { _ => "" }
+                    let mine: Vec<str> = [l.clone() for l in wrote.lines()]
+                    e.asking.talks[k].changes = changes_of(a.before, project_files(w.folder), mine)
+                    new = true
+                    a.close()
+                    .None
+                } else {
+                    if doing != e.asking.talks[k].line() { new = true }
+                    .Some(move a)
+                }
+            } else {
+                a.close()
+                .None
+            }
+        }
+        .None => .None
+    }
+    if move std.mem.replace(mut w.asked, move kept) is .Some(old) { old.close() }
+    e.lock_scenes()
+    if w.sessions_rev != e.asking.sessions_rev {
+        w.sessions_rev = e.asking.sessions_rev
+        let _ = try std.sys.Fs.write_atomic(w.sessions_path(), std.bytes.of_str(std.text.join(["$n\t$s\n" for (n, s) in e.asking.sessions], "")))
+    }
+    new
+}

@@ -32,7 +32,8 @@ priv fn run(folder: str, args: [str]) -> str needs { std.sys.Process } fails { s
     "${std.text.from_utf8_lossy(out.stdout)}${std.text.from_utf8_lossy(out.stderr)}"
 }
 
-@tag("build") @timeout(ms: 180000)
+/// It builds a game, the player and the editor from nothing. On a busy Mac of GitHub, with the other tests beside it, that has taken more than three minutes.
+@tag("build") @timeout(ms: 360000)
 test "a new project builds, passes its tests and runs in the editor" {
     provide { std.sys.Host } {
         let why = missing()

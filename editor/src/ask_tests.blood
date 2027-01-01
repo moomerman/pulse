@@ -1,0 +1,239 @@
+namespace editor
+
+priv fn fields() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "farm", pad: Pad { width: 400.0, height: 300.0 }, facts: running() }
+    let file = r#"{ "things": [{ "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 30, "y": 40 } }] }"#
+    e.arranging.files = ["one.scene", "two.scene"]
+    e.arranging.scenes = [SceneDoc.open("one.scene", file)?, SceneDoc.open("two.scene", file)?]
+    e.arranging.front = .Some(0)
+    e.arranging.views = [pulse.SceneView { file: "one.scene", transform: pulse.Transform.IDENTITY, moved: [] }]
+    e
+}
+
+priv fn ask(mut e: Editor, text: str) {
+    e.asking.typed = text.clone()
+    e.do_ask(.Send)
+}
+
+priv fn hen_at(e: Editor, scene: u64) -> f32 { e.arranging.scenes[scene].now.things[0].at().x }
+
+test "a request says what somebody looks at" {
+    let e = fields()?
+    ask(mut e, "  ")
+    assert e.asking.talks.is_empty()
+    // While the game runs there is its scene, and nothing chosen.
+    ask(mut e, "make it rain")
+    assert e.asking.talks[0].prompt.contains("assets/one.scene in the running game") && !e.asking.talks[0].prompt.contains("is chosen") && e.asking.talks[0].about == ""
+    e.do_in_scene(.Toggle)
+    e.do_in_scene(.Choose(.Some(0)))
+    ask(mut e, "make this walk")
+    let t = e.asking.talks[1].clone()
+    assert t.scene == "one.scene" && t.about == "hen" && t.prompt.ends_with("The request:\nmake this walk")
+    assert t.prompt.contains("The sprite \"hen\" is chosen in it (hen.sprite, at 30, 40)") && t.prompt.contains("walker, platformer")
+    assert e.asking.typed == ""
+}
+
+test "what is asked is an argument, whatever it begins with" {
+    let args = claude_args(Talk { text: "", prompt: "--help" }, "", ["Bash(blood *)", "Bash(ls *)"])
+    assert args[args.len() - 2] == "--" && args[args.len() - 1] == "--help" && args.contains("Bash(blood *),Bash(ls *)") && !args.contains("--resume")
+    let again = claude_args(Talk { text: "", prompt: "more" }, "abc", [])
+    let all = std.text.join(again, " ")
+    assert all.contains("--resume abc -- more")
+}
+
+test "what Claude Code writes says how far it is" {
+    let t = Talk { text: "walk", state: .Working }
+    t.hear(r#"{"type":"system","subtype":"init","session_id":"s1","tools":["Bash"],"model":"x"}"#)
+    assert t.session == "s1" && t.line() == "starting"
+    t.hear(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"I will look."},{"type":"tool_use","id":"1","name":"Edit","input":{"file_path":"/g/src/game.blood","old_string":"a"}}]},"session_id":"s1"}"#)
+    assert t.line() == "changing game.blood" && t.answer == "I will look."
+    t.hear(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"2","name":"Bash","input":{"command":"blood check\necho"}}]}}"#)
+    assert t.line() == "running blood check"
+    // Of a helper, of a newer version, and nothing at all.
+    t.hear(r#"{"type":"assistant","parent_tool_use_id":"2","message":{"content":[{"type":"text","text":"inner"}]}}"#)
+    t.hear(r#"{"type":"novelty","message":3}"#)
+    t.hear("{ half")
+    assert t.line() == "running blood check" && t.answer == "I will look."
+    t.hear(r#"{"type":"result","subtype":"success","is_error":false,"result":"The hen walks. Press D.","session_id":"s2"}"#)
+    t.end(true)
+    assert t.state == .Done && t.answer == "The hen walks. Press D." && t.session == "s2" && t.line() == "done, nothing changed"
+}
+
+test "it says why it did not work" {
+    let t = Talk { text: "walk", state: .Working }
+    t.hear(r#"{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Please run /login"}"#)
+    t.end(false)
+    assert t.state == .Failed && t.answer.contains("Please run /login") && t.answer.contains("sign in")
+    let odd = Talk { text: "walk", state: .Working }
+    odd.hear("error: unknown option '--verbose'")
+    odd.end(false)
+    assert odd.state == .Failed && odd.answer.contains("unknown option")
+    let full = Talk { text: "walk", state: .Working }
+    full.hear(r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#)
+    full.end(true)
+    assert full.state == .Failed && full.answer == "It ended early: error max turns."
+    // One that only stops talking has not done it.
+    let gone = Talk { text: "walk", state: .Working }
+    gone.end(true)
+    assert gone.state == .Failed
+    let stopped = Talk { text: "walk", state: .Stopping }
+    stopped.end(false)
+    assert stopped.state == .Stopped
+}
+
+test "the scene that Claude works on is locked, and another is not" {
+    let e = fields()?
+    e.do_in_scene(.Toggle)
+    e.do_in_scene(.Choose(.Some(0)))
+    e.do_in_scene(.Change(.Nudge(5.0, 0.0)))
+    ask(mut e, "make this walk")
+    e.asking.talks[0].state = .Working
+    e.lock_scenes()
+    assert e.is_locked()
+    for what in [SceneDo.Change(.Nudge(5.0, 0.0)), .Undo, .Place("hen.sprite"), .Behave("walker"), .Wear("ghost")] {
+        e.do_in_scene(what.clone())
+        assert e.arranging.trouble == LOCKED && hen_at(e, 0) == 35.0
+    }
+    e.show_settings()
+    e.type_setting(.X, "99")
+    e.do_in_scene(.Apply)
+    assert hen_at(e, 0) == 35.0 && e.arranging.trouble == LOCKED && e.typed_setting(.X) == "35"
+    e.arranging.scenes[0].press(pulse.Vec2 { x: 35.0, y: 40.0 }, [Shape { name: "hen.sprite", width: 9.0, height: 9.0, hold: pulse.Vec2 { x: 4.0, y: 4.0 } }])
+    e.arranging.scenes[0].drag(pulse.Vec2 { x: 90.0, y: 40.0 }, false)
+    assert hen_at(e, 0) == 35.0 && !e.arranging.scenes[0].is_busy()
+    // Its file is still followed.
+    e.arranging.scenes[0].reload(SceneDoc.open("one.scene", r#"{ "things": [{ "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 7, "y": 40 } }] }"#)?)
+    assert hen_at(e, 0) == 7.0
+    e.arranging.front = .Some(1)
+    e.do_in_scene(.Choose(.Some(0)))
+    e.do_in_scene(.Change(.Nudge(5.0, 0.0)))
+    assert hen_at(e, 1) == 35.0 && e.arranging.trouble == ""
+    e.asking.talks[0].state = .Done
+    e.lock_scenes()
+    e.arranging.front = .Some(0)
+    e.do_in_scene(.Undo)
+    assert hen_at(e, 0) == 35.0
+}
+
+test "one at a time, and only the last can be undone" {
+    let e = fields()?
+    ask(mut e, "first")
+    ask(mut e, "second")
+    ask(mut e, "third")
+    assert e.asking.next() == .Some(0) && e.asking.undoable() is .None
+    e.do_ask(.Stop(1))
+    assert e.asking.talks[1].state == .Stopped
+    e.asking.talks[0].state = .Done
+    e.asking.talks[0].changes = [Change { path: "a", after: .Some([1]) }]
+    assert e.asking.next() == .Some(2) && e.asking.undoable() == .Some(0)
+    e.asking.talks[2].state = .Working
+    assert e.asking.undoable() is .None
+    e.do_ask(.Stop(2))
+    assert e.asking.talks[2].state == .Stopping
+}
+
+test "what the editor wrote itself is not Claude's" {
+    let before: Vec<(str, Vec<u8>)> = [("a", [1]), ("b", [1]), ("c", [1]), ("d", [1])]
+    let now: Vec<(str, Vec<u8>)> = [("a", [2]), ("b", [2]), ("c", [1]), ("e", [5])]
+    let all = changes_of(before, now, ["b"])
+    assert [c.path.clone() for c in all] == ["a", "d", "e"] && all[1].after is .None && all[2].before is .None
+}
+
+/// Does as Claude Code: changes the game and one scene, makes a file, and says so. With "slow" in the request it goes on for long.
+priv const PRETENDER: str = r#"
+for last; do :; done
+echo "$@" >> asked.txt
+echo '{"type":"system","subtype":"init","session_id":"s7"}'
+case "$last" in *slow*) echo half > src/game.blood; sleep 30;; esac
+echo changed > src/game.blood
+echo new > src/new.blood
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"src/game.blood"}}]}}'
+sleep 0.2
+echo '{"type":"result","subtype":"success","is_error":false,"result":"It walks.","session_id":"s7"}'
+"#
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "" } }
+
+priv fn turn_until(mut w: Workshop, mut e: Editor, k: u64, state: TalkState) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    for _ in 0..1000 {
+        let _ = w.turn_ask(mut e)
+        if e.asking.talks[k].state == state { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+}
+
+test "a request is carried out, goes on, is stopped and undone" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let root = std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "pulse-ask-test-${std.sys.Process.pid()}")
+        std.sys.Fs.make_dir_all("$root/src")?
+        std.sys.Fs.make_dir_all("$root/assets")?
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        std.sys.write_text("$root/src/game.blood", "before\n")?
+        std.sys.write_text("$root/pretender.sh", PRETENDER)?
+        let e = fields()?
+        let f = fields()?
+        let w = Workshop { library: Library { folder: "$root/assets", staging: "$root/.editor/window" }, folder: root.clone(), claude: ["sh", "$root/pretender.sh"] }
+        ask(mut e, "make it walk")
+        turn_until(mut w, mut e, 0, .Working)
+        assert e.arranging.scenes[0].locked && !e.arranging.scenes[1].locked
+        // Meanwhile somebody saves another scene.
+        assert w.library.write("two.scene", [1, 2])
+        turn_until(mut w, mut e, 0, .Done)
+        let t = e.asking.talks[0].clone()
+        assert t.answer == "It walks." && !e.arranging.scenes[0].locked
+        let changed = [c.path.clone() for c in t.changes]
+        assert changed.contains("src/game.blood") && changed.contains("src/new.blood") && !changed.contains("assets/two.scene")
+        // The next one about it knows of that, and ends when it is told to.
+        ask(mut e, "slow")
+        turn_until(mut w, mut e, 1, .Working)
+        for _ in 0..200 {
+            let _ = w.turn_ask(mut e)
+            if read_text("$root/src/game.blood") == "half\n" { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+        }
+        e.do_ask(.Stop(1))
+        turn_until(mut w, mut e, 1, .Stopped)
+        assert e.asking.talks[1].state == .Stopped && read_text("$root/asked.txt").contains("--resume s7")
+        e.do_ask(.Undo)
+        let _ = w.turn_ask(mut e)
+        assert e.asking.talks[1].state == .Undone && read_text("$root/src/game.blood") == "changed\n"
+        // Somebody has written in a file since: that stays.
+        let _ = try std.sys.Fs.write("$root/src/new.blood", std.bytes.of_str("mine\n"))
+        e.do_ask(.Undo)
+        let _ = w.turn_ask(mut e)
+        assert read_text("$root/src/game.blood") == "before\n" && read_text("$root/src/new.blood") == "mine\n"
+        assert e.asking.talks[0].note.contains("src/new.blood")
+        // Another editor of the same project goes on with the conversation.
+        let other = Workshop { library: Library { folder: "$root/assets", staging: "$root/.editor/offscreen" }, folder: root.clone() }
+        let _ = other.turn_ask(mut f)
+        assert f.asking.session_of("one.scene") == "s7"
+        other.close()
+        w.close()
+    }
+}
+
+test "without Claude Code it says where to get it" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let e = fields()?
+        let w = Workshop { library: Library { folder: "/nowhere/assets", staging: "/nowhere/out" }, folder: "/nowhere", claude: ["/nowhere/claude"] }
+        ask(mut e, "make it walk")
+        let _ = w.turn_ask(mut e)
+        assert e.asking.talks[0].state == .Failed && e.asking.talks[0].answer.contains("claude.com/claude-code")
+        w.close()
+    }
+}
+
+test "the field is below the game, and a button sends what is in it" {
+    let e = fields()?
+    assert e.ask_height() == 0.0
+    let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    e.do_ask(.Toggle)
+    e.asking.typed = "make it walk"
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(ask_id()) is .Some(_) && scene.rect_of(ui.key("root").child("ask").child("talks")) is .None
+    scene.input_with(mut e, .Activate { id: ui.key("root").child("ask").child("line").child("send") }, draw, on)
+    assert e.asking.talks.len() == 1
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(ui.key("root").child("ask").child("talks")) is .Some(_)
+}

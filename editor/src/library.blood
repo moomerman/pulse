@@ -222,6 +222,9 @@ fn Library.save(l: Library, mut d: Doc) needs { std.sys.Fs } {
     d.saves += 1
 }
 
+/// The names of what the editor has written since Claude was last asked, for `changes_of`.
+fn Library.wrote_path(l: Library) -> str { std.path.join(l.staging, "wrote") }
+
 fn Library.write(l: Library, name: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
     let path = l.path(name)
     let staged = std.path.join(l.staging, "saving")
@@ -231,6 +234,9 @@ fn Library.write(l: Library, name: str, bytes: Vec<u8>) -> bool needs { std.sys.
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.write(staged, bytes)?
         std.sys.Fs.rename(staged, path)?
+        let line = "assets/$name\n"
+        let before = std.sys.Fs.read_text(l.wrote_path()) catch { _ => "" }
+        if !before.contains(line) { let _ = try std.sys.Fs.write(l.wrote_path(), std.bytes.of_str("$before$line")) }
         true
     } catch { std.sys.IoError { .. } => false }
 }
