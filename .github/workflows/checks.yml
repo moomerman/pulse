@@ -28,7 +28,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install compilers, libraries and a GPU in software
+      - &compilers
+        name: Install compilers, libraries and a GPU in software
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends clang-20 lld-20 xorg-dev libwayland-dev libxkbcommon-dev \
@@ -88,6 +89,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
+      report: ${{ steps.report.outputs.artifact-id }}
       play: ${{ steps.play.outputs.artifact-url }}
     steps:
       # The pull request merged into main, and main, which is the first parent of that.
@@ -96,11 +98,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - name: Install compilers and a GPU in software
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang-20 lld-20 mesa-vulkan-drivers python3-pil >/dev/null
-          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+      - *compilers
+      - name: Install Pillow, to compare pictures
+        run: sudo apt-get install -y -qq --no-install-recommends python3-pil >/dev/null
 
       - *blood
       - *native
@@ -123,6 +123,7 @@ jobs:
         run: /usr/bin/python3 tools/bench.py "$RUNNER_TEMP/before" . "$RUNNER_TEMP/games"
 
       - name: Keep the report
+        id: report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -146,7 +147,7 @@ jobs:
   show-games:
     name: Show the games
     needs: games
-    if: ${{ !cancelled() && needs.games.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ !cancelled() && needs.games.outputs.report != '' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
