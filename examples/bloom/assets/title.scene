@@ -1,0 +1,49 @@
+{
+    "things": [
+        {
+            "kind": "map", "name": "ground", "tiles": "shed.sprite", "scale": 3, "base": "grass",
+            "key": { "#": "wall", "_": "floor", ".": "sun", "g": "grass" },
+            "rows": [
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggg##################gggg",
+                "gggg#________________#gggg",
+                "gggg#__...______...__#gggg",
+                "gggg#__...______...__#gggg",
+                "gggg#________________#gggg",
+                "gggg##################gggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg",
+                "gggggggggggggggggggggggggg"
+            ]
+        },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 2", "at": { "x": 264, "y": 188 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 0", "at": { "x": 984, "y": 236 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "bud 4", "at": { "x": 264, "y": 380 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "bud 1", "at": { "x": 984, "y": 380 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 0", "at": { "x": 360, "y": 428 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 2", "at": { "x": 408, "y": 428 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 3", "at": { "x": 792, "y": 428 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 4", "at": { "x": 840, "y": 428 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 4", "at": { "x": 1128, "y": 428 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 0", "at": { "x": 120, "y": 428 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 1", "at": { "x": 456, "y": 476 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 3", "at": { "x": 360, "y": 476 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 2", "at": { "x": 888, "y": 476 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 0", "at": { "x": 792, "y": 476 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "bud 1", "at": { "x": 312, "y": 524 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "bud 2", "at": { "x": 936, "y": 524 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 4", "at": { "x": 168, "y": 668 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 1", "at": { "x": 408, "y": 668 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 2", "at": { "x": 984, "y": 668 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "pots.sprite", "play": "blooms 3", "at": { "x": 696, "y": 716 }, "scale": 3 },
+        { "kind": "sprite", "sprite": "gardener.sprite", "play": "stand down", "at": { "x": 936, "y": 380 }, "scale": 3 }
+    ]
+}

@@ -1,0 +1,11 @@
+/// The game in a browser: the one export that pulse's web/host.js needs from it.
+///
+///     blood build bloom.web --target wasm32-unknown-unknown --emit cdylib -o examples/bloom/web/bloom.wasm
+namespace bloom.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, bloom.ASSETS, { mut assets, _seed => bloom.Bloom.new(mut assets)? }, bloom.Bloom.update) catch { e => call.refuse("$e") }
+    }
+}

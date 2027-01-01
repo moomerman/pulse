@@ -63,7 +63,11 @@ jobs:
           ! grep -v ' pub \| impl \|internal\|^pulse/src' "$RUNNER_TEMP/map.txt"
 
       - name: Test
-        run: xvfb-run -a blood test
+        run: xvfb-run -a blood test --skip-tag build
+
+      # These build whole programs and say how long that may take. Beside hundreds of other tests they ran out of time.
+      - name: Test what builds
+        run: xvfb-run -a blood test --tag build
 
       # llvmpipe, which draws the tests above, is wrong by half a pixel beside a clip, and the tests allow for it (see
       # on_llvmpipe in texture_tests.blood). SwiftShader, which Chrome brings along, is exact, but cannot open windows.
@@ -88,6 +92,8 @@ jobs:
       - *native
       - *check
       - name: Test
-        run: blood test
+        run: blood test --skip-tag build
+      - name: Test what builds
+        run: blood test --tag build
       - name: Build everything that runs here
         run: sh tools/build_all.sh "$RUNNER_TEMP/build" native

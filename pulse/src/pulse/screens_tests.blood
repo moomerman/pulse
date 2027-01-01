@@ -222,6 +222,15 @@ test "a game changes what is on its screens" {
     assert failed.contains("moth")
 }
 
+test "a button covers the game where it is" {
+    let h = menus(.{})?
+    let (on, beside) = (Vec2 { x: 320.0, y: 240.0 }, Vec2 { x: 320.0, y: 275.0 })
+    assert h.game.screens.covers(on) && !h.game.screens.covers(beside)
+    // One that cannot be pressed, and one that is only for fingers.
+    assert !h.game.screens.covers(.{ x: 320.0, y: 360.0 })
+    assert tapped(mut h, .Space) == "play" && !h.game.screens.covers(.{ x: 610.0, y: 30.0 }) && !h.game.screens.covers(on)
+}
+
 test "a button has a picture, alone in the middle or before its text" {
     provide { std.sys.Host, std.Unsafe, Offscreen } {
         let b = with_screens([("a.screen", r#"{ "look": "plain", "area": { "x": 200, "y": 200 }, "things": [

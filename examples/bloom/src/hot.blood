@@ -1,0 +1,14 @@
+/// The game for an editor's player: the one export that it needs. See src/hot/hot.blood of pulse.
+///
+///     blood build bloom.hot.game --release --emit dylib --state-type bloom.Bloom -o bloom.dylib
+namespace bloom.hot
+
+@export("hot_game")
+pub fn game(mut call: pulse.hot.Call) -> bool {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        pulse.hot.handle(mut call, bloom.ASSETS, bloom.Bloom.new, bloom.Bloom.update, bloom.Bloom.save, bloom.Bloom.load) catch {
+            pulse.Error { message, .. } => call.refuse(message)
+            std.json.Bad { field, expected, .. } => call.refuse("the saved state cannot be loaded: ${field ?? "it"} should be $expected")
+        }
+    }
+}

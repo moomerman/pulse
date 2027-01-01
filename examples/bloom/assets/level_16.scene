@@ -1,0 +1,20 @@
+{
+    "things": [
+        {
+            "kind": "map", "name": "room", "tiles": "glasshouse.sprite", "scale": 3,
+            "key": { "#": "wall", "_": "floor", ".": "sun", "$": "pot", "*": "pot in the sun", "@": "gardener", "+": "gardener in the sun" },
+            "rows": [
+                "         ",
+                " ######  ",
+                " #.##@#  ",
+                " #._$$#  ",
+                " #____## ",
+                " ##._$.# ",
+                "  #_$__# ",
+                "  #__### ",
+                "  ####   ",
+                "         "
+            ]
+        }
+    ]
+}

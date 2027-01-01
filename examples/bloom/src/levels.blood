@@ -1,0 +1,53 @@
+/// The levels: what they are called, and a solution of each in the fewest pushes. Their rooms are in assets/, where the editor can change them.
+namespace bloom
+
+struct Level {
+    name: str
+    /// `l`, `r`, `u` and `d` for each step, in capitals where it pushes a pot. tools/solve_bloom.py writes these.
+    solution: str
+}
+
+const LEVELS: Vec<Level> = [
+    .{ name: "Good morning", solution: "U" }
+    .{ name: "Two of a kind", solution: "RRldRR" }
+    .{ name: "Round and round", solution: "UdLdlUUruRR" }
+    .{ name: "The alcove", solution: "UUrULrruLL" }
+    .{ name: "A tight squeeze", solution: "LrddlUlURuulldR" }
+    .{ name: "Elbow room", solution: "UrULuurDDlLulD" }
+    .{ name: "The long shelf", solution: "LdllUdrruLuLLrDllUU" }
+    .{ name: "Three sisters", solution: "UUUrruuLDLLrUddR" }
+    .{ name: "Second helpings", solution: "DRddlULrUrurrdLLuLD" }
+    .{ name: "The chimney", solution: "UlldRurUUUUdddrUUU" }
+    .{ name: "Top shelf", solution: "UUrUUddlUUddddlUUUU" }
+    .{ name: "Around the bench", solution: "UUdrrUUUdlLddrUluRRdrUU" }
+    .{ name: "Mind the corner", solution: "RlddrUUUUdrrddLruLLDlUUU" }
+    .{ name: "Close quarters", solution: "RuRurrDLDLLrddrUrUUddlUUL" }
+    .{ name: "The tall window", solution: "UUUUUdddddlUUUUUddddlUUUU" }
+    .{ name: "Left behind", solution: "DLLddddrUUdrruLdlluulUrrrDLDlUruLrddRdLdlU" }
+    .{ name: "The seed drawer", solution: "uuurDruuulDrddlluRdrUUldldddRUUluRdrUlddddrruLdlUUUluRuRluR" }
+    .{ name: "A full tray", solution: "UUllDlddRUluRuruRdddLUUldlddrUluRRldddrUUUdrUU" }
+    .{ name: "Under the stairs", solution: "UUluRdddrddlUUUUddrddrruLLdlUUUdrdrrdrruLLLLdlUruLdlUU" }
+    .{ name: "The watering can", solution: "LddlluLLdlUUUUrdddrrdrruLLLdlUUUddrrrruulDrdLLLLdlUUU" }
+    .{ name: "Side by side", solution: "RUUUluRRllddddddrUUUUUluRdddddrrUruLLrdLLdlUUUddrUUU" }
+    .{ name: "The hedge maze", solution: "RRdrrULUUUruLLrdddLDlluRRdrUUUruLddddddlUUluRdrUUUdddrUUU" }
+    .{ name: "Shoulder to shoulder", solution: "UruRldllluurDRdrRdrruLLuLLLLdlUrrrddRUruLLLrdLLUrrrrdrruLLLLLL" }
+    .{ name: "Moonrise", solution: "LUllDRddlUUrurrdLulDlddrrUUluRdrUruullDRddlluRdrUUluRlddldldRdrUUluRdrUURdrU" }
+    .{ name: "The night bus", solution: "DrDululldRDRUrrdddlllUUUluurrDLddrRuLdlUUruLLrdddddrUdrruLLdlUUUUruLrddrdLdlUUU" }
+    .{ name: "Down the well", solution: "RdrrrUULuRdddlUdlluRdrruuuRdrUUlldllDRRddlUUluRRurrUdddLUllddrUluRldddlluRdrUUruRdrUU" }
+    .{ name: "Crickets", solution: "RDuRRdLrddrruLdlUUUluRurrddLUUldlddrUllldRlddrUUluRRRdLuuRuuRdrddLUllddrUluRldllddrUluRRdrUURdrU" }
+    .{ name: "The owl's corner", solution: "UUULDuLullDRdRUrrruulDrdLLLdlUrrrdLullluurrDullddrRRdrddlUUrULLuullddRdRRuLuLrddlUrrrruulDrdLLLrddrUUruulDrdLL" }
+    .{ name: "Stargazers", solution: "LLLURlURuulDDrddrruuLrddlluUluurDDrrddlllUlldRRuUrrrddlULLdRuuuulDDrddllluuRRurDlllddrrULrUruulDDlddrrUrrdLLLruLuurDlddrrruuLddlluRRlU" }
+    .{ name: "First light", solution: "UURRRuRurDDDuulldlluRldllluurDldRuRDrruLLrrdrRuLLLdllluurDldRRRddlUruurrdLulDDldRuuuLDlluurDldRRRddRllUruulldRurDDldRuuurrdLulDD" }
+]
+
+/// Of ten levels each.
+const PLACES: [str; 3] = ["The potting shed", "The glasshouse", "The night garden"]
+const IN_A_PLACE: u64 = 10
+
+fn level_file(i: u64) -> str { "level_${if i < 9 { "0" } else { "" }}${i + 1}.scene" }
+/// The fewest pushes that it can be solved with.
+fn fewest(i: u64) -> u64 {
+    let n = 0u64
+    for b in std.bytes.of_str(LEVELS[i].solution) { if b < 'a' { n += 1 } }
+    n
+}

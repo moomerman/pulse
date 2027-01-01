@@ -1,0 +1,14 @@
+{
+    "image": "icons.png",
+    "width": 9,
+    "height": 9,
+    "animations": [
+        { "name": "bud", "frames": [0] },
+        { "name": "bloom", "frames": [1] },
+        { "name": "best", "frames": [2] },
+        { "name": "shut", "frames": [3] },
+        { "name": "undo", "frames": [4] },
+        { "name": "again", "frames": [5] },
+        { "name": "pause", "frames": [6] }
+    ]
+}

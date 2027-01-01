@@ -29,6 +29,7 @@
 /examples/windfall/windfall
 /examples/tidelight/tidelight
 /examples/letters/letters
+/examples/bloom/bloom
 # what pulse/tools/share_game.py makes
 /examples/*/share/
 /templates/*/share/

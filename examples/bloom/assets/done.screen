@@ -1,0 +1,17 @@
+{
+    "on_top": true,
+    "slides": true,
+    "goes_on": true,
+    "shade": "#00000030",
+    "area": {"x": 440, "y": 400},
+    "grow": 1.4,
+    "things": [
+        { "kind": "panel", "w": 390, "h": 270 },
+        { "kind": "picture", "name": "flower", "sprite": "icons.sprite", "play": "bloom", "at": { "x": 0, "y": -92 }, "scale": 5 },
+        { "kind": "text", "name": "verdict", "text": "In bloom!", "at": { "x": 0, "y": -38 }, "size": 42 },
+        { "kind": "text", "name": "words", "text": "12 pushes. It can be done in 9.", "at": { "x": 0, "y": 6 }, "size": 21, "color": "#8a5a40" },
+        { "kind": "button", "name": "again", "text": "Again", "at": { "x": -122, "y": 76 }, "w": 110, "h": 46, "size": 24, "say": "again", "open": "play" },
+        { "kind": "button", "name": "levels", "text": "Levels", "at": { "x": 0, "y": 76 }, "w": 110, "h": 46, "size": 24, "open": "levels" },
+        { "kind": "button", "name": "next", "text": "Next", "at": { "x": 122, "y": 76 }, "w": 110, "h": 46, "size": 24, "first": true, "say": "next", "open": "play" }
+    ]
+}
