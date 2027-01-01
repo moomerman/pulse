@@ -1,0 +1,107 @@
+/// A scene that the game does not show now, such as its tenth level, is arranged on a picture that the editor makes of it.
+namespace editor
+
+/// Around the scene, as a part of the picture.
+priv const FIT: f32 = 0.92
+/// A scene of a few tiles is not enlarged more than so.
+priv const MOST_FIT: f32 = 4.0
+
+/// A game that is nothing but a scene.
+struct OnlyScene { scene: pulse.Scene, fit: pulse.Transform }
+impl pulse.Game for OnlyScene {
+    fn draw(g: OnlyScene, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x4c5a58))
+        c.transform(g.fit) { mut c => c.scene(g.scene) }
+    }
+}
+
+struct SceneBench {
+    painter: Option<pulse.Painter> = .None
+    game: Option<pulse.Headless<OnlyScene>> = .None
+    /// What the game has been made of, what its picture shows, and whose place in it `fit` is.
+    made: str = ""
+    shown: str = ""
+    fitted: str = ""
+    fit: pulse.Transform = pulse.Transform.IDENTITY
+}
+
+fn SceneBench.close(move b: SceneBench) needs { pulse.Offscreen } {
+    let SceneBench { painter, .. } = move b
+    if move painter is .Some(p) { pulse.Painter.release(move p) }
+}
+
+/// Whether the scene in front is in the game's picture.
+fn Editor.is_in_game(e: Editor, name: str) -> bool { std.slice.any(e.arranging.views) { v => v.file == name } }
+
+/// Whether the picture that is arranged on has nothing but the scene in front, because the game does not show that one.
+fn Editor.is_apart(e: Editor) -> bool { e.is_arranging() && e.scene() is .Some(d) && e.arranging.apart is .Some(v) && v.file == d.name && !e.is_in_game(d.name) }
+
+/// Where scenes are in the picture that is arranged on, from the lowest to the highest.
+fn Editor.seen(e: Editor) -> Vec<pulse.SceneView> {
+    if e.is_apart() && e.arranging.apart is .Some(v) { return [v.clone()] }
+    e.arranging.views.clone()
+}
+
+/// So that all of the scene is in a picture of the game's size, in its middle.
+fn Editor.fit_of(e: Editor, d: SceneDoc) -> pulse.Transform {
+    let shapes = e.shapes_for(d)
+    let (low, high) = (pulse.Vec2 { x: 1.0e9, y: 1.0e9 }, pulse.Vec2 { x: -1.0e9, y: -1.0e9 })
+    for t in d.now.things { if corners_of(t, shapes) is .Some(corners) { for c in corners {
+        low = pulse.Vec2 { x: std.f32.min(low.x, c.x), y: std.f32.min(low.y, c.y) }
+        high = pulse.Vec2 { x: std.f32.max(high.x, c.x), y: std.f32.max(high.y, c.y) }
+    } } }
+    if low.x > high.x { return pulse.Transform.IDENTITY }
+    let (w, h) = (std.f32.max(high.x - low.x, 1.0), std.f32.max(high.y - low.y, 1.0))
+    let k = std.f32.min(std.f32.min(e.pad.width / w, e.pad.height / h) * FIT, MOST_FIT)
+    pulse.Transform {
+        x_axis: pulse.Vec2 { x: k, y: 0.0 }, y_axis: pulse.Vec2 { x: 0.0, y: k }
+        translation: pulse.Vec2 { x: (e.pad.width - k * (low.x + high.x)) / 2.0, y: (e.pad.height - k * (low.y + high.y)) / 2.0 }
+    }
+}
+
+/// The picture of the scene in front, if the game does not show it and it is another one now. True if it is.
+fn Workshop.paint_scene(mut w: Workshop, mut e: Editor, mut window: ui.Window, size: ui.Size) -> bool needs { std.sys.Fs, ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    if !e.is_arranging() { return false }
+    let d = if e.scene() is .Some(d) && !e.is_in_game(d.name) { d.to_owned() } else {
+        // The next time it is fitted again.
+        w.slab.fitted = ""
+        return false
+    }
+    let scale = std.f32.clamp(std.f32.round(size.w * e.scale) / e.pad.width, 0.05, 4.0)
+    let fitted = "${d.name} ${e.pad.width} ${e.pad.height} ${e.items.is_empty()}"
+    if w.slab.fitted != fitted {
+        w.slab.fit = e.fit_of(d)
+        w.slab.fitted = fitted.clone()
+    }
+    // The file is written as soon as something is changed, so there is no need to look further.
+    let made = "$fitted $scale ${d.stamp}"
+    for i in e.items { made.push(" ${i.stamp}") }
+    for s in e.shaders { made.push(" ${s.stamp}") }
+    let shown = "$made ${e.arranging.look}"
+    if w.slab.shown == shown { return false }
+    w.slab.shown = move shown
+    let why = w.slab.make(w.library, d.name, made, e.pad.width, e.pad.height, scale)
+    if why == "" && w.slab.game.take() is .Some(h) {
+        let (image, trouble) = paint_game(mut w.slab.painter, h, e.arranging.look, mut window, e.pictures.scene)
+        e.pictures.scene = image
+        why = trouble
+        w.slab.game = .Some(move h)
+    }
+    e.arranging.apart = .None
+    if w.slab.painter is .Some(p) { for v in p.scenes() { if v.file == d.name { e.arranging.apart = .Some(v.clone()) } } }
+    if why != "" { e.arranging.trouble = move why }
+    true
+}
+
+/// Brings the game up to the file. Says why it cannot be.
+fn SceneBench.make(mut b: SceneBench, l: Library, name: str, made: str, width: f32, height: f32, scale: f32) -> str needs { std.sys.Fs } {
+    if b.made == made && b.game is .Some(_) { return "" }
+    b.made = ""
+    try {
+        let assets = pulse.AssetBundle.open_in(l.folder, [.{ name: name.clone() }])?
+        let fit = b.fit
+        b.game = .Some(pulse.Headless.new({ mut a => OnlyScene { scene: a.scene(name)?, fit } }, .{ width, height, scale, assets })?)
+        b.made = made.clone()
+        ""
+    } catch { pulse.Error { message, .. } => message }
+}

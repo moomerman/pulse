@@ -39,6 +39,8 @@ struct Workshop {
     mirror: Easel = Easel {}
     /// For the map of screens.
     atlas: Easel = Easel {}
+    /// For a scene that the game does not show.
+    slab: SceneBench = SceneBench {}
     began: u64 = 0
     /// Of the project.
     folder: str = ""
@@ -52,7 +54,7 @@ struct Workshop {
 fn Workshop.new(p: Project) -> Workshop { Workshop { library: Library { folder: std.path.join(p.folder, "assets"), staging: p.output.clone() }, began: std.perf.now_ns(), folder: p.folder.clone(), workspace: p.workspace.clone() } }
 
 fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
-    let Workshop { chooser, bench, stage, keys, shades, easel, mirror, atlas, sharing, serving, revealing, .. } = move w
+    let Workshop { chooser, bench, stage, keys, shades, easel, mirror, atlas, slab, sharing, serving, revealing, .. } = move w
     if move sharing is .Some(j) { j.close() }
     if move serving is .Some(j) { j.close() }
     if move revealing is .Some(j) { j.close() }
@@ -63,6 +65,7 @@ fn Workshop.close(move w: Workshop) needs { std.sys.Process, pulse.Offscreen } {
     Easel.close(move easel)
     Easel.close(move mirror)
     Easel.close(move atlas)
+    SceneBench.close(move slab)
     if move chooser is .Some(c) { c.close() }
 }
 

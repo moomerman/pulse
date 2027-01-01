@@ -36,7 +36,7 @@ fn scene_keys(e: Editor, mut v: ui.View<Msg>) {
 /// The game's picture with a frame around what is chosen. It has the place and the name of the picture that is played on.
 fn arranged_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
     v.stack("game", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        v.image("picture", size, e.image)
+        v.image("picture", size, if e.is_apart() { e.pictures.scene } else { e.image })
         if !e.has_sound_chosen() && e.chosen_corners() is .Some(corners) {
             let accent = ui.Theme.dark().accent
             v.canvas("frame", size) { mut c, _t =>
@@ -217,6 +217,7 @@ fn Editor.placing_line(e: Editor) -> (str, Tone) {
     let .Some(d) = e.scene() else { return ("There is no scene to arrange yet. The panel on the right makes one.", .Plain) }
     if d.trouble != "" { return (d.trouble.clone(), .Bad) }
     if e.view_of(d.name) is .None { return ("The game does not show ${d.name} now. The panel on the right has the lines for that.", .Notice) }
+    if e.is_apart() && d.chosen() is .None { return ("The game does not show ${d.name} now, so here it is by itself. Click a thing to choose it.", .Plain) }
     let .Some(t) = d.chosen() else { return ("Click a thing to choose it, and drag to move it. Drag the ground to look elsewhere, the wheel goes closer.", .Plain) }
     let name = t.called()
     if e.brush() is .Some(tool) {
