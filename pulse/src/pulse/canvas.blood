@@ -39,7 +39,7 @@ pub struct Canvas {
     priv timers: Timers
 }
 
-/// What the `transform`, `blend`, `clip` and `shade` blocks around a call have set.
+/// What the `transform`, `blend`, `clip`, `shade` and `lights` blocks around a call have set.
 @derive(Copy, Eq)
 priv struct Scope {
     /// `.None` outside `transform`, where points stay exactly as they are.
@@ -49,6 +49,8 @@ priv struct Scope {
     clip: Option<internal.PixelRect> = .None
     /// `.None` draws pictures as they are.
     shade: Option<Shading> = .None
+    /// Whether it is in a `lights` block.
+    lit: bool = false
 }
 
 priv fn new_canvas() -> Canvas {
@@ -120,7 +122,7 @@ priv fn enter(mut c: Canvas, scope: Scope) {
 
 /// The pixels of `area` that the clip so far leaves.
 priv fn Canvas.clip_to(c: Canvas, area: Rect) -> internal.PixelRect {
-    let outer = c.current_clip()
+    let outer = current_clip(c)
     if !(area.w > 0.0 && area.h > 0.0) { return internal.PixelRect { width: 0, height: 0, ..outer } }
     let corners = area.corners()
     if c.scope.transform is .Some(t) { for p in mut corners { p = t.transform_point(p) } }
@@ -144,9 +146,8 @@ priv fn Canvas.clip_to(c: Canvas, area: Rect) -> internal.PixelRect {
 /// From `low` to `high`.
 priv fn nearest_pixel(x: f32, low: u32, high: u32) -> u32 { std.num.clamp(std.f32.round(x).to_u32(), low, high) }
 
-priv fn Canvas.current_clip(c: Canvas) -> internal.PixelRect {
-    c.scope.clip ?? internal.PixelRect { x: 0, y: 0, width: c.screen.pixel_width, height: c.screen.pixel_height }
-}
+priv fn current_clip(c: Canvas) -> internal.PixelRect { c.scope.clip ?? all_pixels(c) }
+priv fn all_pixels(c: Canvas) -> internal.PixelRect { internal.PixelRect { x: 0, y: 0, width: c.screen.pixel_width, height: c.screen.pixel_height } }
 
 /// Before the first vertex of every shape: makes sure that its triangles go in a draw of this texture. False if
 /// none of it can be seen, and then the shape stops there. `letters` is for the texture of a `Font`, which nothing else
@@ -162,7 +163,7 @@ priv fn begin(mut c: Canvas, texture: u32, sampler: u32, letters: bool = false) 
 /// Starts another draw, unless the last one will do after all, as after a block in which nothing was drawn.
 @inline(never)
 priv fn begin_draw(mut c: Canvas, texture: u32, sampler: u32, blend: u32, shader: u32, settings: u32) -> bool {
-    let clip = c.current_clip()
+    let clip = current_clip(c)
     if clip.width == 0 || clip.height == 0 { return false }
     let next = internal.Draw { first_index: internal.index_count(c), index_count: 0, texture, sampler, blend, clip, shader, settings }
     let same = c.draws.len() > 0 && internal.Draw { first_index: next.first_index, ..c.draws[c.draws.len() - 1] } == next

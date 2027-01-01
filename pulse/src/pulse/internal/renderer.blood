@@ -40,7 +40,7 @@ linear struct Renderer {
     priv msaa_view: wgpu.TextureView
     priv msaa_width: u32
     priv msaa_height: u32
-    /// As large as that: what the shaders of whole pictures read. The second is for one after another.
+    /// As large as that: what draws of whole pictures read, at most `PICTURES`.
     priv pictures: Vec<GpuTexture>
 }
 
@@ -278,10 +278,10 @@ priv fn fit_msaa(mut r: Renderer, g: wgpu.Gpu, target: Target) needs { std.Unsaf
     r.pictures.clear()
 }
 
-/// Where the pass before draw `from` ends: in the target, or in a texture for the next draw of the whole picture.
+/// Where the pass before draw `from` ends: in the target, or in a texture for a draw of the whole picture.
 priv fn end_of_pass(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, from: u64, passes: u64, target: Target) -> wgpu.TextureView needs { std.Unsafe, pulse.Offscreen } fails { wgpu.Error } {
-    if !(std.slice.any(c.draws[from..c.draws.len()]) { d => d.whole == 1 }) { return target.view }
-    let k = passes % 2
+    if !(std.slice.any(c.draws[from..c.draws.len()]) { d => d.ends_pass() }) { return target.view }
+    let k = passes % PICTURES
     if k == r.pictures.len() {
         let texture = g.texture_2d("pulse picture", wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.RENDER_ATTACHMENT, r.format, target.width, target.height)?
         errdefer wgpu.Api.texture_release(texture)
@@ -343,14 +343,13 @@ fn Renderer.render(mut r: Renderer, g: wgpu.Gpu, c: pulse.Canvas, target: Target
     for i in 0..c.draws.len() {
         let d = draw_at(c, i)
         let .Some(held) = r.textures[d.texture.to_u64()] else { fail wgpu.Error { stage: "draw", message: "no texture in slot ${d.texture}" } }
-        let group = held.group
-        if d.whole == 1 {
+        if d.ends_pass() {
             wgpu.end_pass(pass)
-            group = r.pictures[passes % 2].group
             passes += 1
             let end = end_of_pass(mut r, g, c, i + 1, passes, target)?
             pass = begin_pass(r, e, end, pulse.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, vertex_bytes, index_bytes)?
         }
+        let group = if d.picture(passes) is .Some(k) { r.pictures[k].group } else { held.group }
         if d.shader == 0 { wgpu.Api.render_pass_encoder_set_pipeline(pass, r.pipelines[d.blend.to_u64()]) } else {
             let shader = d.shader.to_u64()
             if shader >= r.shaders.len() || r.shaders[shader].is_empty() { fail wgpu.Error { stage: "draw", message: "no shader in slot $shader" } }

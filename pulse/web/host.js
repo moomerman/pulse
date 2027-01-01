@@ -21,6 +21,8 @@
 const LOAD = 0, OPEN = 1, UPDATE = 2, DRAW = 3, CLOSE = 4
 /// `TextureCommand.op` in frame.blood.
 const CREATE = 0, WRITE = 1, DESTROY = 2, SHADER = 3
+/// `Draw.whole` and `PICTURES` in frame.blood.
+const PICTURE = 1, BACK = 3, OVER = 4, PICTURES = 3
 /// `SoundCommand.op` in audio.blood. `CREATE` is 0 there, too.
 const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
 /// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
@@ -323,7 +325,7 @@ class Renderer {
     this.indices = null
     // By slot.
     this.textures = []
-    // As large as the canvas: what the shaders of whole pictures read. The second is for one after another.
+    // As large as the canvas: what draws of whole pictures read, at most PICTURES.
     this.pictures = []
     // By slot, too: a pipeline for each blend mode.
     this.shaders = []
@@ -497,14 +499,15 @@ class Renderer {
     queue.writeBuffer(this.indices, 0, frame.indices)
 
     const encoder = this.device.createCommandEncoder()
-    // A pass ends in the canvas, or in a texture for the next draw of the whole picture.
-    const lastWhole = frame.draws.findLastIndex((field, i) => i % DRAW_FIELDS === DRAW_FIELDS - 1 && field === 1)
+    // A pass ends in the canvas, or in a texture for a draw of the whole picture.
+    const endsPass = (whole) => whole !== 0 && whole !== OVER
+    const lastWhole = frame.draws.findLastIndex((field, i) => i % DRAW_FIELDS === DRAW_FIELDS - 1 && endsPass(field))
     let passes = 0
     const begin = (from, clearValue) => {
       const pass = encoder.beginRenderPass({
         colorAttachments: [{
           view: this.msaa.createView(),
-          resolveTarget: (from < lastWhole ? this.picture(passes % 2, target) : target).createView(),
+          resolveTarget: (from < lastWhole ? this.picture(passes % PICTURES, target) : target).createView(),
           clearValue,
           loadOp: 'clear',
           storeOp: 'discard',
@@ -517,13 +520,13 @@ class Renderer {
     let pass = begin(0, frame.clear)
     for (let i = 0; i < frame.draws.length; i += DRAW_FIELDS) {
       const [firstIndex, indexCount, texture, sampler, blend, x, y, width, height, shader, settings, whole] = frame.draws.subarray(i, i + DRAW_FIELDS)
-      let group = this.textures[texture].group
-      if (whole === 1) {
+      if (endsPass(whole)) {
         pass.end()
-        group = this.pictures[passes % 2].group
         passes += 1
         pass = begin(i + DRAW_FIELDS, [0, 0, 0, 0])
       }
+      const before = { [PICTURE]: 1, [OVER]: 1, [BACK]: 2 }[whole]
+      const { group } = before ? this.pictures[(passes - before) % PICTURES] : this.textures[texture]
       // Slot 0 holds the white pixel, so there is never a shader.
       pass.setPipeline(shader === 0 ? this.pipelines[blend] : this.shaders[shader][blend])
       if (shader !== 0) pass.setBindGroup(2, this.settingsGroup, [settings * this.setup.settingsBytes])
