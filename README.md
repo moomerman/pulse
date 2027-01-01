@@ -1682,6 +1682,16 @@ The plus beside "Particles" in the list makes a `.particles` file, and a click o
 editor/editor examples/tidelight --offscreen --do "open splash.particles; particles set gravity -60; wait 30; print; screenshot /tmp/a.png"
 ```
 
+### Tables in the editor
+
+The [tables](#tables) of a project are in the list on the left, below the particles, and the plus there makes one. In the middle are its rows, and beside them is all that the chosen one has: a slider and a number, a choice, a colour, one of the sprites, or how many of each row of another table. An empty number is left to the game. The buttons above add a row, copy it and take it away, and Up and Down move it. A row that another table names can be neither renamed nor taken away before that lets go of it, and nothing is taken that the game would refuse.
+
+"What rows have" are the fields, for all rows. The plus there adds one, and the cross takes it out of every row. The game needs it in its struct before it can do anything with it: "In the game" has the lines for that. A running game goes on with the changed numbers as soon as you let go of a slider, but what it keeps in its own state stays as it was.
+
+```sh
+editor/editor examples/mossback --offscreen --do "open plans.table; table row 2; table set warms 6; table amount cost stone 3; wait 40; print"
+```
+
 ### Arranging a scene
 
 If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.

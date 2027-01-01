@@ -1,0 +1,374 @@
+/// A `.table` file that is open: rows of a game's own data, and the fields that they have. Nothing here draws, or touches a file.
+namespace editor
+
+/// One step. Values are JSON, as the file has them.
+@derive(Eq)
+struct TableNow { fields: Vec<str> = [], rows: Vec<TableRow> = [] }
+@derive(Eq)
+struct TableRow { keys: Vec<str> = [], values: Vec<str> = [] }
+
+struct TableDoc {
+    name: str
+    now: TableNow
+    /// What `now.fields` says.
+    fields: Vec<pulse.TableField> = []
+    /// What the file has besides, a line for each.
+    others: Vec<str> = []
+    undo: Vec<TableNow> = []
+    redo: Vec<TableNow> = []
+    /// What was changed last, and when: a slider that is dragged is one step.
+    last: str = ""
+    changed_ns: u64 = 0
+    unsaved: bool = false
+    written: str = ""
+    stamp: str = ""
+    saves: u64 = 0
+    rev: u64 = 0
+    trouble: str = ""
+    /// The row that is chosen.
+    row: u64 = 0
+}
+
+/// A table of the project, for the names that others can take from it.
+@derive(Eq)
+struct TableItem { name: str, stamp: str, names: Vec<str> = [], fields: Vec<pulse.TableField> = [], rows: Vec<TableRow> = [] }
+
+const TABLE_KINDS: [pulse.TableField.Kind; 9] = [.Number, .Switch, .Text, .Sprite, .Sound, .Color, .Choice, .OneOf, .Amounts]
+const TABLE_KIND_WORDS: [str; 9] = ["number", "switch", "text", "sprite", "sound", "color", "choice", "one_of", "amounts"]
+
+fn is_table(name: str) -> bool { name.ends_with(".table") }
+
+/// JSON on one line, with a space where somebody would write one.
+fn spaced(v: std.json.Value) -> str {
+    if v is .Object { keys, values } {
+        let parts: Vec<str> = []
+        for i in 0..std.buf.len(keys) { parts.push("${std.json.encode(keys[i])}: ${spaced(values[i])}") }
+        return if parts.is_empty() { "{}" } else { "{ ${std.text.join(parts, ", ")} }" }
+    }
+    if v is .List { items } {
+        let parts: Vec<str> = []
+        for i in 0..std.buf.len(items) { parts.push(spaced(items[i])) }
+        return "[${std.text.join(parts, ", ")}]"
+    }
+    v.encode()
+}
+
+priv fn table_row(v: std.json.Value) -> TableRow {
+    let row = TableRow {}
+    if v is .Object { keys, values } { for i in 0..std.buf.len(keys) {
+        row.keys.push(keys[i].clone())
+        row.values.push(spaced(values[i]))
+    } }
+    row
+}
+
+fn TableRow.get(r: TableRow, key: str) -> Option<str> {
+    for i in 0..r.keys.len() { if r.keys[i] == key { return .Some(r.values[i].clone()) } }
+    .None
+}
+/// A value that is a text, or `""`.
+fn TableRow.text(r: TableRow, key: str) -> str { let text = r.get(key) ?? "\"\""; std.json.decode<str>(text) catch { _ => "" } }
+fn TableRow.number(r: TableRow, key: str) -> Option<f32> { let text = r.get(key)?; number_in(text) }
+/// How many there are of each in an `amounts`.
+fn TableRow.amounts(r: TableRow, key: str) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    let v = std.json.Value.parse(r.get(key) ?? "{}") catch { _ => return out }
+    if v is .Object { keys, values } { for i in 0..std.buf.len(keys) { out.push((keys[i].clone(), (values[i].as_f64() ?? 0.0).to_f32())) } }
+    out
+}
+fn TableRow.line(r: TableRow) -> str {
+    let parts = ["${std.json.encode(r.keys[i])}: ${r.values[i]}" for i in 0..r.keys.len()]
+    if parts.is_empty() { "{}" } else { "{ ${std.text.join(parts, ", ")} }" }
+}
+
+fn read_table(name: str, stamp: str, text: str) -> TableItem fails { pulse.Error } {
+    let f = pulse.TableFile.parse(std.bytes.of_str(text))?
+    let names = f.names()?
+    let list = std.json.Value.parse(f.rows) catch { _ => std.json.Value.Null }
+    let rows: Vec<TableRow> = []
+    if list is .List { items } { for i in 0..std.buf.len(items) { rows.push(table_row(items[i])) } }
+    TableItem { name: name.clone(), stamp: stamp.clone(), names: move names, fields: f.fields.clone(), rows: move rows }
+}
+
+fn TableDoc.open(name: str, text: str) -> TableDoc fails { pulse.Error } {
+    let item = read_table(name, "", text)?
+    let all = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+    let now = TableNow { rows: item.rows.clone() }
+    let others: Vec<str> = []
+    if all is .Object { keys, values } { for i in 0..std.buf.len(keys) {
+        if keys[i] == "rows" { continue }
+        if keys[i] == "fields" { if values[i] is .List { items } { for k in 0..std.buf.len(items) { now.fields.push(spaced(items[k])) } } } else { others.push("${std.json.encode(keys[i])}: ${spaced(values[i])}") }
+    } }
+    TableDoc { name: name.clone(), now: move now, fields: item.fields.clone(), others: move others, written: text.clone() }
+}
+
+fn TableDoc.text(d: TableDoc) -> str {
+    let lines = d.others.clone()
+    lines.push(if d.now.fields.is_empty() { "\"fields\": []" } else { "\"fields\": [\n        ${std.text.join(d.now.fields, ",\n        ")}\n    ]" })
+    let rows = [r.line() for r in d.now.rows]
+    lines.push(if rows.is_empty() { "\"rows\": []" } else { "\"rows\": [\n        ${std.text.join(rows, ",\n        ")}\n    ]" })
+    "{\n    ${std.text.join(lines, ",\n    ")}\n}\n"
+}
+
+enum TableChange {
+    /// A field of the chosen row, as JSON. `""` takes it out, and the game has what it has without it.
+    Set(str, str)
+    /// How many of one thing, in an `amounts`. 0 takes it out.
+    Amount(str, str, f32)
+    Name(str)
+    /// A row after the chosen one: an empty one, or the same again.
+    Add, Copy
+    Remove
+    /// One up, or down.
+    Move(bool)
+    /// A new field: its name, its kind, and what that needs: the most of a number, the words of a choice, or the other table.
+    Field(str, pulse.TableField.Kind, str)
+    /// Takes a field out of all rows.
+    Drop(str)
+}
+
+fn TableDoc.chosen(d: TableDoc) -> Option<view TableRow> { if d.row < d.now.rows.len() { .Some(d.now.rows[d.row]) } else { .None } }
+fn TableDoc.place_of(d: TableDoc, field: str) -> Option<u64> {
+    for i in 0..d.fields.len() { if d.fields[i].name == field { return .Some(i) } }
+    .None
+}
+fn TableDoc.names(d: TableDoc) -> Vec<str> { [r.text("name") for r in d.now.rows] }
+
+/// One that no row has yet.
+priv fn TableDoc.free_name(d: TableDoc, like: str) -> str {
+    let names = d.names()
+    if !names.contains(like) { return like.clone() }
+    for n in 2..10000u32 { if !names.contains("$like $n") { return "$like $n" } }
+    like.clone()
+}
+
+/// Which tables have a row that names `row` of this one.
+fn TableDoc.used_in(d: TableDoc, row: str, others: [TableItem]) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in others {
+        let (fields, rows) = if o.name == d.name { (d.fields.clone(), d.now.rows.clone()) } else { (o.fields.clone(), o.rows.clone()) }
+        let found = false
+        for f in fields { if f.of != "" && "${folder_of(o.name)}${f.of}" == d.name { for r in rows {
+            if f.kind == .OneOf && r.text(f.name) == row { found = true }
+            if f.kind == .Amounts { for (name, _) in r.amounts(f.name) { if name == row { found = true } } }
+        } } }
+        if found { out.push(base_name(o.name)) }
+    }
+    out
+}
+
+/// Says why not. `others` are all tables of the project, and `now` is the time, in nanoseconds.
+fn TableDoc.change(mut d: TableDoc, what: TableChange, others: [TableItem], now: u64) -> str {
+    let next = TableNow { fields: d.now.fields.clone(), rows: d.now.rows.clone() }
+    let fields = d.fields.clone()
+    let row = d.row
+    let last = ""
+    let has_row = row < next.rows.len()
+    if !has_row && (what is .Set(_, _) | .Amount(_, _, _) | .Name(_) | .Copy | .Remove | .Move(_)) { return "There is no row." }
+    match what {
+        .Set(key, json) => {
+            if d.place_of(key) is .None { return "There is no field \"$key\"." }
+            d.put(mut next.rows[row], key, json)
+            last = "$row $key"
+        }
+        .Amount(key, item, n) => {
+            if d.place_of(key) is .None { return "There is no field \"$key\"." }
+            let parts: Vec<str> = []
+            let had = false
+            for (name, many) in next.rows[row].amounts(key) {
+                let many = if name == item { had = true; n } else { many }
+                if many > 0.0 { parts.push("${std.json.encode(name)}: ${short(many)}") }
+            }
+            if !had && n > 0.0 { parts.push("${std.json.encode(item)}: ${short(n)}") }
+            d.put(mut next.rows[row], key, if parts.is_empty() { "" } else { "{ ${std.text.join(parts, ", ")} }" })
+            last = "$row $key $item"
+        }
+        .Name(typed) => {
+            let name = typed.trim().clone()
+            let old = next.rows[row].text("name")
+            if name == old { return "" }
+            if name == "" { return "A row needs a name." }
+            if d.names().contains(name) { return "There is a \"$name\" already." }
+            let used = d.used_in(old, others)
+            if !used.is_empty() { return "\"$old\" is named in ${std.text.join(used, ", ")}. Take it out of there first." }
+            for i in 0..next.rows[row].keys.len() { if next.rows[row].keys[i] == "name" { next.rows[row].values[i] = std.json.encode(name) } }
+        }
+        .Add => {
+            row = if has_row { row + 1 } else { next.rows.len() }
+            next.rows.insert(row, TableRow { keys: ["name"], values: [std.json.encode(d.free_name("new"))] }) catch { _ => return "" }
+        }
+        .Copy => {
+            let r = TableRow { keys: next.rows[row].keys.clone(), values: next.rows[row].values.clone() }
+            let name = d.free_name(r.text("name"))
+            for i in 0..r.keys.len() { if r.keys[i] == "name" { r.values[i] = std.json.encode(name) } }
+            row += 1
+            next.rows.insert(row, move r) catch { _ => return "" }
+        }
+        .Remove => {
+            let name = next.rows[row].text("name")
+            let used = [u.clone() for u in d.used_in(name, others) if u != base_name(d.name)]
+            if !used.is_empty() { return "\"$name\" is named in ${std.text.join(used, ", ")}. Take it out of there first." }
+            let _ = try next.rows.remove(row)
+            if row > 0 && row >= next.rows.len() { row -= 1 }
+        }
+        .Move(up) => {
+            if (if up { row == 0 } else { row + 1 >= next.rows.len() }) { return "" }
+            let to = if up { row - 1 } else { row + 1 }
+            let .Ok(r) = (try next.rows.remove(row)) else { return "" }
+            next.rows.insert(to, move r) catch { _ => return "" }
+            row = to
+        }
+        .Field(typed, kind, more) => {
+            let name = typed.trim().clone()
+            if name == "" { return "A field needs a name." }
+            if name == "name" || d.place_of(name) is .Some(_) { return "There is a field \"$name\" already." }
+            let word = ""
+            for i in 0..TABLE_KINDS.len() { if TABLE_KINDS[i] == kind { word = TABLE_KIND_WORDS[i].clone() } }
+            let line = "\"name\": ${std.json.encode(name)}, \"kind\": \"$word\""
+            match kind {
+                .Number => if more.trim() != "" {
+                    let .Some(most) = number_in(more) else { return "\"$more\" is no number." }
+                    if most <= 0.0 { return "The most should be more than 0." }
+                    line = "$line, \"high\": ${short(most)}, \"step\": ${if most >= 10.0 { "1" } else if most > 1.0 { "0.1" } else { "0.01" }}"
+                }
+                .Choice => {
+                    let words = [w.trim().clone() for w in more.split(",") if w.trim() != ""]
+                    if words.is_empty() { return "A choice needs words, with commas between them." }
+                    line = "$line, \"choices\": [${std.text.join([std.json.encode(w) for w in words], ", ")}]"
+                }
+                .OneOf | .Amounts => {
+                    if more == "" { return "Of which table?" }
+                    line = "$line, \"of\": ${std.json.encode(more)}"
+                }
+                _ => {}
+            }
+            next.fields.push("{ $line }")
+        }
+        .Drop(key) => {
+            let .Some(k) = d.place_of(key) else { return "There is no field \"$key\"." }
+            let _ = try next.fields.remove(k)
+            for i in 0..next.rows.len() { d.put(mut next.rows[i], key, "") }
+        }
+    }
+    if what is .Field(_, _, _) | .Drop(_) { fields = fields_in(next.fields) catch { pulse.Error { message, .. } => return "It is so: $message." } }
+    // What was wrong before may be put right in several steps.
+    let why = wrong_with(d.name, next, others)
+    if why != "" && wrong_with(d.name, d.now, others) == "" { return "It is so: $why." }
+    d.done(move next, last, now)
+    d.fields = move fields
+    d.row = row
+    ""
+}
+
+/// At the place that the fields give it. `""` takes it out.
+priv fn TableDoc.put(d: TableDoc, mut r: TableRow, key: str, json: str) {
+    for i in 0..r.keys.len() { if r.keys[i] == key {
+        if json != "" { r.values[i] = json.clone() } else {
+            let _ = try r.keys.remove(i)
+            let _ = try r.values.remove(i)
+        }
+        return
+    } }
+    if json == "" { return }
+    let at = r.keys.len()
+    let place = d.place_of(key) ?? 0
+    for i in 0..r.keys.len() { if d.place_of(r.keys[i]) is .Some(p) && p > place && at == r.keys.len() { at = i } }
+    r.keys.insert(at, key.clone()) catch { _ => return }
+    r.values.insert(at, json.clone()) catch { _ => return }
+}
+
+priv fn fields_in(lines: Vec<str>) -> Vec<pulse.TableField> fails { pulse.Error } { pulse.TableFile.parse(std.bytes.of_str("{ \"fields\": [${std.text.join(lines, ", ")}] }"))?.fields.clone() }
+
+/// Why a game would not take it.
+fn wrong_with(name: str, now: TableNow, others: [TableItem]) -> str {
+    let names: Vec<(str, Vec<str>)> = [(seen_from(name, o.name), o.names.clone()) for o in others if o.name != name]
+    names.push((base_name(name), [r.text("name") for r in now.rows]))
+    try {
+        let text = "{ \"fields\": [${std.text.join(now.fields, ", ")}], \"rows\": [${std.text.join([r.line() for r in now.rows], ", ")}] }"
+        pulse.TableFile.parse(std.bytes.of_str(text))?.check(names)?
+        ""
+    } catch { pulse.Error { message, .. } => message }
+}
+
+/// What a table calls another one: without the folder that both are in.
+fn seen_from(table: str, other: str) -> str { let folder = folder_of(table); if folder != "" && other.starts_with(folder) { other[folder.len()..other.len()].clone() } else { other.clone() } }
+
+priv fn TableDoc.done(mut d: TableDoc, move next: TableNow, last: str, now: u64) {
+    if next == d.now { return }
+    // Without a time it is no slider, and a step of its own.
+    let goes_on = last != "" && now != 0 && d.changed_ns != 0 && last == d.last && now - std.num.min(d.changed_ns, now) < 1_000_000_000 && !d.undo.is_empty()
+    d.last = last.clone()
+    d.changed_ns = now
+    let before = std.mem.replace(mut d.now, move next)
+    if !goes_on { d.undo.push(move before) }
+    if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
+    d.redo.clear()
+    d.unsaved = true
+    d.rev += 1
+}
+
+fn TableDoc.step(mut d: TableDoc, back: bool) {
+    let popped = if back { try d.undo.pop() } else { try d.redo.pop() }
+    let .Ok(t) = move popped else { return }
+    let before = std.mem.replace(mut d.now, move t)
+    if back { d.redo.push(move before) } else { d.undo.push(move before) }
+    d.fields = fields_in(d.now.fields) catch { _ => [] }
+    d.row = std.num.min(d.row, std.num.max(d.now.rows.len(), 1) - 1)
+    d.last = ""
+    d.unsaved = true
+    d.rev += 1
+}
+
+/// Another program has written the file. That is one step to undo, too.
+fn TableDoc.reload(mut d: TableDoc, move newer: TableDoc) {
+    let TableDoc { now, fields, others, written, .. } = move newer
+    let name = if d.chosen() is .Some(r) { r.text("name") } else { "" }
+    d.done(move now, "", 0)
+    d.fields = move fields
+    d.others = move others
+    d.written = move written
+    d.row = std.num.min(d.row, std.num.max(d.now.rows.len(), 1) - 1)
+    for i in 0..d.now.rows.len() { if d.now.rows[i].text("name") == name { d.row = i } }
+    d.unsaved = false
+    d.trouble = ""
+    d.rev += 1
+}
+
+/// What a row has, in a line.
+fn TableDoc.summary(d: TableDoc, r: TableRow) -> str {
+    let parts: Vec<str> = []
+    for f in d.fields {
+        let .Some(json) = r.get(f.name) else { continue }
+        let text = match f.kind {
+            .Switch => if json == "true" { f.name.clone() } else { "" }
+            .Amounts => "${f.name} ${std.text.join(["${short(n)} $item" for (item, n) in r.amounts(f.name)], " + ")}"
+            .Number => "${f.name} $json"
+            // It is beside the name already.
+            .Sprite => ""
+            .Text => r.text(f.name)
+            _ => "${f.name} ${r.text(f.name)}"
+        }
+        if text != "" { parts.push(move text) }
+    }
+    std.text.join(parts, "  ·  ")
+}
+
+fn number_place(f: pulse.TableField, x: f32) -> f32 { std.f32.clamp((x - f.low) / (f.high - f.low), 0.0, 1.0) }
+fn number_at(f: pulse.TableField, place: f32) -> f32 { std.f32.clamp(f.low + std.f32.round(place * (f.high - f.low) / f.step) * f.step, f.low, f.high) }
+
+/// What a game does with it.
+fn TableDoc.code(d: TableDoc) -> Vec<str> {
+    let word = without_ending(base_name(d.name))
+    let out: Vec<str> = ["@derive(std.Json)", "pub struct Row {", "    name: str"]
+    for f in d.fields { out.push("    ${f.name}: ${match f.kind { .Number => "f32 = 0.0", .Switch => "bool = false", .Amounts => "Map<str, u32> = Map.new()", _ => "str = \"\"" }}") }
+    out.push("}")
+    out.push("$word: assets.table<Row>(\"${d.name}\")?")
+    out
+}
+
+fn TableDoc.line(d: TableDoc) -> str {
+    let out = "${d.name}: ${d.now.rows.len()} rows of ${d.fields.len()} fields"
+    if d.chosen() is .Some(r) { out.push("; ${d.row + 1} is ${r.line()}") }
+    if d.trouble != "" { out.push("; ${d.trouble}") }
+    out
+}

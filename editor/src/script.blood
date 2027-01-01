@@ -67,6 +67,7 @@ enum Action {
     Screen(ScreenDo)
     Look(LookDo)
     Particles(ParticleDo)
+    Table(TableDo)
     Map(MapDo)
     Quit
 }
@@ -157,6 +158,16 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   look draw|edit button|panel|slider|bar|switch|knob    a sprite for it, new or as it is
   look picture button|... SPRITE one that is there, and none without SPRITE
   look undo
+  table new NAME                 a file for a game's own data; "open items.table" opens one
+  table row N                    chooses a row, from 1
+  table set FIELD VALUE          JSON, such as 4, true or "red"; without VALUE it is taken out of the row
+  table amount FIELD NAME N      how many of NAME
+  table name NAME                of the row
+  table add|copy|remove|up|down  a row
+  table field NAME KIND [MORE]   a new field: number, switch, text, sprite, sound, color, choice, one_of or amounts. MORE is the most of a
+                                 number, the words of a choice, or the other table
+  table drop FIELD               out of all rows
+  table undo
   particles new NAME             a file for sparks, smoke or the like; "open splash.particles" opens one
   particles set KEY NUMBER       count, rate, life-from, life-to, speed-from, speed-to, direction, spread, push-x, push-y,
                                  gravity, drag, sway, sway_speed, size, end_size, fade, or glows with 0 or 1
@@ -376,6 +387,32 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                     "draw" if n == 3 => out.push(.Look(.Draw(of)))
                     "edit" if n == 3 => out.push(.Look(.Edit(of)))
                     "picture" if n >= 3 => out.push(.Look(.Change(.Picture(of, rest(text, words[2])))))
+                    _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
+                }
+            }
+            "table" if n >= 2 => {
+                let text = if n >= 3 { rest(rest(raw, words[0]), words[1]) } else { "" }
+                match words[1] {
+                    "new" if n == 3 => {
+                        out.push(.Table(.Name(words[2].clone())))
+                        out.push(.Table(.Create))
+                    }
+                    "row" if n == 3 => out.push(.Table(.Choose(std.num.max(count(words[2])?, 1) - 1)))
+                    "set" if n >= 3 => {
+                        let json = if n == 3 { "" } else { rest(text, words[2]) }
+                        if json != "" { let _ = std.json.Value.parse(json) catch { _ => fail BadScript { why: "\"$json\" is not JSON" } } }
+                        out.push(.Table(.Change(.Set(words[2].clone(), json))))
+                    }
+                    "amount" if n == 5 => out.push(.Table(.Change(.Amount(words[2].clone(), words[3].clone(), number(words[4])?))))
+                    "name" if n >= 3 => out.push(.Table(.Change(.Name(text))))
+                    "add" if n == 2 => out.push(.Table(.Change(.Add)))
+                    "copy" if n == 2 => out.push(.Table(.Change(.Copy)))
+                    "remove" if n == 2 => out.push(.Table(.Change(.Remove)))
+                    "up" if n == 2 => out.push(.Table(.Change(.Move(true))))
+                    "down" if n == 2 => out.push(.Table(.Change(.Move(false))))
+                    "field" if n >= 4 => out.push(.Table(.Change(.Field(words[2].clone(), TABLE_KINDS[one_of([w.clone() for w in TABLE_KIND_WORDS], words[3])?], if n == 4 { "" } else { rest(rest(text, words[2]), words[3]) }))))
+                    "drop" if n == 3 => out.push(.Table(.Change(.Drop(words[2].clone()))))
+                    "undo" if n == 2 => out.push(.Table(.Undo))
                     _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
                 }
             }

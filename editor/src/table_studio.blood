@@ -1,0 +1,203 @@
+/// What a click or a key does while a table is in front. Nothing here draws, or touches a file.
+namespace editor
+
+struct Tabling {
+    /// Those that are open, one tab each.
+    docs: Vec<TableDoc> = []
+    front: Option<u64> = .None
+    /// All that the project has.
+    files: Vec<TableItem> = []
+    /// The name of the chosen row and its fields as they are typed, and as they are. `""` for those with something else than a line of text.
+    typed: Vec<str> = []
+    shown: Vec<str> = []
+    trouble: str = ""
+    /// The form for a new field, if it is open.
+    field: Option<NewField> = .None
+    /// The name of a new file as it is typed, why it cannot be, and for the loop whether to make it.
+    naming: Option<str> = .None
+    refused: str = ""
+    creating: bool = false
+}
+
+@derive(Eq)
+struct NewField { name: str = "", kind: u64 = 0, more: str = "" }
+
+enum TableDo {
+    Change(TableChange)
+    Choose(u64)
+    /// A slider, by the place of its field.
+    Turn(u64, f32)
+    /// A line as it is typed, 0 for the name, and what is typed taken.
+    Type(u64, str), Apply
+    Undo, Redo
+    /// A file that the chosen row names, in a tab.
+    Edit(str)
+    /// The form for a field, and what is typed there.
+    PlusField, FieldName(str), FieldKind(u64), FieldMore(str), AddField
+    Plus, Name(str), Create
+}
+
+fn Editor.table(e: Editor) -> Option<view TableDoc> {
+    let i = e.tabling.front?
+    if i < e.tabling.docs.len() { .Some(e.tabling.docs[i]) } else { .None }
+}
+
+fn Editor.go_to_table(mut e: Editor, i: u64) {
+    if i >= e.tabling.docs.len() { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.tabling.front = .Some(i)
+    e.tabling.shown.clear()
+    e.show_table()
+}
+
+fn Editor.leave_table(mut e: Editor) {
+    e.take_table(true)
+    e.tabling.front = .None
+    e.tabling.trouble = ""
+    e.tabling.field = .None
+}
+
+fn Editor.close_table(mut e: Editor, i: u64) {
+    if i >= e.tabling.docs.len() { return }
+    let front = e.tabling.front
+    if front is .Some(_) { e.leave_table() }
+    // What is not in the file yet would be lost.
+    if e.tabling.docs[i].unsaved && e.tabling.docs[i].trouble == "" {
+        e.tabling.front = front
+        e.tabling.trouble = "It is being saved. Try again."
+        return
+    }
+    let _ = try e.tabling.docs.remove(i)
+    let .Some(f) = front else { return }
+    if e.tabling.docs.is_empty() { e.go_to_tab(.None) } else { e.go_to_table(if f > i || f == e.tabling.docs.len() { f - 1 } else { f }) }
+}
+
+fn Editor.do_on_table(mut e: Editor, move what: TableDo, now: u64) {
+    match move what {
+        .Plus => {
+            e.tabling.naming = if e.tabling.naming is .Some(_) { .None } else { .Some("") }
+            e.tabling.refused = ""
+            return
+        }
+        .Name(text) => {
+            e.tabling.naming = .Some(move text)
+            e.tabling.refused = ""
+            return
+        }
+        .Create => {
+            e.tabling.creating = e.tabling.naming is .Some(_)
+            return
+        }
+        .Type(k, text) => {
+            if k < e.tabling.typed.len() { e.tabling.typed[k] = move text }
+            return
+        }
+        .PlusField => { e.tabling.field = if e.tabling.field is .Some(_) { .None } else { .Some(NewField {}) } }
+        .FieldName(text) => { if e.tabling.field.take() is .Some(f) { e.tabling.field = .Some(NewField { name: move text, ..f }) } }
+        .FieldKind(k) => { if e.tabling.field.take() is .Some(f) { e.tabling.field = .Some(NewField { kind: k, more: "", ..f }) } }
+        .FieldMore(text) => { if e.tabling.field.take() is .Some(f) { e.tabling.field = .Some(NewField { more: move text, ..f }) } }
+        .AddField => { if e.tabling.field.take() is .Some(f) {
+            e.take_table(true)
+            e.change_table(.Field(f.name.clone(), TABLE_KINDS[f.kind], f.more.clone()), 0)
+            if e.tabling.trouble != "" { e.tabling.field = .Some(move f) }
+        } }
+        .Apply => {
+            e.tabling.trouble = ""
+            e.take_table(false)
+        }
+        what => {
+            e.take_table(true)
+            e.tabling.trouble = ""
+            let .Some(i) = e.tabling.front else { return }
+            if i >= e.tabling.docs.len() { return }
+            match what {
+                .Change(change) => e.change_table(change, now)
+                .Choose(k) => { if k < e.tabling.docs[i].now.rows.len() { e.tabling.docs[i].row = k } }
+                .Turn(k, place) => if k < e.tabling.docs[i].fields.len() {
+                    let f = e.tabling.docs[i].fields[k].clone()
+                    e.change_table(.Set(f.name.clone(), short(number_at(f, place))), now)
+                }
+                .Undo => e.tabling.docs[i].step(true)
+                .Redo => e.tabling.docs[i].step(false)
+                .Edit(file) => e.open_named("${folder_of(e.tabling.docs[i].name)}$file")
+                _ => {}
+            }
+        }
+    }
+    e.show_table()
+}
+
+priv fn Editor.change_table(mut e: Editor, change: TableChange, now: u64) {
+    let .Some(i) = e.tabling.front else { return }
+    if i < e.tabling.docs.len() { e.tabling.trouble = e.tabling.docs[i].change(change, e.tabling.files, now) }
+}
+
+/// Fills the fields, if anything is different.
+fn Editor.show_table(mut e: Editor) {
+    let now: Vec<str> = []
+    if e.table() is .Some(d) { if d.chosen() is .Some(r) {
+        now.push(r.text("name"))
+        for f in d.fields { now.push(match f.kind { .Text | .Color => r.text(f.name), .Number => r.get(f.name) ?? "", _ => "" }) }
+    } }
+    if now != e.tabling.shown {
+        e.tabling.typed = now.clone()
+        e.tabling.shown = move now
+    }
+}
+
+fn Editor.is_typing_table(e: Editor) -> bool { e.tabling.typed != e.tabling.shown }
+
+/// Takes what is typed. `quietly` if somebody has gone on to something else: what makes no sense is dropped then.
+fn Editor.take_table(mut e: Editor, quietly: bool) {
+    if !e.is_typing_table() { return }
+    let changes: Vec<TableChange> = []
+    let why = ""
+    if e.table() is .Some(d) { for k in 0..e.tabling.typed.len() {
+        if k >= e.tabling.shown.len() || e.tabling.typed[k] == e.tabling.shown[k] { continue }
+        let text = e.tabling.typed[k].clone()
+        if k == 0 {
+            changes.push(.Name(move text))
+            continue
+        }
+        if k > d.fields.len() { continue }
+        let f = d.fields[k - 1]
+        if text.trim() == "" {
+            changes.push(.Set(f.name.clone(), ""))
+            continue
+        }
+        match f.kind {
+            .Number => if number_in(text) is .Some(x) { changes.push(.Set(f.name.clone(), short(x))) } else { why = "\"$text\" is no number." }
+            .Color => {
+                let wrong = to_color(mut text)
+                if wrong == "" { changes.push(.Set(f.name.clone(), std.json.encode(text))) } else { why = move wrong }
+            }
+            _ => changes.push(.Set(f.name.clone(), std.json.encode(text)))
+        }
+    } }
+    if why != "" && !quietly {
+        e.tabling.trouble = move why
+        return
+    }
+    for c in changes {
+        e.change_table(c, 0)
+        if e.tabling.trouble != "" { if quietly { e.tabling.trouble = "" } else { return } }
+    }
+    e.tabling.shown.clear()
+    e.show_table()
+}
+
+/// The rows that a field of the table in front can name.
+fn Editor.rows_of(e: Editor, d: TableDoc, of: str) -> Vec<str> {
+    let name = "${folder_of(d.name)}$of"
+    if name == d.name { return d.names() }
+    for t in e.tabling.files { if t.name == name { return t.names.clone() } }
+    []
+}
+
+fn Editor.table_line(e: Editor) -> str {
+    let .Some(d) = e.table() else { return "" }
+    let out = d.line()
+    if e.tabling.trouble != "" { out.push("; ${e.tabling.trouble}") }
+    out
+}

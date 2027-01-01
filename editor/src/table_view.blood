@@ -1,0 +1,224 @@
+/// The window while a table is in front: its rows below each other, and beside them all that the chosen one has.
+namespace editor
+
+fn table_id() -> ui.Id { ui.key("root").child("body").child("table").child("rows") }
+fn new_table_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("tables").child("new").child("name") }
+
+fn table_keys(e: Editor, mut v: ui.View<Msg>) {
+    let mods = ui.Mods { cmd: true }
+    v.key(.Char { ch: 122 }, mods, .Table(.Undo))
+    v.key(.Char { ch: 121 }, mods, .Table(.Redo))
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Table(.Redo))
+    if e.table() is .Some(d) {
+        v.key(.Down, ui.Mods {}, .Table(.Choose(d.row + 1)))
+        if d.row > 0 { v.key(.Up, ui.Mods {}, .Table(.Choose(d.row - 1))) }
+    }
+}
+
+priv fn table_note(mut v: ui.View<Msg>, key: str, text: str, bad: bool) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(if bad { tone_color(.Bad) } else { ui.Theme.dark().muted }) }))
+}
+
+fn table_view(e: Editor, d: TableDoc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("table", ui.Box { h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { h: fixed_pt(SCREEN_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            let wrong = if e.tabling.trouble != "" { e.tabling.trouble.clone() } else if d.trouble != "" { d.trouble.clone() } else { wrong_with(d.name, d.now, e.tabling.files) }
+            table_note(mut v, "what", if wrong != "" { wrong } else { "Click a row to change it." }, wrong != "")
+            small_button(e, mut v, "add", .Plus, "New row", .Table(.Change(.Add)))
+            small_button(e, mut v, "copy", .Copy, "The same row again", .Table(.Change(.Copy)))
+            small_button(e, mut v, "remove", .Bin, "Without this row", .Table(.Change(.Remove)))
+            small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Table(.Undo))
+            small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Table(.Redo))
+        }
+        let pictures = std.slice.any(d.fields) { f => f.kind == .Sprite }
+        v.scroll("rows", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(PAD, 4.0) }) { mut v => for i in 0..d.now.rows.len() {
+            let r = d.now.rows[i]
+            v.row_ix(i, ui.Box { h: fixed_pt(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row_back(i == d.row, mut v) }) { mut v =>
+                if pictures { v.image("picture", ui.Size { w: 24.0, h: 24.0 }, e.picture_of(d, r)) }
+                v.text_box("name", r.text("name"), fixed_pt(110.0), .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(t.text) }))
+                words(mut v, "what", d.summary(r), 12.0, ui.FACE_REGULAR, t.muted)
+            }
+            v.on_click(.Table(.Choose(i)))
+            v.describe_click_label("Row ${r.text("name")}")
+        } }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge9", .Dark)
+        v.scroll("table settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v => table_side(e, d, mut v) }
+    }
+}
+
+/// Of the first sprite that a row has.
+priv fn Editor.picture_of(e: Editor, d: TableDoc, r: TableRow) -> ui.ImageId {
+    for f in d.fields { if f.kind == .Sprite {
+        let name = "${folder_of(d.name)}${r.text(f.name)}"
+        for i in 0..e.items.len() { if e.items[i].name == name && i < e.pictures.items.len() { return e.pictures.items[i] } }
+    } }
+    ui.ImageId.none()
+}
+
+priv fn table_field(e: Editor, mut v: ui.View<Msg>, hint: str, k: u64, w: ui.Sizing) {
+    let typed = if k < e.tabling.typed.len() { e.tabling.typed[k].clone() } else { "" }
+    v.field("typed", hint, typed, field_spec(mut v, w)) { move s => .Table(.Type(k, move s)) }
+    v.on_key(.Enter, ui.Mods {}, .Table(.Apply))
+}
+
+priv fn table_side(e: Editor, d: TableDoc, mut v: ui.View<Msg>) {
+    if d.chosen() is .Some(r) {
+        v.row("called", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Name")
+            table_field(e, mut v, "a name of its own", 0, .Fill)
+            ui.kit.button(mut v, "up", "Up", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Table(.Change(.Move(true))))
+            ui.kit.button(mut v, "down", "Down", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Table(.Change(.Move(false))))
+        }
+        for i in 0..d.fields.len() { v.col_ix(i, ui.Box { h: .Hug, gap: 3.0 }) { mut v => table_value(e, d, r, i, mut v) } }
+        if e.is_typing_table() { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Table(.Apply)) }
+    } else { table_note(mut v, "none", "There is no row yet. The plus makes one.", false) }
+    ui.kit.divider_h(mut v, "h1", .Dark)
+    v.row("fields", ui.Box { align: .Center }) { mut v =>
+        head(mut v, "title", "What rows have")
+        v.space()
+        small_button(e, mut v, "plus", if e.tabling.field is .Some(_) { .Close } else { .Plus }, "New field", .Table(.PlusField))
+    }
+    if e.tabling.field is .Some(f) { new_field(e, d, f, mut v) } else {
+        for i in 0..d.fields.len() { v.row_ix(i, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            words(mut v, "name", d.fields[i].name, 12.0, ui.FACE_MEDIUM, ui.Theme.dark().text)
+            v.space()
+            words(mut v, "kind", field_word(d.fields[i]), 11.5, ui.FACE_REGULAR, ui.Theme.dark().muted)
+            small_button(e, mut v, "drop", .Close, "Take ${d.fields[i].name} out of all rows", .Table(.Change(.Drop(d.fields[i].name.clone()))))
+        } }
+    }
+    ui.kit.divider_h(mut v, "h2", .Dark)
+    head(mut v, "game", "In the game")
+    v.text_box("code", std.text.join(d.code(), "\n"), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(ui.Theme.dark().muted) }))
+    ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm }, .Dark, .CopyCode)
+}
+
+priv fn field_word(f: pulse.TableField) -> str {
+    match f.kind {
+        .Number => "${short(f.low)} to ${short(f.high)}", .Switch => "on or off", .Text => "text", .Sprite => "sprite", .Sound => "sound", .Color => "colour"
+        .Choice => "a choice", .OneOf => "one of ${without_ending(f.of)}", .Amounts => "amounts of ${without_ending(f.of)}"
+    }
+}
+
+priv fn set_text(field: str, x: str) -> Msg { .Table(.Change(.Set(field.clone(), if x == "" { "" } else { std.json.encode(x) }))) }
+
+/// One field of the chosen row, with what suits its kind.
+priv fn table_value(e: Editor, d: TableDoc, r: TableRow, i: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let f = d.fields[i]
+    match f.kind {
+        .Number => {
+            let has = r.number(f.name)
+            v.row("number", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                label(mut v, f.name)
+                ui.kit.slider(mut v, "slider", f.name, number_place(f, has ?? f.low), ui.kit.SliderSpec { width: SIDE - 24.0 - 64.0 - 62.0 - 12.0 }, .Dark) { x => .Table(.Turn(i, x)) }
+                table_field(e, mut v, "–", i + 1, fixed_pt(62.0))
+            }
+        }
+        .Switch => word_row(mut v, "switch", f.name, ["false", "true"], ["no", "yes"], r.get(f.name) ?? "false") { x => .Table(.Change(.Set(f.name.clone(), x.clone()))) }
+        .Text => v.row("text", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, f.name)
+            table_field(e, mut v, "", i + 1, .Fill)
+        }
+        .Color => v.row("color", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, f.name)
+            let ink = Ink.from_hex(r.text(f.name))
+            v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(if ink is .Some(x) { color_of(x) } else { ui.Color.clear() }), radius: 4.0, border_w: 1.0, border: .Some(t.subtle) }) })
+            table_field(e, mut v, "#ff8000", i + 1, .Fill)
+        }
+        .Sprite | .Sound => {
+            let values: Vec<str> = [""]
+            let folder = folder_of(d.name)
+            if f.kind == .Sprite { for x in e.items { if x.shape is .Some(_) && x.name.starts_with(folder) { values.push(seen_from(d.name, x.name)) } } } else { for x in e.sound_items { if x.name.ends_with(".sound") && x.name.starts_with(folder) { values.push(seen_from(d.name, x.name)) } } }
+            pick_row(e, mut v, f.name, values, r.text(f.name)) { x => set_text(f.name, x) }
+            if r.text(f.name) != "" { ui.kit.button(mut v, "edit", if f.kind == .Sprite { "Edit pixels" } else { "Edit sound" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Table(.Edit(r.text(f.name)))) }
+        }
+        .Choice => word_row(mut v, "choice", f.name, f.choices, f.choices, r.text(f.name)) { x => set_text(f.name, x) }
+        .OneOf => {
+            let values: Vec<str> = [""]
+            for n in e.rows_of(d, f.of) { values.push(n.clone()) }
+            pick_row(e, mut v, f.name, values, r.text(f.name)) { x => set_text(f.name, x) }
+        }
+        .Amounts => {
+            let had = r.amounts(f.name)
+            label(mut v, f.name)
+            let names = e.rows_of(d, f.of)
+            for k in 0..names.len() {
+                let many = 0.0f32
+                for (name, n) in had { if name == names[k] { many = n } }
+                v.row_ix(k, ui.Box { h: fixed_pt(24.0), gap: 4.0, align: .Center, pad: ui.Insets { left: 12.0 } }) { mut v =>
+                    words(mut v, "name", names[k], 12.0, ui.FACE_REGULAR, if many > 0.0 { t.text } else { t.muted })
+                    v.space()
+                    small_button(e, mut v, "less", .Minus, "One ${names[k]} less", .Table(.Change(.Amount(f.name.clone(), names[k].clone(), std.f32.max(many - 1.0, 0.0)))))
+                    v.text_box("n", short(many), fixed_pt(24.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(if many > 0.0 { t.text } else { t.muted }) }))
+                    small_button(e, mut v, "more", .Plus, "One ${names[k]} more", .Table(.Change(.Amount(f.name.clone(), names[k].clone(), many + 1.0))))
+                }
+            }
+        }
+    }
+    if f.note != "" { v.row("note", ui.Box { pad: ui.Insets { left: 70.0 } }) { mut v => table_note(mut v, "text", f.note, false) } }
+}
+
+/// One of many. The first is none of them.
+priv fn pick_row(_e: Editor, mut v: ui.View<Msg>, word: str, values: [str], now: str, pick: |str| -> Msg) {
+    let shown = [if x == "" { "none" } else if x.ends_with(".sprite") || x.ends_with(".sound") { without_ending(x) } else { x.clone() } for x in values]
+    word_row(mut v, "pick", word, values, shown, now, pick)
+}
+
+priv fn new_field(e: Editor, d: TableDoc, f: NewField, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("new field", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
+        v.field("name", "Name, such as damage", f.name, field_spec(mut v, .Fill)) { move s => .Table(.FieldName(move s)) }
+        v.on_key(.Enter, ui.Mods {}, .Table(.AddField))
+        let places = ["$k" for k in 0..TABLE_KINDS.len()]
+        word_row(mut v, "kind", "Kind", places, ["number", "on or off", "text", "sprite", "sound", "colour", "choice", "one of", "amounts"], "${f.kind}") { x => .Table(.FieldKind((number_in(x) ?? 0.0).to_u64())) }
+        match TABLE_KINDS[f.kind] {
+            .Number | .Choice => {
+                v.field("more", if TABLE_KINDS[f.kind] == .Number { "the most, such as 20" } else { "words, with commas" }, f.more, field_spec(mut v, .Fill)) { move s => .Table(.FieldMore(move s)) }
+                v.on_key(.Enter, ui.Mods {}, .Table(.AddField))
+            }
+            .OneOf | .Amounts => {
+                let files = [seen_from(d.name, x.name) for x in e.tabling.files if x.name.starts_with(folder_of(d.name))]
+                let shown = [without_ending(x) for x in files]
+                word_row(mut v, "of", "Of", files, shown, f.more) { x => .Table(.FieldMore(x.clone())) }
+            }
+            _ => {}
+        }
+        ui.kit.button(mut v, "create", "Add", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Table(.AddField))
+    }
+}
+
+/// In the list on the left.
+fn table_list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("tables", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Tables", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            small_button(e, mut v, "plus", if e.tabling.naming is .Some(_) { .Close } else { .Plus }, "New table", .Table(.Plus))
+        }
+        if e.tabling.naming is .Some(name) {
+            v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
+                v.field("name", "Name, such as enemies", name, field_spec(mut v, .Fill)) { move s => .Table(.Name(move s)) }
+                v.on_key(.Enter, ui.Mods {}, .Table(.Create))
+                v.on_key(.Escape, ui.Mods {}, .Table(.Plus))
+                ui.kit.button(mut v, "create", "Create", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Table(.Create))
+                if e.tabling.refused != "" { table_note(mut v, "why", e.tabling.refused, true) }
+            }
+        }
+        if e.tabling.files.is_empty() { v.text_box("none", "Items, enemies, levels: what a game has many of.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+        for i in 0..e.tabling.files.len() {
+            let file = e.tabling.files[i]
+            let lit = e.table() is .Some(d) && d.name == file.name
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(lit, mut v) }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Grid, 0.7) }
+                v.text_box("name", listed_name(file.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+                words(mut v, "note", "${file.names.len()}", 11.0, ui.FACE_REGULAR, t.subtle)
+            }
+            v.on_click(.Open(file.name.clone()))
+            v.describe_click_label("Open ${file.name}")
+        }
+    }
+}

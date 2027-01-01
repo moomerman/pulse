@@ -192,6 +192,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         .Screenshot(path) => { d.shot = .Some(path) }
         .Scene(what) => e.do_in_scene(what.clone())
         .Screen(what) => e.do_on_screen(what.clone())
+        .Table(what) => e.do_on_table(what.clone(), std.perf.now_ns())
         .Particles(what) => e.do_on_particles(what.clone(), std.perf.now_ns())
         .Look(what) => e.do_on_look(what.clone())
         .Map(what) => e.do_on_map(what.clone())

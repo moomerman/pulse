@@ -1,0 +1,109 @@
+namespace editor
+
+priv const ITEMS: str = r##"{ "about": "Things", "mine": [1], "fields": [{ "name": "food", "kind": "number", "high": 20, "step": 1 }, { "name": "color", "kind": "color" }], "rows": [{ "name": "wood" }, { "name": "stew", "food": 6, "color": "#ff8000" }] }"##
+priv const PLANS: str = r##"{ "fields": [{ "name": "cost", "kind": "amounts", "of": "items.table" }, { "name": "makes", "kind": "one_of", "of": "items.table" }, { "name": "solid", "kind": "switch" }], "rows": [{ "name": "pot", "cost": { "wood": 2 }, "makes": "stew" }] }"##
+
+priv fn all() -> Vec<TableItem> fails { pulse.Error } { [read_table("a/items.table", "", ITEMS)?, read_table("a/plans.table", "", PLANS)?] }
+
+test "a table keeps what is in its file" {
+    let d = TableDoc.open("items.table", ITEMS)?
+    let again = TableDoc.open("items.table", d.text())?
+    assert again.now == d.now && again.text() == d.text() && d.text().contains("\"mine\": [1]") && d.text().contains("{ \"name\": \"stew\", \"food\": 6, \"color\": \"#ff8000\" }")
+    assert (try TableDoc.open("items.table", r#"{ "rows": [{}] }"#)) is .Err(_)
+}
+
+test "values go where the fields say, and a slider that is dragged is one step" {
+    let (d, others) = (TableDoc.open("a/items.table", ITEMS)?, all()?)
+    assert d.change(.Set("color", "\"#112233\""), others, 0) == ""
+    for i in 0..5u64 { assert d.change(.Set("food", "$i"), others, 2_000_000_000 + i * 1_000_000) == "" }
+    assert d.now.rows[0].line() == r##"{ "name": "wood", "food": 4, "color": "#112233" }"## && d.undo.len() == 2
+    assert d.change(.Set("food", ""), others, 0) == "" && d.now.rows[0].get("food") is .None
+    d.step(true)
+    assert d.now.rows[0].number("food") == .Some(4.0)
+    assert d.change(.Set("color", "\"blue\""), others, 0) != "" && d.change(.Set("weight", "1"), others, 0) != ""
+}
+
+test "amounts count, and what is not in the other table is refused" {
+    let (d, others) = (TableDoc.open("a/plans.table", PLANS)?, all()?)
+    assert d.change(.Amount("cost", "stew", 3.0), others, 0) == "" && d.change(.Amount("cost", "wood", 0.0), others, 0) == ""
+    assert d.now.rows[0].get("cost") == .Some("{ \"stew\": 3 }")
+    assert d.change(.Amount("cost", "gold", 1.0), others, 0).contains("gold") && d.change(.Set("makes", "\"gold\""), others, 0).contains("gold")
+    assert d.change(.Amount("cost", "stew", 0.0), others, 0) == "" && d.now.rows[0].get("cost") is .None
+}
+
+test "rows are added, copied, moved and named, but not taken from under another table" {
+    let (d, others) = (TableDoc.open("a/items.table", ITEMS)?, all()?)
+    assert d.change(.Copy, others, 0) == "" && d.names() == ["wood", "wood 2", "stew"] && d.row == 1
+    assert d.change(.Name(" stone "), others, 0) == "" && d.change(.Name("stew"), others, 0) != "" && d.change(.Name(""), others, 0) != ""
+    assert d.change(.Move(true), others, 0) == "" && d.names() == ["stone", "wood", "stew"] && d.row == 0
+    assert d.change(.Add, others, 0) == "" && d.names()[1] == "new" && d.change(.Remove, others, 0) == "" && d.names().len() == 3
+    d.row = 2
+    assert d.change(.Remove, others, 0).contains("plans.table") && d.change(.Name("soup"), others, 0).contains("plans.table")
+}
+
+test "a field is added with what its kind needs, and taken out of all rows" {
+    let (d, others) = (TableDoc.open("a/items.table", ITEMS)?, all()?)
+    assert d.change(.Field("rarity", .Choice, "common, rare"), others, 0) == "" && d.change(.Field("weight", .Number, "50"), others, 0) == "" && d.change(.Field("needs", .Amounts, "items.table"), others, 0) == ""
+    assert d.fields.len() == 5 && d.fields[3].high == 50.0 && d.fields[3].step == 1.0
+    assert d.change(.Set("rarity", "\"rare\""), others, 0) == "" && d.change(.Set("rarity", "\"odd\""), others, 0) != ""
+    for (name, kind, more) in [("rarity", pulse.TableField.Kind.Text, ""), ("a", .Choice, " , "), ("b", .OneOf, ""), ("name", .Text, ""), ("c", .Number, "many")] { assert d.change(.Field(name.clone(), kind, more.clone()), others, 0) != "" }
+    assert d.change(.Drop("food"), others, 0) == "" && d.fields.len() == 4 && !d.text().contains("\"food\"")
+    d.step(true)
+    assert d.fields.len() == 5 && d.now.rows[1].number("food") == .Some(6.0)
+    assert TableDoc.open("items.table", d.text())?.fields == d.fields
+}
+
+test "what is typed is taken with Enter, and a slider says what it shows" {
+    let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+    e.tabling.files = all()?
+    e.tabling.docs = [TableDoc.open("a/items.table", ITEMS)?]
+    e.go_to_table(0)
+    e.do_on_table(.Choose(1), 0)
+    assert !e.shows_game() && e.tabling.typed == ["stew", "6", "#ff8000"]
+    e.do_on_table(.Type(1, "lots"), 0)
+    e.do_on_table(.Apply, 0)
+    assert e.tabling.trouble.contains("lots")
+    e.do_on_table(.Type(1, "44"), 0)
+    e.do_on_table(.Apply, 0)
+    assert e.tabling.trouble == "" && e.table() is .Some(d) && d.now.rows[1].number("food") == .Some(44.0)
+    e.do_on_table(.Turn(0, 0.5), 0)
+    assert e.tabling.typed[1] == "10" && number_place(e.tabling.docs[0].fields[0], 10.0) == 0.5
+    e.do_on_table(.Undo, 0)
+    assert e.tabling.typed[1] == "44"
+}
+
+test "a project gets a table, which is in its files when somebody stops dragging" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-tables")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/assets")?
+        let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+        let w = Workshop { library: Library { folder: "$root/assets", staging: "$root/out" } }
+        for name in ["no name", "enemies"] {
+            e.do_on_table(.Name(name.clone()), 0)
+            e.do_on_table(.Create, 0)
+            let _ = w.turn_tables(mut e, false, 0)
+            assert (e.tabling.refused == "") == (name == "enemies")
+        }
+        let now = 5_000_000_000u64
+        let path = "$root/assets/enemies.table"
+        e.do_on_table(.Change(.Name("bat")), now)
+        let _ = w.turn_tables(mut e, false, now + 1)
+        assert !std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []).contains("bat")
+        assert w.turn_tables(mut e, false, now + 400_000_000) && std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []).contains("bat")
+        // Another program writes it.
+        std.sys.Fs.write(path, std.bytes.of_str(r#"{ "rows": [{ "name": "owl" }, { "name": "bat" }] }"#)) ?? ()
+        assert w.library.look(true) && w.library.tables.len() == 1 && w.library.tables[0].names == ["owl", "bat"]
+        let _ = w.turn_tables(mut e, true, now + 900_000_000)
+        assert e.table() is .Some(d) && d.row == 1 && d.fields.is_empty() && d.undo.len() == 2
+        e.close_table(0)
+        assert e.shows_game()
+        w.close()
+    }
+}
+
+test "a script changes tables" {
+    assert parse_script("table new foes; table field damage number 20; table row 1; table set damage 4; table amount cost wood 2; table set damage; table undo")?.len() == 8
+    assert (try parse_script("table burn")) is .Err(_) && (try parse_script("table set a {")) is .Err(_)
+}
