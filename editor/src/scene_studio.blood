@@ -55,13 +55,19 @@ struct Arranging {
 enum SceneField { Name, X, Y, Scale, Turn, Tint, Tags, Columns, Rows, Near, Far, Volume
     /// One of the shader's own, in its order.
     Shader(u64)
+    /// One of what it does by itself: see `Editor.does_rows`.
+    Does(u64)
 }
 
 const SCENE_FIELDS: [SceneField; 12] = [.Name, .X, .Y, .Scale, .Turn, .Tint, .Tags, .Columns, .Rows, .Near, .Far, .Volume]
 
+/// As many settings of behaviours can be typed.
+const MOST_DOES: u64 = 24
+
 fn SceneField.place(f: SceneField) -> u64 {
     // After them is what tells one thing from another.
-    if f is .Shader(k) { return SCENE_FIELDS.len() + 1 + k }
+    if f is .Does(k) { return SCENE_FIELDS.len() + 1 + k }
+    if f is .Shader(k) { return SCENE_FIELDS.len() + 1 + MOST_DOES + k }
     for i in 0..SCENE_FIELDS.len() { if SCENE_FIELDS[i] == f { return i } }
     0
 }
@@ -96,6 +102,8 @@ enum SceneDo {
     Veil(u64), MoveVeil(bool), Unveil
     /// A new file, or a copy of the one from Pulse that the sprite has.
     ShaderFile(bool)
+    /// Gives the chosen sprite a behaviour, or takes one away, and turns the switch in a row of `Editor.does_rows`.
+    Behave(str), Unbehave(str), Turn(u64)
 }
 
 fn Editor.is_arranging(e: Editor) -> bool { e.arranging.on && e.shows_game() }
@@ -506,6 +514,9 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .Unveil => e.unveil()
         .Wearer(name) => e.find_wearer(name)
         .ShaderFile(copy) => e.ask_shader_file(copy)
+        .Behave(name) => e.behave(name)
+        .Unbehave(name) => e.unbehave(name)
+        .Turn(k) => e.turn_switch(k)
         .Draw => {
             let name = if e.scene() is .Some(d) { if d.chosen() is .Some(t) { d.asset_of(t.file()) } else { "" } } else { "" }
             if name != "" {
@@ -617,10 +628,12 @@ fn Editor.show_settings(mut e: Editor) {
         for text in if t.entry is .Sound { sound: s } { [short(s.near), short(s.far), short(s.volume)] } else { ["", "", ""] } { now.push(text.clone()) }
         // For another thing the same words are other ones.
         now.push("${d.name} ${d.now.chosen ?? 0} ${if t.entry is .Map { .. } { e.tile() } else { "" }}")
+        for text in e.does_texts() { now.push(text.clone()) }
         for text in e.shader_texts() { now.push(text.clone()) }
     } else if e.worn() is .Some(w) {
         now = ["" for _ in SCENE_FIELDS]
         now.push("${d.name} picture ${e.arranging.veil} ${w.name}")
+        for text in e.does_texts() { now.push(text.clone()) }
         for text in e.shader_texts() { now.push(text.clone()) }
     } }
     if now != e.arranging.shown {
@@ -668,6 +681,10 @@ fn Editor.apply_typed(mut e: Editor, quietly: bool) {
             .None => if field == .Tint { "A colour looks like #ff8000." } else { "\"$text\" is no number." }
         }
     }
+    for k in 0..MOST_DOES {
+        let at = SceneField.Does(k).place()
+        if why == "" && at < typed.len() && typed[at] != e.arranging.shown[at] { why = e.type_does(k, typed[at].trim()) }
+    }
     for k in SceneField.Shader(0).place()..typed.len() { if why == "" && typed[k] != e.arranging.shown[k] { why = e.type_shader(k - SceneField.Shader(0).place(), typed[k].trim()) } }
     e.arranging.trouble = if quietly { "" } else { why.clone() }
     if why != "" && !quietly { return }
@@ -704,6 +721,10 @@ fn Editor.scene_code(e: Editor) -> Vec<str> {
     let is_sound = t.entry is .Sound { .. }
     let out: Vec<str> = if is_sound { hears.clone() } else { [] }
     if name == "" { return out }
+    if e.is_moved_by_pulse() {
+        for line in ACTOR_CODE { out.push(line.replace("FIELD", field)) }
+        return out
+    }
     if !is_sound { out.push("// in update") }
     if t.entry is .Map { .. } {
         out.push("if g.$field.map(\"$name\") is .Some(m) {")
@@ -720,6 +741,11 @@ fn Editor.scene_code(e: Editor) -> Vec<str> {
     }
     out
 }
+
+/// What a game needs once, for everything in all of its scenes that one of Pulse's behaviours moves.
+priv const ACTOR_CODE: [str; 6] = [
+    "// in State", "pub actors: pulse.Actors = pulse.Actors {}", "// in update", "g.state.actors.update(mut g.FIELD, w, dt)", "// at the end of load", "g.state.actors.arrange(mut g.FIELD)"
+]
 
 /// How a game changes the shader of the chosen sprite.
 priv fn Editor.shader_example(e: Editor) -> Option<str> {
@@ -740,6 +766,7 @@ fn Editor.scene_line(e: Editor) -> str {
         if e.chosen_corners() is .Some(c) { out.push(", shown from ${short(c[0].x)}, ${short(c[0].y)} to ${short(c[2].x)}, ${short(c[2].y)}") }
     }
     if e.worn() is .Some(w) { out.push("; shader ${w.name}${if e.dyed_tile() is .Some(_) { " on all \"${e.tile()}\"" } else if e.is_veiling() { " on the whole picture, ${d.now.veils.len()} in all" } else { "" }}") }
+    for b in e.does() { out.push("; does ${b.name}") }
     if e.listened() is .Some((_, o)) { out.push("; heard at ${short(o.volume * 100.0)}%, ${short(o.pan * 100.0)}% to the right") }
     if e.brush() is .Some(tool) { out.push("; ${tool.words().0} with \"${e.tile()}\"${if e.arranging.under is .Some(c) { " at ${c.column}, ${c.row}" } else { "" }}") }
     out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else if e.is_apart() { "; shown by itself, at ${short(e.arranging.look.x_axis.x * 100.0)}%" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })

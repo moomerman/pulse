@@ -60,6 +60,8 @@ enum Action {
     Set(SceneField, str)
     /// A setting of the chosen thing's shader, by its name.
     Shade(str, str)
+    /// One of what it does by itself, by its name.
+    Behaves(str, str)
     Screen(ScreenDo)
     Look(LookDo)
     Particles(ParticleDo)
@@ -128,6 +130,8 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
                                  of the chosen thing; the arrow keys, delete, [ and ] and cmd+d work too
   shader NAME|none               for the chosen sprite, the tile on the brush, or with nothing chosen one more for the whole picture
   shade SETTING VALUE            of that shader, such as "shade amount 0.5" or "shade color #ff8000"
+  behave NAME, unbehave NAME     what the chosen sprite does by itself: walker, platformer
+  behaves SETTING VALUE          of that, such as "behaves speed 200" or "behaves keys off"
   new-shader, copy-shader        a new file, or one like the shader of Pulse's that is there now
   shaders on|off                 below the game, or what can be placed or painted with
   screen see window|phone|side   of the screen in front, such as after "open title.screen"; choose works there too, and
@@ -314,6 +318,12 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "shader" if n == 2 => out.push(.Scene(.Wear(if words[1] == "none" { "" } else { words[1].clone() })))
             "shade" if n == 3 => {
                 out.push(.Shade(words[1].clone(), words[2].clone()))
+                out.push(.Scene(.Apply))
+            }
+            "behave" if n == 2 => out.push(.Scene(.Behave(words[1].clone())))
+            "unbehave" if n == 2 => out.push(.Scene(.Unbehave(words[1].clone())))
+            "behaves" if n == 3 => {
+                out.push(.Behaves(words[1].clone(), words[2].clone()))
                 out.push(.Scene(.Apply))
             }
             "new-shader" if n == 1 => out.push(.Scene(.ShaderFile(false)))

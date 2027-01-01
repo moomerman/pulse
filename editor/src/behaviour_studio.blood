@@ -1,0 +1,137 @@
+/// What the chosen sprite does by itself, and what a click does with that. Nothing here draws, or touches a file.
+namespace editor
+
+/// A setting of one of the behaviours of the chosen sprite.
+struct DoesRow {
+    /// Which of its behaviours.
+    which: u64
+    setting: pulse.BehaviourSetting
+    value: pulse.BehaviourValue
+}
+
+/// Those of the chosen sprite. None if what the file says makes no sense.
+fn Editor.does(e: Editor) -> Vec<pulse.Behaviour> {
+    if e.scene() is .Some(d) { if d.chosen() is .Some(t) { if t.entry is .Sprite { sprite } { return sprite.behaviours() catch { _ => [] } } } }
+    []
+}
+
+fn kind_named(name: str) -> Option<pulse.BehaviourKind> {
+    for k in pulse.behaviours() { if k.name == name { return .Some(k.clone()) } }
+    .None
+}
+
+fn Editor.is_moved_by_pulse(e: Editor) -> bool { std.slice.any(e.does()) { b => kind_named(b.name) is .Some(_) } }
+
+/// All settings of all of them, one below the other. For one of the game's own these are the ones that the file has.
+fn Editor.does_rows(e: Editor) -> Vec<DoesRow> {
+    let out: Vec<DoesRow> = []
+    let all = e.does()
+    for which in 0..all.len() {
+        let settings: Vec<pulse.BehaviourSetting> = if kind_named(all[which].name) is .Some(k) { k.settings.clone() } else {
+            [pulse.BehaviourSetting { name: name.clone(), kind: match value { .Number(x) => .Number { low: 0.0, high: 0.0, start: x }, .Switch(on) => .Switch { start: on } } } for (name, value) in all[which].settings]
+        }
+        for s in settings {
+            let value = s.start()
+            for (name, v) in all[which].settings { if name == s.name { value = v } }
+            out.push(DoesRow { which, setting: s.clone(), value })
+        }
+    }
+    out
+}
+
+fn does_text(v: pulse.BehaviourValue) -> str { match v { .Number(x) => setting_text(x), .Switch(on) => if on { "on" } else { "off" } } }
+
+/// As they are typed, and always as many.
+fn Editor.does_texts(e: Editor) -> Vec<str> {
+    let rows = e.does_rows()
+    [if k < rows.len() { does_text(rows[k].value) } else { "" } for k in 0..MOST_DOES]
+}
+
+/// The `does` of a scene file. What is as it starts anyway is left out, but for one of the game's own.
+fn behaviours_text(all: [pulse.Behaviour]) -> str {
+    if all.is_empty() { return "" }
+    let out: Vec<str> = []
+    for b in all {
+        let fields: Vec<str> = ["\"use\": ${std.json.encode(b.name)}"]
+        let kind = kind_named(b.name)
+        for (name, value) in b.settings {
+            if kind is .Some(k) && (std.slice.any(k.settings) { s => s.name == name && s.start() == value }) { continue }
+            fields.push("${std.json.encode(name)}: ${match value { .Number(x) => setting_text(x), .Switch(on) => "$on" }}")
+        }
+        out.push("{ ${std.text.join(fields, ", ")} }")
+    }
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// Gives the chosen sprite one more. Of Pulse's it has one at a time, and another keeps the settings that both have.
+fn Editor.behave(mut e: Editor, name: str) {
+    e.apply_typed(true)
+    let .Some(i) = e.arranging.front else { return }
+    if !e.has_sprite_chosen() {
+        e.arranging.trouble = "Only a sprite does something by itself."
+        return
+    }
+    let all = e.does()
+    if (std.slice.any(all) { b => b.name == name }) { return }
+    let kind = kind_named(name)
+    let one = pulse.Behaviour { name: name.clone() }
+    let kept: Vec<pulse.Behaviour> = []
+    for b in all {
+        if kind is .Some(k) && kind_named(b.name) is .Some(_) {
+            for (key, value) in b.settings { if (std.slice.any(k.settings) { s => s.name == key }) { one.settings.push((key.clone(), value)) } }
+        } else { kept.push(b.clone()) }
+    }
+    kept.push(move one)
+    e.arranging.trouble = e.arranging.scenes[i].arrange(.Does(behaviours_text(kept)))
+}
+
+fn Editor.unbehave(mut e: Editor, name: str) {
+    e.apply_typed(true)
+    let .Some(i) = e.arranging.front else { return }
+    let all = e.does()
+    let kept = [b.clone() for b in all if b.name != name]
+    if kept.len() < all.len() { e.arranging.trouble = e.arranging.scenes[i].arrange(.Does(behaviours_text(kept))) }
+}
+
+/// Another value for a row. While a slider is dragged, `now` makes one step to undo of it.
+fn Editor.set_does(mut e: Editor, k: u64, value: pulse.BehaviourValue, now: u64) -> str {
+    let .Some(i) = e.arranging.front else { return "Nothing is chosen." }
+    let rows = e.does_rows()
+    if k >= rows.len() { return "" }
+    let name = rows[k].setting.name.clone()
+    let all = e.does()
+    let which = rows[k].which
+    let is_there = false
+    for s in mut all[which].settings { if s.0 == name {
+        s.1 = value
+        is_there = true
+    } }
+    if !is_there { all[which].settings.push((name.clone(), value)) }
+    e.arranging.scenes[i].turn_does(behaviours_text(all), "$which $name", now)
+    ""
+}
+
+fn Editor.type_does(mut e: Editor, k: u64, text: str) -> str {
+    let rows = e.does_rows()
+    if k >= rows.len() { return "" }
+    if rows[k].setting.kind is .Switch { .. } {
+        return if text == "on" || text == "off" { e.set_does(k, .Switch(text == "on"), 0) } else { "${rows[k].setting.name} is on or off." }
+    }
+    let .Some(x) = number_in(text) else { return "\"$text\" is no number." }
+    if x < 0.0 && is_ranged(rows[k]) { return "${rows[k].setting.name} should be 0 or more." }
+    e.set_does(k, .Number(x), 0)
+}
+
+/// Whether there is a slider for it.
+fn is_ranged(r: DoesRow) -> bool { r.setting.kind is .Number { low, high, .. } && high > low }
+
+fn Editor.slide_does(mut e: Editor, k: u64, place: f32, now: u64) {
+    let rows = e.does_rows()
+    if k < rows.len() && rows[k].setting.kind is .Number { low, high, .. } { e.arranging.trouble = e.set_does(k, .Number(slid(low, high, place)), now) }
+}
+
+fn Editor.turn_switch(mut e: Editor, k: u64) {
+    e.apply_typed(true)
+    let rows = e.does_rows()
+    if k < rows.len() && rows[k].value is .Switch(on) { e.arranging.trouble = e.set_does(k, .Switch(!on), 0) }
+}

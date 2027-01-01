@@ -695,3 +695,31 @@ test "a click lets a splash go" {
     let _ = h.run(3, Cave.update)
     assert h.game.air.count() == 12
 }
+
+/// The game is saved, and so is how far the hen has walked.
+@derive(Eq, Show, std.Json)
+struct Walked { pub actors: pulse.Actors = pulse.Actors {} }
+
+struct Yard { yard: pulse.Scene, state: Walked }
+
+fn Yard.update(mut y: Yard, mut w: pulse.Window, dt: f32) { y.state.actors.update(mut y.yard, w, dt) }
+
+fn Yard.load(mut y: Yard, text: str) fails { std.json.Bad } {
+    y.state = std.json.decode<Walked>(text)?
+    y.state.actors.arrange(mut y.yard)
+}
+
+impl pulse.Game for Yard { fn draw(y: Yard, mut c: pulse.Canvas) { c.scene(y.yard) } }
+
+test "a behaviour needs two lines" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("yard.scene", b"{ \"things\": [{ \"kind\": \"sprite\", \"name\": \"hen\", \"sprite\": \"hen.sprite\", \"at\": { \"x\": 96, \"y\": 84 }, \"does\": [{ \"use\": \"walker\", \"speed\": 120 }] }] }".to_vec())
+    assets.insert("hen.sprite", b"{ \"image\": \"hen.png\", \"width\": 2, \"height\": 2 }".to_vec())
+    assets.insert("hen.png", pulse.Pixels.filled(2, 2, [255, 255, 255, 255]).to_png()?)
+    let h = pulse.Headless.new({ mut a => Yard { yard: a.scene("yard.scene")?, state: Walked {} } }, .{ assets })?
+    h.send(.Key { key: .Right, down: true })
+    let _ = h.run(60, Yard.update)
+    assert h.game.yard.get("hen") is .Some(hen) && hen.at.x > 190.0 && hen.at.x < 216.0
+    let text = std.json.encode(h.game.state)
+    h.game.load(text)?
+}

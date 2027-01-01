@@ -233,6 +233,16 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             }
             e.type_setting(.Shader(i), text)
         }
+        .Behaves(name, text) => {
+            let rows = e.does_rows()
+            let k: Option<u64> = .None
+            for i in 0..rows.len() { if rows[i].setting.name == name { k = .Some(i) } }
+            let .Some(i) = k else {
+                d.trouble = "the chosen thing does nothing with a \"$name\""
+                return false
+            }
+            e.type_setting(.Does(i), text)
+        }
         .Panel(panel) => e.show_panel(panel)
         .Study(what) => e.do_study(what.clone())
         .Share => e.do_share(.Begin)

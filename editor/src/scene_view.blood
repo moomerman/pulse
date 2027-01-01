@@ -412,6 +412,7 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
             label(mut v, "Tags")
             setting(mut v, e, "tags", "fruit, slow", .Tags)
         }
+        behaviour_part(e, mut v)
         shader_part(e, mut v)
         ui.kit.divider_h(mut v, "h6", .Dark)
     }

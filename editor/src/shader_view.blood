@@ -129,7 +129,7 @@ priv fn veil_list(e: Editor, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn capital(name: str) -> str { if name == "" { "" } else { "${name[0..1].upper()}${name[1..name.len()]}" } }
+fn capital(name: str) -> str { if name == "" { "" } else { "${name[0..1].upper()}${name[1..name.len()]}" } }
 
 /// The project's, in the list of what it is made of.
 fn shader_list(e: Editor, mut v: ui.View<Msg>) {
