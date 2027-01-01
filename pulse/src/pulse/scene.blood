@@ -541,6 +541,9 @@ pub fn Scene.slide(s: Scene, box: Rect, by: Vec2) -> Vec2 {
     Vec2 { x, y }
 }
 
+/// Whether nothing solid is between two points, in any of its maps. A solid tile that one of them is in counts.
+pub fn Scene.sees(s: Scene, from: Vec2, to: Vec2) -> bool { std.slice.all(s.maps) { m => m.sees(from, to) } }
+
 pub struct SceneOptions {
     /// Seconds since the scene began, for all of its animations: `Window.time`, for instance.
     pub time: f64 = 0.0

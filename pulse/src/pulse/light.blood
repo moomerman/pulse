@@ -1,0 +1,120 @@
+/// Light in the dark. A `lights` block is a second picture, of light alone, that the one below is multiplied with: where it is black nothing is seen, and
+/// where it is white everything is as it was drawn.
+namespace pulse
+
+/// Makes all that is on the canvas so far as dark as `dark`, but for the light that `body` draws.
+///
+///     c.scene(g.cave)
+///     c.lights(pulse.Color.hex(0x0a1030)) { mut c =>
+///         c.glow(g.lamp, 120.0, AMBER)
+///         c.glow(g.moon, 300.0, BLUE.with_alpha(0.4))
+///     }
+///     c.text("3 of 5", ...)
+///
+/// What is drawn after it is as bright as ever. In the block everything adds light, as with `BlendMode.Additive`, whatever it is: a `glow`, a sprite, a
+/// rectangle for a ray through a window. With `c.blend(.Multiply)` it takes light away. White is as light as it gets, so what is drawn never gets brighter
+/// than it is.
+///
+/// In a `clip` only that part gets dark. `clear` in the block begins a new picture, without it. A block in a block only draws more light, and its own `dark`
+/// does not count. It costs the graphics device about as much as covering the canvas three times.
+pub fn Canvas.lights(mut c: Canvas, dark: Color, body: |mut Canvas| -> () fails E) fails E {
+    let before = c.scope
+    if before.lit {
+        body(mut c)?
+        return
+    }
+    enter(mut c, Scope {})
+    whole_draw(mut c, internal.Draw.ASIDE, dark.with_alpha(1.0), .Alpha)
+    enter(mut c, .{ lit: true, blend: .Additive, shade: .None, ..before })
+    defer {
+        // `clear` has thrown away what this would end.
+        if c.scope.lit {
+            enter(mut c, Scope {})
+            whole_draw(mut c, internal.Draw.BACK, Color.WHITE, .Alpha)
+            enter(mut c, Scope { clip: before.clip })
+            whole_draw(mut c, internal.Draw.OVER, Color.WHITE, .Multiply)
+            enter(mut c, before)
+        }
+    }
+    body(mut c)?
+}
+
+/// A draw for `Draw.whole`.
+priv fn whole_draw(mut c: Canvas, whole: u32, color: Color, blend: BlendMode) {
+    // The pictures go and come back whole. Only the last step is cut off.
+    let clip = if whole == internal.Draw.OVER { current_clip(c) } else { all_pixels(c) }
+    if clip.width == 0 || clip.height == 0 { return }
+    c.draws.push(internal.Draw {
+        first_index: internal.index_count(c), index_count: 0, texture: WHITE_SLOT, sampler: internal.sampler_index(.Nearest, .Clamp)
+        blend: internal.blend_index(blend, false), clip, whole
+    })
+    let all = c.bounds()
+    let first = c.vertices.len().to_u32()
+    for p in all.corners() { let _ = vertex(mut c, p, Vec2 { x: p.x / all.w, y: p.y / all.h }, color) }
+    face(mut c, first, first + 1, first + 2)
+    face(mut c, first, first + 2, first + 3)
+    c.open = false
+}
+
+/// How strong a glow is so far from its middle, as a part of its radius: one ring of corners for each, and between them it goes straight.
+priv const RINGS: [f32; 8] = [0.12, 0.25, 0.38, 0.5, 0.62, 0.75, 0.87, 1.0]
+priv fn strength(away: f32) -> f32 {
+    let left = 1.0 - away * away
+    left * left
+}
+
+/// Light that is `color` in the middle and fades to nothing at `radius`. For `lights`, and with `c.blend(.Additive)` for a shimmer around a thing.
+///
+/// `seen` is for walls that throw shadows: what `TileMap.seen_from` or `Scene.seen_from` says, for the same point and radius.
+///
+///     c.glow(g.lamp, 120.0, AMBER, g.cave.seen_from(g.lamp, 120.0, 6.0))
+pub fn Canvas.glow(mut c: Canvas, center: Vec2, radius: f32, color: Color, seen: [Vec2] = []) {
+    if !(radius > 0.0) { return }
+    if !begin_plain(mut c) { return }
+    let stretch = if c.scope.transform is .Some(t) { max_stretch(t) } else { 1.0 }
+    let count = if seen.len() > 2 { seen.len() } else { std.f32.clamp(std.f32.sqrt(radius * stretch) * 4.0, 12.0, 96.0).to_u64() }
+    let hub = plain_vertex(mut c, center, color)
+    let rings = RINGS.len().to_u32()
+    for i in 0..count {
+        let way = if seen.len() > 2 { seen[i].sub(center) } else { Vec2.from_angle(i.to_f32() / count.to_f32() * std.f32.TAU).scale(radius) }
+        let long = way.length()
+        // The place of its innermost corner, and of that of the next ray.
+        let a = hub + 1 + i.to_u32() * rings
+        let b = hub + 1 + ((i + 1) % count).to_u32() * rings
+        for k in 0..RINGS.len() {
+            let away = std.f32.min(RINGS[k] * radius, long)
+            let at = if long > 0.0 { center.add(way.scale(away / long)) } else { center }
+            let _ = plain_vertex(mut c, at, color.with_alpha(color.a * strength(std.f32.min(away / radius, 1.0))))
+            let k = k.to_u32()
+            if k == 0 { face(mut c, hub, a, b) } else {
+                face(mut c, a + k - 1, a + k, b + k)
+                face(mut c, a + k - 1, b + k, b + k - 1)
+            }
+        }
+    }
+}
+
+/// In how many directions `seen_from` looks.
+priv const RAYS: u64 = 240
+
+/// What is in sight from a point, as far as `radius`, if solid tiles are in the way: points around it, for `Canvas.glow`. They go `into` points deep into
+/// what is solid, so that a wall has a bright edge and is not black.
+pub fn TileMap.seen_from(m: TileMap, at: Vec2, radius: f32, into: f32 = 0.0) -> Vec<Vec2> { look_around(at, radius, into) { by => reach(m, at, by) } }
+
+/// `TileMap.seen_from` with all of its maps.
+pub fn Scene.seen_from(s: Scene, at: Vec2, radius: f32, into: f32 = 0.0) -> Vec<Vec2> {
+    look_around(at, radius, into) { by =>
+        let free = 1.0f32
+        for m in s.maps { free = std.f32.min(free, reach(m, at, by)) }
+        free
+    }
+}
+
+priv fn look_around(at: Vec2, radius: f32, into: f32, free: |Vec2| -> f32) -> Vec<Vec2> {
+    let out: Vec<Vec2> = []
+    for i in 0..RAYS {
+        let way = Vec2.from_angle(i.to_f32() / RAYS.to_f32() * std.f32.TAU)
+        out.push(at.add(way.scale(std.f32.min(free(way.scale(radius)) * radius + into, radius))))
+    }
+    out
+}

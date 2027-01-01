@@ -4,7 +4,7 @@
 /// 1. Carry out the `TextureCommand`s that have come in since the last picture (../texture.blood).
 /// 2. Upload the vertices, the indices, the settings of shaders and the uniform: once for the whole frame.
 /// 3. Clear, and then for each `Draw`, in order, set what it names and draw its indices. One with `whole` first makes all that is there a texture, and goes on
-///    with nothing on top of that: another pass.
+///    with nothing on top of that: another pass. `Draw.ends_pass` says which, and `Draw.picture` what they read.
 ///
 /// They decide nothing. What goes into one draw, what is cut off and what is not drawn at all has been settled
 /// in Blood by then. Nothing here needs a GPU.
@@ -51,8 +51,27 @@ struct Draw {
     shader: u32 = 0
     /// Which part of `Canvas.settings` is the shader's.
     settings: u32 = 0
-    /// 1 if its texture is not `texture`, but the picture so far, which it replaces. It covers all of the target.
+    /// One of those below, and then it covers all of the target.
     whole: u32 = 0
+}
+
+/// Its texture is not `texture`, but the picture so far, which it replaces.
+const Draw.PICTURE: u32 = 1
+/// The picture so far is put aside, and another begins with this.
+const Draw.ASIDE: u32 = 2
+/// This one is put aside too, and the one before it is there again: that is the texture.
+const Draw.BACK: u32 = 3
+/// Only after `BACK`, and in the same pass: the texture is the picture that was there before that.
+const Draw.OVER: u32 = 4
+
+/// The pictures that are put aside take turns: the pass that reads two of them makes a third.
+const PICTURES: u64 = 3
+
+/// Whether the pass before it ends, in one of the `PICTURES`.
+fn Draw.ends_pass(d: Draw) -> bool { d.whole != 0 && d.whole != Draw.OVER }
+/// Which picture it reads, if it reads one, when so many passes have ended: of `PICTURES`, where pass after pass has the next.
+fn Draw.picture(d: Draw, passes: u64) -> Option<u64> {
+    if d.whole == Draw.PICTURE || d.whole == Draw.OVER { .Some((passes - 1) % PICTURES) } else if d.whole == Draw.BACK { .Some((passes - 2) % PICTURES) } else { .None }
 }
 
 const SAMPLER_COUNT: u32 = 6

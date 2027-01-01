@@ -1,0 +1,102 @@
+namespace pulse
+
+/// All of 40 by 40 points is white but for a red strip. Then comes the dark with a light in it, and then a green spot.
+priv struct Cave { dark: Color = Color.BLACK, twice: bool = false, clip: Option<Rect> = .None, clears: bool = false, map: Option<TileMap> = .None, glows: bool = true }
+
+priv const STRIP: Rect = Rect { x: 0.0, y: 20.0, w: 40.0, h: 4.0 }
+
+priv fn paint_lights(g: Cave, mut c: Canvas) {
+    c.lights(g.dark) { mut c =>
+        if g.clears { c.clear(BLUE) }
+        if g.glows { c.glow(Vec2.ZERO, 10.0, Color.WHITE) }
+        c.rect(area(5.0, 5.0, 2.0, 10.0), Color.hex(0x400000))
+        // Adds up.
+        c.lights(Color.WHITE) { mut c => c.rect(area(5.0, 5.0, 2.0, 2.0), Color.hex(0x404000)) }
+    }
+}
+
+impl Game for Cave {
+    fn draw(g: Cave, mut c: Canvas) {
+        c.clear(Color.WHITE)
+        c.rect(STRIP, RED)
+        // The light is where the block around it puts it.
+        c.transform(Transform.from_translation(.{ x: 20.0, y: 20.0 })) { mut c =>
+            if g.clip is .Some(r) { c.clip(r) { mut c => paint_lights(g, mut c) } } else { paint_lights(g, mut c) }
+        }
+        if g.twice { c.lights(Color.hex(0x808080)) { _ => } }
+        c.rect(area(30.0, 30.0, 4.0, 4.0), GREEN)
+    }
+}
+
+test "the picture is as bright as the light that falls on it, and what comes later is as it was" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        for scale in [1.0f32, 2.0] {
+            let h = Headless.new({ _ => Cave {} }, .{ width: 40.0, height: 40.0, scale })
+            let k = scale.to_u32()
+            let p = painter.picture(h)?
+            assert p.at(1 * k, 1 * k) == DARK && p.at(1 * k, 22 * k) == DARK && p.at(31 * k, 31 * k) == [0, 255, 0, 255]
+            // Only red is left of the white light on the strip.
+            let lit = p.at(20 * k, 21 * k)
+            assert lit[0] > 230 && lit[1] == 0
+            assert p.at(20 * k, 14 * k)[0] > p.at(20 * k, 12 * k)[0] && p.at(20 * k, 12 * k)[0] > 5
+            assert p.at(26 * k, 30 * k) == [64, 0, 0, 255]
+            // Once more, over that.
+            h.game.twice = true
+            let p = painter.picture(h)?
+            assert p.at(26 * k, 30 * k) == [32, 0, 0, 255] && p.at(31 * k, 31 * k) == [0, 255, 0, 255]
+            h.game = Cave { dark: Color.hex(0x204060), glows: false }
+            let p = painter.picture(h)?
+            assert p.at(1 * k, 1 * k) == [32, 64, 96, 255] && p.at(1 * k, 22 * k) == [32, 0, 0, 255] && p.at(26 * k, 30 * k) == [96, 64, 96, 255] && p.at(26 * k, 26 * k) == [160, 128, 96, 255]
+        }
+    }
+}
+
+test "only the part in a clip gets dark, and a picture that is cleared has no dark" {
+    provide { std.Unsafe, Offscreen } {
+        let painter = Painter.new()?
+        defer Painter.release(move painter)
+        let h = Headless.new({ _ => Cave { clip: .Some(area(-10.0, -10.0, 20.0, 10.0)) } }, .{ width: 40.0, height: 40.0 })
+        let p = painter.picture(h)?
+        assert p.at(2, 2) == [255, 255, 255, 255] && p.at(20, 22) == [255, 0, 0, 255] && p.at(11, 11) == DARK && p.at(20, 19)[0] > 200
+        h.game.clip = .Some(area(0.0, 0.0, 0.0, 0.0))
+        assert painter.picture(h)?.at(11, 11) == [255, 255, 255, 255]
+        h.game = Cave { clears: true }
+        let p = painter.picture(h)?
+        assert p.at(20, 2) == [0, 0, 255, 255] && p.at(31, 31) == [0, 255, 0, 255]
+    }
+}
+
+/// A room of 8 by 5 tiles of 10 points, with a wall across it that has a gap above.
+priv fn wall_files() -> AssetBundle fails { Error } {
+    let b = AssetBundle.new()
+    b.insert("wall.png", Pixels.filled(10, 10, [255, 255, 255, 255]).to_png()?)
+    b.insert("wall.sprite", std.bytes.of_str(r#"{ "image": "wall.png", "width": 10, "height": 10, "animations": [{ "name": "wall", "frames": [0], "solid": true }] }"#))
+    b.insert("room.scene", std.bytes.of_str(r##"{ "things": [{ "kind": "map", "name": "room", "tiles": "wall.sprite", "key": { "#": "wall" }, "rows": ["........", "....#...", "....#...", "....#...", "........"] }] }"##))
+    b
+}
+
+priv struct Room { room: Scene }
+impl Game for Room { fn draw(r: Room, mut c: Canvas) { c.scene(r.room) } }
+
+test "walls are in the way of a look and of light" {
+    let h = Headless.new({ mut a => Room { room: a.scene("room.scene")? } }, .{ assets: wall_files()? })?
+    let room = h.game.room.clone()
+    let (left, right) = (Vec2 { x: 25.0, y: 25.0 }, Vec2 { x: 65.0, y: 25.0 })
+    assert !room.sees(left, right) && !room.sees(right, left)
+    assert room.sees(left, .{ x: 39.5, y: 25.0 }) && !room.sees(left, .{ x: 40.5, y: 25.0 })
+    assert room.sees(.{ x: 5.0, y: 5.0 }, .{ x: 75.0, y: 5.0 }) && room.sees(.{ x: 35.0, y: 5.0 }, .{ x: 35.0, y: 45.0 }) && room.sees(left, left)
+    // From beyond the edges, and from within the wall.
+    assert room.sees(.{ x: -50.0, y: 5.0 }, .{ x: 150.0, y: 5.0 }) && !room.sees(.{ x: -50.0, y: 25.0 }, .{ x: 150.0, y: 25.0 }) && !room.sees(.{ x: 45.0, y: 25.0 }, left)
+    let seen = room.seen_from(left, 30.0, 4.0)
+    assert seen.len() == RAYS
+    for p in seen { assert p.x <= 44.01 || p.y < 12.0 || p.y > 38.0 }
+    assert std.f32.abs(seen[0].x - 44.0) < 0.01 && std.f32.abs(seen[RAYS / 2].x + 5.0) < 0.01
+    let .Some(m) = room.map("room") else { return }
+    assert m.seen_from(left, 30.0, 4.0) == seen
+    // The glow stays within it.
+    let c = new_canvas()
+    c.glow(left, 30.0, Color.WHITE, seen)
+    for v in c.vertices { assert v.at.distance(left) <= 30.01 && (v.at.x <= 44.01 || v.at.y < 12.0 || v.at.y > 38.0) }
+}
