@@ -222,8 +222,9 @@ test "a game is built, played, paused, stepped, and goes on with every new build
         until(mut s, "saving a mistake to the compiler's message", { s => s.build is .Failed { .. } })
         assert s.build is .Failed { text } && text.contains("nonsense") && text.contains("game.blood")
         let m = frame(s)
-        pass(mut s, 200)
-        assert frame(s) > m + 5 && s.status() == .Running
+        // However long a busy machine takes for them.
+        until(mut s, "six more pictures", { s => frame(s) > m + 5 })
+        assert s.build is .Failed { .. } && s.status() == .Running
 
         // A new field, so another layout: the state goes through its text, and the time goes on.
         s.pause()
