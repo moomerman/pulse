@@ -13,6 +13,8 @@ struct Arranging {
     views: Vec<pulse.SceneView> = []
     /// The same of the editor's own picture of a scene that the game does not show: see `Editor.is_apart`.
     apart: Option<pulse.SceneView> = .None
+    /// That picture is wanted even if the game shows the scene: one that shows a room of it, or has it in the dark.
+    alone: bool = false
     /// The editor's own view of the game: farther up, or closer.
     look: pulse.Transform = pulse.Transform.IDENTITY
     /// Where the pointer was when it took hold of that, in the game's points, and the view then.
@@ -83,6 +85,8 @@ enum SceneDo {
     Grow(MapEdge)
     /// The view: closer by so much, or as the game has it.
     Zoom(f32), WholeView
+    /// Between the game's picture and one of nothing but the scene.
+    Alone
     /// The sprite or sound of the chosen thing, in a tab.
     Draw
     Make
@@ -138,7 +142,7 @@ fn Editor.open_scene(mut e: Editor, name: str) {
     let was_apart = e.is_apart()
     for i in 0..e.arranging.scenes.len() { if e.arranging.scenes[i].name == name { e.arranging.front = .Some(i) } }
     // That view was of another picture.
-    if was_apart || !e.is_in_game(name) { e.arranging.look = pulse.Transform.IDENTITY }
+    if was_apart || !e.is_in_game(name) || e.arranging.alone { e.arranging.look = pulse.Transform.IDENTITY }
     if !(e.scene() is .Some(d) && d.name == name) { e.wanted.push(name.clone()) }
     if !e.is_arranging() { e.start_arranging() }
     e.show_settings()
@@ -470,6 +474,11 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .Apply => e.apply_typed(false)
         .Zoom(by) => e.zoom_at(pulse.Vec2 { x: e.pad.width / 2.0, y: e.pad.height / 2.0 }, by)
         .WholeView => { e.arranging.look = pulse.Transform.IDENTITY }
+        .Alone => {
+            e.let_scene_go()
+            e.arranging.alone = !e.arranging.alone
+            e.arranging.look = pulse.Transform.IDENTITY
+        }
         .Place(name) => e.place(name)
         .Listen => {
             e.arranging.listening = !e.arranging.listening

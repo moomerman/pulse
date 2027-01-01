@@ -111,6 +111,9 @@ fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
             v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { t.muted } else { tone_color(tone) }) }))
             small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Scene(.Undo))
             small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Scene(.Redo))
+            if e.scene() is .Some(d) && e.is_in_game(d.name) {
+                ui.kit.button(mut v, "alone", if e.arranging.alone { "In the game" } else { "All of it" }, ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Alone))
+            }
             small_button(e, mut v, "farther", .Minus, "Farther away", .Scene(.Zoom(0.8)))
             ui.kit.button(mut v, "whole", "${std.f32.round(e.arranging.look.x_axis.x * 100.0).to_i32()}%", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.WholeView))
             small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
@@ -217,6 +220,7 @@ fn Editor.placing_line(e: Editor) -> (str, Tone) {
     let .Some(d) = e.scene() else { return ("There is no scene to arrange yet. The panel on the right makes one.", .Plain) }
     if d.trouble != "" { return (d.trouble.clone(), .Bad) }
     if e.view_of(d.name) is .None { return ("The game does not show ${d.name} now. The panel on the right has the lines for that.", .Notice) }
+    if e.is_apart() && e.is_in_game(d.name) && d.chosen() is .None { return ("All of ${d.name}, by itself and without what the game does to it. Click a thing to choose it.", .Plain) }
     if e.is_apart() && d.chosen() is .None { return ("The game does not show ${d.name} now, so here it is by itself. Click a thing to choose it.", .Plain) }
     let .Some(t) = d.chosen() else { return ("Click a thing to choose it, and drag to move it. Drag the ground to look elsewhere, the wheel goes closer.", .Plain) }
     let name = t.called()

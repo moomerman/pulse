@@ -152,6 +152,7 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   paint brush|eraser|fill|rectangle|picker|off
                                  what the button does on the chosen map
   zoom X                         so many times closer, and 0 for the game's own view
+  alone                          shows all of the scene by itself instead of the game's picture, or that again
   scroll N                       steps of the wheel, positive away from the user
   leave, return                  another program's window takes over, and gives back
   resize W H                     the window
@@ -290,6 +291,7 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 let k = one_of(["brush", "eraser", "fill", "rectangle", "picker", "off"], words[1])?
                 out.push(.Scene(.Paint(if k < MAP_TOOLS.len() { .Some(MAP_TOOLS[k]) } else { .None })))
             }
+            "alone" if n == 1 => out.push(.Scene(.Alone))
             "zoom" if n == 2 => {
                 let by = number(words[1])?
                 out.push(.Scene(if by > 0.0 { .Zoom(by) } else { .WholeView }))

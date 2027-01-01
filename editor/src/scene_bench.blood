@@ -1,4 +1,5 @@
-/// A scene that the game does not show now, such as its tenth level, is arranged on a picture that the editor makes of it.
+/// A scene that the game does not show now, such as its tenth level, is arranged on a picture that the editor makes of it. So is one of which the game
+/// shows a part, if the user wants to see all of it.
 namespace editor
 
 /// Around the scene, as a part of the picture.
@@ -33,8 +34,11 @@ fn SceneBench.close(move b: SceneBench) needs { pulse.Offscreen } {
 /// Whether the scene in front is in the game's picture.
 fn Editor.is_in_game(e: Editor, name: str) -> bool { std.slice.any(e.arranging.views) { v => v.file == name } }
 
-/// Whether the picture that is arranged on has nothing but the scene in front, because the game does not show that one.
-fn Editor.is_apart(e: Editor) -> bool { e.is_arranging() && e.scene() is .Some(d) && e.arranging.apart is .Some(v) && v.file == d.name && !e.is_in_game(d.name) }
+/// Whether a scene is to have a picture of its own: the game does not show it, or not as one wants to see it.
+fn Editor.is_alone(e: Editor, name: str) -> bool { e.arranging.alone || !e.is_in_game(name) }
+
+/// Whether the picture that is arranged on has nothing but the scene in front.
+fn Editor.is_apart(e: Editor) -> bool { e.is_arranging() && e.scene() is .Some(d) && e.arranging.apart is .Some(v) && v.file == d.name && e.is_alone(d.name) }
 
 /// Where scenes are in the picture that is arranged on, from the lowest to the highest.
 fn Editor.seen(e: Editor) -> Vec<pulse.SceneView> {
@@ -59,10 +63,10 @@ fn Editor.fit_of(e: Editor, d: SceneDoc) -> pulse.Transform {
     }
 }
 
-/// The picture of the scene in front, if the game does not show it and it is another one now. True if it is.
+/// The picture of the scene in front, if it is to have one and it is another one now. True if it is.
 fn Workshop.paint_scene(mut w: Workshop, mut e: Editor, mut window: ui.Window, size: ui.Size) -> bool needs { std.sys.Fs, ui.WindowHost, std.Unsafe, pulse.Offscreen } {
     if !e.is_arranging() { return false }
-    let d = if e.scene() is .Some(d) && !e.is_in_game(d.name) { d.to_owned() } else {
+    let d = if e.scene() is .Some(d) && e.is_alone(d.name) { d.to_owned() } else {
         // The next time it is fitted again.
         w.slab.fitted = ""
         return false
