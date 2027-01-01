@@ -1267,6 +1267,10 @@ A browser needs WebGPU, and the site HTTPS. The app is for the kind of Mac that 
 python3 pulse/tools/share_game.py bat mac --sign "Developer ID Application: Your Name (TEAMID)" --notarize PROFILE
 ```
 
+### The games online
+
+Windfall, Tidelight and In Bloom are at <https://moomerman.github.io/pulse/>, to play in any browser with WebGPU, which on an iPhone is iOS 26 or later. The workflow `.github/workflows/site.yml` builds them and puts them there after every change of `main`. To add a game, link to it in `site/index.html` by the name of its folder in `examples/`. `sh tools/make_site.sh DIR` makes the same site on your machine.
+
 ### Random numbers
 
 A game that uses them keeps a `std.rand.Rng`, and has a function that makes a new game from a seed. Then the same seed and input give the same game, in a test too. `main` gets the seed from the system, and a browser's page passes one to the function that makes the game in `pulse.web.handle`:
