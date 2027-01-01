@@ -1,0 +1,108 @@
+namespace editor
+
+priv const DROPS: str = r##"{ "rate": 30, "mine": [1], "life": { "from": 0.5, "to": 2 }, "colors": ["#8fe6ee", "#ffffff"] }"##
+
+test "particles keep what is in their file, and write no more than that" {
+    let d = ParticleDoc.open("drops.particles", DROPS)?
+    let again = ParticleDoc.open("drops.particles", d.text())?
+    assert again.now == d.now && again.text() == d.text() && d.text().contains("\"mine\": [1]") && d.text().contains("\"rate\": 30") && !d.text().contains("gravity")
+    assert d.way == .Above && ParticleDoc.open("a.particles", "{}")?.way == .Burst
+}
+
+test "every setting is written, and read again" {
+    let d = ParticleDoc.open("a.particles", "{}")?
+    for k in PARTICLE_KNOBS { assert d.change(.Number(k.key.clone(), if k.key == "fade" || k.key == "glows" { 1.0 } else { 7.0 }), 0) == "" }
+    assert d.change(.Sprite("leaf.sprite"), 0) == "" && d.change(.Play("turn"), 0) == "" && d.change(.Color(0, "#123456"), 0) == "" && d.change(.Number("end_size", 5.0), 0) == ""
+    assert ParticleDoc.open("a.particles", d.text())?.now == d.now
+    for key in PARTICLE_KEYS { assert d.text().contains("\"$key\":") }
+}
+
+test "a slider that is dragged is one step, and its ends stay in order" {
+    let d = ParticleDoc.open("drops.particles", DROPS)?
+    for i in 0..5u64 { let _ = d.change(.Number("life-from", 1.0 + i.to_f32()), 2_000_000_000 + i * 1_000_000) }
+    assert d.now.life == pulse.Between { from: 5.0, to: 5.0 } && d.undo.len() == 1
+    d.step(true)
+    assert d.now.life == pulse.Between { from: 0.5, to: 2.0 }
+    d.step(false)
+    assert d.now.life.from == 5.0
+    assert d.change(.Number("fade", 3.0), 0) != "" && d.now.fade == 0.3 && d.change(.Number("weight", 3.0), 0) != ""
+}
+
+test "a slider says what it shows" {
+    for k in PARTICLE_KNOBS {
+        for x in [0.0f32, k.most, k.most / 2.0] { assert std.f32.abs(k.at(k.place(x)) - x) <= (if k.whole { 0.51 } else { 0.06 }) }
+        if k.signed { assert k.at(k.place(-k.most)) == -k.most && k.at(0.5) == 0.0 }
+    }
+}
+
+test "a colour is changed, added and taken away" {
+    let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+    e.airing.docs = [ParticleDoc.open("drops.particles", DROPS)?]
+    e.go_to_particles(0)
+    assert !e.shows_game() && e.airing.typed.len() == 3
+    e.do_on_particles(.Type(2, "FF8000"), 0)
+    e.do_on_particles(.Apply, 0)
+    e.do_on_particles(.Type(0, "blue"), 0)
+    e.do_on_particles(.Apply, 0)
+    assert e.airing.trouble.contains("#ff8000") && e.particles() is .Some(d) && d.now.colors == ["#8fe6ee", "#ffffff", "#ff8000"]
+    for _ in 0..3u32 { e.do_on_particles(.Change(.Color(0, "")), 0) }
+    assert e.particles() is .Some(d) && d.now.colors == ["#ff8000"] && e.airing.trouble != ""
+}
+
+priv fn gravity_in(path: str) -> f32 needs { std.sys.Fs } {
+    let f = pulse.ParticlesFile.parse(std.sys.Fs.read(path) ?? []) catch { _ => return -1.0 }
+    f.gravity
+}
+
+test "a project gets particles, and they are in its files when somebody stops dragging" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-particles")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/assets")?
+        let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+        let w = Workshop { library: Library { folder: "$root/assets", staging: "$root/out" } }
+        for name in ["no name", "splash"] {
+            e.do_on_particles(.Name(name.clone()), 0)
+            e.do_on_particles(.Create, 0)
+            let _ = w.turn_particles(mut e, false, 0)
+            assert (e.airing.refused == "") == (name == "splash")
+        }
+        let now = 5_000_000_000u64
+        e.do_on_particles(.Turn(particle_knob("gravity") ?? 0, 1.0), now)
+        let _ = w.turn_particles(mut e, false, now + 1)
+        assert gravity_in("$root/assets/splash.particles") == 200.0
+        assert w.turn_particles(mut e, false, now + 400_000_000) && gravity_in("$root/assets/splash.particles") == 600.0
+        // Another program writes it.
+        std.sys.Fs.write("$root/assets/splash.particles", std.bytes.of_str(r#"{ "gravity": 1, "count": 44 }"#)) ?? ()
+        assert w.library.look(true) && w.library.particles == ["splash.particles"]
+        let _ = w.turn_particles(mut e, true, now + 900_000_000)
+        assert e.particles() is .Some(d) && d.now.count == 44 && d.undo.len() == 2
+        e.close_particles(0)
+        assert e.shows_game()
+        w.close()
+    }
+}
+
+test "the picture goes on with what flies about when a number changes, and is made again for another sprite" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let d = ParticleDoc { name: "drops.particles", now: pulse.ParticlesFile {} }
+        let b = ParticleBench {}
+        let l = Library { folder: "/nowhere", staging: "/nowhere" }
+        assert b.make(l, d, "", "one", 1.0) == ""
+        if b.game.take() is .Some(h) {
+            assert h.game.pass(d, 0.0, 0.1) > d.now.life.to && h.game.air.count() == 12
+            b.game = .Some(move h)
+        }
+        let _ = d.change(.Number("gravity", 9.0), 0)
+        assert b.make(l, d, "", "one", 1.0) == "" && b.game is .Some(h) && h.game.air.count() == 12
+        let _ = d.change(.Sprite("gone.sprite"), 0)
+        assert b.make(l, d, "gone.sprite", "two", 1.0).contains("gone.sprite")
+        ParticleBench.close(move b)
+    }
+}
+
+test "a script can do what the window can" {
+    assert parse_script("particles new splash; particles set gravity -60; particles color 2 ff8000; particles pour; particles undo")?.len() == 6
+    assert (try parse_script("particles burn")) is .Err(_)
+}

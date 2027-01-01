@@ -92,27 +92,15 @@ pub fn World.update(mut g: World, mut w: pulse.Window, dt: f32) {
     w.sounds.scene(g.village, at)
 }
 
-/// Follows the gardener, but not beyond the edges of the village. If that is smaller than the canvas, it is in the middle.
-fn World.camera(g: World, c: pulse.Canvas) -> pulse.Vec2 {
-    let .Some(ground) = g.village.map("ground") else { return pulse.Vec2.ZERO }
-    let area = ground.bounds()
-    let at = g.start.add(g.state.went)
-    // Whole pixels, or the edges of the drawn ones shimmer.
-    let whole = c.scale()
-    pulse.Vec2 {
-        x: std.f32.round(scrolled(c.width(), area.w, at.x) * whole) / whole
-        y: std.f32.round(scrolled(c.height(), area.h, at.y) * whole) / whole
-    }
-}
-
-fn scrolled(view_size: f32, size: f32, middle: f32) -> f32 {
-    if view_size > size { (view_size - size) / 2.0 } else { std.f32.clamp(view_size / 2.0 - middle, view_size - size, 0.0) }
+/// Follows the gardener, but not beyond the edges of the village.
+fn World.camera(g: World) -> pulse.Camera {
+    pulse.Camera { at: g.start.add(g.state.went), within: if g.village.map("ground") is .Some(ground) { .Some(ground.bounds()) } else { .None } }
 }
 
 impl pulse.Game for World {
     fn draw(g: World, mut c: pulse.Canvas) {
         c.clear(pulse.Color.hex(FOREST))
-        c.transform(pulse.Transform.from_translation(g.camera(c))) { mut c => c.scene(g.village, time: g.state.time) }
+        c.camera(g.camera()) { mut c => c.scene(g.village, time: g.state.time) }
         let apples = 0u64
         for s in g.village.sprites() { if s.has_tag("apple") { apples += 1 } }
         let found = g.state.found.len()

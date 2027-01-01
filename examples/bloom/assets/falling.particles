@@ -1,0 +1,15 @@
+{
+    "rate": 30,
+    "life": { "from": 1.6, "to": 2.6 },
+    "speed": { "from": 24, "to": 24 },
+    "direction": 125,
+    "spread": 0,
+    "gravity": 70,
+    "drag": 2.5,
+    "sway": 4,
+    "sway_speed": 0.8,
+    "sprite": "petal.sprite",
+    "size": 3,
+    "colors": ["#f2605a", "#ffffff", "#ffc62e", "#8c9af4", "#ff9ac0", "#d8a8ff", "#f4fbff", "#ffe890", "#8ef0e8", "#ffb8e8"],
+    "fade": 0.16
+}

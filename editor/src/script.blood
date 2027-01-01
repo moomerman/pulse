@@ -62,6 +62,7 @@ enum Action {
     Shade(str, str)
     Screen(ScreenDo)
     Look(LookDo)
+    Particles(ParticleDo)
     Map(MapDo)
     Quit
 }
@@ -146,6 +147,14 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   look draw|edit button|panel|slider|bar|switch|knob    a sprite for it, new or as it is
   look picture button|... SPRITE one that is there, and none without SPRITE
   look undo
+  particles new NAME             a file for sparks, smoke or the like; "open splash.particles" opens one
+  particles set KEY NUMBER       count, rate, life-from, life-to, speed-from, speed-to, direction, spread, push-x, push-y,
+                                 gravity, drag, sway, sway_speed, size, end_size, fade, or glows with 0 or 1
+  particles sprite|play NAME     what they are; none without NAME
+  particles color N RRGGBB       from 1; one more at the end, and one less without RRGGBB
+  particles burst|pour|above     how they are shown; press lets them go where the pointer is
+  particles zoom 1|2|3|4         how close
+  particles undo
   hear                           plays the chosen sound as it is heard where the pointer is, or stops that
   new-map NAME                   an empty map of the tiles of a sprite
   tile NAME                      of the chosen map, for the brush; NAME as the sprite calls it
@@ -351,6 +360,28 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                     "draw" if n == 3 => out.push(.Look(.Draw(of)))
                     "edit" if n == 3 => out.push(.Look(.Edit(of)))
                     "picture" if n >= 3 => out.push(.Look(.Change(.Picture(of, rest(text, words[2])))))
+                    _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
+                }
+            }
+            "particles" if n >= 2 => {
+                let text = rest(rest(raw, words[0]), words[1])
+                match words[1] {
+                    "new" if n == 3 => {
+                        out.push(.Particles(.Name(words[2].clone())))
+                        out.push(.Particles(.Create))
+                    }
+                    "set" if n == 4 => out.push(.Particles(.Change(.Number(words[2].clone(), number(words[3])?))))
+                    "sprite" => out.push(.Particles(.Change(.Sprite(text))))
+                    "play" => out.push(.Particles(.Change(.Play(text))))
+                    "color" if n == 3 || n == 4 => {
+                        let k = std.num.max(count(words[2])?, 1) - 1
+                        out.push(.Particles(.Change(.Color(k, if n == 4 { "#${words[3]}" } else { "" }))))
+                    }
+                    "burst" if n == 2 => out.push(.Particles(.Way(.Burst)))
+                    "pour" if n == 2 => out.push(.Particles(.Way(.Pour)))
+                    "above" if n == 2 => out.push(.Particles(.Way(.Above)))
+                    "zoom" if n == 3 => out.push(.Particles(.Zoom(std.num.clamp(count(words[2])?, 1, 4).to_u32())))
+                    "undo" if n == 2 => out.push(.Particles(.Undo))
                     _ => fail BadScript { why: "\"$raw\" is nothing that can be done; see --do help" }
                 }
             }

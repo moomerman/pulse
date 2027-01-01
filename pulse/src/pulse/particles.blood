@@ -1,0 +1,266 @@
+/// Particles: many small things that fly for a moment, such as sparks, petals, dust and smoke. They are for the eye alone. How they look and move is in a small
+/// file, `splash.particles`:
+///
+///     {
+///         "count": 12,
+///         "life": { "from": 0.4, "to": 1.1 },
+///         "speed": { "from": 20, "to": 60 },
+///         "gravity": 90,
+///         "colors": ["#8fe6ee", "#ffffff"],
+///         "fade": 1
+///     }
+namespace pulse
+
+/// What is in a `.particles` file. A game has no need of it: `Assets.particles` reads them. It is for tools that write them. Keys that are not here are the tools'
+/// own, and skipped.
+@derive(Eq, std.Json)
+pub struct ParticlesFile {
+    /// How many there are in a burst.
+    pub count: u32 = 12
+    /// How many come in a second, while they pour.
+    pub rate: f32 = 30.0
+    /// For how many seconds each is there.
+    pub life: Between = Between { from: 0.5, to: 1.0 }
+    /// How fast they begin, in points per second.
+    pub speed: Between = Between { from: 40.0, to: 80.0 }
+    /// Where to, in degrees: 0 is to the right, and 90 down. `spread` is how far apart they go, and 360 is all around.
+    pub direction: f32 = 270.0
+    pub spread: f32 = 360.0
+    /// Added to how all of them begin, in points per second.
+    pub push: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+    /// How much faster they fall with each second. Less than 0 is for smoke.
+    pub gravity: f32 = 0.0
+    /// How much the air holds them: the part of their speed that they lose, in a second, if it went on so.
+    pub drag: f32 = 0.0
+    /// How many points they swing to each side, and how often in a second.
+    pub sway: f32 = 0.0
+    pub sway_speed: f32 = 1.0
+    /// A `.sprite` file, seen from the folder that this file is in. Without one they are squares.
+    pub sprite: str = ""
+    /// The name of an animation. `""` is the first.
+    pub play: str = ""
+    /// Points for each pixel of the sprite, or the side of a square. It becomes `end_size` in the course of its life.
+    pub size: f32 = 2.0
+    pub end_size: Option<f32> = .None
+    /// Each has one of them, as a tint if there is a sprite: `#rrggbb` or `#rrggbbaa`.
+    pub colors: Vec<str> = ["#ffffff"]
+    /// For which part of its life it fades away: 0 is not at all, and 1 from the start.
+    pub fade: f32 = 0.3
+    /// They add their light to what is there, as in `BlendMode.Additive`.
+    pub glows: bool = false
+}
+
+/// Each particle has something from the one to the other.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Between { pub from: f32, pub to: f32 }
+
+priv fn Between.at(b: Between, t: f32) -> f32 { b.from + (b.to - b.from) * t }
+
+/// More than this of one kind are never there at once. The next ones are left out until others are gone.
+pub const ParticlesFile.MOST: u32 = 4000
+
+/// Fails if this is no such JSON, or if a number in it makes no sense.
+pub fn ParticlesFile.parse(bytes: [u8]) -> ParticlesFile fails { Error } {
+    let f = std.json.decode<ParticlesFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+    f.check()?
+    f
+}
+
+pub fn ParticlesFile.check(f: ParticlesFile) fails { Error } {
+    if f.count > ParticlesFile.MOST { fail asset_error("count is ${f.count}, but ${ParticlesFile.MOST} is the most") }
+    if !(f.rate >= 0.0 && f.rate <= 2000.0) { fail asset_error("rate should be from 0 to 2000") }
+    for (name, x, most) in [("life", f.life, 60.0f32), ("speed", f.speed, 10000.0)] {
+        if !(x.from >= 0.0 && x.from <= x.to && x.to <= most) { fail asset_error("$name should go from one number to another that is not less, and both from 0 to $most") }
+    }
+    if !(f.life.to > 0.0) { fail asset_error("life should be more than 0") }
+    if !(f.size >= 0.0 && (f.end_size ?? 0.0) >= 0.0) { fail asset_error("size and end_size should not be less than 0") }
+    if !(f.fade >= 0.0 && f.fade <= 1.0) { fail asset_error("fade is a part of a life, from 0 to 1") }
+    if !(f.drag >= 0.0) { fail asset_error("drag should not be less than 0") }
+    if f.colors.is_empty() { fail asset_error("colors should have one at least") }
+    for text in f.colors { if tint_of(text) is .None { fail asset_error("a colour should look like #ff8000, not \"$text\"") } }
+}
+
+/// All that fly about in a game, of every kind. `update` moves them, and `draw` shows them with `Canvas.particles`. They are no part of what a game saves.
+pub struct Particles {
+    priv kinds: Vec<ParticleKind>
+    /// For chance that nobody has to rely on: every run of a game has the same.
+    priv seed: u32 = 7
+}
+
+priv struct ParticleKind {
+    /// Of the file, without its folder and ending.
+    name: str
+    file: ParticlesFile
+    sprite: Option<Sprite>
+    colors: Vec<Color>
+    /// From the oldest to the newest.
+    all: Vec<Particle> = []
+    /// The part of the next one that has been poured.
+    owed: f32 = 0.0
+}
+
+/// Its age is less than 0 while it waits. `luck` is a number from 0 to 1 of its own.
+@derive(Copy)
+priv struct Particle { at: Vec2, speed: Vec2, age: f32, life: f32, luck: f32, color: u32 }
+
+/// Reads the `.particles` files that a game has. Their sprites come with them, and need not be in the game's list of assets.
+///
+///     Cave { air: assets.particles(["splash.particles", "sparks.particles"])? }
+pub fn Assets.particles(mut a: Assets, names: [str], options: TextureOptions = .{}) -> Particles fails { Error } {
+    let kinds: Vec<ParticleKind> = []
+    for path in names {
+        let bytes = a.read(path)?
+        try {
+            let file = ParticlesFile.parse(bytes)?
+            let sprite: Option<Sprite> = .None
+            if file.sprite != "" {
+                let s = a.sprite(in_folder(std.path.parent_in(.Posix, path) ?? "", file.sprite), options)?
+                if file.play != "" && !s.has(file.play) { fail asset_error("${file.sprite} has no animation called \"${file.play}\"") }
+                sprite = .Some(move s)
+            }
+            let name = particles_name(path)
+            if (std.slice.any(kinds) { k => k.name == name }) { fail asset_error("there is another one called \"$name\"") }
+            kinds.push(ParticleKind { name: move name, colors: [tint_of(c) ?? Color.WHITE for c in file.colors], file: move file, sprite: move sprite })
+        } catch { Error { kind, message } => fail Error { kind, message: "$path: $message" } }
+    }
+    Particles { kinds: move kinds }
+}
+
+/// What `burst` and `pour` call it.
+priv fn particles_name(path: str) -> str {
+    let file = std.path.file_name_in(.Posix, path) ?? path
+    if file.ends_with(".particles") { file[0..file.len() - ".particles".len()].clone() } else { file.clone() }
+}
+
+@derive(Copy)
+pub struct BurstOptions {
+    /// All of them have this one of their colours, counted from 0. Otherwise each has any.
+    pub color: Option<u64> = .None
+    /// How many seconds later they come.
+    pub after: f32 = 0.0
+}
+
+/// Lets as many go at once as the file says, from one point. `name` is that of the file, without `.particles`. Does nothing if there is none of that name.
+///
+///     g.air.burst("splash", g.at)
+pub fn Particles.burst(mut p: Particles, name: str, at: Vec2, options: BurstOptions = .{}) {
+    for k in mut p.kinds { if k.name == name {
+        for _ in 0..k.file.count { add_particle(mut k, mut p.seed, at, options) }
+        return
+    } }
+}
+
+/// Lets them go one after another for as long as this is called in every update, anywhere in `area`, which may be a single point.
+///
+///     if g.is_raining { g.air.pour("drops", above, dt) }
+pub fn Particles.pour(mut p: Particles, name: str, area: Rect, dt: f32) {
+    for k in mut p.kinds { if k.name == name {
+        // Not more after a hiccup than can be there at all.
+        k.owed = std.f32.min(k.owed + k.file.rate * dt, ParticlesFile.MOST.to_f32())
+        while k.owed >= 1.0 {
+            k.owed -= 1.0
+            let (x, y) = (chance(mut p.seed), chance(mut p.seed))
+            add_particle(mut k, mut p.seed, Vec2 { x: area.x + area.w * x, y: area.y + area.h * y }, .{})
+        }
+        return
+    } }
+}
+
+/// Moves all of them. Once in every update, but not in a pause.
+pub fn Particles.update(mut p: Particles, dt: f32) {
+    for k in mut p.kinds {
+        let f = k.file
+        let held = std.f32.max(1.0 - f.drag * dt, 0.0)
+        let turn = f.sway_speed * std.f32.TAU
+        for q in mut k.all {
+            q.age += dt
+            if q.age < 0.0 { continue }
+            q.speed = Vec2 { x: q.speed.x * held, y: q.speed.y * held + f.gravity * dt }
+            q.at = q.at.add(q.speed.scale(dt))
+            if f.sway != 0.0 { q.at.x += std.f32.cos(q.age * turn + q.luck * std.f32.TAU) * turn * f.sway * dt }
+        }
+        k.all.retain { q => q.age < q.life }
+    }
+}
+
+/// Takes all of them away, when another level begins for instance.
+pub fn Particles.clear(mut p: Particles) {
+    for k in mut p.kinds {
+        k.all.clear()
+        k.owed = 0.0
+    }
+}
+
+/// How many there are.
+pub fn Particles.count(p: Particles) -> u64 {
+    let n = 0u64
+    for k in p.kinds { n += k.all.len() }
+    n
+}
+
+priv fn add_particle(mut k: ParticleKind, mut seed: u32, at: Vec2, options: BurstOptions) {
+    if k.all.len() >= ParticlesFile.MOST.to_u64() { return }
+    let f = k.file
+    let way = (f.direction + f.spread * (chance(mut seed) - 0.5)) * std.f32.PI / 180.0
+    let speed = Vec2.from_angle(way).scale(f.speed.at(chance(mut seed))).add(f.push)
+    let life = f.life.at(chance(mut seed))
+    let luck = chance(mut seed)
+    let any = (chance(mut seed) * k.colors.len().to_f32()).to_u64()
+    k.all.push(Particle { at, speed, age: -options.after, life, luck, color: std.num.min(options.color ?? any, k.colors.len() - 1).to_u32() })
+}
+
+/// From 0 to 1, but never 1.
+priv fn chance(mut seed: u32) -> f32 {
+    // Small enough never to overflow.
+    seed = (seed * 171 + 11213) % 53125
+    seed.to_f32() / 53125.0
+}
+
+/// Draws all that fly about, in points of the scene: in the same `camera` or `transform` block as that.
+///
+///     c.camera(g.camera()) { mut c =>
+///         c.scene(g.cave, time: g.time)
+///         c.particles(g.air)
+///     }
+pub fn Canvas.particles(mut c: Canvas, p: Particles) {
+    for k in p.kinds {
+        if k.all.is_empty() { continue }
+        if k.file.glows { c.blend(.Additive) { mut c => c.particles_of(k) } } else { c.particles_of(k) }
+    }
+}
+
+priv fn Canvas.particles_of(mut c: Canvas, k: ParticleKind) {
+    let f = k.file
+    // What plays once begins with its first frame, and what goes round begins anywhere, so that not all of them look the same.
+    let round = if k.sprite is .Some(s) && loops(s, f.play) { s.duration(if f.play == "" { s.animations[0].name } else { f.play }) } else { 0.0 }
+    for q in k.all {
+        if q.age < 0.0 { continue }
+        let done = q.age / q.life
+        let color = k.colors[q.color.to_u64()]
+        let tint = if f.fade > 0.0 { color.with_alpha(color.a * std.f32.min((1.0 - done) / f.fade, 1.0)) } else { color }
+        let size = std.f32.lerp(f.size, f.end_size ?? f.size, done)
+        if k.sprite is .Some(s) {
+            c.sprite(s, q.at, play: f.play, time: q.age.to_f64() + q.luck.to_f64() * round, scale: size, tint: tint)
+        } else { c.rect(Rect.from_center(q.at, size, size), tint) }
+    }
+}
+
+priv fn loops(s: Sprite, play: str) -> bool {
+    for i in 0..s.animations.len() { if play == "" || s.animations[i].name == play { return s.animations[i].loops } }
+    false
+}
+
+/// Goes on with another version of a file, also with what flies about. False, changing nothing, if that names another sprite: then they have to be made again.
+/// For tools: `name` is as `burst` has it. Fails if something in the file is wrong.
+pub fn Particles.take_file(mut p: Particles, name: str, file: ParticlesFile) -> bool fails { Error } {
+    file.check()?
+    for k in mut p.kinds { if k.name == name {
+        if file.sprite != k.file.sprite { return false }
+        if k.sprite is .Some(s) { if file.play != "" && !s.has(file.play) { fail asset_error("${file.sprite} has no animation called \"${file.play}\"") } }
+        k.colors = [tint_of(c) ?? Color.WHITE for c in file.colors]
+        for q in mut k.all { q.color = std.num.min(q.color.to_u64(), k.colors.len() - 1).to_u32() }
+        k.file = file.clone()
+        return true
+    } }
+    false
+}

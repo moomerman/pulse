@@ -8,7 +8,6 @@ const SEA: pulse.Color = pulse.Color.hex(0x1f5f78)
 const SEA_LIGHT: pulse.Color = pulse.Color.hex(0x8fe6ee)
 const PEARL: pulse.Color = pulse.Color.hex(0xf4dcf0)
 const SHROOM: pulse.Color = pulse.Color.hex(0x54d6a0)
-const DUST: pulse.Color = pulse.Color.hex(0x8b8fa6)
 /// What one sees of a light that is carried.
 const GLOW: f32 = 96.0
 
@@ -18,10 +17,6 @@ fn night(room: u32) -> pulse.Color {
     if row == 0 { pulse.Color.hex(0x848dcb) } else if row == 4 { pulse.Color.hex(0x576699) } else if column == 0 { pulse.Color.hex(0x4c7480) } else if column == 1 { pulse.Color.hex(0x63629d) } else { pulse.Color.hex(0x4473a0) }
 }
 
-/// A speck that flies and fades.
-@derive(Copy)
-struct Spark { at: pulse.Vec2, speed: pulse.Vec2, left: f32, all: f32, color: pulse.Color }
-
 /// From 0 to 1, and always the same for a number.
 fn chance(n: u64) -> f32 {
     let x = std.u64.wrapping_mul(n + 17, 0x9e3779b97f4a7c15u64)
@@ -29,42 +24,14 @@ fn chance(n: u64) -> f32 {
     ((x ^ (x >> 32)) >> 40 & 0xffffff).to_f32() / 16777216.0
 }
 
-fn Tidelight.spray(mut g: Tidelight, at: pulse.Vec2, count: u64, speed: f32, color: pulse.Color) {
-    let luck = (g.state.time * 997.0).to_u64()
-    for i in 0..count {
-        let way = pulse.Vec2.from_angle(chance(luck + i * 3) * std.f32.TAU).scale(speed * (0.3 + 0.7 * chance(luck + i * 3 + 1)))
-        let all = 0.4 + 0.7 * chance(luck + i * 3 + 2)
-        g.sparks.push(Spark { at, speed: way.sub(.{ x: 0.0, y: speed * 0.4 }), left: all, all, color })
-    }
-}
-
-fn Tidelight.move_sparks(mut g: Tidelight, dt: f32) {
-    for s in mut g.sparks {
-        s.left -= dt
-        s.at = s.at.add(s.speed.scale(dt))
-        s.speed.y += 90.0 * dt
-        s.speed = s.speed.scale(1.0 - std.f32.min(1.6 * dt, 1.0))
-    }
-    g.sparks.retain { s => s.left > 0.0 }
-}
-
-/// Where the room is in the window. Its pixels are as large as they can be and still whole ones.
-fn stage(c: pulse.Canvas) -> pulse.Rect {
-    let most = std.f32.min(c.width() / ROOM.x, c.height() / ROOM.y) * c.scale()
-    let zoom = (if most >= 1.0 { std.f32.floor(most) } else { most }) / c.scale()
-    pulse.Rect { x: whole((c.width() - ROOM.x * zoom) / 2.0, c.scale()), y: whole((c.height() - ROOM.y * zoom) / 2.0, c.scale()), w: ROOM.x * zoom, h: ROOM.y * zoom }
-}
-
-priv fn whole(x: f32, scale: f32) -> f32 { std.f32.round(x * scale) / scale }
+/// The room that the creature is in, and nothing of those around it. Its pixels are as large as they can be and still whole ones.
+fn Tidelight.camera(g: Tidelight) -> pulse.Camera { pulse.Camera { at: area_of(g.state.world.room).center(), sight: .Some(ROOM), cut: true } }
 
 impl pulse.Game for Tidelight {
     fn draw(g: Tidelight, mut c: pulse.Canvas) {
         c.clear(pulse.Color.hex(0x04050a))
-        let area = stage(c)
         let room = area_of(g.state.world.room)
-        let zoom = area.w / ROOM.x
-        let camera = pulse.Transform.from_translation(.{ x: area.x - room.x * zoom, y: area.y - room.y * zoom }).scaled(zoom)
-        c.clip(area) { mut c => c.transform(camera) { mut c => {
+        c.camera(g.camera()) { mut c => {
             c.scene(g.scene, time: g.state.time, below: "surface")
             g.draw_water(mut c, room)
             c.scene(g.scene, time: g.state.time, above: "surface")
@@ -75,9 +42,9 @@ impl pulse.Game for Tidelight {
             // A room comes out of the dark when one enters it.
             let since = (g.state.time - g.state.entered).to_f32()
             if since < 0.25 { c.rect(room, pulse.Color.BLACK.with_alpha(1.0 - since / 0.25)) }
-        } } }
+        } }
         c.shade_picture(g.vignette.with("amount", 0.45))
-        g.close_eye(mut c, camera)
+        g.close_eye(mut c)
         c.screens(g.screens)
         if g.screens.is_playing() { g.draw_touch(mut c) }
     }
@@ -145,7 +112,7 @@ fn Tidelight.draw_shimmer(g: Tidelight, mut c: pulse.Canvas, room: pulse.Rect) {
     let lamp = g.lamp()
     if room.contains(lamp) { c.glow(lamp, 30.0 * g.flicker(0), AMBER.with_alpha(0.4)) }
     for i in 0..g.plan.braziers.len() { if g.plan.braziers[i].room == w.room && has(w.burning, g.plan.braziers[i].name) { c.glow(g.plan.braziers[i].at.sub(.{ x: 0.0, y: 4.0 }), 34.0 * g.flicker(i + 3), EMBER.with_alpha(0.28)) } }
-    for s in g.sparks { if room.contains(s.at) { c.rect(pulse.Rect.from_center(s.at, 1.0, 1.0), s.color.with_alpha(s.left / s.all)) } }
+    c.particles(g.air)
     if w.since_horn < 0.9 && w.horn_room == w.room {
         let done = w.since_horn / 0.9
         for r in 0..3u32 { ring(mut c, w.chest(), 130.0 * std.f32.max(done - r.to_f32() * 0.12, 0.0), SEA_LIGHT.with_alpha(0.4 * (1.0 - done))) }
@@ -214,10 +181,10 @@ fn Tidelight.draw_dust(g: Tidelight, mut c: pulse.Canvas, room: pulse.Rect) {
 }
 
 /// The picture closes around the creature when it dies.
-fn Tidelight.close_eye(g: Tidelight, mut c: pulse.Canvas, camera: pulse.Transform) {
+fn Tidelight.close_eye(g: Tidelight, mut c: pulse.Canvas) {
     let w = g.state.world.clone()
     if w.dying <= 0.0 { return }
-    let at = camera.transform_point(w.chest())
+    let at = g.camera().transform(c.bounds(), c.scale()).transform_point(w.chest())
     c.shade_picture(g.iris.with("closed", std.f32.clamp(1.15 - w.dying / FADE, 0.0, 1.0)).with("x", at.x / c.width()).with("y", at.y / c.height()))
 }
 

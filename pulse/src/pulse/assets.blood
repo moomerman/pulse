@@ -52,9 +52,9 @@ pub fn AssetBundle.open_in(folder: str, assets: [Asset]) -> AssetBundle needs { 
     b
 }
 
-/// Adds the files that a `.scene`, `.sprite`, `.sound`, `.song`, `.screen` or `.look` file names to those that a game needs, so that its list has only the first.
+/// Adds the files that a `.scene`, `.sprite`, `.sound`, `.song`, `.screen`, `.look` or `.particles` file names to those that a game needs, so that its list has only the first.
 priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8]) {
-    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song") || name.ends_with(".screen") || name.ends_with(".look")) { return }
+    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song") || name.ends_with(".screen") || name.ends_with(".look") || name.ends_with(".particles")) { return }
     let folder = std.path.parent_in(.Posix, name) ?? ""
     for file in named_files(bytes) {
         let path = if folder == "" { file.clone() } else { "$folder/$file" }

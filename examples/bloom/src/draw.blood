@@ -10,10 +10,9 @@ const ABOVE: f32 = 78.0
 const BELOW: f32 = 62.0
 const BESIDE: f32 = 10.0
 
-/// The light in each place, and what colours its petals have: one for each flower.
+/// The light in each place.
 const LIGHT: [u32; 3] = [0xffd070, 0xfff0b0, 0x9cc8ff]
 const SHADE: [u32; 3] = [0xe2d4de, 0xe4ece8, 0xb6bce6]
-const PETALS: [u32; 10] = [0xf2605a, 0xffffff, 0xffc62e, 0x8c9af4, 0xff9ac0, 0xd8a8ff, 0xf4fbff, 0xffe890, 0x8ef0e8, 0xffb8e8]
 
 fn middle_of(p: Place) -> pulse.Vec2 { pulse.Vec2 { x: (p.x.to_f32() + 0.5) * TILE, y: (p.y.to_f32() + 0.5) * TILE } }
 
@@ -22,15 +21,13 @@ fn Bloom.camera(g: Bloom, window: pulse.Rect, scale: f32) -> pulse.Transform {
     let (w, h) = (g.room.columns.to_f32() * TILE, g.room.rows.to_f32() * TILE)
     let free = pulse.Rect { x: BESIDE, y: ABOVE, w: std.f32.max(window.w - 2.0 * BESIDE, 1.0), h: std.f32.max(window.h - ABOVE - BELOW, 1.0) }
     // The outermost places are empty, and need not be seen.
-    let (least_w, least_h) = (w - 1.8 * TILE, h - 1.8 * TILE)
-    let zoom = std.f32.max(std.f32.floor(std.f32.min(free.w / least_w, free.h / least_h) * PIXEL * scale + 0.01), 1.0) / (PIXEL * scale)
-    let at = free.center().sub(.{ x: w * zoom / 2.0, y: h * zoom / 2.0 })
-    pulse.Transform.from_translation(.{ x: std.f32.round(at.x * scale) / scale, y: std.f32.round(at.y * scale) / scale }).scaled(zoom)
+    pulse.Camera { at: .{ x: w / 2.0, y: h / 2.0 }, sight: .Some(.{ x: w - 1.8 * TILE, y: h - 1.8 * TILE }), pixel: PIXEL }.transform(free, scale)
 }
 
-fn Bloom.petal_area(g: Bloom) -> pulse.Rect { pulse.Rect { x: 0.0, y: -TILE, w: g.room.columns.to_f32() * TILE, h: g.room.rows.to_f32() * TILE } }
+/// Where petals fall from when all is in bloom.
+fn Bloom.petal_area(g: Bloom) -> pulse.Rect { pulse.Rect { x: 0.0, y: -TILE, w: g.room.columns.to_f32() * TILE, h: g.room.rows.to_f32() * TILE * 0.7 } }
 fn Bloom.place(g: Bloom) -> u64 { g.state.level / IN_A_PLACE }
-/// Which flower pot `i` has. At night there are others.
+/// Which flower pot `i` has, and so the colour of its petals in `opening.particles`. At night there are others.
 fn Bloom.kind_of(g: Bloom, i: u64) -> u64 { (g.room.pots[i].kind + g.state.level) % 5 + (if g.place() == 2 { 5 } else { 0 }) }
 
 /// How far what moves still is from where it will be.
@@ -113,7 +110,7 @@ impl pulse.Game for Bloom {
             } }
             c.blend(.Multiply) { mut c => c.rect(c.bounds(), pulse.Color.hex(SHADE[g.place()])) }
             c.blend(.Additive) { mut c => c.transform(camera) { mut c => g.draw_light(mut c) } }
-            c.transform(camera) { mut c => g.petals.draw(mut c, g.petal) }
+            c.transform(camera) { mut c => c.particles(g.petals) }
             let opened = ((g.state.time - g.state.began) / 0.6).to_f32()
             if opened < 1.0 {
                 let at = camera.transform_point(middle_of(g.room.gardener))

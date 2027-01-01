@@ -452,7 +452,7 @@ test "the cat walks to the mouse" {
 }
 ```
 
-`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite`, `.sound`, `.song`, `.screen` or `.look` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
+`ASSETS` lists the files that the game needs, by their paths in the folder of assets, with `/` on every system. What a `.scene`, `.sprite`, `.sound`, `.song`, `.screen`, `.look` or `.particles` file names comes with it, and need not be there. `AssetBundle.open` reads them all before there is a window, and `Pounce.new` makes something of each:
 
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
@@ -461,6 +461,7 @@ test "the cat walks to the mouse" {
 | `screens(first)` | [Screens](#screens), from `.screen` files that lead on to each other |
 | `scene(name, options)` | [A scene](#scenes-and-maps), from a `.scene` file and all that it names |
 | `sound(name)` | A [sound](#sound), from a WAV, MP3 or FLAC file, or a `.sound` file |
+| `particles(names)` | [Particles](#particles), from `.particles` files |
 | `shader(name)` | [A shader](#shaders), from a `.wgsl` file, or one of Pulse's own |
 | `pixels(name)` | Its pixels, to cut up, change or read as a map |
 | `read(name)` | The bytes of any file |
@@ -593,7 +594,7 @@ impl pulse.Game for Farm {
 }
 ```
 
-The `.scene` file brings along the `.sprite` and `.sound` files that it names, and those their pictures and recordings, so it is all that goes in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a `transform` for a camera, for instance.
+The `.scene` file brings along the `.sprite` and `.sound` files that it names, and those their pictures and recordings, so it is all that goes in the list. A game uses scenes where they help, and code for the rest: `c.scene` draws like everything else, in a [`camera`](#a-camera) block, for instance.
 
 | A map in a `.scene` file | |
 |---|---|
@@ -660,6 +661,31 @@ A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)
 `c.scene(g.farm, below: "hen")` draws only what is below the hen, and `above: "hen"` what is above it: with both, a game can draw something of its own in between.
 
 Nothing of this changes the file, and what a game changes in its scene is not saved with the game: [`examples/village`](#the-examples) keeps the position of its gardener in its state, and puts it into the scene. A mistake in the file is a `pulse.Error` when the game is made: `farm.scene: "ground": row 2 has a "x", which is not in the key`.
+
+#### A camera
+
+A `Camera` says which part of a scene is in the picture, and how large. It is only numbers, which a game makes whenever it needs them:
+
+```blood
+fn Farm.camera(f: Farm) -> pulse.Camera {
+    let at = if f.farm.get("hen") is .Some(hen) { hen.at } else { pulse.Vec2.ZERO }
+    let edges: Option<pulse.Rect> = if f.farm.map("ground") is .Some(m) { .Some(m.bounds()) } else { .None }
+    pulse.Camera { at, sight: .Some(.{ x: 480.0, y: 300.0 }), within: edges, pixel: 3.0 }
+}
+```
+
+In `draw` that is `c.camera(f.camera()) { mut c => c.scene(f.farm, time: f.time) }`, and everything in the block is in points of the scene.
+
+| A `Camera` | |
+|---|---|
+| `at` | The point of the scene that is in the middle |
+| `sight` | How much of the scene is in sight, in any window. Without it a point of the scene is one of the window |
+| `within` | It does not look beyond this area, and goes closer where it would have to. What is smaller than the window is in its middle |
+| `pixel` | The `scale` of the map, so that each pixel of its pictures is a whole number of those of the display, and stays sharp. 0 if there are none |
+| `nearer` | Whole pixels seldom go with `sight` exactly. With this the camera is nearer then, and shows a little less, and otherwise a little more |
+| `cut` | Draws nothing around `sight`: for one room among others |
+
+`c.camera(camera, area: .Some(part))` fills only a part of the canvas. `camera.transform(w.bounds(), w.scale())` is the same as a `Transform`, whose `try_inverse` says which point of the scene was clicked. Village and Windfall follow somebody with it, and In Bloom and Tidelight show a room.
 
 #### Sounds in a scene
 
@@ -830,6 +856,57 @@ impl pulse.Game for Mine {
 `glow` is round light that fades to nothing at its radius. With `seen_from` walls throw shadows: it looks around from a point until something solid is in the way, and the last number is how many points deep the light still goes into the wall. Without it the light goes through walls. Everything else drawn in the block is light as well, and adds up, such as a pale quad for a ray of the sun. `m.mine.sees(owl, mouse)` tells `update` whether nothing solid is between two points. What comes after the block is as bright as ever.
 
 **What is fast.** What follows on each other with the same texture, filter, wrap, blend mode, clip and shader is one draw call, whatever its transforms and colours. All shapes and text share one texture. So a game with its sprites in one sheet needs few draw calls, and one that goes back and forth between textures many. `pulse.debug.draw_calls(h.draw())` counts them in a test.
+
+### Particles
+
+Sparks, petals, dust and smoke are particles: many small things that fly for a moment. How they look and move is in a `.particles` file, which [the editor](#particles-in-the-editor) changes while one looks at them:
+
+```json
+{
+    "count": 12,
+    "life": { "from": 0.4, "to": 1.1 },
+    "speed": { "from": 20, "to": 60 },
+    "gravity": 90,
+    "colors": ["#8fe6ee", "#ffffff"],
+    "fade": 1
+}
+```
+
+```blood
+namespace cave
+
+pub const ASSETS: Vec<pulse.Asset> = [.{ name: "splash.particles" }]
+
+pub struct Cave { air: pulse.Particles }
+
+fn Cave.new(mut assets: pulse.Assets) -> Cave fails { pulse.Error } { Cave { air: assets.particles(["splash.particles"])? } }
+
+fn Cave.update(mut g: Cave, mut w: pulse.Window, dt: f32) {
+    if w.mouse.pressed(.Left) { g.air.burst("splash", w.mouse.position()) }
+    g.air.update(dt)
+}
+
+impl pulse.Game for Cave {
+    fn draw(g: Cave, mut c: pulse.Canvas) { c.particles(g.air) }
+}
+```
+
+One `Particles` has all kinds of a game. `burst(name, at)` lets as many go at once as the file says, and `pour(name, area, dt)`, in every update, one after another. `color: .Some(2)` gives a whole burst one of the colours, and `after: 0.2` lets it wait. `clear` takes all away. Particles are drawn in points of the scene, so `c.particles` goes in the block of its camera, and they are no part of what a game saves.
+
+| A `.particles` file | |
+|---|---|
+| `count`, `rate` | How many are in a burst, and how many come in a second while they pour |
+| `life` | For how many seconds each is there, `from` one number `to` another |
+| `speed`, `direction`, `spread` | How they begin: in points per second, and in degrees, where 0 is right and 90 down. A `spread` of 360 is all around |
+| `push` | `x` and `y`, added to how all of them begin |
+| `gravity` | How much faster they fall with each second. Smoke has less than 0 |
+| `drag` | How much the air holds them |
+| `sway`, `sway_speed` | How many points they swing to each side, and how often in a second |
+| `sprite`, `play` | A `.sprite` file and one of its animations. Without it they are squares |
+| `size`, `end_size` | Points for each pixel of the sprite, or the side of a square, and what becomes of that |
+| `colors` | Each has one of them, as a tint if there is a sprite |
+| `fade` | For which part of its life it fades away, up to 1 |
+| `glows` | They add light, as in `.Additive` |
 
 ### Shaders
 
@@ -1473,6 +1550,14 @@ The game is silent while a song is in front, and goes on. What is changed while 
 
 ```sh
 editor/editor examples/garden --offscreen --do "open meadow.song; at 0 2; tap z; pattern copy; listen; wait 60; print"
+```
+
+### Particles in the editor
+
+The plus beside "Particles" in the list makes a `.particles` file, and a click on one opens it. They fly in the picture all the time while sliders change them, as a burst, as they pour from a point, or from above, and a click lets them go from there. The file is saved as soon as a slider rests. "In the game" has the lines to copy. `splash.particles` in Tidelight and `opening.particles` in In Bloom are there to try.
+
+```sh
+editor/editor examples/tidelight --offscreen --do "open splash.particles; particles set gravity -60; wait 30; print; screenshot /tmp/a.png"
 ```
 
 ### Arranging a scene

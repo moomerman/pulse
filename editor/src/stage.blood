@@ -67,7 +67,8 @@ fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Env, std.sys
     st.e.paint_speed(mut st.desk.window, if shares.strip > 0.0 { shares.middle.w } else { 0.0 })
     st.workshop.paint(mut st.e, mut st.desk.window, shares.middle)
     let painted = st.workshop.paint_scene(mut st.e, mut st.desk.window, shares.game)
-    st.desk.show(st.e, new || changed || painted, busy || st.e.is_moving())
+    let aired = st.workshop.paint_particles(mut st.e, mut st.desk.window, shares.middle)
+    st.desk.show(st.e, new || changed || painted || aired, busy || st.e.is_moving())
 }
 
 /// The rest of a turn: the game's part if there is one, and drawing.

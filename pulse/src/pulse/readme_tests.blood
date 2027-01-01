@@ -454,6 +454,12 @@ fn Farm.update(mut f: Farm, mut w: pulse.Window, dt: f32) {
     f.farm.edit("hen") { mut hen => hen.at = hen.at.add(step) }
 }
 
+fn Farm.camera(f: Farm) -> pulse.Camera {
+    let at = if f.farm.get("hen") is .Some(hen) { hen.at } else { pulse.Vec2.ZERO }
+    let edges: Option<pulse.Rect> = if f.farm.map("ground") is .Some(m) { .Some(m.bounds()) } else { .None }
+    pulse.Camera { at, sight: .Some(.{ x: 480.0, y: 300.0 }), within: edges, pixel: 3.0 }
+}
+
 impl pulse.Game for Farm {
     fn draw(f: Farm, mut c: pulse.Canvas) { c.scene(f.farm, time: f.time) }
 }
@@ -472,6 +478,9 @@ test "a hen walks as far as the wall" {
     let there = h.game.farm.get("hen") is .Some(hen) && hen.at == pulse.Vec2 { x: 324.0, y: 90.0 }
     assert there
     assert h.game.farm.map("ground") is .Some(m) && m.tile(.{ x: 150.0, y: 60.0 }) == "path"
+    // The farm is smaller than what is in sight, so it is all there is.
+    let area = pulse.Rect { x: 0.0, y: 0.0, w: 960.0, h: 600.0 }
+    assert h.game.camera().within is .Some(all) && h.game.camera().zoom(area, 1.0) * all.w >= area.w
 }
 
 struct Meadow { meadow: pulse.Scene, at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 } }
@@ -661,4 +670,28 @@ test "the best is kept" {
     assert h.kept().number("best") == .Some(7.0)
     let _ = h.step { mut _n, mut w, _dt => finish(mut w, 9.0) }
     assert h.kept().number("best") == .Some(9.0)
+}
+
+namespace readme.cave
+
+pub struct Cave { air: pulse.Particles }
+
+fn Cave.new(mut assets: pulse.Assets) -> Cave fails { pulse.Error } { Cave { air: assets.particles(["splash.particles"])? } }
+
+fn Cave.update(mut g: Cave, mut w: pulse.Window, dt: f32) {
+    if w.mouse.pressed(.Left) { g.air.burst("splash", w.mouse.position()) }
+    g.air.update(dt)
+}
+
+impl pulse.Game for Cave {
+    fn draw(g: Cave, mut c: pulse.Canvas) { c.particles(g.air) }
+}
+
+test "a click lets a splash go" {
+    let assets = pulse.AssetBundle.new()
+    assets.insert("splash.particles", std.bytes.of_str(r##"{ "count": 12, "life": { "from": 0.4, "to": 1.1 }, "speed": { "from": 20, "to": 60 }, "gravity": 90, "colors": ["#8fe6ee", "#ffffff"], "fade": 1 }"##))
+    let h = pulse.Headless.new(Cave.new, .{ assets })?
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.run(3, Cave.update)
+    assert h.game.air.count() == 12
 }
