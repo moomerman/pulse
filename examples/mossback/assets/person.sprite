@@ -1,0 +1,14 @@
+{
+    "image": "person.png",
+    "width": 16,
+    "height": 16,
+    "hold": { "x": 8, "y": 15 },
+    "animations": [
+        { "name": "stand down", "frames": [0] },
+        { "name": "walk down", "frames": [1, 0, 2, 0], "fps": 8 },
+        { "name": "stand up", "frames": [3] },
+        { "name": "walk up", "frames": [4, 3, 5, 3], "fps": 8 },
+        { "name": "stand side", "frames": [6] },
+        { "name": "walk side", "frames": [7, 6, 8, 6], "fps": 8 }
+    ]
+}

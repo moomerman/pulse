@@ -23,12 +23,16 @@ pub struct ScreenSpot {
 }
 
 /// Opens these screens, from the lowest to the highest, as they are in a window of this size for somebody who plays with `controls`,
-/// in a browser or on a desktop. Nothing slides.
+/// in a browser or on a desktop. Nothing slides, and a list has a few rows to look at.
 pub fn Screens.look_at(mut s: Screens, names: [str], bounds: Rect, controls: Controls, on_web: bool = false, time: f64 = 0.0) {
     s.bounds = bounds
     s.controls = controls
     s.on_web = on_web
     s.restore(ScreensState { open: [ScreensState.Open { screen: n.clone() } for n in names], time })
+    // Only the game knows what is in a list.
+    for x in mut s.screens { for p in mut x.things { if p.thing.kind == .List && p.list.rows.is_empty() {
+        p.list.rows = [ListRow { name: "$i", text: "Row $i", value: "$i" } for i in 1..(p.thing.h / std.f32.max(p.thing.row, 1.0)).to_u64() + 3]
+    } } }
 }
 
 /// What `Event.OpenScreen` calls the screen of this name. An event has no room for a text.

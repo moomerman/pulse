@@ -354,7 +354,7 @@ priv fn read_choice(bytes: [u8]) -> ShaderChoice fails { std.json.Bad } {
             continue
         }
         // Then it is none.
-        let .Some(color) = tint_of(text) else { return ShaderChoice { name: "" } }
+        let .Some(color) = Color.parse(text) else { return ShaderChoice { name: "" } }
         c.settings.push((move key, .Color(color)))
     }
     c
@@ -365,7 +365,7 @@ priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite, move shad
         .Sprite { sprite: f } => {
             check_place(s, f.name, f.at, f.scale)?
             if f.play != "" && !sprite.has(f.play) { fail asset_error("${f.sprite} has no animation called \"${f.play}\"") }
-            let .Some(tint) = tint_of(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
+            let .Some(tint) = Color.parse(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
             s.add(PlacedSprite {
                 name: f.name.clone(), sprite: sprite.clone(), at: f.at, scale: f.scale, turn: f.turn * std.f32.PI / 180.0
                 flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, solid: f.solid, ledge: f.ledge, tags: f.tags.clone(), shader: move shader, does: f.behaviours()?, placed: .Some(Placed { thing, at: f.at, flip_x: f.flip_x })
@@ -398,23 +398,6 @@ priv fn check_place(s: Scene, name: str, at: Vec2, scale: f32) fails { Error } {
     if name != "" && s.has(name) { fail asset_error("two things have this name") }
     if !(scale > 0.0 && std.f32.is_finite(scale)) { fail asset_error("the scale should be more than 0") }
     if !std.f32.is_finite(at.x) || !std.f32.is_finite(at.y) { fail asset_error("it is too far away") }
-}
-
-/// `#rrggbb` or `#rrggbbaa`.
-priv fn tint_of(text: str) -> Option<Color> {
-    let digits: Vec<u32> = []
-    for c in std.text.chars(text) {
-        digits.push(if c >= '0' && c <= '9' { c - 48 } else if c >= 'a' && c <= 'f' { c - 87 } else if c >= 'A' && c <= 'F' { c - 55 } else { 99 })
-    }
-    if (digits.len() != 7 && digits.len() != 9) || !text.starts_with("#") { return .None }
-    let parts: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
-    for i in 0..digits.len() / 2 {
-        let high = digits[2 * i + 1]
-        let low = digits[2 * i + 2]
-        if high > 15 || low > 15 { return .None }
-        parts[i] = (high * 16 + low).to_f32() / 255.0
-    }
-    .Some(Color { r: parts[0], g: parts[1], b: parts[2], a: parts[3] })
 }
 
 /// Whether there is something of this name, of any kind.

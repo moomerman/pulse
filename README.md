@@ -104,6 +104,13 @@ blood build bloom.main -o examples/bloom/bloom
 examples/bloom/bloom
 ```
 
+**Mossback**, in `examples/mossback`, is a small colony sim. Five people live on the back of something large that walks to the sea. They eat, sleep, warm themselves and work as they see fit; you mark what is felled, choose what is built, and say who does what first. Everything can be done with the mouse or with fingers, and B, M, J, Space, 1 to 3 and WASD are quicker. What there is, from the berries to the blizzard, is in ten files that anybody can change: nine [tables](#tables), and `back.scene` with what grows where. The rules in `src/colony.blood` and `src/mind.blood` go in fixed steps from a seed and know nothing of pictures, and `src/steward.blood` plays by itself, for the tests and for the [tour](#time). `python3 -I tools/draw_mossback.py examples/mossback/assets` draws the pictures.
+
+```sh
+blood build mossback.main -o examples/mossback/mossback
+examples/mossback/mossback --seed 3
+```
+
 **Tidelight**, in `examples/tidelight`, is a puzzle platformer in the dark. Something small carries a light up through a drowned lighthouse, to a lamp at the top that needs three lenses. X sets the light down and calls it back, and the place answers to that: some stones hold only what stands on them in the light and others only in the dark, crabs walk to it, and beside a moonstone it makes the tide rise. C blows a horn, which other things listen for. Arrow keys or WASD walk, Space jumps, Down drops through a ledge, and a gamepad or fingers do the same. There are fourteen rooms, twelve pearls that nobody has to find, and no numbers on the screen. The dark is a [`lights` block](#blending-and-clipping), with walls that throw shadows, and the gates, crabs and planks are [sprites and tiles that `slide` heeds](#scenes-and-maps). It goes on where one left. The rules are in `src/world.blood`, and a test looks for the keys that lead through every room. `python3 -I tools/draw_tidelight.py examples/tidelight/assets` draws its pictures and makes the sea and the wind.
 
 ```sh
@@ -130,12 +137,13 @@ blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples
 blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
 blood build windfall.web --target wasm32-unknown-unknown --emit cdylib -o examples/windfall/web/windfall.wasm
 blood build bloom.web --target wasm32-unknown-unknown --emit cdylib -o examples/bloom/web/bloom.wasm
+blood build mossback.web --target wasm32-unknown-unknown --emit cdylib -o examples/mossback/web/mossback.wasm
 blood build tidelight.web --target wasm32-unknown-unknown --emit cdylib -o examples/tidelight/web/tidelight.wasm
 blood build letters.web --target wasm32-unknown-unknown --emit cdylib -o examples/letters/web/letters.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall`, `bloom`, `tidelight` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall`, `bloom`, `mossback`, `tidelight` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -309,6 +317,23 @@ fn Mole.update(mut m: Mole, mut w: pulse.Window, dt: f32) {
 
 A step is a `pulse.Way`: `.Left`, `.Right`, `.Up` or `.Down`, with `to_vec2()` and `opposite()`. `Steps.new` takes the seconds until a way goes on, and from each step to the next: make that as long as the game takes to show one. `pulse.Repeat` does the same for anything else that is held, such as undo. A finger that is lifted where it came down is no swipe, and `touch.is_tap()` is true.
 
+### Finding a way
+
+`TileMap.paths` makes a grid of a map in which the solid tiles are closed, and `find` the shortest way through it:
+
+```blood
+/// A goat that goes to the hay by itself.
+pub struct Goat { paths: pulse.Paths, at: pulse.Vec2, way: Vec<pulse.Vec2> = [] }
+
+fn Goat.go_to(mut g: Goat, hay: pulse.Vec2) -> bool {
+    let .Some(way) = g.paths.find(g.at, hay) else { return false }
+    g.way = move way
+    true
+}
+```
+
+The way is the middles of the places to walk through, and `.None` if there is none. `paths.close(at)` and `open(at)` are for what comes and goes, `set_cost(at, 3.0)` for a bog that is crossed only if the way around is long, and `beside: true` leads to a place next to one that is closed, such as a tree to fell. Ways go in all eight directions, but not around the corner of something closed. Who has many places to choose from asks once for all of them: `paths.reach(from)` has the `cost` of every place, and the `way` to it. `Paths.new` makes a grid without a map.
+
 ### Transforms
 
 This game thinks in a room of 800 by 600, whatever the size of the window:
@@ -480,6 +505,36 @@ python3 -I pulse/tools/embed_assets.py pounce/assets pounce.embedded pounce/src/
 Only the list changes: `pulse.AssetBundle.open(pounce.embedded.ASSETS)`. A list may have both kinds, but what a file in the program names has to be in the list, as the tool has it. Run the tool again when a file changes; the tests of `examples/sprites` show how to check that. It takes files of up to 12 MB. They take a third more room in the program than on their own, most of which goes away when a web server compresses the module.
 
 **Both.** `examples/sprites` has a program and a browser module for each way. Its `package.blood` has no `entry`, since only that one could be a `main` that opens a window.
+
+### Tables
+
+What there is in a game, and its numbers, can be in `.table` files instead of in the program. `fields` say what each row has, so that an editor knows what to offer, and `rows` have it:
+
+```json
+{
+    "about": "What the smith sells.",
+    "fields": [
+        { "name": "sprite", "kind": "sprite" },
+        { "name": "damage", "kind": "number", "high": 20, "step": 1, "note": "of one blow" },
+        { "name": "cost", "kind": "amounts", "of": "metals.table" }
+    ],
+    "rows": [
+        { "name": "dagger", "damage": 3, "cost": { "iron": 1 } },
+        { "name": "halberd", "damage": 9, "cost": { "iron": 4, "gold": 1 } }
+    ]
+}
+```
+
+```blood
+@derive(std.Json)
+pub struct Weapon { name: str, sprite: str = "", damage: f32 = 0.0, cost: Map<str, u32> = Map.new() }
+
+pub struct Smithy { weapons: Vec<Weapon> }
+
+fn Smithy.new(mut assets: pulse.Assets) -> Smithy fails { pulse.Error } { Smithy { weapons: assets.table<Weapon>("weapons.table")? } }
+```
+
+Every row has a `name` of its own, and may leave out the rest. The kinds are `number`, `switch`, `text`, `sprite`, `sound`, `color`, `choice` with its `choices`, `one_of` for a row of another table, and `amounts` for how many of each. A name that the other table does not have is an error that says where it is, as is a field that `fields` do not know. The sprites, sounds and tables that rows name come with the table, so the list of assets needs only that. For a colour there is `pulse.Color.parse("#ff8000")`.
 
 ### Sprites
 
@@ -805,13 +860,25 @@ Everything on it has a `kind`, and may have a `name`. `hold` says what it holds 
 
 | `kind` | |
 |---|---|
-| `text` | `text`, `size`, `color`, `align`, and `outline` for one that is read over a picture |
+| `text` | `text`, `size`, `color`, `align`, and `outline` for one that is read over a picture. With a `w` its lines are no longer than that |
 | `button` | `text`, `w`, `h`. It may `open` a screen, go `back`, `quit` and `say` a word to the game. A `sprite` with its `play` and `scale` is before the text, or alone in the middle. `first` is chosen at the beginning, and `off` cannot be |
 | `slider` | `setting`, `w`, `h`, `value` at the beginning, `low`, `high`, and `step` for the arrow keys. A `sprite` may be its knob |
 | `switch` | `setting`, `w`, `h`, `value` |
 | `picture` | `sprite`, `play`, `scale` |
 | `panel` | Paper to put others on: `w`, `h` |
+| `list` | Rows that the game gives it, as many as there are: `w`, `h`, and `row` for how high each is. It scrolls with the wheel, a finger or the arrow keys |
 | `bar` | How full something is: `value`, `low`, `high`, `w`, `h`, `color`, `color_to`, and a `sprite` that moves along it |
+
+A list is empty until the game fills it, and it says which row was chosen:
+
+```blood
+fn trade(mut shop: pulse.Screens, wares: [(str, u32)]) -> Option<str> {
+    shop.set_rows("wares", [pulse.ListRow { name: w.0.clone(), text: w.0.clone(), value: "${w.1} gold" } for w in wares])
+    shop.picked("wares")
+}
+```
+
+A row can also have a `note` below its text, a `sprite` before it, and be `off`. Give the rows again whenever they change, or in every update: the list stays where it was scrolled to.
 
 #### The look of screens
 
@@ -1086,6 +1153,8 @@ They are smooth at any size, turned or zoomed too, and pairs of letters like AV 
 | `detail` | How many pixels the size of the font is in its texture: 96. Letters more than twice as large as that on the screen get slightly rounded corners, so a font for a very large title may want 200. More takes longer to load, and more memory |
 
 At 96, a font takes about a tenth of a second to load and 5 to 10 MB on the graphics device. [Google Fonts](https://fonts.google.com) has many that may come with a game. A font with PostScript outlines, `.otf`, cannot be read, nor one packed for web pages. There are no ligatures, and no scripts whose letters join or change places, like Arabic or Devanagari.
+
+`pulse.wrap_text(text, 300.0, 18.0)` breaks a text into lines of at most 300 points, between its words.
 
 ### Sound
 
@@ -1399,7 +1468,7 @@ python3 pulse/tools/share_game.py bat mac --sign "Developer ID Application: Your
 
 ### The games online
 
-Windfall, Tidelight and In Bloom are at <https://moomerman.github.io/pulse/>, to play in any browser with WebGPU, which on an iPhone is iOS 26 or later. The workflow `.github/workflows/site.yml` builds them and puts them there after every change of `main`. To add a game, link to it in `site/index.html` by the name of its folder in `examples/`. `sh tools/make_site.sh DIR` makes the same site on your machine.
+Windfall, Tidelight, In Bloom and Mossback are at <https://moomerman.github.io/pulse/>, to play in any browser with WebGPU, which on an iPhone is iOS 26 or later. The workflow `.github/workflows/site.yml` builds them and puts them there after every change of `main`. To add a game, link to it in `site/index.html` by the name of its folder in `examples/`. `sh tools/make_site.sh DIR` makes the same site on your machine.
 
 ### Random numbers
 
@@ -1850,6 +1919,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `examples/letters/` | The page of fonts, which are in `assets/` with their licences |
 | `examples/village/` | A scene with maps, and a game that finds in it what it needs |
 | `examples/windfall/` | A whole game: the rules of a day apart from pictures and keys, so that a test can play it |
+| `examples/mossback/` | A game whose things are all in tables: the rules apart from pictures and keys, and a player for the tests |
 | `examples/tidelight/` | A game in the dark: its rules go in fixed steps, and a test finds its way through them |
 | `pulse/src/hot/` | `pulse.hot`: a `pulse` game as a library that is loaded again after each build. `hot.blood` is the game's side, `instance.blood` the player's |
 | `wire/` | The messages between an editor and a player, and the shared memory for pictures |

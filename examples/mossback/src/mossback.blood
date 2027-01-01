@@ -1,0 +1,616 @@
+/// Mossback: five people live on the back of something large that walks to the sea. They eat, sleep and work as they see fit, and the player says what is built and
+/// felled, and who does what first.
+///
+/// What there is comes from the `.table` files in assets/ (tables.blood). colony.blood has the rules, mind.blood what people decide, draw.blood the pictures, and the
+/// `.screen` files the menus. This file is what goes on around a journey: it loads, saves, hears the player, and plays the sounds.
+namespace mossback
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [
+    .{ name: "back.scene" }, .{ name: "body.sprite" }, .{ name: "head.sprite" }, .{ name: "leg.sprite" }, .{ name: "tail.sprite" }, .{ name: "person.sprite" }, .{ name: "cloth.sprite" }, .{ name: "marks.sprite" }
+    .{ name: "items.table" }, .{ name: "needs.table" }, .{ name: "jobs.table" }, .{ name: "growths.table" }, .{ name: "plans.table" }, .{ name: "lands.table" }
+    .{ name: "happenings.table" }, .{ name: "people.table" }, .{ name: "rules.table" }
+    .{ name: "title.screen" }, .{ name: "play.screen" }, .{ name: "done.screen" }
+    .{ name: "snow.particles" }, .{ name: "leaves.particles" }, .{ name: "dust.particles" }, .{ name: "fireflies.particles" }, .{ name: "pollen.particles" }
+    .{ name: "smoke.particles" }, .{ name: "chips.particles" }, .{ name: "sparkle.particles" }
+    .{ name: "stored.sound" }, .{ name: "built.sound" }, .{ name: "good.sound" }, .{ name: "bad.sound" }, .{ name: "shake.sound" }, .{ name: "steer.sound" }, .{ name: "step.sound" }, .{ name: "arrived.sound" }
+    .{ name: "walk.song" }
+]
+
+/// What the speeds of the game are, beside a pause.
+const SPEEDS: [f32; 4] = [0.0, 1.0, 3.0, 8.0]
+/// How long something that was said stays, in seconds.
+const SAID_FOR: f64 = 6.0
+
+pub struct Mossback {
+    pub colony: Colony
+    back: Back
+    scene: pulse.Scene
+    pub screens: pulse.Screens
+    art: Art
+    sounds: Sounds
+    air: pulse.Particles
+    shine: pulse.Particles
+    font: pulse.Font
+    /// Which journey comes next.
+    seed: u64
+
+    // How the player looks at it.
+    /// The middle of the picture, and how large a point of the scene is.
+    look: pulse.Vec2
+    zoom: f32
+    /// Whether the window has been seen yet, for the first zoom.
+    seen: bool = false
+    speed: u64 = 1
+    chosen: Chosen = .Nothing
+    tool: Tool = .Look
+    /// Where the mouse is, in the window and in the scene, and where its button went down.
+    pointer: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    over: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pressed: Option<Press> = .None
+    /// The window, for what follows the pointer in the picture.
+    bounds: pulse.Rect = pulse.Rect { x: 0.0, y: 0.0, w: 960.0, h: 600.0 }
+    scale: f32 = 1.0
+    is_touch: bool = false
+
+    // What moves.
+    time: f64 = 0.0
+    /// How far the creature has walked, in points.
+    walked: f32 = 0.0
+    steps: u64 = 0
+    /// The land before, as long as it can still be seen.
+    left_land: str = ""
+    fade: f32 = 1.0
+    shaking: f32 = 0.0
+    said: Vec<Said> = []
+    floats: Vec<Float> = []
+    saved_at: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show, std.Json)
+enum Chosen { Nothing, Person(u64), Hut(u64), Growth(u64) }
+
+/// What the next press on the back does.
+@derive(Eq, Show)
+enum Tool { Look, Mark, Build { kind: str } }
+
+@derive(Copy)
+struct Press { from: pulse.Vec2, at: pulse.Vec2, look: pulse.Vec2, drags: bool = false }
+
+/// A line at the top, and a small one that rises from where something was brought.
+struct Said { text: str, good: bool, since: f64 }
+struct Float { text: str, at: pulse.Vec2, since: f64 }
+
+struct Sounds {
+    /// For each row of jobs.table.
+    jobs: Vec<Option<pulse.Sound>>
+    stored: pulse.Sound, built: pulse.Sound, good: pulse.Sound, bad: pulse.Sound, shake: pulse.Sound, steer: pulse.Sound, step: pulse.Sound, arrived: pulse.Sound, song: pulse.Sound
+}
+
+/// A new field needs a default, or a journey that was saved before it was there cannot be loaded.
+@derive(std.Json)
+struct Save {
+    colony: State = State {}
+    screens: pulse.ScreensState = pulse.ScreensState {}
+    look: pulse.Vec2 = pulse.Vec2 { x: 640.0, y: 384.0 }
+    zoom: f32 = 1.0
+    speed: u64 = 1
+    chosen: Chosen = .Nothing
+    walked: f32 = 0.0
+    time: f64 = 0.0
+}
+
+pub fn Mossback.new(mut assets: pulse.Assets, seed: u64) -> Mossback fails { pulse.Error } {
+    let scene = assets.scene("back.scene")?
+    let tables = Tables.new(assets)?
+    let back = read_back(scene, tables)?
+    // They are only on the map to be placed in the editor.
+    for g in back.growths { scene.edit_map("growths") { mut m => { let _ = m.set(g.1, "") } } }
+    scene.edit_map("growths") { mut m => { let _ = m.set(back.camp, "") } }
+    let jobs: Vec<Option<pulse.Sound>> = []
+    for j in tables.jobs { jobs.push(if j.sound == "" { .None } else { .Some(assets.sound(j.sound)?) }) }
+    let art = Art.new(mut assets, tables)?
+    let g = Mossback {
+        look: back.camp, zoom: 1.0, seed, art: move art, colony: Colony.new(move tables, back, seed), back: move back, scene: move scene
+        screens: assets.screens("title.screen")?, font: assets.font("Fredoka.ttf")?
+        air: assets.particles(["snow.particles", "leaves.particles", "dust.particles", "pollen.particles", "smoke.particles", "chips.particles"])?
+        shine: assets.particles(["fireflies.particles", "sparkle.particles"])?
+        sounds: Sounds {
+            jobs: move jobs, stored: assets.sound("stored.sound")?, built: assets.sound("built.sound")?, good: assets.sound("good.sound")?, bad: assets.sound("bad.sound")?
+            shake: assets.sound("shake.sound")?, steer: assets.sound("steer.sound")?, step: assets.sound("step.sound")?, arrived: assets.sound("arrived.sound")?, song: assets.song("walk.song")?
+        }
+    }
+    g.screens.need(["go on", "land", "when", "journey", "next", "mood", "steer", "info", "info title", "info text", "jobs", "take down", "mark", "plans", "jobs list", "jobs title", "verdict", "result", "star 1", "star 2", "star 3", "best"])?
+    g.write_down(assets.kept)
+    g
+}
+
+/// What the scene says of the back: the map `ground`, and where things grow and the camp is on the map `growths`.
+fn read_back(scene: pulse.Scene, t: Tables) -> Back fails { pulse.Error } {
+    let (.Some(ground), .Some(map)) = (scene.map("ground"), scene.map("growths")) else { fail pulse.Error { kind: .Asset, message: "back.scene needs the maps ground and growths" } }
+    let bare = ground.paths()
+    for y in 0..ground.rows() { for x in 0..ground.columns() {
+        let at = pulse.Vec2 { x: (x.to_f32() + 0.5) * PLACE, y: (y.to_f32() + 0.5) * PLACE }
+        if ground.tile(at) == "" { bare.close(at) }
+    } }
+    let growths: Vec<(str, pulse.Vec2)> = []
+    for kind in t.growths { for at in map.find(kind.name) { growths.push((kind.name.clone(), at)) } }
+    let camp = map.find("camp")
+    if camp.is_empty() { fail pulse.Error { kind: .Asset, message: "back.scene: the map growths has no camp" } }
+    Back { bare: move bare, growths: move growths, camp: camp[0] }
+}
+
+pub fn Mossback.save(g: Mossback) -> str { std.json.encode(g.all_of_it(g.screens.state())) }
+priv fn Mossback.all_of_it(g: Mossback, move screens: pulse.ScreensState) -> Save { Save { colony: g.colony.state.clone(), screens: move screens, look: g.look, zoom: g.zoom, speed: g.speed, chosen: g.chosen, walked: g.walked, time: g.time } }
+pub fn Mossback.load(mut g: Mossback, text: str) fails { std.json.Bad } {
+    let s = std.json.decode<Save>(text)?
+    g.resume(move s)
+}
+
+priv fn Mossback.resume(mut g: Mossback, move s: Save) {
+    let Save { colony, screens, look, zoom, speed, chosen, walked, time } = move s
+    g.colony.resume(move colony)
+    if !screens.open.is_empty() { g.screens.restore(screens) }
+    g.look = look
+    g.zoom = zoom
+    g.seen = true
+    g.speed = std.num.min(speed, 3)
+    g.chosen = chosen
+    g.walked = walked
+    g.time = time
+    g.fade = 1.0
+}
+
+/// What is kept of a journey until next time.
+const KEPT: str = "journey"
+
+priv fn Mossback.keep(mut g: Mossback, mut w: pulse.Window) {
+    g.saved_at = g.colony.state.days
+    if g.colony.is_over() { w.kept.remove(KEPT) } else { w.kept.set(KEPT, std.json.encode(g.all_of_it(pulse.ScreensState {}))) }
+}
+
+pub fn Mossback.update(mut g: Mossback, mut w: pulse.Window, dt: f32) {
+    g.screens.update(mut w)
+    g.bounds = w.bounds()
+    g.scale = w.scale()
+    g.is_touch = w.controls() == .Touch
+    if !g.seen {
+        g.seen = true
+        g.zoom = std.f32.max(std.f32.round(g.bounds.w / 1050.0 * 2.0), 1.0) / 2.0
+    }
+    g.obey(mut w)
+    let plays = g.screens.is_playing()
+    let speed = if plays { SPEEDS[g.speed] } else if g.screens.is_open("play") { 0.0 } else { 1.0 }
+    if g.screens.top() == "play" { g.hear(mut w, dt) } else {
+        g.pressed = .None
+        g.tool = .Look
+    }
+    // Behind the title it only walks.
+    if plays { g.colony.update(dt * speed) }
+    g.time += dt.to_f64() * std.f32.min(speed, 3.0).to_f64()
+    g.move_on(mut w, dt, speed)
+    g.take_news(mut w)
+    if plays && g.colony.is_over() && g.screens.top() == "play" {
+        let stars = g.colony.stars()
+        if stars.to_f64() > (w.kept.number("best") ?? 0.0) { w.kept.set_number("best", stars.to_f64()) }
+        g.keep(mut w)
+        g.screens.go("done")
+    }
+    if plays && (g.colony.state.days - g.saved_at > 0.25 || g.saved_at > g.colony.state.days) || w.lost_focus() && g.screens.is_open("play") { g.keep(mut w) }
+    g.write_down(w.kept)
+    w.sounds.music(g.sounds.song)
+}
+
+/// What the buttons and the keys of the screens say.
+priv fn Mossback.obey(mut g: Mossback, mut w: pulse.Window) {
+    if g.screens.said("begin") {
+        g.seed += 1
+        g.colony.begin(g.back, g.seed)
+        g.chosen = .Nothing
+        g.tool = .Look
+        g.speed = 1
+        g.look = g.back.camp
+        g.said.clear()
+        g.say("It is a mild morning, and the creature sets off.", true)
+        g.fade = 1.0
+        g.keep(mut w)
+    }
+    if g.screens.said("go on") { if w.kept.get(KEPT) is .Some(text) { g.load(text) catch { std.json.Bad { .. } => w.kept.remove(KEPT) } } }
+    if g.screens.said("leave") { g.keep(mut w) }
+    if g.screens.said("mark") { g.tool = if g.tool == .Mark { .Look } else { .Mark } }
+    for i in 0..4u64 { if g.screens.said("speed $i") { g.speed = i } }
+    if g.screens.said("steer") && g.colony.can_steer() {
+        g.colony.steer()
+        w.sounds.play(g.sounds.steer)
+        g.say("With a long groan, the creature turns towards the ${g.colony.state.next}.", true)
+    }
+    if g.screens.said("take down") { if g.chosen is .Hut(id) {
+        if g.colony.take_down(id) { g.chosen = .Nothing } else { g.say("It is the only store, and has to stay.", false) }
+    } }
+    if g.screens.picked("plans") is .Some(kind) {
+        g.tool = .Build { kind }
+        g.chosen = .Nothing
+        g.screens.back()
+    }
+    if g.screens.picked("jobs list") is .Some(job) { if g.chosen is .Person(i) { if i < g.colony.state.people.len() {
+        let now = g.colony.state.people[i].levels.lookup(job) ?? 0
+        g.colony.set_level(i, job, (now + 1) % 4)
+    } } }
+}
+
+priv fn Mossback.say(mut g: Mossback, text: str, good: bool) {
+    g.said.push(Said { text: text.clone(), good, since: g.time })
+    while g.said.len() > 3 { let _ = g.said.remove(0) catch { std.NotFound { .. } => break } }
+}
+
+fn Mossback.camera(g: Mossback) -> pulse.Camera {
+    // In whole pixels of the display, two for each of the pictures' at least.
+    let pixel = 2.0 * g.scale
+    let zoom = std.f32.max(std.f32.round(g.zoom * pixel), 1.0) / pixel
+    pulse.Camera { at: g.look, sight: .Some(.{ x: g.bounds.w / zoom, y: g.bounds.h / zoom }), within: .Some(WORLD), pixel: 2.0 }
+}
+
+/// Keys, the mouse and fingers, while nothing is open over the game.
+priv fn Mossback.hear(mut g: Mossback, mut w: pulse.Window, dt: f32) {
+    let view = g.camera().transform(w.bounds(), w.scale())
+    let .Some(back) = view.try_inverse() else { return }
+    let zoom = g.camera().zoom(w.bounds(), w.scale())
+    g.pointer = w.mouse.position()
+    g.over = back.transform_point(g.pointer)
+
+    if w.keys.pressed(.Escape) { if g.tool != .Look { g.tool = .Look } else if g.chosen != .Nothing { g.chosen = .Nothing } else { g.screens.go("pause") } }
+    if w.keys.pressed(.P) { g.screens.go("pause") }
+    if w.keys.pressed(.B) { g.screens.go("build") }
+    if w.keys.pressed(.M) { g.tool = if g.tool == .Mark { .Look } else { .Mark } }
+    if w.keys.pressed(.J) && (g.chosen is .Person(_)) { g.screens.go("jobs") }
+    if w.keys.pressed(.Space) { g.speed = if g.speed == 0 { 1 } else { 0 } }
+    if w.keys.pressed(.Digit1) { g.speed = 1 }
+    if w.keys.pressed(.Digit2) { g.speed = 2 }
+    if w.keys.pressed(.Digit3) { g.speed = 3 }
+    if w.keys.pressed(.Tab) { g.choose_next() }
+
+    let way = pulse.Vec2.ZERO
+    if w.keys.any_held([.Left, .A]) { way.x -= 1.0 }
+    if w.keys.any_held([.Right, .D]) { way.x += 1.0 }
+    if w.keys.any_held([.Up, .W]) { way.y -= 1.0 }
+    if w.keys.any_held([.Down, .S]) { way.y += 1.0 }
+    g.look = g.look.add(way.normalize_or_zero().scale(700.0 * dt / std.f32.max(zoom, 0.3)))
+
+    let turned = w.mouse.scroll().y
+    if turned != 0.0 && !g.screens.covers(g.pointer) { g.zoom_by(zoom, turned, g.pointer, back) }
+
+    // Two fingers move it and make it larger.
+    let fingers = [f for f in w.touches.all() if !f.ended]
+    if fingers.len() >= 2 {
+        g.pressed = .None
+        let (a, b) = (fingers[0], fingers[1])
+        let (a0, b0) = (a.at.sub(a.delta), b.at.sub(b.delta))
+        g.look = g.look.sub(a.delta.add(b.delta).scale(0.5 / zoom))
+        let before = a0.distance(b0)
+        if before > 10.0 { g.zoom = std.f32.clamp(g.zoom * a.at.distance(b.at) / before, LEAST_ZOOM, MOST_ZOOM) }
+        g.stay_near()
+        return
+    }
+
+    if w.mouse.pressed(.Right) { if g.tool != .Look { g.tool = .Look } else { g.chosen = .Nothing } }
+    if w.mouse.is_held(.Right) || w.mouse.is_held(.Middle) { g.look = g.look.sub(w.mouse.delta().scale(1.0 / zoom)) }
+
+    if w.mouse.pressed(.Left) {
+        if g.portrait_at(g.pointer) is .Some(i) {
+            if g.chosen == .Person(i) { g.look = g.colony.state.people[i].at }
+            g.chosen = .Person(i)
+        } else if !g.screens.covers(g.pointer) { g.pressed = .Some(Press { from: g.pointer, at: g.over, look: g.look }) }
+    }
+    if g.pressed is .Some(p) {
+        let moved = g.pointer.sub(p.from)
+        if moved.length() > 7.0 { g.pressed = .Some(Press { drags: true, ..p }) }
+        let drags = p.drags || moved.length() > 7.0
+        if g.tool == .Look && drags { g.look = p.look.sub(moved.scale(1.0 / zoom)) }
+        if w.mouse.released(.Left) || !w.mouse.is_held(.Left) {
+            g.pressed = .None
+            g.let_go(mut w, p, drags)
+        }
+    }
+    g.stay_near()
+}
+
+const LEAST_ZOOM: f32 = 0.35
+const MOST_ZOOM: f32 = 3.0
+
+/// Keeps the point under the pointer where it is.
+priv fn Mossback.zoom_by(mut g: Mossback, now: f32, turned: f32, at: pulse.Vec2, back: pulse.Transform) {
+    let least = 0.5 / g.scale
+    let to = std.f32.clamp(now + (if turned > 0.0 { 1.0 } else { -1.0 }) * std.f32.max(least, std.f32.round(now * 0.2 / least) * least), LEAST_ZOOM, MOST_ZOOM)
+    let under = back.transform_point(at)
+    let middle = pulse.Vec2 { x: g.bounds.w / 2.0, y: g.bounds.h / 2.0 }
+    g.zoom = to
+    g.look = under.sub(at.sub(middle).scale(1.0 / g.camera().zoom(g.bounds, g.scale)))
+}
+
+/// Where the camera can look, so that it does not lag behind when the player turns back.
+priv fn Mossback.stay_near(mut g: Mossback) {
+    let zoom = g.camera().zoom(g.bounds, g.scale)
+    let (w, h) = (std.f32.min(g.bounds.w / zoom, WORLD.w) / 2.0, std.f32.min(g.bounds.h / zoom, WORLD.h) / 2.0)
+    g.look = pulse.Vec2 { x: std.f32.clamp(g.look.x, WORLD.x + w, WORLD.x + WORLD.w - w), y: std.f32.clamp(g.look.y, WORLD.y + h, WORLD.y + WORLD.h - h) }
+}
+
+priv fn Mossback.choose_next(mut g: Mossback) {
+    let n = g.colony.state.people.len()
+    if n == 0 { return }
+    g.chosen = .Person(if g.chosen is .Person(i) { (i + 1) % n } else { 0 })
+}
+
+/// The button of the mouse, or a finger, comes up again on the back.
+priv fn Mossback.let_go(mut g: Mossback, mut w: pulse.Window, p: Press, drags: bool) {
+    match g.tool.clone() {
+        .Look => if !drags { g.chosen = g.thing_at(g.over) }
+        .Mark => {
+            let n = g.colony.mark(marked_area(p.at, g.over))
+            if n > 0 { w.sounds.play(g.sounds.stored) }
+            // A press beside everything ends it.
+            if n == 0 && !drags { g.tool = .Look }
+        }
+        .Build { kind } => {
+            let at = g.hut_place(kind)
+            if g.colony.plan_hut(kind, at) {
+                w.sounds.play(g.sounds.stored)
+                g.chosen = .Nothing
+                // Another one of the same, as long as Shift is held.
+                if !w.keys.any_held([.LeftShift, .RightShift]) { g.tool = .Look }
+            } else { w.sounds.play(g.sounds.bad, volume: 0.5) }
+        }
+    }
+}
+
+/// All places that are touched by the area between two points.
+fn marked_area(a: pulse.Vec2, b: pulse.Vec2) -> pulse.Rect {
+    let (low, high) = (middle_of(.{ x: std.f32.min(a.x, b.x), y: std.f32.min(a.y, b.y) }), middle_of(.{ x: std.f32.max(a.x, b.x), y: std.f32.max(a.y, b.y) }))
+    pulse.Rect { x: low.x - PLACE / 2.0, y: low.y - PLACE / 2.0, w: high.x - low.x + PLACE, h: high.y - low.y + PLACE }
+}
+
+/// The top left place of a hut with its middle under the pointer.
+fn Mossback.hut_place(g: Mossback, kind: str) -> pulse.Vec2 {
+    let half = (g.colony.size_of(kind).to_f32() - 1.0) * PLACE / 2.0
+    middle_of(g.over.sub(.{ x: half, y: half }))
+}
+
+/// Who or what is at a point of the back: people first.
+fn Mossback.thing_at(g: Mossback, at: pulse.Vec2) -> Chosen {
+    let s = g.colony.state
+    let best = Chosen.Nothing
+    let least = 26.0f32
+    for i in 0..s.people.len() {
+        let far = s.people[i].at.sub(.{ x: 0.0, y: 12.0 }).distance(at)
+        if far < least && s.people[i].inside == 0 {
+            least = far
+            best = .Person(i)
+        }
+    }
+    if best != .Nothing { return best }
+    for h in s.huts { if pulse.Rect.from_center(g.colony.center_of(h), g.colony.size_of(h.kind).to_f32() * PLACE, g.colony.size_of(h.kind).to_f32() * PLACE).contains(at) { return .Hut(h.id) } }
+    for i in 0..s.growths.len() { if !s.growths[i].gone && pulse.Rect.from_center(s.growths[i].at, PLACE, PLACE).contains(at) { return .Growth(i) } }
+    .Nothing
+}
+
+/// The creature walks, and the air moves.
+priv fn Mossback.move_on(mut g: Mossback, mut w: pulse.Window, dt: f32, speed: f32) {
+    let days = dt * speed
+    g.walked += days * 24.0 * (0.5 + g.colony.state.mood * 0.7)
+    // Each of its steps is felt.
+    let steps = (g.walked / STRIDE).to_u64()
+    if steps != g.steps && speed > 0.0 && speed < 4.0 { w.sounds.play(g.sounds.step, volume: 0.6) }
+    g.steps = steps
+    g.fade = std.f32.min(g.fade + dt * speed / 4.0, 1.0)
+    g.shaking = std.f32.max(g.shaking - dt, 0.0)
+    if speed <= 0.0 { return }
+    let slow = dt * std.f32.min(speed, 2.0)
+    let weather = if g.colony.tables.land(g.colony.state.land) is .Some(l) { l.weather.clone() } else { "" }
+    // A little more to the right and above, from where it comes.
+    let sky = pulse.Rect { x: WORLD.x, y: WORLD.y - 60.0, w: WORLD.w + 200.0, h: WORLD.h }
+    if weather == "fireflies" { if g.colony.is_night() { g.shine.pour("fireflies", sky, slow) } } else if weather != "" { g.air.pour(weather, sky, slow) }
+    for h in g.colony.state.huts { if g.colony.is_lit(h) { g.air.pour("smoke", pulse.Rect.from_center(g.colony.center_of(h).sub(.{ x: 0.0, y: 26.0 }), 8.0, 4.0), slow) } }
+    g.air.update(slow)
+    g.shine.update(slow)
+}
+
+/// How far the creature goes with one leg.
+const STRIDE: f32 = 46.0
+
+priv fn Mossback.take_news(mut g: Mossback, mut w: pulse.Window) {
+    let view = g.camera().transform(g.bounds, g.scale)
+    let many = g.speed == 3
+    for n in std.mem.take(mut g.colony.news) {
+        match n {
+            .Said { text, good } => {
+                g.say(text, good)
+                w.sounds.play(if good { g.sounds.good } else { g.sounds.bad })
+            }
+            .Worked { job, at } => {
+                // At the highest speed this would be a rattle.
+                if !many { for i in 0..g.colony.tables.jobs.len() { if g.colony.tables.jobs[i].name == job { if g.sounds.jobs[i] is .Some(sound) { w.sounds.play(sound, volume: g.loudness(view, at), pan: g.side(view, at)) } } } }
+                if job is "chop" | "dig" | "build" { g.air.burst("chips", at.sub(.{ x: 0.0, y: 14.0 })) }
+            }
+            .Stored { at, item, count } => {
+                g.floats.push(Float { text: "+$count $item", at: at.sub(.{ x: 0.0, y: 34.0 }), since: g.time })
+                if !many { w.sounds.play(g.sounds.stored, volume: g.loudness(view, at), pan: g.side(view, at)) }
+            }
+            .Built { at, kind } => {
+                g.say("The $kind is ready.", true)
+                g.shine.burst("sparkle", at)
+                w.sounds.play(g.sounds.built)
+            }
+            .Shook => {
+                g.shaking = 0.9
+                w.sounds.play(g.sounds.shake)
+            }
+            .Entered { land } => {
+                g.fade = 0.0
+                let about = if g.colony.tables.land(land) is .Some(l) { l.about.clone() } else { "" }
+                g.say("${capital(land)}: $about.", true)
+            }
+            .Arrived => {
+                g.fade = 0.0
+                w.sounds.play(g.sounds.arrived)
+            }
+        }
+    }
+    let time = g.time
+    g.floats.retain { f => time - f.since < 1.6 && f.since <= time }
+    g.said.retain { s => time - s.since < SAID_FOR && s.since <= time }
+    if g.fade >= 1.0 { g.left_land = g.colony.state.land.clone() }
+}
+
+priv fn Mossback.loudness(g: Mossback, view: pulse.Transform, at: pulse.Vec2) -> f32 {
+    let far = view.transform_point(at).sub(g.bounds.center()).length() / std.f32.max(g.bounds.w, 1.0)
+    std.f32.clamp(1.1 - far * 1.4, 0.05, 1.0)
+}
+priv fn Mossback.side(g: Mossback, view: pulse.Transform, at: pulse.Vec2) -> f32 { std.f32.clamp((view.transform_point(at).x / std.f32.max(g.bounds.w, 1.0) - 0.5) * 1.4, -0.8, 0.8) }
+
+// The screens.
+
+const LEVELS: [str; 4] = ["never", "first", "then", "last"]
+
+/// Puts all that changes on the screens.
+priv fn Mossback.write_down(mut g: Mossback, kept: pulse.Kept) {
+    let can_go_on = kept.get(KEPT) is .Some(_)
+    g.screens.edit("go on") { mut b => b.off = !can_go_on }
+    let best = (kept.number("best") ?? 0.0).to_u64()
+    g.screens.set_text("best", if best > 0 { "Best journey: $best of 3 stars" } else { "" })
+
+    let c = g.colony.state
+    let hour = g.colony.hour()
+    let (day, next, other, land) = (std.f64.floor(c.days).to_u64() + 1, c.next.clone(), c.other.clone(), c.land.clone())
+    let (way, mood) = (g.colony.progress(), c.mood)
+    g.screens.set_text("land", capital(land))
+    g.screens.set_text("when", "day $day, ${if hour < DAWN { "night" } else if hour < 0.42 { "morning" } else if hour < 0.6 { "noon" } else if hour < DUSK { "evening" } else { "night" }}")
+    g.screens.set_value("journey", way)
+    g.screens.set_value("mood", mood)
+    let left = ((1.0 - g.colony.state.way) / std.f32.max(g.colony.pace(), 0.01) * 24.0).to_u64()
+    let arrived = g.colony.state.arrived
+    g.screens.set_text("next", if arrived { "" } else if next == "" { "The sea in $left hours" } else { "${capital(next)} in $left hours" })
+    let can_steer = g.colony.can_steer()
+    g.screens.edit("steer") { mut b => {
+        b.hidden = !can_steer
+        b.text = "Steer to the $other instead"
+    } }
+    let (tool, speed) = (g.tool.clone(), g.speed)
+    g.screens.edit("mark") { mut b => b.color = if tool == .Mark { LIT } else { "" } }
+    for i in 0..4u64 { g.screens.edit("speed $i") { mut b => b.color = if i == speed { LIT } else { "" } } }
+    g.write_info()
+    if g.screens.top() == "build" { g.write_plans() }
+    if g.screens.top() == "jobs" { g.write_jobs() }
+    if g.screens.top() == "done" { g.write_end() }
+}
+
+const LIT: str = "#c8402e"
+
+/// The panel about what is chosen.
+priv fn Mossback.write_info(mut g: Mossback) {
+    let (title, text, jobs, down) = g.about_chosen()
+    let none = title == ""
+    for name in ["info", "info title", "info text"] { g.screens.edit(name) { mut t => t.hidden = none } }
+    g.screens.edit("jobs") { mut t => t.hidden = !jobs }
+    g.screens.edit("take down") { mut t => t.hidden = !down }
+    g.screens.set_text("info title", title)
+    g.screens.set_text("info text", text)
+}
+
+/// The title and the text about it, and whether it has jobs and can be taken down.
+fn Mossback.about_chosen(mut g: Mossback) -> (str, str, bool, bool) {
+    let c = g.colony
+    match g.chosen {
+        .Person(i) => if i < c.state.people.len() {
+            let s = c.state.people[i]
+            let p = if c.tables.person(s.name) is .Some(p) { "Good at: ${p.good}. Bad at: ${p.bad}." } else { "" }
+            let words: Vec<str> = []
+            for n in c.tables.needs { if c.need(i, n.name) <= 0.0 { words.push(n.empty_word.clone()) } else if c.need(i, n.name) < n.low { words.push(n.low_word.clone()) } }
+            let how = if words.is_empty() { "" } else { "\n${capital(std.text.join(words, ", "))}." }
+            if s.health < 0.995 { how = "$how Health: ${(s.health * 100.0).to_u64()} of 100." }
+            return (s.name.clone(), "${s.why}$how\n$p${if s.wears != "" { " Wears a ${s.wears}." } else { "" }}", true, false)
+        }
+        .Hut(id) => if c.find_hut(id) is .Some(k) {
+            let h = c.state.huts[k]
+            let .Some(p) = c.tables.plan(h.kind) else { return ("", "", false, false) }
+            let state = if !h.built {
+                let parts = ["${h.has.lookup(item) ?? 0} of $n $item" for (item, n) in p.cost.entries()]
+                "To be built: ${std.text.join(parts, ", ")}."
+            } else if p.burns != "" { if h.fuel > 0.0 { "Burns for another ${(h.fuel * 24.0).to_u64() + 1} hours." } else { "It is out. Somebody lights it when it gets cold." } } else if p.gives != "" {
+                if h.grown >= 1.0 { "Ripe." } else { "Grows: ${(h.grown * 100.0).to_u64()} of 100." }
+            } else if p.makes != "" {
+                "Makes ${p.makes} of ${std.text.join(["$n $item" for (item, n) in p.uses.entries()], " and ")}, until there are ${p.keeps}."
+            } else { "" }
+            let stores = 0u32
+            for x in c.state.huts { if x.built { if c.tables.plan(x.kind) is .Some(q) { if q.stores { stores += 1 } } } }
+            return (capital(h.kind), "${p.about}\n$state", false, !p.stores || !h.built || stores > 1)
+        }
+        .Growth(i) => if i < c.state.growths.len() {
+            let s = c.state.growths[i]
+            if let_go_of(s) { g.chosen = .Nothing } else if c.tables.growth(s.kind) is .Some(k) {
+                let state = if s.grown < 1.0 { "It grows back: ${(s.grown * 100.0).to_u64()} of 100." } else if k.asks { if s.marked { "It is marked, and somebody will come." } else { "Nobody touches it before you mark it." } } else { "Somebody will see to it." }
+                return (capital(s.kind), "${k.about}\nGives ${k.amount} ${k.gives}. $state", false, false)
+            }
+        }
+        .Nothing => {}
+    }
+    ("", "", false, false)
+}
+priv fn let_go_of(g: Growing) -> bool { g.gone }
+
+priv fn Mossback.write_plans(mut g: Mossback) {
+    let rows: Vec<pulse.ListRow> = []
+    for p in g.colony.tables.plans {
+        let cost = std.text.join(["$n $item" for (item, n) in p.cost.entries()], ", ")
+        rows.push(pulse.ListRow { name: p.name.clone(), text: capital(p.name), note: p.about.clone(), value: cost, sprite: g.art.sprite(p.sprite), play: if p.warms > 0.0 { "lit" } else { "" }, scale: if p.size > 1 { 1.0 } else { 1.5 } })
+    }
+    g.screens.set_rows("plans", rows)
+}
+
+priv fn Mossback.write_jobs(mut g: Mossback) {
+    let .Person(i) = g.chosen else { return }
+    if i >= g.colony.state.people.len() { return }
+    let s = g.colony.state.people[i].clone()
+    g.screens.set_text("jobs title", "What ${s.name} does")
+    let rows: Vec<pulse.ListRow> = []
+    for j in g.colony.tables.jobs {
+        let skill = if g.colony.tables.person(s.name) is .Some(p) { if p.good == j.name { " (good at it)" } else if p.bad == j.name { " (bad at it)" } else { "" } } else { "" }
+        rows.push(pulse.ListRow { name: j.name.clone(), text: "${capital(j.name)}$skill", note: j.about.clone(), value: LEVELS[std.num.min(s.levels.lookup(j.name) ?? 0, 3).to_u64()].clone() })
+    }
+    g.screens.set_rows("jobs list", rows)
+}
+
+priv fn Mossback.write_end(mut g: Mossback) {
+    let c = g.colony.state
+    let (stars, arrived, here, gone) = (g.colony.stars(), c.arrived, c.people.len(), c.gone.len())
+    let days = std.f64.floor(c.days).to_u64() + 1
+    let glad = c.mood >= 0.65
+    g.screens.set_text("verdict", if arrived { "The sea!" } else { "Nobody is left" })
+    g.screens.set_text("result", if arrived {
+        "It took $days days. ${if gone == 0 { "All $here are still here" } else { "$here of ${here + gone} are still here" }}, and the creature is ${if glad { "glad" } else { "not in the best of moods" }}."
+    } else { "The creature walks on alone. Fires and tents before the first night, and stew, would have kept them." })
+    for i in 1..4u32 { g.screens.edit("star $i") { mut p => p.play = if stars >= i { "won" } else { "missed" } } }
+}
+
+/// Whether a hut like this stands or is going to be built.
+priv fn Mossback.has_any(g: Mossback, is: |Plan| -> bool) -> bool {
+    for h in g.colony.state.huts { if g.colony.tables.plan(h.kind) is .Some(p) { if is(p) { return true } } }
+    false
+}
+
+/// What somebody who has not played before could do next. `""` if they seem to know.
+fn Mossback.hint(g: Mossback) -> str {
+    let c = g.colony
+    match g.tool {
+        .Mark => return "Drag over trees and rocks. Once more takes the marks away."
+        .Build { .. } => return "Put it on free moss. ${if g.is_touch { "Mark ends this." } else { "Escape ends this." }}"
+        .Look => {}
+    }
+    if c.state.marked == 0 { return "Trees give wood, and rocks give stone. Press Mark, and drag over some." }
+    if !g.has_any({ p => p.warms > 0.0 }) { return "Nights are cold. Build a fire near the store." }
+    if !g.has_any({ p => p.beds > 0 }) { return "Nobody sleeps well on moss. Build a tent." }
+    if !g.has_any({ p => p.makes == "stew" }) { return "Berries go further as stew. Build a pot." }
+    let itches = 0u32
+    for s in c.state.growths { if !s.gone { if c.tables.growth(s.kind) is .Some(k) { if k.itches > 0.0 { itches += 1 } } } }
+    if itches > 5 { return "$itches barnacles itch. Choose somebody, and put grooming first in their jobs." }
+    if c.tables.land(c.state.next) is .Some(l) { if l.cold > 0.8 && !g.has_any({ p => p.makes == "coat" }) { return "Bitter cold is ahead. Build a loom for coats, or steer away." } }
+    ""
+}

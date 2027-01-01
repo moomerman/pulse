@@ -1,0 +1,16 @@
+{
+    "about": "What everybody needs, each from 0 to 1.",
+    "fields": [
+        { "name": "low_word", "kind": "text", "note": "who has little of it is ..." },
+        { "name": "empty_word", "kind": "text", "note": "who has none is ..." },
+        { "name": "falls", "kind": "number", "high": 3, "note": "how much of it a day takes" },
+        { "name": "low", "kind": "number", "note": "below this they look after it, before any work" },
+        { "name": "hurts", "kind": "number", "high": 2, "note": "how much health a day without it takes" },
+        { "name": "color", "kind": "color" }
+    ],
+    "rows": [
+        { "name": "food", "low_word": "hungry", "empty_word": "starving", "falls": 1.05, "low": 0.35, "hurts": 0.7, "color": "#e8a33d" },
+        { "name": "rest", "low_word": "tired", "empty_word": "worn out", "falls": 0.95, "low": 0.2, "hurts": 0.35, "color": "#7fa7e0" },
+        { "name": "warmth", "low_word": "cold", "empty_word": "freezing", "falls": 1.0, "low": 0.35, "hurts": 0.9, "color": "#e2603f" }
+    ]
+}

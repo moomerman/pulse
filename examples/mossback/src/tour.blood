@@ -1,0 +1,71 @@
+/// A whole journey, for pictures of it: see `pulse.debug.Tour`. The first fire is built by hand, and the steward sees to the rest.
+namespace mossback.tour
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        try {
+            travel()?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("mossback: $e")
+            1
+        } }
+    }
+}
+
+fn travel() needs { std.sys.Fs, std.sys.Env, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let t = pulse.debug.Tour.open({ mut a => mossback.Mossback.new(mut a, 1)? }, mossback.ASSETS, .{ folder: "examples/mossback/assets", width: 1120.0, height: 700.0 })?
+    t.run(2, mossback.Mossback.update)
+    t.take("title")?
+    t.h.tap(.Down)
+    t.run(2, mossback.Mossback.update)
+    t.h.tap(.Enter)
+    t.run(40, mossback.Mossback.update)
+    t.take("how it goes")?
+    t.h.tap(.Enter)
+    t.run(40, mossback.Mossback.update)
+    t.need(t.h.game.screens.top() == "play", "the journey begins")?
+    t.take("the first morning")?
+
+    t.h.tap(.B)
+    t.run(20, mossback.Mossback.update)
+    t.h.tap(.Down)
+    t.run(2, mossback.Mossback.update)
+    t.take("what can be built")?
+    t.h.tap(.Enter)
+    t.run(20, mossback.Mossback.update)
+    let .Some(at) = t.h.game.colony.room_for("fire") else { fail pulse.Error { kind: .Asset, message: "there is no room for a fire" } }
+    let p = mossback.seen(t.h, at)
+    mossback.drag(mut t.h, p, p)
+    t.need(t.h.game.colony.state.huts.len() == 2 && t.h.game.colony.state.huts[1].kind == "fire", "a fire is planned")?
+
+    let steward = mossback.Steward { planned: 1 }
+    t.h.tap(.Digit3)
+    let shots: [(f64, str); 5] = [(0.6, "the first afternoon"), (0.95, "the first night"), (2.5, "the third day"), (4.9, "a camp at night"), (7.5, "the eighth day")]
+    for (day, name) in shots {
+        while t.h.game.colony.state.days < day && !t.h.game.colony.is_over() {
+            steward.update(mut t.h.game.colony)
+            t.step(mossback.Mossback.update)
+        }
+        t.take(name)?
+    }
+    t.h.tap(.Tab)
+    t.run(2, mossback.Mossback.update)
+    t.h.tap(.J)
+    t.run(20, mossback.Mossback.update)
+    t.take("who does what")?
+    t.h.tap(.Escape)
+    t.run(20, mossback.Mossback.update)
+    t.h.resize(844.0, 390.0)
+    t.run(2, mossback.Mossback.update)
+    t.take("on a phone")?
+    t.h.resize(1120.0, 700.0)
+    while !t.h.game.colony.is_over() && t.h.game.colony.state.days < 20.0 {
+        steward.update(mut t.h.game.colony)
+        t.step(mossback.Mossback.update)
+    }
+    t.run(60, mossback.Mossback.update)
+    t.need(t.h.game.colony.state.arrived, "they come to the sea")?
+    t.take("the sea")?
+    t.finish()?
+}

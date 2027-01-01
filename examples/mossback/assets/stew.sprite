@@ -1,0 +1,8 @@
+{
+    "image": "stew.png",
+    "width": 14,
+    "height": 14,
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

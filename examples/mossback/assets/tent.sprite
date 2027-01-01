@@ -1,0 +1,9 @@
+{
+    "image": "tent.png",
+    "width": 36,
+    "height": 40,
+    "hold": { "x": 18, "y": 23 },
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

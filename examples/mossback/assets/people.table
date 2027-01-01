@@ -1,0 +1,16 @@
+{
+    "about": "Who lives on the back.",
+    "fields": [
+        { "name": "color", "kind": "color" },
+        { "name": "good", "kind": "one_of", "of": "jobs.table", "note": "does it far faster" },
+        { "name": "bad", "kind": "one_of", "of": "jobs.table", "note": "does it slowly, and last" },
+        { "name": "about", "kind": "text" }
+    ],
+    "rows": [
+        { "name": "Ada", "color": "#d9534a", "good": "build", "bad": "cook", "about": "Has built three bridges, and eaten alone." },
+        { "name": "Bo", "color": "#4f8fd6", "good": "chop", "bad": "sew", "about": "Talks to trees before felling them." },
+        { "name": "Cleo", "color": "#e6b43c", "good": "cook", "bad": "dig", "about": "Can make stew of anything, and has." },
+        { "name": "Dov", "color": "#7a5cc0", "good": "groom", "bad": "build", "about": "Was here first. The creature knows their step." },
+        { "name": "Esme", "color": "#46a86a", "good": "gather", "bad": "chop", "about": "Eats one berry for every three." }
+    ]
+}

@@ -1,0 +1,27 @@
+{
+    "plays": true,
+    "area": { "x": 940, "y": 560 },
+    "grow": 1.6,
+    "things": [
+        { "kind": "panel", "hold": "top_right", "at": { "x": -14, "y": 14 }, "w": 252, "h": 126 },
+        { "kind": "text", "name": "land", "text": "", "hold": "top_right", "at": { "x": -252, "y": 24 }, "size": 23, "align": "left" },
+        { "kind": "text", "name": "when", "text": "", "hold": "top_right", "at": { "x": -28, "y": 26 }, "size": 18 },
+        { "kind": "bar", "name": "journey", "hold": "top_right", "at": { "x": -32, "y": 64 }, "w": 212, "h": 9, "color": "#8fbf6a", "color_to": "#4b93b8", "sprite": "mossback.sprite", "scale": 1.5 },
+        { "kind": "text", "name": "next", "text": "", "hold": "top_right", "at": { "x": -252, "y": 84 }, "size": 16, "align": "left" },
+        { "kind": "text", "text": "Mood", "hold": "top_right", "at": { "x": -252, "y": 111 }, "size": 16, "align": "left" },
+        { "kind": "bar", "name": "mood", "hold": "top_right", "at": { "x": -32, "y": 114 }, "w": 160, "h": 10, "color": "#e2603f", "color_to": "#8fbf6a" },
+        { "kind": "button", "name": "steer", "text": "Steer", "hold": "top_right", "at": { "x": -14, "y": 152 }, "w": 252, "h": 38, "size": 19, "say": "steer", "hidden": true },
+        { "kind": "panel", "name": "info", "hold": "top_left", "at": { "x": 14, "y": 314 }, "w": 300, "h": 200, "hidden": true },
+        { "kind": "text", "name": "info title", "text": "", "hold": "top_left", "at": { "x": 30, "y": 326 }, "size": 24, "hidden": true, "align": "left" },
+        { "kind": "text", "name": "info text", "text": "", "hold": "top_left", "at": { "x": 30, "y": 358 }, "size": 16, "w": 272, "hidden": true, "align": "left" },
+        { "kind": "button", "name": "jobs", "text": "Jobs", "hold": "top_left", "at": { "x": 28, "y": 462 }, "w": 130, "h": 38, "size": 20, "open": "jobs", "hidden": true },
+        { "kind": "button", "name": "take down", "text": "Take down", "hold": "top_left", "at": { "x": 28, "y": 462 }, "w": 130, "h": 38, "size": 20, "say": "take down", "hidden": true },
+        { "kind": "button", "name": "build", "text": "Build", "hold": "bottom_right", "at": { "x": -402, "y": -14 }, "w": 110, "h": 44, "size": 23, "open": "build" },
+        { "kind": "button", "name": "mark", "text": "Mark", "hold": "bottom_right", "at": { "x": -286, "y": -14 }, "w": 110, "h": 44, "size": 23, "say": "mark" },
+        { "kind": "button", "name": "speed 0", "text": "II", "hold": "bottom_right", "at": { "x": -242, "y": -14 }, "w": 40, "h": 44, "size": 20, "say": "speed 0" },
+        { "kind": "button", "name": "speed 1", "text": "1", "hold": "bottom_right", "at": { "x": -198, "y": -14 }, "w": 40, "h": 44, "size": 20, "say": "speed 1" },
+        { "kind": "button", "name": "speed 2", "text": "2", "hold": "bottom_right", "at": { "x": -154, "y": -14 }, "w": 40, "h": 44, "size": 20, "say": "speed 2" },
+        { "kind": "button", "name": "speed 3", "text": "3", "hold": "bottom_right", "at": { "x": -110, "y": -14 }, "w": 40, "h": 44, "size": 20, "say": "speed 3" },
+        { "kind": "button", "name": "menu", "text": "Menu", "hold": "bottom_right", "at": { "x": -14, "y": -14 }, "w": 90, "h": 44, "size": 21, "open": "pause" }
+    ]
+}

@@ -1,0 +1,10 @@
+{
+    "image": "pot.png",
+    "width": 20,
+    "height": 24,
+    "hold": { "x": 10, "y": 16 },
+    "animations": [
+        { "name": "still", "frames": [0] },
+        { "name": "busy", "frames": [1] }
+    ]
+}

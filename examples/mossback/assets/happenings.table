@@ -1,0 +1,24 @@
+{
+    "about": "What may happen on the way.",
+    "fields": [
+        { "name": "text", "kind": "text" },
+        { "name": "land", "kind": "one_of", "of": "lands.table", "note": "only there, or anywhere" },
+        { "name": "gives", "kind": "amounts", "of": "items.table" },
+        { "name": "barnacles", "kind": "number", "high": 10, "step": 1 },
+        { "name": "cheers", "kind": "number", "low": -1, "note": "the creature, or the other way below 0" },
+        { "name": "chance", "kind": "number", "high": 3, "note": "against the others" }
+    ],
+    "rows": [
+        { "name": "pedlars", "text": "Pedlars on stilts hand up a bundle of wood.", "gives": { "wood": 6 } },
+        { "name": "village", "text": "A village throws bread and berries up to you.", "land": "meadow", "gives": { "berries": 8 }, "chance": 1.5 },
+        { "name": "low branches", "text": "The creature brushes through the trees. Branches everywhere!", "land": "forest", "gives": { "wood": 10 }, "chance": 2 },
+        { "name": "wild fruit", "text": "Ripe fruit hangs at just the right height.", "land": "forest", "gives": { "berries": 7 }, "chance": 1.5 },
+        { "name": "swarm", "text": "A swarm of barnacles comes out of the reeds.", "land": "marsh", "barnacles": 4, "chance": 2 },
+        { "name": "ruins", "text": "It wades through old walls, and stones roll up its side.", "gives": { "stone": 6 }, "chance": 0.8 },
+        { "name": "salt lick", "text": "The creature has found salt. It hums.", "cheers": 0.15 },
+        { "name": "thistle", "text": "The creature has stepped on a thistle.", "cheers": -0.12, "chance": 0.8 },
+        { "name": "oasis", "text": "It drinks for an hour, and is pleased with itself.", "land": "dunes", "cheers": 0.2, "chance": 1.5 },
+        { "name": "caravan", "text": "A caravan trades news for a coat.", "land": "dunes", "gives": { "coat": 1 } },
+        { "name": "old camp", "text": "Somebody camped here. They have left wood behind.", "land": "frost", "gives": { "wood": 8 }, "chance": 2 }
+    ]
+}

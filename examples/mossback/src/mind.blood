@@ -1,0 +1,458 @@
+/// What everybody decides to do, and how they do it: first what they need, then the first job on their list for which there is something to do, at the
+/// nearest place. Each decision leaves a sentence that says why, which the player can read.
+namespace mossback
+
+/// Who has less than this part of what makes them look after a need leaves everything for it.
+const URGENT: f32 = 0.45
+/// Seconds from one blow to the next.
+const BLOW: f32 = 0.55
+
+priv fn Colony.skill(c: Colony, who: str, job: str) -> f32 {
+    let .Some(p) = c.tables.person(who) else { return 1.0 }
+    if job == "" { 1.0 } else if p.good == job { c.tables.rules.good } else if p.bad == job { c.tables.rules.bad } else { 1.0 }
+}
+
+/// Moves somebody on by a step: they walk, or work, or decide what comes next.
+fn Colony.act(mut c: Colony, i: u64, dt: f32) {
+    c.state.people[i].moves = false
+    let .Some(t) = c.state.people[i].task.clone() else {
+        c.decide(i)
+        return
+    }
+    if t.job != "" && c.is_urgent(i) {
+        c.state.people[i].way.clear()
+        c.state.people[i].task = .None
+        c.decide(i)
+        return
+    }
+    if c.walk(i, dt) { return }
+    match t.step {
+        .Fetch => c.fetch(i, t)
+        .Go => c.arrive(i, t)
+        .Do => c.work(i, move t, dt)
+    }
+}
+
+/// Whether they should leave their work for what they need, and can do something about it.
+priv fn Colony.is_urgent(c: Colony, i: u64) -> bool {
+    for n in c.tables.needs {
+        if c.need(i, n.name) >= n.low * URGENT { continue }
+        match n.name {
+            "food" => if c.best_food() != "" { return true }
+            "warmth" => { for h in c.state.huts { if c.is_lit(h) { return true } } }
+            _ => return true
+        }
+    }
+    false
+}
+
+/// True if they are still on their way.
+priv fn Colony.walk(mut c: Colony, i: u64, dt: f32) -> bool {
+    if c.state.people[i].way.is_empty() { return false }
+    let left = c.tables.rules.walk * PLACE * dt
+    let (at, way) = (c.state.people[i].at, std.mem.take(mut c.state.people[i].way))
+    c.state.people[i].inside = 0
+    c.state.people[i].asleep = false
+    c.state.people[i].moves = true
+    let done = 0u64
+    while left > 0.0 && done < way.len() {
+        let to = way[done].sub(at)
+        let far = to.length()
+        if far > 0.5 { c.face(i, to) }
+        if far <= left {
+            at = way[done]
+            done += 1
+            left -= far
+        } else {
+            at = at.add(to.scale(left / far))
+            left = 0.0
+        }
+    }
+    c.state.people[i].at = at
+    c.state.people[i].way = way[done..way.len()].to_vec()
+    true
+}
+
+priv fn Colony.face(mut c: Colony, i: u64, to: pulse.Vec2) {
+    if std.f32.abs(to.x) > 1.0 { c.state.people[i].goes_left = to.x < 0.0 }
+    c.state.people[i].faces = if std.f32.abs(to.x) >= std.f32.abs(to.y) { "side" } else if to.y < 0.0 { "up" } else { "down" }
+}
+
+// Ways.
+
+/// The place of a hut that is nearest, with what it costs to get beside it, or into it if one can stand there.
+priv fn Colony.nearest_part(c: Colony, r: pulse.Reach, h: Hut) -> Option<(pulse.Vec2, f32)> {
+    let best: Option<(pulse.Vec2, f32)> = .None
+    for at in places_of(h.at, c.size_of(h.kind)) { if r.cost_beside(at) is .Some(cost) { if best is .None || cost < (best ?? (at, 0.0)).1 { best = .Some((at, cost)) } } }
+    best
+}
+
+priv fn Colony.nearest_store(c: Colony, r: pulse.Reach) -> Option<pulse.Vec2> {
+    let best: Option<(pulse.Vec2, f32)> = .None
+    for h in c.state.huts { if h.built { if c.tables.plan(h.kind) is .Some(p) { if p.stores { if c.nearest_part(r, h) is .Some(x) { if best is .None || x.1 < (best ?? x).1 { best = .Some(x) } } } } } }
+    let (at, _) = best?
+    .Some(at)
+}
+
+/// Sends somebody on their way. False if nothing leads there.
+priv fn Colony.send(mut c: Colony, i: u64, r: pulse.Reach, to: pulse.Vec2) -> bool {
+    let .Some(way) = r.way(to, beside: true) else { return false }
+    c.state.people[i].way = move way
+    true
+}
+
+/// Gives somebody something to do, and sends them on their way: to the store first if they have to fetch something.
+priv fn Colony.start(mut c: Colony, i: u64, r: pulse.Reach, move t: Task, to: pulse.Vec2, why: str) -> bool {
+    let first: Option<pulse.Vec2> = if t.step == .Fetch { c.nearest_store(r) } else { .Some(to) }
+    let .Some(first) = first else { return false }
+    if !c.send(i, r, first) { return false }
+    c.state.people[i].task = .Some(move t)
+    c.state.people[i].why = why.clone()
+    true
+}
+
+// Deciding.
+
+priv fn Colony.decide(mut c: Colony, i: u64) {
+    c.state.people[i].asleep = false
+    let r = c.paths.reach(c.state.people[i].at)
+    // What they have the least of comes first, measured by when they look after it.
+    let wants: Vec<(f32, str)> = []
+    for n in c.tables.needs { if n.low > 0.0 && c.need(i, n.name) < n.low { wants.push((c.need(i, n.name) / n.low, n.name.clone())) } }
+    wants.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    for (_, name) in wants { if c.look_after(i, r, name) { return } }
+    if c.is_night() && c.need(i, "rest") < 0.8 && c.sleep(i, r, "It is night.") { return }
+    if !c.state.people[i].carries.is_empty() {
+        if c.start(i, r, Task { deed: .Carry, step: .Go }, c.nearest_store(r) ?? c.state.people[i].at, "Bringing things to the store.") { return }
+    }
+    if c.state.people[i].wears == "" { for k in 0..c.tables.items.len() {
+        let item = c.tables.items[k].name.clone()
+        if c.tables.items[k].warms > 0.0 && c.stock(item) > c.taken_of(item) && c.start(i, r, Task { deed: .Wear, item: item.clone(), step: .Fetch }, c.state.people[i].at, "Getting a $item to wear.") { return }
+    } }
+    for level in 1..4u32 { for k in 0..c.tables.jobs.len() {
+        let job = c.tables.jobs[k].name.clone()
+        if (c.state.people[i].levels.lookup(job) ?? 0) == level && c.find_work(i, r, job, level) { return }
+    } }
+    c.idle(i, r)
+}
+
+/// How many are on their way to take one of this item from the store.
+priv fn Colony.taken_of(c: Colony, item: str) -> u32 {
+    let n = 0u32
+    for s in c.state.people { if s.task is .Some(t) { if t.step == .Fetch && t.item == item && t.deed == .Wear { n += 1 } } }
+    n
+}
+
+priv fn Colony.best_food(c: Colony) -> str {
+    let best = ""
+    let most = 0.0f32
+    for k in c.tables.items { if k.food > most && c.stock(k.name) > 0 {
+        most = k.food
+        best = k.name.clone()
+    } }
+    best
+}
+
+priv fn Colony.look_after(mut c: Colony, i: u64, r: pulse.Reach, need: str) -> bool {
+    let word = if c.tables.need(need) is .Some(n) { capital(if c.need(i, need) <= 0.0 { n.empty_word } else { n.low_word }) } else { "" }
+    match need {
+        "food" => {
+            let food = c.best_food()
+            if food != "" { return c.start(i, r, Task { deed: .Eat, item: food.clone(), step: .Fetch }, c.state.people[i].at, "$word, so getting some $food.") }
+            // Whatever can be eaten and is ripe.
+            for job in [j.name.clone() for j in c.tables.jobs] { if c.gives_food(job) && c.find_work(i, r, job, 0) {
+                c.state.people[i].why = "$word, and there is nothing in the store."
+                return true
+            } }
+            false
+        }
+        "rest" => c.sleep(i, r, "$word.")
+        "warmth" => {
+            let best: Option<(pulse.Vec2, f32, u64)> = .None
+            for h in c.state.huts { if c.is_lit(h) { if c.nearest_part(r, h) is .Some(x) { if best is .None || x.1 < (best ?? (x.0, 0.0, 0)).1 { best = .Some((x.0, x.1, h.id)) } } } }
+            if best is .Some(b) { return c.start(i, r, Task { deed: .Warm, of: b.2 }, b.0, "$word, so warming up at the fire.") }
+            if c.find_work(i, r, "stoke", 0) {
+                c.state.people[i].why = "$word, so lighting a fire."
+                return true
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+priv fn Colony.gives_food(c: Colony, job: str) -> bool {
+    for g in c.tables.growths { if g.job == job { if c.tables.item(g.gives) is .Some(k) { if k.food > 0.0 { return true } } } }
+    false
+}
+
+priv fn Colony.sleep(mut c: Colony, i: u64, r: pulse.Reach, why: str) -> bool {
+    let best: Option<(pulse.Vec2, f32, u64)> = .None
+    for h in c.state.huts {
+        let .Some(p) = c.tables.plan(h.kind) else { continue }
+        if !h.built || p.beds == 0 { continue }
+        let sleepers = 0u32
+        for s in c.state.people { if s.task is .Some(t) { if t.deed == .Sleep && t.of == h.id { sleepers += 1 } } }
+        if sleepers >= p.beds { continue }
+        if c.nearest_part(r, h) is .Some(x) { if best is .None || x.1 < (best ?? (x.0, 0.0, 0)).1 { best = .Some((x.0, x.1, h.id)) } }
+    }
+    if best is .Some(b) { return c.start(i, r, Task { deed: .Sleep, of: b.2 }, b.0, "$why Sleeping in a bed.") }
+    // By a fire, or else where they are.
+    for h in c.state.huts { if c.is_lit(h) && (c.nearest_part(r, h) is .Some(x)) { return c.start(i, r, Task { deed: .Sleep }, x.0, "$why There is no free bed, so sleeping by the fire.") } }
+    c.state.people[i].task = .Some(Task { deed: .Sleep })
+    c.state.people[i].why = "$why There is no free bed, so sleeping on the moss."
+    true
+}
+
+/// Whether nobody else does the same with the same.
+priv fn Colony.is_free(c: Colony, deed: Deed, of: u64) -> bool {
+    for s in c.state.people { if s.task is .Some(t) { if t.deed == deed && t.of == of { return false } } }
+    true
+}
+
+/// What a site still needs, which the store has: the item and how many.
+priv fn Colony.missing(c: Colony, h: Hut) -> (Option<(str, u32)>, bool) {
+    let .Some(p) = c.tables.plan(h.kind) else { return (.None, false) }
+    let all = true
+    for (item, n) in p.cost.entries() {
+        let has = h.has.lookup(item) ?? 0
+        if has >= n { continue }
+        all = false
+        if c.stock(item) > 0 { return (.Some((item.clone(), n - has)), false) }
+    }
+    (.None, all)
+}
+
+/// The nearest place with something to do in this job. `level` is how the list of who asks has it, or 0 if that does not matter.
+priv fn Colony.find_work(mut c: Colony, i: u64, r: pulse.Reach, job: str, level: u32) -> bool {
+    let best: Option<(pulse.Vec2, f32, Task)> = .None
+    let rules = c.tables.rules
+    for k in 0..c.state.growths.len() {
+        let g = c.state.growths[k]
+        if g.gone || g.grown < 1.0 { continue }
+        let .Some(kind) = c.tables.growth(g.kind) else { continue }
+        if kind.job != job || (kind.asks && !g.marked) || (!kind.asks && kind.itches <= 0.0 && c.stock(kind.gives) >= rules.enough.to_u32()) { continue }
+        let .Some(cost) = r.cost_beside(g.at) else { continue }
+        if (if best is .Some(b) { cost >= b.1 } else { false }) || !c.is_free(.Gather, k) { continue }
+        best = .Some((g.at, cost, Task { deed: .Gather, of: k, job: job.clone(), left: kind.seconds }))
+    }
+    for h in c.state.huts {
+        let .Some(p) = c.tables.plan(h.kind) else { continue }
+        let t: Option<Task> = .None
+        if !h.built {
+            if job == "build" {
+                let (item, all) = c.missing(h)
+                if all { t = .Some(Task { deed: .Build, of: h.id, job: job.clone(), left: std.f32.max(p.seconds - h.done, 0.0) }) } else if item is .Some(x) {
+                    t = .Some(Task { deed: .Build, of: h.id, job: job.clone(), item: x.0.clone(), step: .Fetch, left: std.f32.max(p.seconds - h.done, 0.0) })
+                }
+            }
+        } else if job == "stoke" {
+            // Not before it is cold, or about to be.
+            let soon = c.cold() > 0.2 || c.hour() > DUSK - 0.06 || level == 0
+            if p.burns != "" && soon && h.fuel < p.lasts * 0.5 && c.stock(p.burns) > 0 { t = .Some(Task { deed: .Stoke, of: h.id, job: job.clone(), item: p.burns.clone(), step: .Fetch, left: 1.0 }) }
+        } else if p.job == job {
+            if c.is_ripe(h) && c.stock(p.gives) < rules.enough.to_u32() { t = .Some(Task { deed: .Harvest, of: h.id, job: job.clone(), left: 2.0 }) } else if p.makes != "" && c.stock(p.makes) < p.keeps {
+                let all = true
+                for (item, n) in p.uses.entries() { all = all && c.stock(item) >= n }
+                if all { t = .Some(Task { deed: .Make, of: h.id, job: job.clone(), step: .Fetch, left: p.makes_seconds }) }
+            }
+        }
+        let .Some(t) = t else { continue }
+        let .Some(x) = c.nearest_part(r, h) else { continue }
+        if (if best is .Some(b) { x.1 >= b.1 } else { false }) || !c.is_free(t.deed, h.id) { continue }
+        best = .Some((x.0, x.1, move t))
+    }
+    let .Some(b) = best else { return false }
+    let doing = if c.tables.job(job) is .Some(j) { capital(j.doing) } else { "" }
+    let reason = match level { 1 => "That comes first for them.", 2 => "Nothing that comes first needs doing.", 3 => "All that comes before it is done.", _ => "" }
+    c.start(i, r, b.2.clone(), b.0, "$doing. $reason")
+}
+
+fn capital(text: str) -> str { if text == "" { "" } else { "${std.text.ascii_upper_str(text[0..1].clone())}${text[1..text.len()].clone()}" } }
+
+/// Strolls about.
+priv fn Colony.idle(mut c: Colony, i: u64, r: pulse.Reach) {
+    let home = c.nearest_store(r) ?? c.state.people[i].at
+    let to = home.add(.{ x: (c.roll() * 9.0 - 4.0) * PLACE, y: (c.roll() * 9.0 - 4.0) * PLACE })
+    let left = 1.5 + 3.0 * c.roll()
+    let waits = false
+    for h in c.state.huts { waits = waits || !h.built }
+    if r.way(to) is .Some(way) { if way.len() < 12 { c.state.people[i].way = way.clone() } }
+    c.state.people[i].task = .Some(Task { deed: .Rest, left })
+    c.state.people[i].why = if waits { "Waiting: what is to be built needs more than the store has." } else { "Nothing to do. Trees could be marked, or something planned." }
+}
+
+// Doing.
+
+priv fn Colony.drop_task(mut c: Colony, i: u64) { c.state.people[i].task = .None }
+
+priv fn Colony.carry(mut c: Colony, i: u64, item: str, n: u32) { if n > 0 { c.state.people[i].carries.insert(item.clone(), (c.state.people[i].carries.lookup(item) ?? 0) + n) } }
+
+/// At the store: what they came with stays there, and they take what they need.
+priv fn Colony.fetch(mut c: Colony, i: u64, t: Task) {
+    c.unload(i)
+    let r = c.paths.reach(c.state.people[i].at)
+    let next = Task { step: .Go, ..t.clone() }
+    match t.deed {
+        .Eat => {
+            if c.take(t.item, 1) == 0 { c.drop_task(i); return }
+            c.carry(i, t.item, 1)
+            next.step = .Do
+            next.left = 2.0
+        }
+        .Wear => {
+            if c.take(t.item, 1) > 0 { c.state.people[i].wears = t.item.clone() }
+            c.drop_task(i)
+            return
+        }
+        .Build => {
+            let .Some(k) = c.find_hut(t.of) else { c.drop_task(i); return }
+            let (item, _) = c.missing(c.state.huts[k])
+            let .Some(x) = item else { c.drop_task(i); return }
+            let got = c.take(x.0, std.num.min(x.1, c.tables.rules.carries.to_u32()))
+            c.carry(i, x.0, got)
+        }
+        .Make => {
+            let .Some(k) = c.find_hut(t.of) else { c.drop_task(i); return }
+            let .Some(p) = c.tables.plan(c.state.huts[k].kind) else { c.drop_task(i); return }
+            let uses = p.uses.entries()
+            for (item, n) in uses { if c.stock(item) < n { c.drop_task(i); return } }
+            for (item, n) in uses {
+                let got = c.take(item, n)
+                c.carry(i, item, got)
+            }
+        }
+        .Stoke => {
+            let got = c.take(t.item, 2)
+            if got == 0 { c.drop_task(i); return }
+            c.carry(i, t.item, got)
+        }
+        _ => {}
+    }
+    if next.step == .Go {
+        let .Some(k) = c.find_hut(t.of) else { c.drop_task(i); return }
+        let .Some(x) = c.nearest_part(r, c.state.huts[k]) else { c.drop_task(i); return }
+        if !c.send(i, r, x.0) { c.drop_task(i); return }
+    }
+    c.state.people[i].task = .Some(move next)
+}
+
+priv fn Colony.unload(mut c: Colony, i: u64) {
+    let at = c.state.people[i].at
+    for (item, n) in std.mem.take(mut c.state.people[i].carries).entries() {
+        c.put(item, n)
+        if n > 0 { c.news.push(.Stored { at, item: item.clone(), count: n }) }
+    }
+}
+
+/// Where they were going.
+priv fn Colony.arrive(mut c: Colony, i: u64, t: Task) {
+    let next = Task { step: .Do, ..t.clone() }
+    match t.deed {
+        .Carry => {
+            c.unload(i)
+            c.drop_task(i)
+            return
+        }
+        .Sleep => {
+            c.state.people[i].inside = t.of
+            c.state.people[i].asleep = true
+        }
+        .Build => {
+            let .Some(k) = c.find_hut(t.of) else { c.drop_task(i); return }
+            for (item, n) in std.mem.take(mut c.state.people[i].carries).entries() { c.state.huts[k].has.insert(item.clone(), (c.state.huts[k].has.lookup(item) ?? 0) + n) }
+            let (_, all) = c.missing(c.state.huts[k])
+            if !all { c.drop_task(i); return }
+        }
+        .Make | .Stoke => { c.state.people[i].carries = Map.new() }
+        _ => {}
+    }
+    // They look at what they do.
+    let to: Option<pulse.Vec2> = if t.deed == .Gather { .Some(c.state.growths[t.of].at) } else if c.find_hut(t.of) is .Some(k) { .Some(c.center_of(c.state.huts[k])) } else { .None }
+    if to is .Some(at) { c.face(i, at.sub(c.state.people[i].at)) }
+    c.state.people[i].task = .Some(move next)
+}
+
+priv fn Colony.work(mut c: Colony, i: u64, move t: Task, dt: f32) {
+    match t.deed {
+        .Sleep => {
+            let rest = c.need(i, "rest")
+            let wakes = if c.is_night() { false } else { rest > 0.6 } || rest >= 1.0 && !c.is_night()
+            let hungry = c.need(i, "food") < 0.1 && c.best_food() != ""
+            if wakes || hungry {
+                c.state.people[i].inside = 0
+                c.drop_task(i)
+            }
+            return
+        }
+        .Warm => {
+            let lit = if c.find_hut(t.of) is .Some(k) { c.is_lit(c.state.huts[k]) } else { false }
+            if !lit || c.need(i, "warmth") >= 0.95 { c.drop_task(i) }
+            return
+        }
+        _ => {}
+    }
+    let name = c.state.people[i].name.clone()
+    let before = (t.left / BLOW).to_u64()
+    let by = dt * c.skill(name, t.job)
+    t.left -= by
+    if t.deed == .Build { if c.find_hut(t.of) is .Some(k) { c.state.huts[k].done += by } }
+    if t.job != "" && (std.f32.max(t.left, 0.0) / BLOW).to_u64() != before { c.news.push(.Worked { job: t.job.clone(), at: c.state.people[i].at }) }
+    if t.left > 0.0 {
+        c.state.people[i].task = .Some(move t)
+        return
+    }
+    c.drop_task(i)
+    match t.deed {
+        .Eat => {
+            c.state.people[i].carries = Map.new()
+            let food = if c.tables.item(t.item) is .Some(k) { k.food } else { 0.0 }
+            c.add_need(i, "food", food)
+            // Until they have had enough, without walking away in between.
+            let more = c.best_food()
+            if c.need(i, "food") < 0.7 && more != "" {
+                let _ = c.take(more, 1)
+                c.carry(i, more, 1)
+                c.state.people[i].task = .Some(Task { deed: .Eat, item: more.clone(), step: .Do, left: 2.0 })
+            }
+        }
+        .Gather => {
+            let g = c.state.growths[t.of].clone()
+            let .Some(k) = c.tables.growth(g.kind) else { return }
+            let (gives, amount, cheers, regrows, solid) = (k.gives.clone(), k.amount, k.cheers, k.regrows, k.solid)
+            c.state.growths[t.of].grown = 0.0
+            c.state.growths[t.of].marked = false
+            c.state.growths[t.of].gone = regrows <= 0.0
+            c.carry(i, gives, amount)
+            c.cheer(cheers)
+            if regrows <= 0.0 && solid { c.pave() }
+        }
+        .Harvest => {
+            let .Some(k) = c.find_hut(t.of) else { return }
+            let .Some(p) = c.tables.plan(c.state.huts[k].kind) else { return }
+            let (gives, amount) = (p.gives.clone(), p.amount)
+            c.state.huts[k].grown = 0.0
+            c.carry(i, gives, amount)
+        }
+        .Build => {
+            let .Some(k) = c.find_hut(t.of) else { return }
+            c.state.huts[k].built = true
+            c.state.huts[k].fuel = 0.0
+            let kind = c.state.huts[k].kind.clone()
+            c.news.push(.Built { at: c.center_of(c.state.huts[k]), kind })
+            c.pave()
+        }
+        .Make => {
+            let .Some(k) = c.find_hut(t.of) else { return }
+            let .Some(p) = c.tables.plan(c.state.huts[k].kind) else { return }
+            let makes = p.makes.clone()
+            c.carry(i, makes, 1)
+        }
+        .Stoke => {
+            let .Some(k) = c.find_hut(t.of) else { return }
+            let lasts = if c.tables.plan(c.state.huts[k].kind) is .Some(p) { p.lasts } else { 0.0 }
+            c.state.huts[k].fuel += 2.0 * lasts
+        }
+        _ => {}
+    }
+}

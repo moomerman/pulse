@@ -1,0 +1,13 @@
+{
+    "on_top": true,
+    "goes_on": true,
+    "area": { "x": 640, "y": 480 },
+    "grow": 1.5,
+    "keys": [{ "keys": ["b"], "back": true }],
+    "things": [
+        { "kind": "panel", "w": 520, "h": 430 },
+        { "kind": "text", "text": "What shall they build?", "hold": "middle", "at": { "x": 0, "y": -184 }, "size": 32 },
+        { "kind": "list", "name": "plans", "w": 480, "h": 300, "at": { "x": 0, "y": -8 }, "row": 60, "size": 22, "first": true },
+        { "kind": "button", "name": "close", "text": "Not now", "hold": "middle", "at": { "x": 0, "y": 180 }, "w": 180, "h": 42, "size": 22, "back": true }
+    ]
+}

@@ -72,7 +72,7 @@ test "a screen is written as it was read" {
 test "every field comes back from the file" {
     let all = r##"{ "scene": "a.scene", "view": { "x": 1, "y": 2 }, "zoom": 3, "shade": "#112233", "on_top": true, "plays": true, "goes_on": true, "slides": true, "area": { "x": 100, "y": 90 }, "grow": 4, "look": "a.look",
         "keys": [{ "keys": ["a"], "pads": ["start"], "left": true, "open": "x", "back": true, "quit": true, "say": "w" }, { "back": true }],
-        "things": [{ "kind": "slider", "name": "n", "hold": "bottom_right", "at": { "x": 1.5, "y": 2 }, "w": 3, "h": 4, "hidden": true, "only": "pad", "text": "two\nlines", "size": 5, "color": "#445566", "outline": true, "align": "right",
+        "things": [{ "kind": "slider", "name": "n", "hold": "bottom_right", "at": { "x": 1.5, "y": 2 }, "w": 3, "h": 4, "row": 30, "hidden": true, "only": "pad", "text": "two\nlines", "size": 5, "color": "#445566", "outline": true, "align": "right",
         "sprite": "s.sprite", "play": "p", "scale": 6, "setting": "x", "value": 7, "low": -8, "high": 9, "step": 0.25, "color_to": "#778899", "open": "o", "back": true, "quit": true, "say": "y", "first": true, "off": true }] }"##
     let d = ScreenDoc.open("a.screen", all)?
     assert pulse.ScreenFile.parse(std.bytes.of_str(d.text()))? == pulse.ScreenFile.parse(std.bytes.of_str(all))?

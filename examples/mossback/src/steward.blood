@@ -1,0 +1,55 @@
+/// Somebody who plays by themselves, and not badly: for the tests, which ask whether a journey can be finished, and for pictures of one.
+namespace mossback
+
+pub struct Steward { planned: u64 = 0, next: f64 = 0.0 }
+
+/// In this order, each when the one before is built.
+const WANTED: [str; 9] = ["fire", "pot", "tent", "tent", "tent", "garden", "loom", "chimes", "fire"]
+
+/// Looks after the colony a few times a day.
+pub fn Steward.update(mut s: Steward, mut c: Colony) {
+    if c.state.days < s.next { return }
+    s.next = c.state.days + 0.05
+    let waits = false
+    for h in c.state.huts { waits = waits || !h.built }
+    if !waits && s.planned < WANTED.len() {
+        if c.room_for(WANTED[s.planned]) is .Some(at) { if c.plan_hut(WANTED[s.planned], at) { s.planned += 1 } }
+    }
+    for (item, kind, enough) in [("wood", "tree", 20u32), ("stone", "rock", 6)] {
+        let coming = c.stock(item)
+        for g in c.state.growths { if g.kind == kind && g.marked && !g.gone { coming += 5 } }
+        if coming < enough { c.mark_nearest(kind) }
+    }
+}
+
+priv fn Colony.camp(c: Colony) -> pulse.Vec2 { if c.state.huts.is_empty() { pulse.Vec2 { x: 20.0 * PLACE, y: 12.0 * PLACE } } else { c.state.huts[0].at } }
+
+priv fn Colony.mark_nearest(mut c: Colony, kind: str) {
+    let best: Option<(f32, pulse.Vec2)> = .None
+    let camp = c.camp()
+    for g in c.state.growths { if g.kind == kind && !g.gone && !g.marked && g.grown >= 1.0 {
+        let far = g.at.distance(camp)
+        if best is .None || far < (best ?? (0.0, camp)).0 { best = .Some((far, g.at)) }
+    } }
+    if best is .Some(b) { let _ = c.mark(pulse.Rect.from_center(b.1, 4.0, 4.0)) }
+}
+
+/// The nearest place to the camp with a free path all around it.
+fn Colony.room_for(c: Colony, kind: str) -> Option<pulse.Vec2> {
+    let size = c.size_of(kind)
+    let camp = c.camp()
+    let best: Option<(f32, pulse.Vec2)> = .None
+    for dy in -8..9i32 { for dx in -12..13i32 {
+        let at = camp.add(.{ x: dx.to_f32() * PLACE, y: dy.to_f32() * PLACE })
+        if !c.fits(kind, at) { continue }
+        let free = true
+        for p in places_of(at.sub(.{ x: PLACE, y: PLACE }), size + 2) {
+            free = free && c.paths.is_open(p)
+            for h in c.state.huts { for q in places_of(h.at, c.size_of(h.kind)) { if q == p { free = false } } }
+        }
+        let far = at.distance(camp)
+        if free && (best is .None || far < (best ?? (0.0, at)).0) { best = .Some((far, at)) }
+    } }
+    let (_, at) = best?
+    .Some(at)
+}

@@ -129,3 +129,10 @@ test "a run of dots is one quad" {
     c.text("T", AT, 20.0, RED)
     assert points(c).len() == 7 * 4
 }
+
+test "a text is broken at its spaces where a line would be too wide" {
+    // Six dots for each letter, of which the last has no gap after it.
+    assert wrap_text("one two three", 41.0, 10.0) == "one two\nthree"
+    assert wrap_text("one two three", 40.0, 10.0) == "one\ntwo\nthree"
+    assert wrap_text("enormous a\n\nb", 12.0, 10.0) == "enormous\na\n\nb" && wrap_text("", 10.0, 10.0) == "" && wrap_text("a  b", 100.0, 10.0) == "a  b"
+}

@@ -1,0 +1,25 @@
+{
+    "rate": 5,
+    "life": {
+        "from": 3,
+        "to": 6
+    },
+    "speed": {
+        "from": 4,
+        "to": 14
+    },
+    "direction": 0,
+    "spread": 360,
+    "push": {
+        "x": -40,
+        "y": -6
+    },
+    "sway": 10,
+    "sway_speed": 0.3,
+    "size": 3,
+    "colors": [
+        "#fff6c8b0",
+        "#ffffffb0"
+    ],
+    "fade": 0.6
+}

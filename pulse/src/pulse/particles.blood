@@ -77,7 +77,7 @@ pub fn ParticlesFile.check(f: ParticlesFile) fails { Error } {
     if !(f.fade >= 0.0 && f.fade <= 1.0) { fail asset_error("fade is a part of a life, from 0 to 1") }
     if !(f.drag >= 0.0) { fail asset_error("drag should not be less than 0") }
     if f.colors.is_empty() { fail asset_error("colors should have one at least") }
-    for text in f.colors { if tint_of(text) is .None { fail asset_error("a colour should look like #ff8000, not \"$text\"") } }
+    for text in f.colors { if Color.parse(text) is .None { fail asset_error("a colour should look like #ff8000, not \"$text\"") } }
 }
 
 /// All that fly about in a game, of every kind. `update` moves them, and `draw` shows them with `Canvas.particles`. They are no part of what a game saves.
@@ -120,7 +120,7 @@ pub fn Assets.particles(mut a: Assets, names: [str], options: TextureOptions = .
             }
             let name = particles_name(path)
             if (std.slice.any(kinds) { k => k.name == name }) { fail asset_error("there is another one called \"$name\"") }
-            kinds.push(ParticleKind { name: move name, colors: [tint_of(c) ?? Color.WHITE for c in file.colors], file: move file, sprite: move sprite })
+            kinds.push(ParticleKind { name: move name, colors: [Color.parse(c) ?? Color.WHITE for c in file.colors], file: move file, sprite: move sprite })
         } catch { Error { kind, message } => fail Error { kind, message: "$path: $message" } }
     }
     Particles { kinds: move kinds }
@@ -257,7 +257,7 @@ pub fn Particles.take_file(mut p: Particles, name: str, file: ParticlesFile) -> 
     for k in mut p.kinds { if k.name == name {
         if file.sprite != k.file.sprite { return false }
         if k.sprite is .Some(s) { if file.play != "" && !s.has(file.play) { fail asset_error("${file.sprite} has no animation called \"${file.play}\"") } }
-        k.colors = [tint_of(c) ?? Color.WHITE for c in file.colors]
+        k.colors = [Color.parse(c) ?? Color.WHITE for c in file.colors]
         for q in mut k.all { q.color = std.num.min(q.color.to_u64(), k.colors.len() - 1).to_u32() }
         k.file = file.clone()
         return true

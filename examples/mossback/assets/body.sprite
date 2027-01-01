@@ -1,0 +1,9 @@
+{
+    "image": "body.png",
+    "width": 720,
+    "height": 464,
+    "hold": { "x": 40, "y": 40 },
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

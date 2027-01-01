@@ -1,0 +1,5 @@
+{
+  "effect": { "tone": "metal", "note": 70, "slide": -5, "fall": 0.09, "punch": 0.4, "low_cut": 600 },
+  "volume": 0.3,
+  "vary": 3
+}

@@ -297,3 +297,64 @@ test "a tool sees where things are, and changes them" {
     let why = try h.game.screens.take_file("title", f)
     assert why is .Err(e) && e.message.contains("which setting")
 }
+
+priv const HUTS: str = r#"{ "things": [
+    { "kind": "panel", "w": 320, "h": 240 },
+    { "kind": "list", "name": "huts", "w": 200, "h": 100, "row": 40, "say": "build" },
+    { "kind": "button", "name": "done", "text": "Done", "at": { "x": 0, "y": 90 }, "w": 200, "h": 40 }
+] }"#
+priv fn hut_list() -> Headless<Menus> fails { Error } {
+    let h = Headless.new({ mut a => Menus { screens: a.screens("huts.screen")?, said: [], played: 0 } }, .{ width: 640.0, height: 480.0, assets: with_screens([("huts.screen", HUTS)]), dt: 0.0625 })?
+    h.game.screens.set_rows("huts", [ListRow { name: "h$i", text: "Hut $i", off: i == 1 } for i in 0..6u64])
+    let _ = h.step(menus_update)
+    h
+}
+priv fn press_at(mut h: Headless<Menus>, y: f32, to: f32) -> Option<str> {
+    h.send(.MouseMove { to: Vec2 { x: 320.0, y } })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(menus_update)
+    h.send(.MouseMove { to: Vec2 { x: 320.0, y: to } })
+    let _ = h.step(menus_update)
+    h.send(.Button { button: .Left, down: false })
+    let _ = h.step(menus_update)
+    h.game.screens.picked("huts")
+}
+
+test "a row of a list is pressed with the mouse, and a wheel or a finger scrolls it" {
+    // From 190 to 290, with 240 points of rows in it.
+    let h = hut_list()?
+    assert press_at(mut h, 200.0, 200.0) == .Some("h0") && h.game.screens.said("build")
+    let _ = h.step(menus_update)
+    assert h.game.screens.picked("huts") is .None && !h.game.screens.said("build")
+    // That one is off.
+    assert press_at(mut h, 250.0, 250.0) is .None
+    h.send(.Scroll { by: Vec2 { x: 0.0, y: -1.0 } })
+    let _ = h.step(menus_update)
+    assert press_at(mut h, 240.0, 240.0) == .Some("h2")
+    // Dragged as far as it goes, which presses nothing.
+    assert press_at(mut h, 280.0, 20.0) is .None
+    assert press_at(mut h, 285.0, 285.0) == .Some("h5")
+    // Not for the game below, and neither is the panel.
+    assert h.game.screens.covers(.{ x: 320.0, y: 240.0 }) && h.game.screens.covers(.{ x: 170.0, y: 130.0 }) && !h.game.screens.covers(.{ x: 10.0, y: 10.0 })
+}
+
+test "keys go through a list, past what is off, and out of it at the end" {
+    let h = hut_list()?
+    let _ = tapped(mut h, .Down)
+    h.tap(.Enter)
+    let _ = h.step(menus_update)
+    assert h.game.screens.picked("huts") == .Some("h2")
+    for _ in 0..3u64 { let _ = tapped(mut h, .Down) }
+    // What is chosen is in sight.
+    assert press_at(mut h, 285.0, 285.0) == .Some("h5") && chosen_in(h.game.screens) == "huts"
+    let _ = tapped(mut h, .Down)
+    assert chosen_in(h.game.screens) == "done"
+    h.game.screens.pick("huts", "h3")
+    let _ = h.step(menus_update)
+    assert h.game.screens.picked("huts") == .Some("h3")
+    // The same row stays chosen when others come before it.
+    h.game.screens.set_rows("huts", [ListRow { name: "new", text: "New" }, ListRow { name: "h3", text: "Hut 3" }])
+    h.tap(.Enter)
+    let _ = h.step(menus_update)
+    assert h.game.screens.picked("huts") == .Some("h3")
+}

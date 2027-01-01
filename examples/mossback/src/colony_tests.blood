@@ -1,0 +1,79 @@
+/// The rules alone, with the tables and the back of the real game.
+namespace mossback
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "examples/mossback/assets"
+
+priv struct Holder { colony: Colony, back: Back }
+impl pulse.Game for Holder { fn draw(_h: Holder, mut _c: pulse.Canvas) {} }
+
+fn files() -> pulse.AssetBundle needs { std.sys.Fs } fails { pulse.Error } { pulse.AssetBundle.open_in(FOLDER, ASSETS)? }
+
+priv fn colony(seed: u64) -> pulse.Headless<Holder> needs { std.sys.Fs } fails { pulse.Error } {
+    pulse.Headless.new({ mut a => {
+        let scene = a.scene("back.scene")?
+        let tables = Tables.new(a)?
+        let back = read_back(scene, tables)?
+        Holder { colony: Colony.new(move tables, back, seed), back: move back }
+    } }, .{ assets: files()? })?
+}
+
+/// Goes on until the journey is over, or for so many days.
+priv fn travel(mut c: Colony, days: f64, mut s: Steward, looks_after: bool) {
+    while !c.is_over() && c.state.days < days {
+        if looks_after { s.update(mut c) }
+        c.step()
+    }
+}
+
+test "somebody who looks after them brings them to the sea, with no more than one lost in three journeys" {
+    provide { std.sys.Host } {
+        let lost = 0u64
+        for seed in 1..4u64 {
+            let h = colony(seed)?
+            let s = Steward {}
+            travel(mut h.game.colony, 30.0, mut s, true)
+            let c = h.game.colony
+            assert c.state.arrived && c.state.days > 5.0 && c.state.days < 16.0 && c.stars() > 0
+            lost += c.state.gone.len()
+        }
+        assert lost < 2
+    }
+}
+
+test "without anybody who plans, they do not all stay" {
+    provide { std.sys.Host } {
+        let h = colony(3)?
+        let s = Steward {}
+        travel(mut h.game.colony, 30.0, mut s, false)
+        assert !h.game.colony.state.gone.is_empty()
+    }
+}
+
+test "the same seed and the same orders make the same journey, also after a pause in a file" {
+    provide { std.sys.Host } {
+        let (a, b) = (colony(5)?, colony(5)?)
+        let (s, t) = (Steward {}, Steward {})
+        travel(mut a.game.colony, 2.0, mut s, true)
+        travel(mut b.game.colony, 1.1, mut t, true)
+        let saved = std.json.encode(b.game.colony.state)
+        b.game.colony.resume(std.json.decode<State>(saved)?)
+        travel(mut b.game.colony, 2.0, mut t, true)
+        assert a.game.colony.state == b.game.colony.state
+    }
+}
+
+test "what is taken down comes back, but for half of it once it was built" {
+    provide { std.sys.Host } {
+        let h = colony(1)?
+        let c = h.game.colony.stock("wood")
+        let .Some(at) = h.game.colony.room_for("tent") else { assert false; return }
+        assert h.game.colony.plan_hut("tent", at) && !h.game.colony.plan_hut("tent", at)
+        let s = Steward { next: 99.0 }
+        while !h.game.colony.state.huts[1].built && h.game.colony.state.days < 2.0 { travel(mut h.game.colony, h.game.colony.state.days + 0.01, mut s, false) }
+        assert h.game.colony.state.huts[1].built && h.game.colony.stock("wood") == c - 6
+        assert h.game.colony.take_down(h.game.colony.state.huts[1].id) && h.game.colony.stock("wood") == c - 3
+        // The only store stays.
+        assert !h.game.colony.take_down(h.game.colony.state.huts[0].id)
+    }
+}

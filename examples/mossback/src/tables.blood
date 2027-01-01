@@ -1,0 +1,211 @@
+/// What there is in the game: the `.table` files in assets/, each with a struct for its rows. The rules are in colony.blood, and know none of these by name but
+/// the needs, the jobs `build` and `stoke`, and the numbers in rules.table.
+namespace mossback
+
+/// What is carried and kept.
+@derive(std.Json)
+pub struct Item {
+    pub name: str
+    pub sprite: str = ""
+    /// The part of an empty stomach that one of it fills. What fills more is eaten first.
+    pub food: f32 = 0.0
+    /// Somebody wears it, and this part of the cold stays outside.
+    pub warms: f32 = 0.0
+    /// How many a journey begins with.
+    pub start: u32 = 0
+    pub about: str = ""
+}
+
+@derive(std.Json)
+pub struct Need {
+    pub name: str
+    /// What somebody is who has little of it, and who has none.
+    pub low_word: str = ""
+    pub empty_word: str = ""
+    /// How much of it a day takes. That of warmth is multiplied with how cold it is.
+    pub falls: f32 = 0.0
+    /// Below this they look after it, before any work.
+    pub low: f32 = 0.0
+    /// How much of their health a day without any of it takes.
+    pub hurts: f32 = 0.0
+    pub color: str = "#ffffff"
+}
+
+@derive(std.Json)
+pub struct Job {
+    pub name: str
+    /// "chopping wood", after "Ada is".
+    pub doing: str = ""
+    /// Of each blow.
+    pub sound: str = ""
+    /// 1 comes first and 3 last, until the player changes that.
+    pub level: u32 = 2
+    pub about: str = ""
+}
+
+/// What grows on the back, or settles there.
+@derive(std.Json)
+pub struct Growth {
+    pub name: str
+    pub sprite: str = ""
+    pub job: str = ""
+    /// How long it takes somebody to get what it gives.
+    pub seconds: f32 = 3.0
+    pub gives: str = ""
+    pub amount: u32 = 1
+    /// Days until it can be taken again. 0 if it never comes back.
+    pub regrows: f32 = 0.0
+    pub solid: bool = false
+    /// Nobody touches it before the player has marked it.
+    pub asks: bool = false
+    /// How much the creature likes it to be taken away, and how much it dislikes each of them in a day.
+    pub cheers: f32 = 0.0
+    pub itches: f32 = 0.0
+    pub about: str = ""
+}
+
+/// What can be built.
+@derive(std.Json)
+pub struct Plan {
+    pub name: str
+    pub sprite: str = ""
+    pub cost: Map<str, u32> = Map.new()
+    pub seconds: f32 = 5.0
+    /// It is so many places wide and deep.
+    pub size: u32 = 1
+    pub solid: bool = false
+    /// Everything is brought here and fetched from here.
+    pub stores: bool = false
+    pub beds: u32 = 0
+    /// How far it warms, in places, as long as it has something to burn.
+    pub warms: f32 = 0.0
+    pub burns: str = ""
+    /// For how much of a day one of that lasts.
+    pub lasts: f32 = 0.0
+    /// What is done here: the job, what it uses and makes, and how many of that are enough.
+    pub job: str = ""
+    pub uses: Map<str, u32> = Map.new()
+    pub makes: str = ""
+    pub makes_seconds: f32 = 4.0
+    pub keeps: u32 = 10
+    /// What grows here by itself, how much, and in how many days.
+    pub gives: str = ""
+    pub amount: u32 = 0
+    pub regrows: f32 = 0.0
+    /// How much the creature likes it, each day.
+    pub cheers: f32 = 0.0
+    pub about: str = ""
+}
+
+/// A country that the creature walks through.
+@derive(std.Json)
+pub struct Land {
+    pub name: str
+    pub sprite: str = ""
+    /// Of the light there.
+    pub color: str = "#ffffff"
+    pub cold: f32 = 0.0
+    pub growth: f32 = 1.0
+    /// How many new barnacles come in a day.
+    pub barnacles: f32 = 0.0
+    /// How often it comes, against the others, and after which part of the way. The last land is no choice.
+    pub chance: f32 = 1.0
+    pub after: f32 = 0.0
+    /// What is in the air: one of the `.particles` files.
+    pub weather: str = ""
+    pub about: str = ""
+}
+
+/// What may happen on the way.
+@derive(std.Json)
+pub struct Happening {
+    pub name: str
+    pub text: str = ""
+    /// Only there, or anywhere.
+    pub land: str = ""
+    pub gives: Map<str, u32> = Map.new()
+    pub barnacles: u32 = 0
+    pub cheers: f32 = 0.0
+    pub chance: f32 = 1.0
+}
+
+@derive(std.Json)
+pub struct Person {
+    pub name: str
+    pub color: str = "#ffffff"
+    pub good: str = ""
+    pub bad: str = ""
+    pub about: str = ""
+}
+
+@derive(std.Json)
+pub struct Rule { pub name: str, pub value: f32 = 0.0, pub note: str = "" }
+
+pub struct Tables {
+    pub items: Vec<Item>
+    pub needs: Vec<Need>
+    pub jobs: Vec<Job>
+    pub growths: Vec<Growth>
+    pub plans: Vec<Plan>
+    pub lands: Vec<Land>
+    pub happenings: Vec<Happening>
+    pub people: Vec<Person>
+    pub rules: Rules
+}
+
+/// The rows of rules.table, which has each of them.
+@derive(Copy)
+pub struct Rules {
+    /// Seconds.
+    pub day: f32
+    /// How many lands there are before the sea, and for how many days each goes on if the creature is neither glad nor sad.
+    pub lands: f32
+    pub land_days: f32
+    /// Places in a second.
+    pub walk: f32
+    pub night_cold: f32
+    pub steer: f32
+    /// How glad the creature is at the beginning, and below what it shakes itself.
+    pub mood: f32
+    pub shakes_below: f32
+    /// How much of its mood every day takes.
+    pub tires: f32
+    pub good: f32
+    pub bad: f32
+    /// How much of their health somebody gets back in a day.
+    pub heals: f32
+    pub happenings: f32
+    pub carries: f32
+    /// Nobody picks more than so many of anything, unless it is marked.
+    pub enough: f32
+}
+
+pub const TABLES: [str; 9] = ["items.table", "needs.table", "jobs.table", "growths.table", "plans.table", "lands.table", "happenings.table", "people.table", "rules.table"]
+
+pub fn Tables.new(assets: pulse.Assets) -> Tables fails { pulse.Error } {
+    let rules = assets.table<Rule>("rules.table")?
+    Tables {
+        items: assets.table<Item>("items.table")?, needs: assets.table<Need>("needs.table")?, jobs: assets.table<Job>("jobs.table")?
+        growths: assets.table<Growth>("growths.table")?, plans: assets.table<Plan>("plans.table")?, lands: assets.table<Land>("lands.table")?
+        happenings: assets.table<Happening>("happenings.table")?, people: assets.table<Person>("people.table")?
+        rules: Rules {
+            day: rule(rules, "day seconds")?, lands: rule(rules, "lands")?, land_days: rule(rules, "days in a land")?, walk: rule(rules, "walking speed")?
+            night_cold: rule(rules, "cold of the night")?, steer: rule(rules, "steering hurts")?, mood: rule(rules, "mood at first")?, shakes_below: rule(rules, "shakes below")?, tires: rule(rules, "tires in a day")?
+            good: rule(rules, "good at it")?, bad: rule(rules, "bad at it")?, heals: rule(rules, "heals in a day")?, happenings: rule(rules, "happenings in a day")?, carries: rule(rules, "carries at once")?, enough: rule(rules, "enough of each")?
+        }
+    }
+}
+
+fn rule(all: [Rule], name: str) -> f32 fails { pulse.Error } {
+    for r in all { if r.name == name { return r.value } }
+    fail pulse.Error { kind: .Asset, message: "rules.table: there is no row \"$name\"" }
+}
+
+// Each of these is asked with a name that a table has or had. A row that somebody has taken away while the game runs is `.None`.
+pub fn Tables.item(t: Tables, name: str) -> Option<view Item> { for i in 0..t.items.len() { if t.items[i].name == name { return .Some(t.items[i]) } }; .None }
+pub fn Tables.job(t: Tables, name: str) -> Option<view Job> { for i in 0..t.jobs.len() { if t.jobs[i].name == name { return .Some(t.jobs[i]) } }; .None }
+pub fn Tables.growth(t: Tables, name: str) -> Option<view Growth> { for i in 0..t.growths.len() { if t.growths[i].name == name { return .Some(t.growths[i]) } }; .None }
+pub fn Tables.plan(t: Tables, name: str) -> Option<view Plan> { for i in 0..t.plans.len() { if t.plans[i].name == name { return .Some(t.plans[i]) } }; .None }
+pub fn Tables.land(t: Tables, name: str) -> Option<view Land> { for i in 0..t.lands.len() { if t.lands[i].name == name { return .Some(t.lands[i]) } }; .None }
+pub fn Tables.need(t: Tables, name: str) -> Option<view Need> { for i in 0..t.needs.len() { if t.needs[i].name == name { return .Some(t.needs[i]) } }; .None }
+pub fn Tables.person(t: Tables, name: str) -> Option<view Person> { for i in 0..t.people.len() { if t.people[i].name == name { return .Some(t.people[i]) } }; .None }

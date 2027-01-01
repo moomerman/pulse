@@ -1,0 +1,547 @@
+/// The rules: a day on the back of the creature, with no keys, pictures or sounds. What people decide to do is in mind.blood, and what there is comes from
+/// the tables, so that nothing here knows a tent from a loom.
+///
+/// It goes in steps of the same length, and chance comes from a number in the state. So the same seed and the same orders make the same journey.
+namespace mossback
+
+/// The side of a place, in points.
+pub const PLACE: f32 = 32.0
+/// Seconds.
+pub const STEP: f32 = 0.05
+/// When the sun goes down and comes up, as a part of the day.
+pub const DUSK: f32 = 0.78
+pub const DAWN: f32 = 0.22
+
+/// A new field needs a default, or a journey that was saved before it was there cannot be loaded.
+@derive(Eq, Show, std.Json)
+pub struct State {
+    /// Days since the beginning. What is behind the point is the time of day.
+    pub days: f64 = 0.3
+    pub people: Vec<Settler> = []
+    pub growths: Vec<Growing> = []
+    pub huts: Vec<Hut> = []
+    pub stock: Map<str, u32> = Map.new()
+    /// Which the next hut gets.
+    pub next_id: u64 = 1
+    pub mood: f32 = 0.5
+    /// How many lands are behind, and the way through this one from 0 to 1.
+    pub passed: u32 = 0
+    pub way: f32 = 0.0
+    pub land: str = ""
+    /// Where it goes next by itself, and where it could be steered.
+    pub next: str = ""
+    pub other: str = ""
+    pub steered: bool = false
+    pub arrived: bool = false
+    /// For chance.
+    pub seed: u64 = 1
+    pub rolls: u64 = 0
+    /// Days until the creature may shake itself again, and until something else happens.
+    pub calm: f32 = 1.0
+    pub quiet: f32 = 0.5
+    /// A part of a barnacle that is still to come.
+    pub coming: f32 = 0.0
+    /// Who has gone home.
+    pub gone: Vec<str> = []
+    /// What the player has done once, for the hints.
+    pub marked: u32 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Settler {
+    pub name: str = ""
+    pub at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    /// The places that are still to be walked through.
+    pub way: Vec<pulse.Vec2> = []
+    /// By the name of the need, each from 0 to 1.
+    pub needs: Map<str, f32> = Map.new()
+    pub health: f32 = 1.0
+    /// What they wear.
+    pub wears: str = ""
+    pub carries: Map<str, u32> = Map.new()
+    pub task: Option<Task> = .None
+    /// By the name of the job: 1 is first, 3 is last and 0 is never.
+    pub levels: Map<str, u32> = Map.new()
+    /// What they do and why, for who asks.
+    pub why: str = ""
+    pub moves: bool = false
+    pub faces: str = "down"
+    pub goes_left: bool = false
+    /// Inside the hut of this number.
+    pub inside: u64 = 0
+    pub asleep: bool = false
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Deed { Gather, Harvest, Build, Make, Stoke, Eat, Sleep, Warm, Wear, Carry, Rest }
+
+/// What somebody is about to do: fetch something from the store, go somewhere, and do it there. What they have then they carry home.
+@derive(Eq, Show, std.Json)
+pub struct Task {
+    pub deed: Deed = .Rest
+    /// The number of the growth, or the id of the hut.
+    pub of: u64 = 0
+    /// The job that it is, or "" for what they need.
+    pub job: str = ""
+    pub item: str = ""
+    pub step: Task.Step = .Go
+    /// Seconds of work.
+    pub left: f32 = 0.0
+}
+@derive(Copy, Eq, Show, std.Json)
+pub enum Task.Step { Fetch, Go, Do }
+
+@derive(Eq, Show, std.Json)
+pub struct Growing {
+    pub kind: str = ""
+    pub at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    /// From 0, just taken, to 1, ripe.
+    pub grown: f32 = 1.0
+    pub marked: bool = false
+    /// For good.
+    pub gone: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Hut {
+    pub id: u64 = 0
+    pub kind: str = ""
+    /// The middle of its top left place.
+    pub at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub built: bool = false
+    /// What has been brought for it so far, and the seconds of work that were done.
+    pub has: Map<str, u32> = Map.new()
+    pub done: f32 = 0.0
+    /// In days.
+    pub fuel: f32 = 0.0
+    pub grown: f32 = 0.0
+}
+
+/// What has happened in a step, for the sounds and the words on the screen.
+@derive(Eq, Show)
+pub enum News {
+    Said { text: str, good: bool }
+    /// A blow with an axe or a pick, and the like: the job.
+    Worked { job: str, at: pulse.Vec2 }
+    Stored { at: pulse.Vec2, item: str, count: u32 }
+    Built { at: pulse.Vec2, kind: str }
+    Shook
+    Entered { land: str }
+    Arrived
+}
+
+pub struct Colony {
+    pub tables: Tables
+    pub state: State
+    /// The back as it is without trees and huts, and with them.
+    priv bare: pulse.Paths
+    pub paths: pulse.Paths
+    /// Where new barnacles can come.
+    priv rim: Vec<pulse.Vec2>
+    pub news: Vec<News>
+    /// What is left of the time for the next step.
+    priv rest: f32
+}
+
+/// What the scene says: where one can walk, and what grows where.
+pub struct Back { pub bare: pulse.Paths, pub growths: Vec<(str, pulse.Vec2)>, pub camp: pulse.Vec2 }
+
+pub fn Colony.new(move tables: Tables, back: Back, seed: u64) -> Colony {
+    let paths = back.bare.clone()
+    let rim: Vec<pulse.Vec2> = []
+    for y in 0..paths.rows() { for x in 0..paths.columns() {
+        let at = pulse.Vec2 { x: (x.to_f32() + 0.5) * PLACE, y: (y.to_f32() + 0.5) * PLACE }
+        if paths.is_open(at) && at.distance(back.camp) > 5.0 * PLACE { rim.push(at) }
+    } }
+    let c = Colony { tables: move tables, state: State {}, bare: back.bare.clone(), paths: move paths, rim: move rim, news: [], rest: 0.0 }
+    c.begin(back, seed)
+    c
+}
+
+/// A new journey.
+pub fn Colony.begin(mut c: Colony, back: Back, seed: u64) {
+    c.state = State { seed, mood: c.tables.rules.mood }
+    for g in back.growths { c.state.growths.push(Growing { kind: g.0.clone(), at: g.1 }) }
+    for i in c.tables.items { if i.start > 0 { c.state.stock.insert(i.name.clone(), i.start) } }
+    let store = ""
+    for p in c.tables.plans { if p.stores && store == "" { store = p.name.clone() } }
+    let camp = middle_of(back.camp)
+    c.state.huts.push(Hut { id: c.next_id(), kind: move store, at: camp, built: true })
+    for i in 0..c.tables.people.len() {
+        let p = c.tables.people[i]
+        let s = Settler { name: p.name.clone(), at: camp.add(.{ x: (i.to_f32() - 2.0) * PLACE, y: (if i % 2 == 0 { 2.0 } else { 3.0 }) * PLACE }) }
+        for n in c.tables.needs { s.needs.insert(n.name.clone(), 0.75) }
+        for j in c.tables.jobs { s.levels.insert(j.name.clone(), if j.name == p.good { 1 } else if j.name == p.bad { 3 } else { j.level }) }
+        c.state.people.push(move s)
+    }
+    // It begins where it is mild.
+    let first = ""
+    for l in c.tables.lands { if first == "" && l.chance > 0.0 { first = l.name.clone() } }
+    c.state.land = move first
+    c.choose_ways()
+    c.news.clear()
+    c.pave()
+}
+
+priv fn Colony.next_id(mut c: Colony) -> u64 { c.state.next_id += 1; c.state.next_id - 1 }
+
+/// Goes on with a journey that was saved.
+pub fn Colony.resume(mut c: Colony, move state: State) {
+    c.state = move state
+    // There may be other rows in the tables by now.
+    for s in mut c.state.people {
+        for n in c.tables.needs { if !s.needs.contains(n.name) { s.needs.insert(n.name.clone(), 0.75) } }
+        for j in c.tables.jobs { if !s.levels.contains(j.name) { s.levels.insert(j.name.clone(), j.level) } }
+    }
+    for k in 0..c.state.growths.len() { if c.tables.growth(c.state.growths[k].kind) is .None { c.state.growths[k].gone = true } }
+    let known: Vec<str> = [p.name.clone() for p in c.tables.plans]
+    c.state.huts.retain { h => known.contains(h.kind) }
+    c.news.clear()
+    c.pave()
+}
+
+/// A number from 0 to before 1.
+fn Colony.roll(mut c: Colony) -> f32 {
+    c.state.rolls += 1
+    (std.rand.splitmix_word(c.state.seed, c.state.rolls) >> 40).to_f32() / 16777216.0
+}
+
+pub fn middle_of(at: pulse.Vec2) -> pulse.Vec2 { pulse.Vec2 { x: (std.f32.floor(at.x / PLACE) + 0.5) * PLACE, y: (std.f32.floor(at.y / PLACE) + 0.5) * PLACE } }
+
+/// The places that something so large takes up.
+pub fn places_of(at: pulse.Vec2, size: u32) -> Vec<pulse.Vec2> {
+    let out: Vec<pulse.Vec2> = []
+    for y in 0..size { for x in 0..size { out.push(at.add(.{ x: x.to_f32() * PLACE, y: y.to_f32() * PLACE })) } }
+    out
+}
+pub fn Colony.size_of(c: Colony, kind: str) -> u32 { if c.tables.plan(kind) is .Some(p) { p.size } else { 1 } }
+/// The middle of a hut.
+pub fn Colony.center_of(c: Colony, h: Hut) -> pulse.Vec2 { let half = (c.size_of(h.kind).to_f32() - 1.0) * PLACE / 2.0; h.at.add(.{ x: half, y: half }) }
+
+/// Works out where one can walk, after something solid has come or gone. Whoever is on a way that is shut now looks for another.
+fn Colony.pave(mut c: Colony) {
+    let paths = c.bare.clone()
+    for g in c.state.growths { if !g.gone { if c.tables.growth(g.kind) is .Some(k) { if k.solid { paths.close(g.at) } } } }
+    for h in c.state.huts { if h.built { if c.tables.plan(h.kind) is .Some(p) { if p.solid { for at in places_of(h.at, p.size) { paths.close(at) } } } } }
+    for s in mut c.state.people {
+        let shut = false
+        for at in s.way { shut = shut || !paths.is_open(at) }
+        if shut {
+            s.way.clear()
+            s.task = .None
+        }
+    }
+    c.paths = move paths
+}
+
+// What the player does.
+
+/// Whether a hut of this kind can be put here: on free places, on the back.
+pub fn Colony.fits(c: Colony, kind: str, at: pulse.Vec2) -> bool {
+    for p in places_of(middle_of(at), c.size_of(kind)) {
+        if !c.bare.is_open(p) { return false }
+        for g in c.state.growths { if !g.gone && g.at == p { return false } }
+        for h in c.state.huts { for q in places_of(h.at, c.size_of(h.kind)) { if q == p { return false } } }
+    }
+    true
+}
+pub fn Colony.plan_hut(mut c: Colony, kind: str, at: pulse.Vec2) -> bool {
+    if c.tables.plan(kind) is .None || !c.fits(kind, at) { return false }
+    let id = c.next_id()
+    c.state.huts.push(Hut { id, kind: kind.clone(), at: middle_of(at) })
+    true
+}
+
+/// Takes a hut away again, and brings back what was used for it: all of it, or half if it was built.
+pub fn Colony.take_down(mut c: Colony, id: u64) -> bool {
+    let .Some(i) = c.find_hut(id) else { return false }
+    let h = c.state.huts[i].clone()
+    let stores = 0u32
+    for x in c.state.huts { if x.built { if c.tables.plan(x.kind) is .Some(p) { if p.stores { stores += 1 } } } }
+    if h.built && stores < 2 { if c.tables.plan(h.kind) is .Some(p) { if p.stores { return false } } }
+    for (name, n) in h.has.entries() { c.put(name, if h.built { n / 2 } else { n }) }
+    c.state.huts.retain { x => x.id != id }
+    c.turn_out(id)
+    c.pave()
+    true
+}
+
+/// Nobody goes to this hut any more, or is in it.
+priv fn Colony.turn_out(mut c: Colony, id: u64) {
+    for s in mut c.state.people {
+        if s.inside == id {
+            s.inside = 0
+            s.asleep = false
+        }
+        if (s.task.clone() ?? Task { deed: .Gather }).deed != .Gather && (s.task.clone() ?? Task {}).of == id {
+            s.task = .None
+            s.way.clear()
+        }
+    }
+}
+
+/// Marks what grows in an area, or takes the marks away if all of it has one. It tells how many.
+pub fn Colony.mark(mut c: Colony, area: pulse.Rect) -> u32 {
+    let found: Vec<u64> = []
+    let all = true
+    for i in 0..c.state.growths.len() {
+        let g = c.state.growths[i]
+        if g.gone || !area.contains(g.at) { continue }
+        if c.tables.growth(g.kind) is .Some(k) { if k.asks { found.push(i); all = all && g.marked } }
+    }
+    for i in found { c.state.growths[i].marked = !all }
+    if !all { c.state.marked += found.len().to_u32() }
+    found.len().to_u32()
+}
+
+pub fn Colony.set_level(mut c: Colony, who: u64, job: str, level: u32) { if who < c.state.people.len() { c.state.people[who].levels.insert(job.clone(), level) } }
+
+/// Whether the creature can be steered elsewhere just now.
+pub fn Colony.can_steer(c: Colony) -> bool { !c.state.steered && c.state.other != "" && !c.state.arrived }
+pub fn Colony.steer(mut c: Colony) {
+    if !c.can_steer() { return }
+    let (next, other) = (c.state.next.clone(), c.state.other.clone())
+    c.state.next = move other
+    c.state.other = move next
+    c.state.steered = true
+    c.cheer(-c.tables.rules.steer)
+}
+
+// What there is.
+
+pub fn Colony.find_hut(c: Colony, id: u64) -> Option<u64> { for i in 0..c.state.huts.len() { if c.state.huts[i].id == id { return .Some(i) } }; .None }
+pub fn Colony.stock(c: Colony, item: str) -> u32 { c.state.stock.lookup(item) ?? 0 }
+fn Colony.put(mut c: Colony, item: str, n: u32) { if n > 0 { c.state.stock.insert(item.clone(), c.stock(item) + n) } }
+/// Takes as many as there are, up to `n`.
+fn Colony.take(mut c: Colony, item: str, n: u32) -> u32 {
+    let got = std.num.min(n, c.stock(item))
+    c.state.stock.insert(item.clone(), c.stock(item) - got)
+    got
+}
+pub fn Colony.need(c: Colony, who: u64, name: str) -> f32 { c.state.people[who].needs.lookup(name) ?? 1.0 }
+fn Colony.add_need(mut c: Colony, who: u64, name: str, by: f32) { c.state.people[who].needs.insert(name.clone(), std.f32.clamp(c.need(who, name) + by, 0.0, 1.0)) }
+fn Colony.cheer(mut c: Colony, by: f32) { c.state.mood = std.f32.clamp(c.state.mood + by, 0.0, 1.0) }
+
+/// The time of day, from 0 at midnight to 1.
+pub fn Colony.hour(c: Colony) -> f32 { (c.state.days - std.f64.floor(c.state.days)).to_f32() }
+pub fn Colony.is_night(c: Colony) -> bool { c.hour() > DUSK || c.hour() < DAWN }
+/// How cold it is in the open.
+pub fn Colony.cold(c: Colony) -> f32 { (if c.tables.land(c.state.land) is .Some(l) { l.cold } else { 0.0 }) + (if c.is_night() { c.tables.rules.night_cold } else { 0.0 }) }
+/// How many lands it goes through in a day.
+pub fn Colony.pace(c: Colony) -> f32 { (0.55 + 0.7 * c.state.mood) / c.tables.rules.land_days }
+/// The part of the whole way that is behind.
+pub fn Colony.progress(c: Colony) -> f32 { std.f32.min((c.state.passed.to_f32() + c.state.way) / c.tables.rules.lands, 1.0) }
+pub fn Colony.is_over(c: Colony) -> bool { c.state.arrived || c.state.people.is_empty() }
+
+pub fn Colony.is_lit(_c: Colony, h: Hut) -> bool { h.built && h.fuel > 0.0 }
+/// Whether a fire warms this place.
+pub fn Colony.is_warm(c: Colony, at: pulse.Vec2) -> bool {
+    for h in c.state.huts { if c.is_lit(h) { if c.tables.plan(h.kind) is .Some(p) { if c.center_of(h).distance(at) <= (p.warms + 0.5) * PLACE { return true } } } }
+    false
+}
+pub fn Colony.is_ripe(c: Colony, h: Hut) -> bool { h.built && h.grown >= 1.0 && (if c.tables.plan(h.kind) is .Some(p) { p.gives != "" } else { false }) }
+
+/// From one star to three: for everybody who is still there, a glad creature, and a quick journey.
+pub fn Colony.stars(c: Colony) -> u32 {
+    if !c.state.arrived { return 0 }
+    let n = 1u32
+    if c.state.gone.is_empty() { n += 1 }
+    if c.state.mood >= 0.65 { n += 1 }
+    n
+}
+
+// The day.
+
+/// Moves the day on by so many seconds, however many that are.
+pub fn Colony.update(mut c: Colony, seconds: f32) {
+    c.rest += seconds
+    while c.rest >= STEP {
+        c.rest -= STEP
+        c.step()
+    }
+}
+
+pub fn Colony.step(mut c: Colony) {
+    if c.is_over() { return }
+    let days = STEP / c.tables.rules.day
+    c.state.days += days.to_f64()
+    c.grow(days)
+    c.walk_on(days)
+    for i in 0..c.state.people.len() {
+        c.live(i, days)
+        c.act(i, STEP)
+    }
+    c.bid_farewell()
+}
+
+priv fn Colony.grow(mut c: Colony, days: f32) {
+    let growth = if c.tables.land(c.state.land) is .Some(l) { l.growth } else { 1.0 }
+    let itches = 0.0f32
+    for i in 0..c.state.growths.len() {
+        if c.state.growths[i].gone { continue }
+        let .Some(k) = c.tables.growth(c.state.growths[i].kind) else { continue }
+        itches += k.itches
+        if k.regrows > 0.0 && c.state.growths[i].grown < 1.0 { c.state.growths[i].grown = std.f32.min(c.state.growths[i].grown + days * growth / k.regrows, 1.0) }
+    }
+    let cheers = 0.0f32
+    for i in 0..c.state.huts.len() {
+        if !c.state.huts[i].built { continue }
+        let .Some(p) = c.tables.plan(c.state.huts[i].kind) else { continue }
+        cheers += p.cheers
+        if p.regrows > 0.0 { c.state.huts[i].grown = std.f32.min(c.state.huts[i].grown + days * growth / p.regrows, 1.0) }
+        c.state.huts[i].fuel = std.f32.max(c.state.huts[i].fuel - days, 0.0)
+    }
+    c.cheer((cheers - itches - c.tables.rules.tires) * days)
+}
+
+/// The creature goes on, and what comes with that.
+priv fn Colony.walk_on(mut c: Colony, days: f32) {
+    c.state.way += days * c.pace()
+    if c.state.way >= 1.0 { c.enter_next() }
+    let new = if c.tables.land(c.state.land) is .Some(l) { l.barnacles } else { 0.0 }
+    c.state.coming += new * days
+    while c.state.coming >= 1.0 {
+        c.state.coming -= 1.0
+        c.add_barnacle()
+    }
+    c.state.calm = std.f32.max(c.state.calm - days, 0.0)
+    if c.state.mood < c.tables.rules.shakes_below && c.state.calm <= 0.0 {
+        c.state.calm = 0.6
+        c.shake()
+    }
+    c.state.quiet -= days
+    if c.state.quiet <= 0.0 {
+        c.state.quiet = (0.5 + c.roll()) / std.f32.max(c.tables.rules.happenings, 0.01)
+        c.happen()
+    }
+}
+
+priv fn Colony.enter_next(mut c: Colony) {
+    c.state.way = 0.0
+    c.state.passed += 1
+    if c.state.passed >= c.tables.rules.lands.to_u32() {
+        c.state.arrived = true
+        c.state.land = c.tables.lands[c.tables.lands.len() - 1].name.clone()
+        c.news.push(.Arrived)
+        return
+    }
+    c.state.land = c.state.next.clone()
+    c.choose_ways()
+    c.news.push(.Entered { land: c.state.land.clone() })
+}
+
+priv fn Colony.choose_ways(mut c: Colony) {
+    c.state.steered = false
+    c.state.next = ""
+    c.state.other = ""
+    // The sea is next.
+    if c.state.passed + 1 >= c.tables.rules.lands.to_u32() { return }
+    c.state.next = c.choose_land("")
+    c.state.other = c.choose_land(c.state.next.clone())
+}
+
+/// Any that comes so early, but for this one and the one where it is.
+priv fn Colony.choose_land(mut c: Colony, but: str) -> str {
+    let part = (c.state.passed + 1).to_f32() / c.tables.rules.lands
+    let all = 0.0f32
+    for l in c.tables.lands { if l.name != but && l.name != c.state.land && l.after <= part { all += l.chance } }
+    let n = c.roll() * all
+    for l in c.tables.lands { if l.name != but && l.name != c.state.land && l.after <= part {
+        n -= l.chance
+        if n < 0.0 { return l.name.clone() }
+    } }
+    ""
+}
+
+/// What itches comes where nothing else is.
+priv fn Colony.add_barnacle(mut c: Colony) {
+    let kind = ""
+    for g in c.tables.growths { if g.itches > 0.0 && kind == "" { kind = g.name.clone() } }
+    if kind == "" || c.rim.is_empty() { return }
+    for _ in 0..8u64 {
+        let at = c.rim[(c.roll() * c.rim.len().to_f32()).to_u64()]
+        let free = c.paths.is_open(at)
+        for g in c.state.growths { if !g.gone && g.at == at { free = false } }
+        for h in c.state.huts { for p in places_of(h.at, c.size_of(h.kind)) { if p == at { free = false } } }
+        if !free { continue }
+        for g in mut c.state.growths { if g.gone {
+            g = Growing { kind: kind.clone(), at }
+            return
+        } }
+        c.state.growths.push(Growing { kind: move kind, at })
+        return
+    }
+}
+
+priv fn Colony.happen(mut c: Colony) {
+    let all = 0.0f32
+    for h in c.tables.happenings { if h.land == "" || h.land == c.state.land { all += h.chance } }
+    let n = c.roll() * all
+    for i in 0..c.tables.happenings.len() {
+        let h = c.tables.happenings[i]
+        if h.land != "" && h.land != c.state.land { continue }
+        n -= h.chance
+        if n >= 0.0 { continue }
+        let (gives, barnacles, cheers, text) = (h.gives.clone(), h.barnacles, h.cheers, h.text.clone())
+        for (name, k) in gives.entries() { c.put(name, k) }
+        for _ in 0..barnacles { c.add_barnacle() }
+        c.cheer(cheers)
+        c.news.push(.Said { text: move text, good: barnacles == 0 && cheers >= 0.0 })
+        return
+    }
+}
+
+/// Fires go out, and something falls apart. It can be built again with what is left there.
+priv fn Colony.shake(mut c: Colony) {
+    for h in mut c.state.huts { h.fuel = 0.0 }
+    let standing: Vec<u64> = []
+    for i in 0..c.state.huts.len() { if c.state.huts[i].built { if c.tables.plan(c.state.huts[i].kind) is .Some(p) { if !p.stores { standing.push(i) } } } }
+    c.news.push(.Shook)
+    if standing.is_empty() { return }
+    let i = standing[(c.roll() * standing.len().to_f32()).to_u64()]
+    c.state.huts[i].built = false
+    c.state.huts[i].done = 0.0
+    c.state.huts[i].grown = 0.0
+    let (id, kind) = (c.state.huts[i].id, c.state.huts[i].kind.clone())
+    c.turn_out(id)
+    c.news.push(.Said { text: "The creature shakes itself. A $kind falls apart!", good: false })
+    c.pave()
+}
+
+/// What a moment takes from somebody, and gives back.
+priv fn Colony.live(mut c: Colony, i: u64, days: f32) {
+    let s = c.state.people[i]
+    let (at, inside, asleep) = (s.at, s.inside != 0, s.asleep)
+    let coat = if c.tables.item(s.wears) is .Some(k) { k.warms } else { 0.0 }
+    let cold = c.cold() * (1.0 - coat) * (if inside { 0.3 } else { 1.0 })
+    let warm = !inside && c.is_warm(at)
+    let hurt = 0.0f32
+    for n in 0..c.tables.needs.len() {
+        let need = c.tables.needs[n]
+        let (name, falls, hurts) = (need.name.clone(), need.falls, need.hurts)
+        let by = match name {
+            "warmth" => if warm { 5.0 } else if cold <= 0.05 { 1.5 } else { -falls * cold }
+            "rest" => if asleep { if inside { 3.4 } else { 1.5 } } else { -falls }
+            _ => if asleep { -falls * 0.5 } else { -falls }
+        }
+        c.add_need(i, name, by * days)
+        if c.need(i, name) <= 0.0 { hurt += hurts }
+    }
+    c.state.people[i].health = std.f32.clamp(c.state.people[i].health + days * (if hurt > 0.0 { -hurt } else { c.tables.rules.heals }), 0.0, 1.0)
+}
+
+/// Who has no health left climbs down, and goes home.
+priv fn Colony.bid_farewell(mut c: Colony) {
+    let i = 0u64
+    while i < c.state.people.len() {
+        if c.state.people[i].health > 0.0 {
+            i += 1
+            continue
+        }
+        let s = c.state.people[i].clone()
+        c.state.people.retain { x => x.name != s.name }
+        for (name, n) in s.carries.entries() { c.put(name, n) }
+        c.news.push(.Said { text: "${s.name} has had enough, climbs down, and goes home.", good: false })
+        c.state.gone.push(s.name.clone())
+    }
+}

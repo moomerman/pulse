@@ -1,0 +1,9 @@
+{
+    "image": "marks.png",
+    "width": 16,
+    "height": 16,
+    "animations": [
+        { "name": "site", "frames": [0] },
+        { "name": "marked", "frames": [1] }
+    ]
+}

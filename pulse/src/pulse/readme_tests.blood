@@ -723,3 +723,77 @@ test "a behaviour needs two lines" {
     let text = std.json.encode(h.game.state)
     h.game.load(text)?
 }
+
+namespace readme.goat
+
+/// A goat that goes to the hay by itself.
+pub struct Goat { paths: pulse.Paths, at: pulse.Vec2, way: Vec<pulse.Vec2> = [] }
+
+fn Goat.go_to(mut g: Goat, hay: pulse.Vec2) -> bool {
+    let .Some(way) = g.paths.find(g.at, hay) else { return false }
+    g.way = move way
+    true
+}
+
+test "a goat goes around a wall" {
+    let g = Goat { paths: pulse.Paths.new(pulse.Vec2.ZERO, .{ x: 10.0, y: 10.0 }, 3, 3), at: .{ x: 5.0, y: 5.0 } }
+    g.paths.close(.{ x: 15.0, y: 5.0 })
+    assert g.go_to(.{ x: 25.0, y: 5.0 }) && g.way.len() > 2
+    g.paths.close(.{ x: 15.0, y: 15.0 })
+    g.paths.close(.{ x: 15.0, y: 25.0 })
+    assert !g.go_to(.{ x: 25.0, y: 5.0 })
+}
+
+namespace readme.smithy
+
+@derive(std.Json)
+pub struct Weapon { name: str, sprite: str = "", damage: f32 = 0.0, cost: Map<str, u32> = Map.new() }
+
+pub struct Smithy { weapons: Vec<Weapon> }
+
+fn Smithy.new(mut assets: pulse.Assets) -> Smithy fails { pulse.Error } { Smithy { weapons: assets.table<Weapon>("weapons.table")? } }
+
+fn trade(mut shop: pulse.Screens, wares: [(str, u32)]) -> Option<str> {
+    shop.set_rows("wares", [pulse.ListRow { name: w.0.clone(), text: w.0.clone(), value: "${w.1} gold" } for w in wares])
+    shop.picked("wares")
+}
+
+impl pulse.Game for Smithy { fn draw(_s: Smithy, mut _c: pulse.Canvas) {} }
+
+priv const WEAPONS: str = r##"{
+    "about": "What the smith sells.",
+    "fields": [
+        { "name": "sprite", "kind": "sprite" },
+        { "name": "damage", "kind": "number", "high": 20, "step": 1, "note": "of one blow" },
+        { "name": "cost", "kind": "amounts", "of": "metals.table" }
+    ],
+    "rows": [
+        { "name": "dagger", "damage": 3, "cost": { "iron": 1 } },
+        { "name": "halberd", "damage": 9, "cost": { "iron": 4, "gold": 1 } }
+    ]
+}"##
+
+test "a smithy has what its table says" {
+    let b = pulse.AssetBundle.new()
+    b.insert("weapons.table", std.bytes.of_str(WEAPONS))
+    b.insert("metals.table", std.bytes.of_str(r#"{ "rows": [{ "name": "iron" }, { "name": "gold" }] }"#))
+    let h = pulse.Headless.new(Smithy.new, .{ assets: b })?
+    assert h.game.weapons.len() == 2 && h.game.weapons[1].damage == 9.0 && (h.game.weapons[1].cost.lookup("iron") ?? 0) == 4
+}
+
+pub struct Shop { screens: pulse.Screens, sold: str = "" }
+impl pulse.Game for Shop { fn draw(s: Shop, mut c: pulse.Canvas) { c.screens(s.screens) } }
+
+test "a shop sells what is picked" {
+    let b = pulse.AssetBundle.new()
+    b.insert("shop.screen", std.bytes.of_str(r#"{ "things": [{ "kind": "list", "name": "wares", "w": 300, "h": 200 }] }"#))
+    let h = pulse.Headless.new({ mut a => Shop { screens: a.screens("shop.screen")? } }, .{ assets: b })?
+    for _ in 0..2u32 {
+        let _ = h.step({ mut s, mut w, _ => {
+            s.screens.update(mut w)
+            if trade(mut s.screens, [("bow", 12), ("arrow", 1)]) is .Some(name) { s.sold = name }
+        } })
+        h.game.screens.pick("wares", "bow")
+    }
+    assert h.game.sold == "bow"
+}

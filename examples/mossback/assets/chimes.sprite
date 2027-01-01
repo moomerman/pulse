@@ -1,0 +1,9 @@
+{
+    "image": "chimes.png",
+    "width": 20,
+    "height": 30,
+    "hold": { "x": 10, "y": 21 },
+    "animations": [
+        { "name": "still", "frames": [0, 1, 0, 2], "fps": 3 }
+    ]
+}

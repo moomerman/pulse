@@ -31,6 +31,9 @@ pub struct Screens {
     priv said: Vec<str>
     /// By `press`, for the next update.
     priv pressed: Vec<str>
+    /// The list and the row that were pressed in the last update, and by `pick` for the next one.
+    priv picked: Option<(str, str)>
+    priv picks: Vec<(str, str)>
     priv held: Option<HeldThing>
     /// Which way the arrow keys or a stick point, and when that chooses again.
     priv way: Vec2
@@ -54,14 +57,41 @@ priv struct Screen {
 }
 
 /// A thing with what its file names.
-priv struct Placement { thing: ScreenThing, sprite: Option<Sprite>, color: Option<Color>, color_to: Option<Color> }
+priv struct Placement { thing: ScreenThing, sprite: Option<Sprite>, color: Option<Color>, color_to: Option<Color>, list: ListState }
+
+/// Of a list: what is in it, which row is chosen, and how far it has been scrolled.
+priv struct ListState { rows: Vec<ListRow> = [], chosen: u64 = 0, scroll: f32 = 0.0 }
+
+/// A row of a list on a screen: see `Screens.set_rows`.
+pub struct ListRow {
+    /// For the game: no two rows of a list have the same.
+    pub name: str
+    pub text: str
+    /// Below the text, in smaller letters.
+    pub note: str = ""
+    /// At the other end of the row.
+    pub value: str = ""
+    /// At the beginning of it, with one of its animations, and points for each of its pixels.
+    pub sprite: Option<Sprite> = .None
+    pub play: str = ""
+    pub scale: f32 = 2.0
+    /// It can be seen, but not chosen.
+    pub off: bool = false
+}
 
 @derive(Copy)
 priv struct OpenScreen { screen: u64, chosen: Option<u64>, since: f64 }
 
 /// What a finger, or the mouse if there is none, has been pressed on.
 @derive(Copy, Eq)
-priv struct HeldThing { thing: u64, finger: Option<u32> }
+priv struct HeldThing {
+    thing: u64
+    finger: Option<u32>
+    /// Of a list: where it was pressed, how far it was scrolled then, and whether it has been since.
+    start: Vec2
+    scroll: f32
+    drags: bool
+}
 
 /// Which screens are open, to be saved with a game's state: `Screens.state` and `Screens.restore`.
 @derive(Eq, Show, std.Json)
@@ -99,7 +129,7 @@ pub fn Assets.screens(mut a: Assets, first: str) -> Screens fails { Error } {
     for x in screens { if look == "" { look = x.file.look.clone() } }
     let Dress { paints, font, choose, press } = dress_named(mut a, folder, look)?
     let s = Screens {
-        screens: move screens, paints: move paints, font: move font, choose_sound: move choose, press_sound: move press, stepped: false, posed: [], open: [], settings: [], said: [], pressed: [], held: .None, way: Vec2.ZERO, again: 0.0
+        screens: move screens, paints: move paints, font: move font, choose_sound: move choose, press_sound: move press, stepped: false, posed: [], open: [], settings: [], said: [], pressed: [], picked: .None, picks: [], held: .None, way: Vec2.ZERO, again: 0.0
         controls: .Keyboard, on_web: std.os.target() is .Wasm, bounds: Rect { x: 0.0, y: 0.0, w: 640.0, h: 480.0 }, time: 0.0, started: false
     }
     add_settings(mut s, a.kept)
@@ -181,7 +211,7 @@ priv fn check_named(before: [Placement], t: ScreenThing) fails { Error } {
 
 priv fn placed(t: ScreenThing, move sprite: Option<Sprite>) -> Placement fails { Error } {
     if t.play != "" && sprite is .Some(s) && !s.has(t.play) { fail asset_error("${t.sprite} has no animation called \"${t.play}\"") }
-    Placement { thing: t.clone(), sprite: move sprite, color: some_color(t.color)?, color_to: some_color(t.color_to)? }
+    Placement { thing: t.clone(), sprite: move sprite, color: some_color(t.color)?, color_to: some_color(t.color_to)?, list: ListState {} }
 }
 
 priv fn some_color(text: str) -> Option<Color> fails { Error } { if text == "" { .None } else { .Some(color_in(text)?) } }
@@ -196,6 +226,7 @@ priv fn check_thing(t: ScreenThing) fails { Error } {
         .Picture => { if t.sprite == "" || !(t.scale > 0.0) { fail asset_error("it needs a sprite, and a scale of more than 0") } }
         _ => { if !(t.w > 0.0 && t.h > 0.0) { fail asset_error("its w and h should be more than 0") } }
     }
+    if t.kind == .List && !(t.row > 0.0) { fail asset_error("its row should be more than 0") }
     if (t.kind == .Slider || t.kind == .Switch) && t.setting == "" { fail asset_error("it does not say which setting it changes") }
     if (t.kind == .Slider || t.kind == .Bar) && !(t.low < t.high && t.step > 0.0) { fail asset_error("its low should be less than its high, and its step more than 0") }
 }
@@ -225,10 +256,18 @@ pub fn Screens.is_playing(s: Screens) -> bool {
 /// Whether a scene is behind the screens, so that nothing can be seen of what the game draws.
 pub fn Screens.has_scene(s: Screens) -> bool { s.screens[s.open[0].screen].scene is .Some(_) }
 
-/// Whether something to press is at this point of the window, on the highest screen: then a click there is not meant for the game below.
+/// Whether something to press, a list or a panel is at this point of the window, on the highest screen: then a click there is not meant for the game below.
 ///
 ///     if w.mouse.pressed(.Left) && !g.screens.covers(w.mouse.position()) { g.dig(w.mouse.position()) }
-pub fn Screens.covers(s: Screens, at: Vec2) -> bool { s.thing_at(at, if s.controls == .Touch { 8.0 } else { 0.0 }) is .Some(_) }
+pub fn Screens.covers(s: Screens, at: Vec2) -> bool {
+    if s.thing_at(at, if s.controls == .Touch { 8.0 } else { 0.0 }) is .Some(_) { return true }
+    let i = s.top_index()
+    for k in 0..s.screens[i].things.len() {
+        let t = s.screens[i].things[k].thing
+        if (t.kind is .Panel | .List) && is_shown(t, s.controls, s.on_web) && thing_area(s, i, k).contains(at) { return true }
+    }
+    false
+}
 
 /// Whether a button or a key has said this word in the last update.
 pub fn Screens.said(s: Screens, word: str) -> bool { s.said.contains(word) }
@@ -288,9 +327,53 @@ pub fn Screens.edit(mut s: Screens, name: str, body: |mut ScreenThing| -> ()) {
     for x in mut s.screens { for p in mut x.things { if p.thing.name == name && name != "" {
         let (color, to) = (p.thing.color.clone(), p.thing.color_to.clone())
         body(mut p.thing)
-        if p.thing.color != color { p.color = tint_of(p.thing.color) }
-        if p.thing.color_to != to { p.color_to = tint_of(p.thing.color_to) }
+        if p.thing.color != color { p.color = Color.parse(p.thing.color) }
+        if p.thing.color_to != to { p.color_to = Color.parse(p.thing.color_to) }
     } } }
+}
+
+/// What a list shows. It may be called in every update: the row that is chosen and how far the list is scrolled stay as they are.
+///
+///     g.screens.set_rows("huts", [pulse.ListRow { name: h.name.clone(), text: h.name.clone(), value: "${h.cost}", off: g.wood < h.cost } for h in g.huts])
+///     if g.screens.picked("huts") is .Some(name) { g.build(name) }
+pub fn Screens.set_rows(mut s: Screens, name: str, rows: Vec<ListRow>) {
+    for x in mut s.screens { for p in mut x.things { if p.thing.name == name && name != "" && p.thing.kind == .List {
+        // The same row stays chosen if others come before it.
+        let chosen = if p.list.chosen < p.list.rows.len() { p.list.rows[p.list.chosen].name.clone() } else { "" }
+        p.list.rows = rows.clone()
+        let found: Option<u64> = .None
+        for i in 0..rows.len() { if rows[i].name == chosen { found = .Some(i) } }
+        p.list.chosen = found ?? std.num.min(p.list.chosen, std.num.max(rows.len(), 1) - 1)
+        p.list.scroll = std.f32.clamp(p.list.scroll, 0.0, most_scroll(p))
+    } } }
+}
+
+/// The name of the row of this list that was pressed in the last update.
+pub fn Screens.picked(s: Screens, list: str) -> Option<str> {
+    if s.picked is .Some(p) { if p.0 == list { return .Some(p.1.clone()) } }
+    .None
+}
+
+/// Presses a row of a list in the next update, for a test. The list has to be on the highest screen.
+pub fn Screens.pick(mut s: Screens, list: str, row: str) { s.picks.push((list.clone(), row.clone())) }
+
+/// How far a list goes.
+priv fn most_scroll(p: Placement) -> f32 { std.f32.max(p.list.rows.len().to_f32() * p.thing.row - p.thing.h, 0.0) }
+
+/// Scrolls so that the row that is chosen is in sight.
+priv fn show_chosen(mut p: Placement) {
+    let top = p.list.chosen.to_f32() * p.thing.row
+    p.list.scroll = std.f32.clamp(std.f32.clamp(p.list.scroll, top + p.thing.row - p.thing.h, top), 0.0, most_scroll(p))
+}
+
+/// The row at a point of the window.
+priv fn Screens.row_at(s: Screens, thing: u64, at: Vec2) -> Option<u64> {
+    let i = s.top_index()
+    let area = thing_area(s, i, thing)
+    let p = s.screens[i].things[thing]
+    if !area.contains(at) { return .None }
+    let n = (((at.y - area.y) / scale_of(s.screens[i].file, s.bounds) + p.list.scroll) / p.thing.row).to_u64()
+    if n < p.list.rows.len() { .Some(n) } else { .None }
 }
 
 /// The first thing of this name.
@@ -343,6 +426,7 @@ pub fn Screens.update(mut s: Screens, mut w: Window) {
     s.bounds = w.bounds()
     s.controls = w.controls()
     s.said.clear()
+    s.picked = .None
     if !s.started {
         s.started = true
         // A browser would refuse that before anybody has pressed something.
@@ -385,12 +469,30 @@ priv fn Screens.press_thing(mut s: Screens, mut w: Window, k: u64) {
     match t.kind {
         .Button => s.act(mut w, t.open, t.back, t.quit, t.say)
         .Switch => s.change(mut w, t.setting, if s.is_on(t.setting) { 0.0 } else { 1.0 })
+        .List => {
+            let p = s.screens[s.top_index()].things[k]
+            if p.list.chosen < p.list.rows.len() && !p.list.rows[p.list.chosen].off {
+                s.picked = .Some((t.name.clone(), p.list.rows[p.list.chosen].name.clone()))
+                s.act(mut w, t.open, t.back, t.quit, t.say)
+            }
+        }
         _ => {}
     }
 }
 
 priv fn Screens.take_presses(mut s: Screens, mut w: Window) -> bool {
-    if s.pressed.is_empty() { return false }
+    if s.pressed.is_empty() && s.picks.is_empty() { return false }
+    for (list, row) in std.mem.take(mut s.picks) {
+        let i = s.top_index()
+        for k in 0..s.screens[i].things.len() {
+            if s.screens[i].things[k].thing.name != list || !is_shown(s.screens[i].things[k].thing, s.controls, s.on_web) { continue }
+            for n in 0..s.screens[i].things[k].list.rows.len() { if s.screens[i].things[k].list.rows[n].name == row {
+                s.screens[i].things[k].list.chosen = n
+                s.press_thing(mut w, k)
+                return true
+            } }
+        }
+    }
     for name in std.mem.take(mut s.pressed) {
         let things = s.screens[s.top_index()].things
         let found: Option<u64> = .None
@@ -419,7 +521,19 @@ priv fn Screens.take_pointers(mut s: Screens, mut w: Window) -> bool {
     let top = s.open.len() - 1
     if !w.mouse.is_touch() {
         let at = w.mouse.position()
-        if w.mouse.delta() != Vec2.ZERO { if s.thing_at(at, 0.0) is .Some(k) { s.open[top].chosen = .Some(k) } }
+        if s.thing_at(at, 0.0) is .Some(k) {
+            if w.mouse.delta() != Vec2.ZERO {
+                s.open[top].chosen = .Some(k)
+                if s.row_at(k, at) is .Some(n) { s.choose_row(k, n) }
+            }
+            let turned = w.mouse.scroll().y
+            if turned != 0.0 {
+                let i = s.top_index()
+                let p = s.screens[i].things[k]
+                let to = std.f32.clamp(p.list.scroll - turned * p.thing.row, 0.0, most_scroll(p))
+                s.screens[i].things[k].list.scroll = to
+            }
+        }
         if s.take_pointer(mut w, .None, at, w.mouse.pressed(.Left), w.mouse.released(.Left)) { return true }
     }
     // Fingers are thicker than a pointer.
@@ -431,8 +545,9 @@ priv fn Screens.take_pointers(mut s: Screens, mut w: Window) -> bool {
 priv fn Screens.take_pointer(mut s: Screens, mut w: Window, finger: Option<u32>, at: Vec2, began: bool, ended: bool) -> bool {
     let room = if finger is .Some(_) { 8.0f32 } else { 0.0f32 }
     if began { if s.thing_at(at, room) is .Some(k) {
-        s.held = .Some(HeldThing { thing: k, finger })
+        s.held = .Some(HeldThing { thing: k, finger, start: at, scroll: s.screens[s.top_index()].things[k].list.scroll, drags: false })
         s.open[s.open.len() - 1].chosen = .Some(k)
+        if s.row_at(k, at) is .Some(n) { s.choose_row(k, n) }
     } }
     let .Some(held) = s.held else { return false }
     if held.finger != finger { return false }
@@ -444,12 +559,33 @@ priv fn Screens.take_pointer(mut s: Screens, mut w: Window, finger: Option<u32>,
         // To a hundredth: what is kept should not have more digits than anybody can see.
         s.change(mut w, t.setting, t.low + std.f32.round(along * 100.0) / 100.0 * (t.high - t.low))
     }
+    if t.kind == .List {
+        // It comes along with a finger, and then that has pressed none of its rows.
+        let drags = held.drags || std.f32.abs(at.y - held.start.y) > DRAG
+        s.held = .Some(HeldThing { drags, ..held })
+        if drags {
+            let to = std.f32.clamp(held.scroll - (at.y - held.start.y) / scale_of(s.screens[i].file, s.bounds), 0.0, most_scroll(s.screens[i].things[held.thing]))
+            s.screens[i].things[held.thing].list.scroll = to
+        }
+        if ended && (drags || s.row_at(held.thing, at) != .Some(s.screens[i].things[held.thing].list.chosen)) {
+            s.held = .None
+            return false
+        }
+    }
     if !ended { return false }
     s.held = .None
     // Whoever slips off before letting go has thought better of it.
     if t.kind == .Slider || s.thing_at(at, room) != .Some(held.thing) { return false }
     s.press_thing(mut w, held.thing)
     true
+}
+
+/// How far something moves until it is dragged, in points.
+priv const DRAG: f32 = 8.0
+
+priv fn Screens.choose_row(mut s: Screens, thing: u64, row: u64) {
+    let i = s.top_index()
+    if !s.screens[i].things[thing].list.rows[row].off { s.screens[i].things[thing].list.chosen = row }
 }
 
 /// Where arrow keys, WASD, the directional pad or the left stick point.
@@ -498,6 +634,19 @@ priv fn Screens.choose(mut s: Screens, mut w: Window, way: Vec2) {
         if way.x != 0.0 && t.kind == .Switch {
             s.change(mut w, t.setting, if way.x > 0.0 { 1.0 } else { 0.0 })
             return
+        }
+        if way.y != 0.0 && t.kind == .List {
+            // To the next row that can be chosen, and after the last one out of the list.
+            let n = s.screens[i].things[k].list.chosen.to_i64()
+            while true {
+                n += if way.y > 0.0 { 1 } else { -1 }
+                if n < 0 || n >= s.screens[i].things[k].list.rows.len().to_i64() { break }
+                if s.screens[i].things[k].list.rows[n.to_u64()].off { continue }
+                s.screens[i].things[k].list.chosen = n.to_u64()
+                show_chosen(mut s.screens[i].things[k])
+                s.stepped = true
+                return
+            }
         }
         from = .Some(thing_area(s, i, k))
     }
@@ -556,7 +705,7 @@ priv fn is_shown(t: ScreenThing, controls: Controls, on_web: bool) -> bool {
         _ => true
     }
 }
-priv fn can_choose(t: ScreenThing, controls: Controls, on_web: bool) -> bool { (t.kind is .Button | .Slider | .Switch) && !t.off && is_shown(t, controls, on_web) }
+priv fn can_choose(t: ScreenThing, controls: Controls, on_web: bool) -> bool { (t.kind is .Button | .Slider | .Switch | .List) && !t.off && is_shown(t, controls, on_web) }
 
 /// How much larger than in its file a screen is in a window.
 priv fn scale_of(f: ScreenFile, bounds: Rect) -> f32 { std.f32.max(std.f32.min(std.f32.min(bounds.w / f.area.x, bounds.h / f.area.y), f.grow), 0.01) }
@@ -585,10 +734,13 @@ priv fn place_thing(p: Placement, font: Option<Font>, width: f32, height: f32) -
     let t = p.thing
     let (x, y) = corner_of(t.hold)
     let at = Vec2 { x: width * x + t.at.x, y: height * y + t.at.y }
-    if t.kind == .Text { return text_bounds(t.text, at, t.size, text_options(t, font)) }
+    if t.kind == .Text { return text_bounds(text_of(t, font), at, t.size, text_options(t, font)) }
     let (w, h) = if t.kind == .Picture { if p.sprite is .Some(s) { (s.width.to_f32() * t.scale, s.height.to_f32() * t.scale) } else { (0.0f32, 0.0f32) } } else { (t.w, t.h) }
     Rect { x: at.x - w * x, y: at.y - h * y, w, h }
 }
+
+/// With lines no longer than its `w`, if it has one.
+priv fn text_of(t: ScreenThing, font: Option<Font>) -> str { if t.w > 0.0 { wrap_text(t.text, t.w, t.size, text_options(t, font)) } else { t.text.clone() } }
 
 /// From 0, left or top, to 1, right or bottom.
 priv fn corner_of(h: ScreenThing.Hold) -> (f32, f32) {

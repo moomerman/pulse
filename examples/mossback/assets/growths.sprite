@@ -1,0 +1,12 @@
+{
+    "image": "growths.png",
+    "width": 16,
+    "height": 16,
+    "animations": [
+        { "name": "tree", "frames": [0] },
+        { "name": "rock", "frames": [1] },
+        { "name": "bush", "frames": [2] },
+        { "name": "barnacle", "frames": [3] },
+        { "name": "camp", "frames": [4] }
+    ]
+}

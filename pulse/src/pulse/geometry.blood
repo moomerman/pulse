@@ -79,6 +79,23 @@ pub fn Color.hex(rgb: u32) -> Color {
         b: (rgb & 255).to_f32() / 255.0
     }
 }
+/// A colour that is written as `#rrggbb` or `#rrggbbaa`, as in the files of an editor. `.None` if it is written in another way.
+pub fn Color.parse(text: str) -> Option<Color> {
+    let digits: Vec<u32> = []
+    for c in std.text.chars(text) {
+        digits.push(if c >= '0' && c <= '9' { c - 48 } else if c >= 'a' && c <= 'f' { c - 87 } else if c >= 'A' && c <= 'F' { c - 55 } else { 99 })
+    }
+    if (digits.len() != 7 && digits.len() != 9) || !text.starts_with("#") { return .None }
+    let parts: [f32; 4] = [1.0, 1.0, 1.0, 1.0]
+    for i in 0..digits.len() / 2 {
+        let high = digits[2 * i + 1]
+        let low = digits[2 * i + 2]
+        if high > 15 || low > 15 { return .None }
+        parts[i] = (high * 16 + low).to_f32() / 255.0
+    }
+    .Some(Color { r: parts[0], g: parts[1], b: parts[2], a: parts[3] })
+}
+
 pub fn Color.with_alpha(c: Color, a: f32) -> Color { Color { a, ..c } }
 
 /// From `a`, at `t = 0`, to `b`, at `t = 1`. Mixes the sRGB values as they are, and alpha apart from them: the

@@ -1,0 +1,14 @@
+{
+    "area": { "x": 760, "y": 480 },
+    "grow": 1.6,
+    "look": "mossback.look",
+    "things": [
+        { "kind": "text", "text": "Mossback", "hold": "left", "at": { "x": 44, "y": -150 }, "size": 92, "align": "left", "outline": true },
+        { "kind": "text", "text": "Five people, one back, and a long way to the sea", "hold": "left", "at": { "x": 48, "y": -82 }, "size": 22, "align": "left", "outline": true },
+        { "kind": "button", "name": "go on", "text": "Go on", "hold": "left", "at": { "x": 48, "y": -22 }, "w": 250, "h": 46, "first": true, "open": "play", "say": "go on" },
+        { "kind": "button", "name": "new", "text": "New journey", "hold": "left", "at": { "x": 48, "y": 36 }, "w": 250, "h": 46, "open": "help", "say": "new" },
+        { "kind": "button", "name": "settings", "text": "Settings", "hold": "left", "at": { "x": 48, "y": 94 }, "w": 250, "h": 46, "open": "settings" },
+        { "kind": "button", "name": "quit", "text": "Quit", "hold": "left", "at": { "x": 48, "y": 152 }, "w": 250, "h": 46, "only": "desktop", "quit": true },
+        { "kind": "text", "name": "best", "text": "", "hold": "bottom_right", "at": { "x": -18, "y": -14 }, "size": 20, "outline": true }
+    ]
+}

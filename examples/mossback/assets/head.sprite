@@ -1,0 +1,12 @@
+{
+    "image": "head.png",
+    "width": 132,
+    "height": 104,
+    "hold": { "x": 10, "y": 54 },
+    "animations": [
+        { "name": "open", "frames": [0] },
+        { "name": "shut", "frames": [1] },
+        { "name": "glad", "frames": [2] },
+        { "name": "sad", "frames": [3] }
+    ]
+}

@@ -1,0 +1,17 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000060",
+    "area": { "x": 520, "y": 480 },
+    "grow": 1.5,
+    "things": [
+        { "kind": "panel", "w": 440, "h": 390 },
+        { "kind": "text", "name": "verdict", "text": "", "hold": "middle", "at": { "x": 0, "y": -146 }, "size": 40 },
+        { "kind": "picture", "name": "star 1", "at": { "x": -92, "y": -76 }, "sprite": "star.sprite", "play": "missed", "scale": 3 },
+        { "kind": "picture", "name": "star 2", "at": { "x": 0, "y": -76 }, "sprite": "star.sprite", "play": "missed", "scale": 3 },
+        { "kind": "picture", "name": "star 3", "at": { "x": 92, "y": -76 }, "sprite": "star.sprite", "play": "missed", "scale": 3 },
+        { "kind": "text", "name": "result", "text": "", "hold": "middle", "at": { "x": 0, "y": -12 }, "size": 20, "w": 380 },
+        { "kind": "button", "name": "again", "text": "Another journey", "hold": "middle", "at": { "x": 0, "y": 82 }, "w": 250, "h": 46, "first": true, "open": "play", "say": "begin" },
+        { "kind": "button", "name": "home", "text": "Leave", "hold": "middle", "at": { "x": 0, "y": 140 }, "w": 250, "h": 46, "open": "title" }
+    ]
+}

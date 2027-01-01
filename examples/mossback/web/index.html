@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mossback</title>
+<link rel="icon" href="data:,">
+<noscript>This page needs JavaScript.</noscript>
+<script type="module">
+  // pulse's own, so serve the whole repository. To put the game elsewhere, copy host.js next to this page.
+  import { play } from '../../../pulse/web/host.js'
+  play('mossback.wasm', { assets: '../assets' })
+</script>

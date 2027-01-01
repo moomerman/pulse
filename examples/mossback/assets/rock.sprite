@@ -1,0 +1,9 @@
+{
+    "image": "rock.png",
+    "width": 24,
+    "height": 24,
+    "hold": { "x": 12, "y": 17 },
+    "animations": [
+        { "name": "ripe", "frames": [0] }
+    ]
+}

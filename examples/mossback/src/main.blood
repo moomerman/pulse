@@ -1,0 +1,36 @@
+/// The game in a window.
+namespace mossback
+
+/// Five people live on the back of something large
+@derive(cli.Command)
+@cli.Command(name: "mossback", after_help: "Everything can be done with the mouse. B builds, M marks, J sets jobs, 1 to 3 and Space set the speed, WASD and the wheel move the camera.")
+pub struct Options {
+    /// The same journey every time
+    @cli.Command(value_name: "N")
+    seed: Option<u64>
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        cli.run<Options> { o =>
+            try {
+                let assets = pulse.AssetBundle.open(ASSETS)?
+                let seed = o.seed ?? std.rand.below(std.u64.MAX / 2)?
+                let _ = pulse.run(.{ title: "Mossback", width: 1120.0, height: 700.0, max_frames: o.frames, keeps: "mossback", assets }, { mut a => Mossback.new(mut a, seed)? }, Mossback.update)?
+                0
+            } catch {
+                pulse.Error { message, .. } => {
+                    std.sys.Stdio.eprintln("mossback: $message")
+                    1
+                }
+                std.os.Errno { .. } => {
+                    std.sys.Stdio.eprintln("mossback: no random numbers from the system; try --seed")
+                    1
+                }
+            }
+        }
+    }
+}

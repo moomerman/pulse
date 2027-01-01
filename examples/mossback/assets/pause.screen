@@ -1,0 +1,15 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "area": { "x": 400, "y": 440 },
+    "grow": 1.4,
+    "keys": [{ "keys": ["p"], "back": true }],
+    "things": [
+        { "kind": "panel", "w": 300, "h": 310 },
+        { "kind": "text", "text": "Paused", "hold": "middle", "at": { "x": 0, "y": -112 }, "size": 44 },
+        { "kind": "button", "name": "back", "text": "Go on", "hold": "middle", "at": { "x": 0, "y": -52 }, "w": 250, "h": 46, "first": true, "back": true },
+        { "kind": "button", "name": "settings", "text": "Settings", "hold": "middle", "at": { "x": 0, "y": 10 }, "w": 250, "h": 46, "open": "settings" },
+        { "kind": "button", "name": "leave", "text": "Save and leave", "hold": "middle", "at": { "x": 0, "y": 72 }, "w": 250, "h": 46, "open": "title", "say": "leave" }
+    ]
+}

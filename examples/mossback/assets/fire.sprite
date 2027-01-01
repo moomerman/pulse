@@ -1,0 +1,10 @@
+{
+    "image": "fire.png",
+    "width": 20,
+    "height": 26,
+    "hold": { "x": 10, "y": 17 },
+    "animations": [
+        { "name": "out", "frames": [0] },
+        { "name": "lit", "frames": [1, 2, 3], "fps": 7 }
+    ]
+}

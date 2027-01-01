@@ -1,0 +1,183 @@
+/// Tables: what a game is made of, in lists that are not code. Every kind of item, job or enemy is a row, and a game with another one of them only has
+/// another row. One file for each, `items.table`:
+///
+///     {
+///         "about": "What can be carried",
+///         "fields": [
+///             { "name": "sprite", "kind": "sprite" },
+///             { "name": "food", "kind": "number", "high": 100, "note": "how much of their hunger it stills" },
+///             { "name": "burns", "kind": "switch" }
+///         ],
+///         "rows": [
+///             { "name": "berries", "sprite": "berries.sprite", "food": 20 },
+///             { "name": "wood", "sprite": "wood.sprite", "burns": true }
+///         ]
+///     }
+///
+/// The game has a struct for a row, and gets all of them when it is made:
+///
+///     @derive(std.Json)
+///     pub struct Item { pub name: str, pub sprite: str = "", pub food: f32 = 0.0, pub burns: bool = false }
+///
+///     let items = assets.table<Item>("items.table")?
+///
+/// `fields` is for whoever edits the file: an editor makes its sliders and lists of it, and a row that does not go with it is told.
+namespace pulse
+
+/// What is in a `.table` file. A game has no need of it: `Assets.table` reads one. It is for tools that write them. Keys that are not here are skipped.
+@derive(Eq, Show, std.Json)
+pub struct TableFile {
+    /// What its rows are, in a sentence.
+    pub about: str = ""
+    pub fields: Vec<TableField> = []
+    /// The text of a list of objects. Each has a `name` that no other has, and of the fields those that are not 0, false or empty.
+    @std.Json(raw: true)
+    pub rows: str = "[]"
+}
+
+/// What all rows of a table can say.
+@derive(Eq, Show, std.Json)
+pub struct TableField {
+    pub name: str
+    pub kind: TableField.Kind
+    pub note: str = ""
+    /// For a slider. A game may go beyond them.
+    pub low: f32 = 0.0
+    pub high: f32 = 1.0
+    /// Of a number: 1 for what is counted.
+    pub step: f32 = 0.01
+    /// Of a choice: the words.
+    pub choices: Vec<str> = []
+    /// The other `.table` file, of `OneOf` and `Amounts`, seen from the folder that this file is in.
+    pub of: str = ""
+}
+
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "snake_case")
+pub enum TableField.Kind {
+    /// `"food": 20`
+    Number
+    /// `"burns": true`
+    Switch
+    /// `"about": "Smells of summer"`
+    Text
+    /// A `.sprite` file, which comes with the table: `"sprite": "berries.sprite"`
+    Sprite
+    /// A `.sound` file, which comes along too: `"sound": "munch.sound"`
+    Sound
+    /// `"color": "#ff8000"`
+    Color
+    /// One of `choices`.
+    Choice
+    /// The name of a row of another table: `"gives": "wood"`
+    OneOf
+    /// How many of the rows of another table: `"cost": { "wood": 4, "stone": 2 }`
+    Amounts
+}
+
+/// Fails if this is no such JSON. Whether the rows go with the fields, `check` says.
+pub fn TableFile.parse(bytes: [u8]) -> TableFile fails { Error } {
+    std.json.decode<TableFile>(std.text.from_utf8_lossy(bytes)) catch { e => fail asset_error(e.format_in(bytes)) }
+}
+
+priv fn values_of(f: TableFile) -> Vec<std.json.Value> fails { Error } {
+    let rows = std.json.Value.parse(f.rows) catch { _ => fail asset_error("its rows cannot be read") }
+    if !rows.is_array() { fail asset_error("its rows should be a list") }
+    let out: Vec<std.json.Value> = []
+    for i in 0..rows.len() { if rows.at_view(i) is .Some(row) { out.push(row.to_owned()) } }
+    out
+}
+
+/// The names of its rows.
+pub fn TableFile.names(f: TableFile) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    for row in values_of(f)? {
+        let name = if row.get_view("name") is .Some(n) { n.as_str() ?? "" } else { "" }
+        if name == "" { fail asset_error("row ${out.len() + 1} has no name") }
+        if out.contains(name) { fail asset_error("two rows are called \"$name\"") }
+        out.push(move name)
+    }
+    out
+}
+
+/// Fails if a row does not go with the fields. `others` are the names of the rows of each table that the fields name.
+pub fn TableFile.check(f: TableFile, others: [(str, Vec<str>)]) fails { Error } {
+    for i in 0..f.fields.len() {
+        let field = f.fields[i]
+        if field.name == "" || field.name == "name" { fail asset_error("a field needs a name, and not \"name\", which every row has") }
+        for j in 0..i { if f.fields[j].name == field.name { fail asset_error("two fields are called \"${field.name}\"") } }
+        if field.kind == .Number && !(field.low < field.high && field.step > 0.0) { fail asset_error("\"${field.name}\": its low should be less than its high, and its step more than 0") }
+        if field.kind == .Choice && field.choices.is_empty() { fail asset_error("\"${field.name}\" has no choices") }
+        if (field.kind is .OneOf | .Amounts) && !field.of.ends_with(".table") { fail asset_error("\"${field.name}\" does not say of which .table file") }
+    }
+    let names = f.names()?
+    let rows = values_of(f)?
+    for i in 0..rows.len() {
+        let .Object { keys, values } = rows[i] else { continue }
+        for k in 0..keys.len() {
+            let (key, value) = (keys[k].clone(), values[k].clone())
+            if key == "name" { continue }
+            let field: Option<TableField> = .None
+            for x in f.fields { if x.name == key { field = .Some(x.clone()) } }
+            let .Some(field) = field else { fail asset_error("\"${names[i]}\" has a \"$key\", which is not among the fields: ${std.text.join([x.name.clone() for x in f.fields], ", ")}") }
+            check_value(field, value, others) catch { Error { kind, message } => fail Error { kind, message: "\"${names[i]}\": \"$key\" $message" } }
+        }
+    }
+}
+
+priv fn check_value(f: TableField, v: std.json.Value, others: [(str, Vec<str>)]) fails { Error } {
+    match f.kind {
+        .Number => if !v.is_number() { fail asset_error("should be a number") }
+        .Switch => if !v.is_bool() { fail asset_error("should be true or false") }
+        .Text | .Sprite | .Sound => if !v.is_str() { fail asset_error("should be a text") }
+        .Color => {
+            let text = v.as_str() ?? ""
+            let .Ok(_) = (try color_in(text)) else { fail asset_error("should be a colour, like \"#ff8000\"") }
+        }
+        .Choice => if !f.choices.contains(v.as_str() ?? "") { fail asset_error("should be one of ${std.text.join(f.choices, ", ")}") }
+        .OneOf => {
+            let name = v.as_str() ?? ""
+            // None of them.
+            if v.is_str() && name == "" { return }
+            check_name(f, name, others)?
+        }
+        .Amounts => {
+            let .Object { keys, values } = v else { fail asset_error("should be like { \"wood\": 4 }") }
+            for k in 0..keys.len() {
+                check_name(f, keys[k], others)?
+                if !((values[k].as_f64() ?? -1.0) >= 0.0) { fail asset_error("should have a number of 0 or more for \"${keys[k]}\"") }
+            }
+        }
+    }
+}
+
+priv fn check_name(f: TableField, name: str, others: [(str, Vec<str>)]) fails { Error } {
+    for (file, names) in others { if file == f.of {
+        if !names.contains(name) { fail asset_error("is \"$name\", which is not in ${f.of}") }
+        return
+    } }
+    fail asset_error("is of ${f.of}, which is not there")
+}
+
+/// All rows of a `.table` file, each as a `T`: a struct with `@derive(std.Json)`, whose fields have the names of the table's, and defaults for what a row
+/// leaves out. The tables, sprites and sounds that it names come with it, and need not be in the game's list. What only tools need can be left out of the struct.
+///
+///     let items = assets.table<Item>("items.table")?
+pub fn Assets.table<T: std.Json>(a: Assets, name: str) -> Vec<T> fails { Error } {
+    let file = checked_table(a, name)?
+    std.json.decode<Vec<T>>(file.rows) catch { e => fail asset_error("$name: ${e.format_in(std.bytes.of_str(file.rows))}") }
+}
+
+priv fn checked_table(a: Assets, name: str) -> TableFile fails { Error } {
+    let bytes = a.read(name)?
+    let folder = std.path.parent_in(.Posix, name) ?? ""
+    try {
+        let file = TableFile.parse(bytes)?
+        let others: Vec<(str, Vec<str>)> = []
+        for f in file.fields { if f.of != "" && !(std.slice.any(others) { o => o.0 == f.of }) {
+            let other = TableFile.parse(a.read(in_folder(folder, f.of))?) catch { Error { kind, message } => fail Error { kind, message: "${f.of}: $message" } }
+            others.push((f.of.clone(), other.names()?))
+        } }
+        file.check(others)?
+        file
+    } catch { Error { kind, message } => fail Error { kind, message: "$name: $message" } }
+}

@@ -1,0 +1,11 @@
+{
+    "image": "garden.png",
+    "width": 34,
+    "height": 34,
+    "hold": { "x": 17, "y": 17 },
+    "animations": [
+        { "name": "bare", "frames": [0] },
+        { "name": "half", "frames": [1] },
+        { "name": "ripe", "frames": [2] }
+    ]
+}

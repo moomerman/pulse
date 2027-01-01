@@ -75,6 +75,8 @@ pub enum ScreenThing.Kind {
     Panel
     /// Shows how much of something there is: `value`, from `low` to `high`.
     Bar
+    /// Rows to choose from, which the game gives it: see `Screens.set_rows`. It scrolls if there are more than fit.
+    List
 }
 
 /// What a thing holds on to, and with which of its own corners or edges, so that it stays in place in every window.
@@ -90,9 +92,11 @@ pub struct ScreenThing {
     pub hold: ScreenThing.Hold = .Middle
     /// How far from there it is, to the right and down.
     pub at: Vec2 = Vec2.ZERO
-    /// Of all but texts and pictures.
+    /// Of all but pictures. A text with a `w` goes on in the next line where it would be wider, and has no `h`.
     pub w: f32 = 0.0
     pub h: f32 = 0.0
+    /// The height of each row of a list.
+    pub row: f32 = 48.0
     pub hidden: bool = false
     /// `""`, or where alone it is there: `touch`, `keyboard` or `pad`, as `Window.controls` has it, or `desktop` or `web`.
     pub only: str = ""
