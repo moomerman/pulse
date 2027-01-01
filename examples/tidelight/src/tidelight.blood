@@ -9,8 +9,12 @@ pub const ASSETS: Vec<pulse.Asset> = [
     .{ name: "lighthouse.scene" }, .{ name: "title.screen" }, .{ name: "end.screen" }, .{ name: "mote.sprite" }, .{ name: "horn.sprite" }
     .{ name: "jump.sound" }, .{ name: "land.sound" }, .{ name: "splash.sound" }, .{ name: "die.sound" }, .{ name: "set.sound" }, .{ name: "call.sound" }, .{ name: "blow.sound" }
     .{ name: "lit.sound" }, .{ name: "pearl.sound" }, .{ name: "lens.sound" }, .{ name: "gate.sound" }, .{ name: "tide.sound" }, .{ name: "plate.sound" }, .{ name: "arrive.sound" }, .{ name: "found.sound" }
+    .{ name: "splash.particles" }, .{ name: "found.particles" }, .{ name: "lit.particles" }, .{ name: "pearl.particles" }, .{ name: "lens.particles" }, .{ name: "dust.particles" }
     .{ name: "deep.song" }, .{ name: "halls.song" }, .{ name: "light.song" }
 ]
+
+/// What flies about when something has happened.
+const SPARKS: [str; 6] = ["splash.particles", "found.particles", "lit.particles", "pearl.particles", "lens.particles", "dust.particles"]
 
 /// Seconds for which a line of text says what was found.
 const NOTE: f64 = 4.0
@@ -33,7 +37,8 @@ pub struct Tidelight {
     touches: bool
     /// For a touch screen.
     stick: pulse.TouchStick
-    sparks: Vec<Spark>
+    /// Sparks, drops and dust that fly for a moment.
+    air: pulse.Particles
     pub state: State
 }
 
@@ -77,14 +82,14 @@ pub fn Tidelight.new(mut assets: pulse.Assets) -> Tidelight fails { pulse.Error 
     let plan = Plan.new(scene)
     let g = Tidelight {
         screens: assets.screens("title.screen")?, mote: assets.sprite("mote.sprite")?, horn: assets.sprite("horn.sprite")?
-        iris: assets.shader("iris")?, vignette: assets.shader("vignette")?
+        air: assets.particles(SPARKS)?, iris: assets.shader("iris")?, vignette: assets.shader("vignette")?
         sounds: Sounds {
             jump: assets.sound("jump.sound")?, land: assets.sound("land.sound")?, splash: assets.sound("splash.sound")?, die: assets.sound("die.sound")?, set: assets.sound("set.sound")?
             call: assets.sound("call.sound")?, blow: assets.sound("blow.sound")?, lit: assets.sound("lit.sound")?, pearl: assets.sound("pearl.sound")?, lens: assets.sound("lens.sound")?
             gate: assets.sound("gate.sound")?, tide: assets.sound("tide.sound")?, plate: assets.sound("plate.sound")?, arrive: assets.sound("arrive.sound")?, found: assets.sound("found.sound")?
             deep: assets.song("deep.song")?, halls: assets.song("halls.song")?, light: assets.song("light.song")?
         }
-        shrooms: shrooms_in(scene), pools: if scene.map("rock") is .Some(m) { m.find("pool") } else { [] }, touches: false, stick: pulse.TouchStick.new(), sparks: [], state: State {}, scene: move scene, plan: move plan
+        shrooms: shrooms_in(scene), pools: if scene.map("rock") is .Some(m) { m.find("pool") } else { [] }, touches: false, stick: pulse.TouchStick.new(), state: State {}, scene: move scene, plan: move plan
     }
     g.screens.need(["play", "new game", "title settings", "quit", "hint", "note", "found", "time", "pearls", "falls"])?
     g.begin(World.new(g.plan))
@@ -109,7 +114,7 @@ pub fn Tidelight.load(mut g: Tidelight, text: str) fails { std.json.Bad } {
 fn Tidelight.begin(mut g: Tidelight, move world: World) {
     world.meet(g.plan)
     g.state = State { was_at: world.at, lamp_was_at: world.lamp_at, has_set: has(world.burning, "brazier b2"), has_called: has(world.burning, "brazier b2"), world: move world, time: g.state.time, entered: g.state.time }
-    g.sparks.clear()
+    g.air.clear()
     // All stones, and not only those of this room: it may be another than before.
     let stones = [(t.at, if t.glows { "glow" } else { "dark" }) for t in g.plan.stones]
     g.scene.edit_map("stones") { mut m => for t in stones { let _ = m.set(t.0, t.1) } }
@@ -150,7 +155,7 @@ pub fn Tidelight.update(mut g: Tidelight, mut w: pulse.Window, dt: f32) {
     let waits = g.screens.is_open("play") && !g.screens.is_playing() && g.screens.top() != "end"
     if !waits {
         g.state.time += dt.to_f64()
-        g.move_sparks(dt)
+        g.air.update(dt)
     }
     if g.screens.is_playing() { g.play(mut w, dt) } else { g.stick = pulse.TouchStick.new() }
     g.dress()
@@ -228,12 +233,12 @@ fn Tidelight.tell(mut g: Tidelight, mut w: pulse.Window, what: News) {
         .Landed { speed } => w.sounds.play(sounds.land, volume: std.f32.clamp(speed / 230.0, 0.2, 1.0))
         .Splashed => {
             w.sounds.play(sounds.splash)
-            g.spray(at, 10, 60.0, SEA_LIGHT)
+            g.air.burst("splash", at)
         }
         .Died => w.sounds.play(sounds.die)
         .GotLight => {
             w.sounds.play(sounds.found)
-            g.spray(lamp, 24, 70.0, AMBER)
+            g.air.burst("found", lamp)
         }
         .SetDown => {
             w.sounds.play(sounds.set)
@@ -253,25 +258,25 @@ fn Tidelight.tell(mut g: Tidelight, mut w: pulse.Window, what: News) {
         }
         .Lit { at } => {
             w.sounds.play(sounds.lit)
-            g.spray(at.sub(.{ x: 0.0, y: 4.0 }), 20, 60.0, AMBER)
+            g.air.burst("lit", at.sub(.{ x: 0.0, y: 4.0 }))
             g.keep(mut w)
         }
         .GotPearl => {
             w.sounds.play(sounds.pearl)
-            g.spray(at.sub(.{ x: 0.0, y: 8.0 }), 14, 50.0, PEARL)
+            g.air.burst("pearl", at.sub(.{ x: 0.0, y: 8.0 }))
             g.say("A pearl. ${g.state.world.pearls.len()} of ${g.plan.pearls.len()}.")
             g.keep(mut w)
         }
         .GotLens => {
             w.sounds.play(sounds.lens)
-            g.spray(at.sub(.{ x: 0.0, y: 8.0 }), 24, 70.0, SEA_LIGHT)
+            g.air.burst("lens", at.sub(.{ x: 0.0, y: 8.0 }))
             let (n, all) = (g.state.world.lenses.len(), g.plan.lenses.len())
             g.say(if n == all { "The last lens. Far away, something heavy moves." } else { "A lens of the great lamp. $n of $all." })
             g.keep(mut w)
         }
         .GateMoved { at } => {
             w.sounds.play(sounds.gate)
-            g.spray(at, 6, 24.0, DUST)
+            g.air.burst("dust", at)
         }
         .TideTurned => w.sounds.play(sounds.tide)
         .PlatePressed => w.sounds.play(sounds.plate)

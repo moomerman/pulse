@@ -1,0 +1,76 @@
+namespace pulse
+
+priv fn flying(files: [(str, str)]) -> Headless<Air> fails { Error } {
+    let b = AssetBundle.new()
+    for (name, text) in files { b.insert(name, std.bytes.of_str(text)) }
+    b.insert("leaf.png", Pixels.filled(8, 4, [255, 255, 255, 255]).to_png()?)
+    b.insert("leaf.sprite", std.bytes.of_str(r#"{ "image": "leaf.png", "width": 4, "height": 4, "animations": [{ "name": "turn", "frames": [0, 1] }] }"#))
+    let names: Vec<str> = [f.0.clone() for f in files]
+    Headless.new({ mut a => Air { air: a.particles(names)? } }, .{ width: 100.0, height: 100.0, assets: b })?
+}
+priv struct Air { air: Particles }
+impl Game for Air { fn draw(g: Air, mut c: Canvas) { c.particles(g.air) } }
+priv fn particles_mistake(text: str) -> str { match move (try flying([("a.particles", text.clone())])) { .Ok(_) => "", .Err(e) => e.message } }
+
+test "a burst is as many as the file says, and they are gone when their time is over" {
+    let h = flying([("art/a.particles", r#"{ "count": 5, "life": { "from": 0.5, "to": 1 } }"#), ("b.particles", r#"{ "count": 3 }"#)])?
+    h.game.air.burst("a", Vec2.ZERO)
+    h.game.air.burst("nobody", Vec2.ZERO)
+    assert h.game.air.count() == 5
+    h.game.air.burst("b", Vec2.ZERO)
+    h.game.air.update(0.4)
+    assert h.game.air.count() == 8
+    h.game.air.update(0.7)
+    assert h.game.air.count() == 0
+    h.game.air.burst("a", Vec2.ZERO)
+    h.game.air.clear()
+    assert h.game.air.count() == 0
+}
+
+test "they pour as many in a second whatever the pace, somewhere in the area" {
+    for steps in [10u64, 64] {
+        let h = flying([("a.particles", r#"{ "rate": 20, "life": { "from": 9, "to": 9 }, "speed": { "from": 0, "to": 0 } }"#)])?
+        for _ in 0..steps { h.game.air.pour("a", .{ x: 10.0, y: 20.0, w: 5.0, h: 0.0 }, 1.0 / steps.to_f32()) }
+        assert h.game.air.count() >= 19 && h.game.air.count() <= 20
+        for q in h.game.air.kinds[0].all { assert q.at.x >= 10.0 && q.at.x < 15.0 && q.at.y == 20.0 }
+    }
+}
+
+test "they go where the file says, wait if they are to, and have the colour that is asked for" {
+    let h = flying([("a.particles", r##"{ "count": 1, "speed": { "from": 10, "to": 10 }, "direction": 90, "spread": 0, "push": { "x": 4, "y": 0 }, "colors": ["#000000", "#ff0000"] }"##)])?
+    h.game.air.burst("a", Vec2 { x: 50.0, y: 50.0 }, color: .Some(1), after: 0.25)
+    h.game.air.update(0.125)
+    assert pulse.debug.vertices(h.draw()).is_empty() && h.game.air.kinds[0].all[0].at == Vec2 { x: 50.0, y: 50.0 }
+    h.game.air.update(0.25)
+    let q = h.game.air.kinds[0].all[0]
+    assert q.at.distance(.{ x: 51.0, y: 52.5 }) < 0.01 && q.color == 1 && pulse.debug.draw_calls(h.draw()) == 1
+    // One that the file does not have is the last.
+    h.game.air.burst("a", Vec2.ZERO, color: .Some(9))
+    assert h.game.air.kinds[0].all[1].color == 1
+}
+
+test "each kind is one draw, and only so many are there at once" {
+    let h = flying([("a.particles", r#"{ "count": 3000, "sprite": "leaf.sprite" }"#), ("b.particles", r#"{ "glows": true }"#)])?
+    for _ in 0..2u32 { for name in ["a", "b"] { h.game.air.burst(name, Vec2 { x: 50.0, y: 50.0 }) } }
+    assert h.game.air.count() == ParticlesFile.MOST.to_u64() + 24 && pulse.debug.draw_calls(h.draw()) == 2
+}
+
+test "a mistake in a file says what it is" {
+    assert particles_mistake("{}") == ""
+    assert particles_mistake(r#"{ "life": { "from": 2, "to": 1 } }"#).starts_with("a.particles: life should go")
+    assert particles_mistake(r#"{ "colors": ["red"] }"#).contains("not \"red\"") && particles_mistake(r#"{ "colors": [] }"#).contains("one at least")
+    assert particles_mistake(r#"{ "fade": 2 }"#).contains("fade") && particles_mistake(r#"{ "count": 99999 }"#).contains("4000 is the most")
+    assert particles_mistake(r#"{ "sprite": "leaf.sprite", "play": "fall" }"#).contains("no animation called \"fall\"") && particles_mistake(r#"{ "sprite": "gone.sprite" }"#).contains("gone.sprite")
+}
+
+test "an editor goes on with another version of a file" {
+    let h = flying([("a.particles", r##"{ "colors": ["#000000", "#ff0000"] }"##)])?
+    h.game.air.burst("a", Vec2.ZERO, color: .Some(1))
+    assert h.game.air.take_file("a", ParticlesFile { count: 2 })? && h.game.air.count() == 12 && h.game.air.kinds[0].all[0].color == 0
+    h.game.air.burst("a", Vec2.ZERO)
+    assert h.game.air.count() == 14 && !h.game.air.take_file("a", ParticlesFile { sprite: "leaf.sprite" })?
+}
+
+test "the sprite of a particle comes with its file" {
+    assert named_files(std.bytes.of_str(r#"{ "count": 3, "sprite": "leaf.sprite" }"#)) == ["leaf.sprite"]
+}

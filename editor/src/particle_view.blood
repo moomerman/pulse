@@ -1,0 +1,148 @@
+/// The window while particles are in front: how they fly, and beside that everything that can be changed about them.
+namespace editor
+
+fn particles_id() -> ui.Id { ui.key("root").child("body").child("air").child("stage").child("picture") }
+fn new_particles_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("particles").child("new").child("name") }
+
+fn particle_keys(mut v: ui.View<Msg>) {
+    let mods = ui.Mods { cmd: true }
+    v.key(.Char { ch: 122 }, mods, .Particles(.Undo))
+    v.key(.Char { ch: 121 }, mods, .Particles(.Redo))
+    v.key(.Char { ch: 122 }, ui.Mods { shift: true, ..mods }, .Particles(.Redo))
+}
+
+priv fn small_text(mut v: ui.View<Msg>, key: str, text: str, bad: bool) {
+    let t = ui.Theme.dark()
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if bad { tone_color(.Bad) } else { t.muted }) }))
+}
+
+fn particle_view(e: Editor, d: ParticleDoc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("air", ui.Box { h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { h: fixed_pt(SCREEN_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            let bad = if e.airing.trouble != "" { e.airing.trouble.clone() } else { d.trouble.clone() }
+            small_text(mut v, "what", if bad != "" { bad } else { "Click the picture to let them go from there." }, bad != "")
+            for i in 0..PARTICLE_WAYS.len() {
+                let lit = PARTICLE_WAYS[i] == d.way
+                let back = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.border }), hover_bg: .Some(if lit { t.accent } else { t.subtle.with_alpha(0.5) }), radius: 5.0 })
+                v.row_ix(i, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v => words(mut v, "name", PARTICLE_WAY_WORDS[i], 12.0, ui.FACE_MEDIUM, t.text) }
+                v.on_click(.Particles(.Way(PARTICLE_WAYS[i])))
+                v.describe_click_label("Show them: ${PARTICLE_WAY_WORDS[i]}")
+            }
+            small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Particles(.Undo))
+            small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Particles(.Redo))
+        }
+        v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let size = screen_room(ui.Size { w: shares.middle.w, h: shares.middle.h + shares.strip }, SKY_W, SKY_H)
+            v.stack("picture", ui.Box { w: fixed_pt(size.w), h: fixed_pt(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.image("image", size, e.pictures.particles) }
+            v.on_input { move ev => match ev.kind { .Down { .. } => .Send(.ParticlesHand(ev)), _ => .Pass } }
+        }
+    }
+    if shares.side > 0.0 {
+        ui.kit.divider_v(mut v, "edge8", .Dark)
+        v.scroll("particle settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 8.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v => particle_side(e, d, mut v) }
+    }
+}
+
+fn particle_way_place(w: ParticleWay) -> u64 {
+    for i in 0..PARTICLE_WAYS.len() { if PARTICLE_WAYS[i] == w { return i } }
+    0
+}
+
+priv fn particle_side(e: Editor, d: ParticleDoc, mut v: ui.View<Msg>) {
+    head(mut v, "title", base_name(d.name))
+    particle_sliders(d, mut v, if d.way == .Burst { "count" } else { "rate" }, 1)
+    particle_sliders(d, mut v, "life-from", 2)
+    ui.kit.divider_h(mut v, "h1", .Dark)
+    head(mut v, "moves", "How they move")
+    particle_sliders(d, mut v, "speed-from", 10)
+    ui.kit.divider_h(mut v, "h2", .Dark)
+    head(mut v, "looks", "How they look")
+    let folder = folder_of(d.name)
+    let values: Vec<str> = [""]
+    let shown: Vec<str> = ["squares"]
+    let plays: Vec<str> = []
+    for item in e.items { if item.shape is .Some(_) && folder_of(item.name) == folder {
+        values.push(base_name(item.name))
+        shown.push(without_ending(base_name(item.name)))
+        if base_name(item.name) == d.now.sprite { plays = item.plays.clone() }
+    } }
+    word_row(mut v, "sprite", "Sprite", values, shown, d.now.sprite) { x => .Particles(.Change(.Sprite(x.clone()))) }
+    if plays.len() > 1 { word_row(mut v, "play", "Plays", plays, plays, if d.now.play == "" { plays[0] } else { d.now.play }) { x => .Particles(.Change(.Play(x.clone()))) } }
+    if d.now.sprite != "" { ui.kit.button(mut v, "edit", "Edit pixels", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Particles(.Edit)) }
+    particle_sliders(d, mut v, "size", 3)
+    word_row(mut v, "glows", "Light", ["0", "1"], ["covers", "glows"], if d.now.glows { "1" } else { "0" }) { x => .Particles(.Change(.Number("glows", if x == "1" { 1.0 } else { 0.0 }))) }
+    for k in 0..e.airing.typed.len() { particle_color(e, mut v, k) }
+    if e.airing.typed != e.airing.shown { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Particles(.Apply)) }
+    ui.kit.divider_h(mut v, "h3", .Dark)
+    head(mut v, "picture", "This picture")
+    let zooms: Vec<str> = ["$z" for z in SKY_ZOOMS]
+    word_row(mut v, "zoom", "Closer", zooms, ["$z ×" for z in SKY_ZOOMS], "${d.zoom}") { x => .Particles(.Zoom((number_in(x) ?? 1.0).to_u32())) }
+    word_row(mut v, "ground", "Ground", ["dark", "light"], ["dark", "light"], if d.light { "light" } else { "dark" }) { x => .Particles(.Light(x == "light")) }
+    ui.kit.divider_h(mut v, "h4", .Dark)
+    head(mut v, "game", "In the game")
+    v.text_box("code", std.text.join(d.code(), "\n"), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(ui.Theme.dark().muted) }))
+    ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { size: .Sm }, .Dark, .CopyCode)
+}
+
+/// So many of `PARTICLE_KNOBS`, from `first` on.
+priv fn particle_sliders(d: ParticleDoc, mut v: ui.View<Msg>, first: str, count: u64) {
+    let t = ui.Theme.dark()
+    let from = particle_knob(first) ?? 0
+    for i in from..from + count {
+        let k = PARTICLE_KNOBS[i]
+        let x = particle_value(d.now, k.key)
+        v.row(k.key, ui.Box { h: fixed_pt(22.0), gap: 6.0, align: .Center }) { mut v =>
+            v.text_box("name", k.word, fixed_pt(72.0), .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
+            ui.kit.slider(mut v, "slider", k.key, k.place(x), ui.kit.SliderSpec { width: SIDE - 24.0 - 72.0 - 60.0 - 12.0 }, .Dark) { x => .Particles(.Turn(i, x)) }
+            v.space()
+            words(mut v, "n", "${short(x)}${k.unit}", 11.5, ui.FACE_MONO, t.text)
+        }
+    }
+}
+
+/// The last is empty, for one more.
+priv fn particle_color(e: Editor, mut v: ui.View<Msg>, k: u64) {
+    let typed = e.airing.typed[k].clone()
+    let more = k + 1 == e.airing.typed.len()
+    v.row_ix(k, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, if k == 0 { "Colours" } else { "" })
+        let ink = Ink.from_hex(typed)
+        v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(if ink is .Some(i) { color_of(i) } else { ui.Color.clear() }), radius: 4.0, border_w: 1.0, border: .Some(ui.Theme.dark().subtle) }) })
+        v.field("hex", if more { "one more, #ff8000" } else { "#ff8000" }, typed, field_spec(mut v, .Fill)) { move s => .Particles(.Type(k, move s)) }
+        v.on_key(.Enter, ui.Mods {}, .Particles(.Apply))
+        if !more && e.airing.typed.len() > 2 { small_button(e, mut v, "less", .Close, "Without this colour", .Particles(.Change(.Color(k, "")))) }
+    }
+}
+
+/// In the list on the left.
+fn particle_list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("particles", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            words(mut v, "title", "Particles", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            small_button(e, mut v, "plus", if e.airing.naming is .Some(_) { .Close } else { .Plus }, "New particles", .Particles(.Plus))
+        }
+        if e.airing.naming is .Some(name) {
+            v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
+                v.field("name", "Name, such as splash", name, field_spec(mut v, .Fill)) { move s => .Particles(.Name(move s)) }
+                v.on_key(.Enter, ui.Mods {}, .Particles(.Create))
+                v.on_key(.Escape, ui.Mods {}, .Particles(.Plus))
+                ui.kit.button(mut v, "create", "Create", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Particles(.Create))
+                if e.airing.refused != "" { small_text(mut v, "why", e.airing.refused, true) }
+            }
+        }
+        if e.airing.files.is_empty() { v.text_box("none", "Sparks, smoke, petals: the plus makes some.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
+        for i in 0..e.airing.files.len() {
+            let file = e.airing.files[i]
+            let lit = e.particles() is .Some(d) && d.name == file
+            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(lit, mut v) }) { mut v =>
+                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Spark, 0.7) }
+                v.text_box("name", listed_name(file), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
+            }
+            v.on_click(.Open(file.clone()))
+            v.describe_click_label("Open $file")
+        }
+    }
+}

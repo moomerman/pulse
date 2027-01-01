@@ -1,0 +1,52 @@
+namespace pulse
+
+priv fn window(w: f32, h: f32) -> Rect { Rect { x: 0.0, y: 0.0, w, h } }
+priv const MAP: Rect = Rect { x: -100.0, y: 50.0, w: 1000.0, h: 800.0 }
+
+priv fn see(at: Vec2) -> Transform { Camera { at, within: .Some(MAP) }.transform(window(400.0, 300.0), 1.0) }
+
+test "a camera follows, and stops at the edges of its map" {
+    let at = Vec2 { x: 300.0, y: 400.0 }
+    assert see(at).transform_point(at) == Vec2 { x: 200.0, y: 150.0 }
+    // Its corners are the corners of the window then.
+    assert see(.{ x: -500.0, y: -500.0 }).transform_point(.{ x: -100.0, y: 50.0 }) == Vec2.ZERO
+    assert see(.{ x: 5000.0, y: 5000.0 }).transform_point(.{ x: 900.0, y: 850.0 }) == Vec2 { x: 400.0, y: 300.0 }
+    // A map that is smaller than the window is in its middle.
+    let t = Camera { within: .Some(MAP) }.transform(window(2000.0, 1000.0), 1.0)
+    assert t.transform_point(MAP.center()) == Vec2 { x: 1000.0, y: 500.0 }
+}
+
+test "all in sight is in the window, and pixels are whole ones" {
+    let c = Camera { at: .{ x: 160.0, y: 90.0 }, sight: .Some(.{ x: 320.0, y: 180.0 }) }
+    assert c.zoom(window(960.0, 600.0), 1.0) == 3.0 && c.zoom(window(950.0, 600.0), 1.0) == 2.0 && c.zoom(window(950.0, 600.0), 2.0) == 2.5
+    assert Camera { nearer: true, ..c }.zoom(window(950.0, 600.0), 1.0) == 3.0
+    // A pixel of three points may be one of the display.
+    assert Camera { pixel: 3.0, ..c }.zoom(window(200.0, 200.0), 1.0) == 1.0 / 3.0
+    // There is no room for whole ones, or nobody wants them.
+    assert c.zoom(window(160.0, 200.0), 1.0) == 0.5 && Camera { pixel: 0.0, ..c }.zoom(window(400.0, 600.0), 1.0) == 1.25
+    // Where the window is higher than the map, it goes closer rather than look beyond.
+    assert Camera { within: .Some(.{ x: 0.0, y: 0.0, w: 1000.0, h: 200.0 }), ..c }.zoom(window(320.0, 700.0), 1.0) == 4.0
+}
+
+test "scenes begin on whole pixels, on the same side of 0 and beyond" {
+    for x in [-3.0f32, 0.0, 7.0] {
+        let t = Camera { at: .{ x, y: 0.0 } }.transform(window(731.0, 457.0), 1.0)
+        assert t.translation == Vec2 { x: 366.0 - x, y: 229.0 }
+    }
+}
+
+test "a camera that is cut draws nothing around what is in sight" {
+    provide { std.Unsafe, Offscreen } {
+        let h = Headless.new({ mut _a => Hole {} }, .{ width: 40.0, height: 20.0 })
+        let p = h.picture()?
+        assert p.at(20, 10) == [255, 255, 255, 255] && p.at(5, 10) != [255, 255, 255, 255] && p.at(34, 10) != [255, 255, 255, 255]
+    }
+}
+
+priv struct Hole {}
+impl Game for Hole {
+    fn draw(_g: Hole, mut c: Canvas) {
+        let cut = Camera { at: .{ x: 5.0, y: 5.0 }, sight: .Some(.{ x: 10.0, y: 10.0 }), cut: true }
+        c.camera(cut) { mut c => c.rect(.{ x: -50.0, y: -50.0, w: 100.0, h: 100.0 }, Color.WHITE) }
+    }
+}

@@ -1,0 +1,262 @@
+/// A `.particles` file that is open: how sparks, petals or smoke look and move. Nothing here draws in the window, or touches a file.
+namespace editor
+
+struct ParticleDoc {
+    name: str
+    now: pulse.ParticlesFile
+    /// What the file has besides, which is none of pulse's.
+    others: Vec<str> = []
+    /// The keys that it had when it was read. They stay, also if they say what is so without them.
+    had: Vec<str> = []
+    undo: Vec<pulse.ParticlesFile> = []
+    redo: Vec<pulse.ParticlesFile> = []
+    /// What was changed last, and when: a slider that is dragged is one step.
+    last: str = ""
+    changed_ns: u64 = 0
+    unsaved: bool = false
+    written: str = ""
+    stamp: str = ""
+    saves: u64 = 0
+    /// Another one for each change.
+    rev: u64 = 0
+    trouble: str = ""
+    /// How they are shown, and where from.
+    way: ParticleWay = .Burst
+    at: pulse.Vec2 = pulse.Vec2 { x: 320.0, y: 240.0 }
+    zoom: u32 = 1
+    light: bool = false
+}
+
+/// As a game would let them go: all at once, one after another from a point, or all over from above.
+@derive(Copy, Eq, Show)
+enum ParticleWay { Burst, Pour, Above }
+const PARTICLE_WAYS: [ParticleWay; 3] = [.Burst, .Pour, .Above]
+const PARTICLE_WAY_WORDS: [str; 3] = ["Burst", "Pour", "From above"]
+
+/// How large the picture is, in points.
+const SKY_W: f32 = 640.0
+const SKY_H: f32 = 480.0
+const SKY_ZOOMS: [u32; 4] = [1, 2, 3, 4]
+
+/// A number with a slider. That goes up to `most`, and down to as much below 0 if it is `signed`; the file may have more.
+struct ParticleKnob { key: str, word: str, most: f32, signed: bool = false, whole: bool = false, unit: str = "" }
+
+const PARTICLE_KNOBS: [ParticleKnob; 18] = [
+    ParticleKnob { key: "count", word: "In a burst", most: 200.0, whole: true }
+    ParticleKnob { key: "rate", word: "In a second", most: 200.0, whole: true }
+    ParticleKnob { key: "life-from", word: "Lives from", most: 6.0, unit: " s" }
+    ParticleKnob { key: "life-to", word: "to", most: 6.0, unit: " s" }
+    ParticleKnob { key: "speed-from", word: "Speed from", most: 600.0, whole: true }
+    ParticleKnob { key: "speed-to", word: "to", most: 600.0, whole: true }
+    ParticleKnob { key: "direction", word: "Direction", most: 360.0, whole: true, unit: "°" }
+    ParticleKnob { key: "spread", word: "Spread", most: 360.0, whole: true, unit: "°" }
+    ParticleKnob { key: "push-x", word: "Push right", most: 300.0, signed: true, whole: true }
+    ParticleKnob { key: "push-y", word: "Push down", most: 300.0, signed: true, whole: true }
+    ParticleKnob { key: "gravity", word: "Falls", most: 600.0, signed: true, whole: true }
+    ParticleKnob { key: "drag", word: "Air holds", most: 10.0 }
+    ParticleKnob { key: "sway", word: "Sways", most: 60.0, unit: " pt" }
+    ParticleKnob { key: "sway_speed", word: "how often", most: 6.0, unit: " /s" }
+    ParticleKnob { key: "size", word: "Size", most: 32.0 }
+    ParticleKnob { key: "end_size", word: "at the end", most: 32.0 }
+    ParticleKnob { key: "fade", word: "Fades for", most: 1.0 }
+    ParticleKnob { key: "glows", word: "Glows", most: 1.0, whole: true }
+]
+/// The last one is a button instead.
+const PARTICLE_SLIDERS: u64 = 17
+
+fn is_particles(name: str) -> bool { name.ends_with(".particles") }
+
+fn particle_knob(key: str) -> Option<u64> {
+    for i in 0..PARTICLE_KNOBS.len() { if PARTICLE_KNOBS[i].key == key { return .Some(i) } }
+    .None
+}
+
+fn particle_value(f: pulse.ParticlesFile, key: str) -> f32 {
+    match key {
+        "count" => f.count.to_f32(), "rate" => f.rate, "life-from" => f.life.from, "life-to" => f.life.to, "speed-from" => f.speed.from, "speed-to" => f.speed.to
+        "direction" => f.direction, "spread" => f.spread, "push-x" => f.push.x, "push-y" => f.push.y, "gravity" => f.gravity, "drag" => f.drag
+        "sway" => f.sway, "sway_speed" => f.sway_speed, "size" => f.size, "end_size" => f.end_size ?? f.size, "fade" => f.fade, "glows" => if f.glows { 1.0 } else { 0.0 }
+        _ => 0.0
+    }
+}
+
+/// One end of a pair takes the other along, so that the first is never more than the second.
+priv fn set_particle_value(mut f: pulse.ParticlesFile, key: str, x: f32) {
+    match key {
+        "count" => { f.count = std.f32.clamp(x, 0.0, pulse.ParticlesFile.MOST.to_f32()).to_u32() }
+        "rate" => { f.rate = x }
+        "life-from" => { f.life = pulse.Between { from: x, to: std.f32.max(f.life.to, x) } }
+        "life-to" => { f.life = pulse.Between { from: std.f32.min(f.life.from, x), to: x } }
+        "speed-from" => { f.speed = pulse.Between { from: x, to: std.f32.max(f.speed.to, x) } }
+        "speed-to" => { f.speed = pulse.Between { from: std.f32.min(f.speed.from, x), to: x } }
+        "direction" => { f.direction = x }, "spread" => { f.spread = x }, "push-x" => { f.push.x = x }, "push-y" => { f.push.y = x }
+        "gravity" => { f.gravity = x }, "drag" => { f.drag = x }, "sway" => { f.sway = x }, "sway_speed" => { f.sway_speed = x }
+        // One that did not change still does not.
+        "size" => {
+            if f.end_size == .Some(f.size) { f.end_size = .None }
+            f.size = x
+        }
+        "end_size" => { f.end_size = if x == f.size { .None } else { .Some(x) } }
+        "fade" => { f.fade = x }
+        _ => { f.glows = x > 0.5 }
+    }
+}
+
+/// Where the slider is, from 0 to 1. Small numbers have more of it than large ones, since they matter more.
+fn ParticleKnob.place(k: ParticleKnob, x: f32) -> f32 {
+    let part = std.f32.clamp(x / k.most, -1.0, 1.0)
+    if k.key == "direction" || k.key == "spread" || k.key == "fade" { return std.f32.max(part, 0.0) }
+    let bent = if part < 0.0 { -std.f32.sqrt(-part) } else { std.f32.sqrt(part) }
+    if k.signed { (bent + 1.0) / 2.0 } else { std.f32.max(bent, 0.0) }
+}
+
+/// The number for a place of the slider.
+fn ParticleKnob.at(k: ParticleKnob, place: f32) -> f32 {
+    let p = std.f32.clamp(place, 0.0, 1.0)
+    let bent = if k.signed { 2.0 * p - 1.0 } else { p }
+    // So that the middle can be found again.
+    if k.signed && std.f32.abs(bent) < 0.04 { return 0.0 }
+    let x = k.most * (if k.key == "direction" || k.key == "spread" || k.key == "fade" { bent } else { bent * std.f32.abs(bent) })
+    if k.whole { std.f32.round(x) } else if k.most > 20.0 { std.f32.round(x * 10.0) / 10.0 } else { std.f32.round(x * 100.0) / 100.0 }
+}
+
+fn ParticleDoc.open(name: str, text: str) -> ParticleDoc fails { pulse.Error } {
+    let now = pulse.ParticlesFile.parse(std.bytes.of_str(text))?
+    let all = std.json.decode<std.json.Value>(text) catch { _ => std.json.Value.Null }
+    let had: Vec<str> = []
+    if all is .Object { keys, .. } { for i in 0..std.buf.len(keys) { had.push(keys[i].clone()) } }
+    let others: Vec<str> = []
+    add_others(mut others, .Some(move all), PARTICLE_KEYS)
+    // What only has a rate is meant to pour.
+    let pours = had.contains("rate") && !had.contains("count")
+    let small = now.sprite == "" && std.f32.max(now.size, now.end_size ?? 0.0) <= 2.0
+    ParticleDoc { name: name.clone(), way: if pours { .Above } else { .Burst }, zoom: if small { 3 } else { 1 }, now: move now, others: move others, had: move had, written: text.clone() }
+}
+
+/// The keys of the file, in its order.
+const PARTICLE_KEYS: [str; 18] = ["count", "rate", "life", "speed", "direction", "spread", "push", "gravity", "drag", "sway", "sway_speed", "sprite", "play", "size", "end_size", "colors", "fade", "glows"]
+
+priv fn particle_text(f: pulse.ParticlesFile, key: str) -> str {
+    match key {
+        "life" => "{ \"from\": ${short(f.life.from)}, \"to\": ${short(f.life.to)} }"
+        "speed" => "{ \"from\": ${short(f.speed.from)}, \"to\": ${short(f.speed.to)} }"
+        "push" => "{ \"x\": ${short(f.push.x)}, \"y\": ${short(f.push.y)} }"
+        "sprite" => std.json.encode(f.sprite), "play" => std.json.encode(f.play)
+        "colors" => "[${std.text.join([std.json.encode(c) for c in f.colors], ", ")}]"
+        "glows" => if f.glows { "true" } else { "false" }
+        "end_size" => if f.end_size is .Some(x) { short(x) } else { "" }
+        _ => short(particle_value(f, key))
+    }
+}
+
+/// What goes in the file: only what is not as it would be without it, or was there before.
+fn ParticleDoc.text(d: ParticleDoc) -> str {
+    let plain = pulse.ParticlesFile {}
+    let lines: Vec<str> = []
+    for key in PARTICLE_KEYS {
+        let value = particle_text(d.now, key)
+        if value != "" && (d.had.contains(key) || value != particle_text(plain, key)) { lines.push("\"$key\": $value") }
+    }
+    for o in d.others { lines.push(o.clone()) }
+    if lines.is_empty() { "{}\n" } else { "{\n    ${std.text.join(lines, ",\n    ")}\n}\n" }
+}
+
+enum ParticleChange {
+    /// By the name of a knob.
+    Number(str, f32)
+    /// `""` is none. The animation is the first then.
+    Sprite(str)
+    Play(str)
+    /// One more at the end if there are not so many, and none of it with `""`.
+    Color(u64, str)
+}
+
+/// Says why not. `now` is the time, in nanoseconds.
+fn ParticleDoc.change(mut d: ParticleDoc, what: ParticleChange, now: u64) -> str {
+    let next = d.now.clone()
+    let last = ""
+    match what {
+        .Number(key, x) => {
+            if particle_knob(key) is .None { return "Particles have no \"$key\"." }
+            set_particle_value(mut next, key, x)
+            last = key.clone()
+        }
+        .Sprite(name) => {
+            // A square of 2 points is small for a pixel of a picture, and the other way round.
+            if (name == "") != (next.sprite == "") {
+                next.size = if name == "" { 2.0 } else { 3.0 }
+                next.end_size = .None
+            }
+            next.sprite = name.clone()
+            next.play = ""
+        }
+        .Play(name) => { next.play = name.clone() }
+        .Color(i, typed) => {
+            let text = typed.trim().clone()
+            let why = to_color(mut text)
+            if why != "" { return why }
+            if text == "" {
+                if next.colors.len() < 2 { return "One colour has to stay." }
+                if i < next.colors.len() { let _ = try next.colors.remove(i) }
+            } else if i < next.colors.len() { next.colors[i] = move text } else { next.colors.push(move text) }
+        }
+    }
+    try { next.check()? } catch { pulse.Error { message, .. } => return "It is so: $message." }
+    d.done(move next, last, now)
+    ""
+}
+
+priv fn ParticleDoc.done(mut d: ParticleDoc, move next: pulse.ParticlesFile, last: str, now: u64) {
+    if next == d.now { return }
+    let goes_on = last != "" && last == d.last && now - std.num.min(d.changed_ns, now) < 1_000_000_000 && !d.undo.is_empty()
+    d.last = last.clone()
+    d.changed_ns = now
+    let before = std.mem.replace(mut d.now, move next)
+    if !goes_on { d.undo.push(move before) }
+    if d.undo.len() > MOST_STEPS { let _ = try d.undo.remove(0) }
+    d.redo.clear()
+    d.unsaved = true
+    d.rev += 1
+}
+
+fn ParticleDoc.step(mut d: ParticleDoc, back: bool) {
+    let popped = if back { try d.undo.pop() } else { try d.redo.pop() }
+    let .Ok(f) = move popped else { return }
+    let before = std.mem.replace(mut d.now, move f)
+    if back { d.redo.push(move before) } else { d.undo.push(move before) }
+    d.last = ""
+    d.unsaved = true
+    d.rev += 1
+}
+
+/// Another program has written the file. That is one step to undo, too.
+fn ParticleDoc.reload(mut d: ParticleDoc, move newer: ParticleDoc) {
+    let ParticleDoc { now, others, had, written, .. } = move newer
+    d.done(move now, "", 0)
+    d.others = move others
+    d.had = move had
+    d.written = move written
+    d.unsaved = false
+    d.trouble = ""
+    d.rev += 1
+}
+
+/// What `burst` and `pour` call it.
+fn ParticleDoc.called(d: ParticleDoc) -> str { without_ending(base_name(d.name)) }
+
+/// What a game does with it.
+fn ParticleDoc.code(d: ParticleDoc) -> Vec<str> {
+    [
+        "air: assets.particles([\"${d.name}\"])?"
+        if d.way == .Burst { "g.air.burst(\"${d.called()}\", at)" } else { "g.air.pour(\"${d.called()}\", area, dt)" }
+        "g.air.update(dt)"
+        "c.particles(g.air)"
+    ]
+}
+
+fn ParticleDoc.line(d: ParticleDoc) -> str {
+    let f = d.now
+    let out = "${d.name}: ${f.count} in a burst, ${short(f.rate)} a second, for ${short(f.life.from)} to ${short(f.life.to)} s, ${if f.sprite == "" { "squares" } else { f.sprite }} of ${f.colors.len()} colours"
+    if d.trouble != "" { out.push(", ${d.trouble}") }
+    out
+}

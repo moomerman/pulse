@@ -1,0 +1,211 @@
+/// The part of a turn that particles need: their files, and the picture in which they fly.
+namespace editor
+
+/// A game that is nothing but particles, over a plain ground.
+struct Sky {
+    air: pulse.Particles
+    at: pulse.Vec2 = pulse.Vec2.ZERO
+    zoom: f32 = 1.0
+    light: bool = false
+}
+
+impl pulse.Game for Sky {
+    fn draw(g: Sky, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(if g.light { 0x9fb59a } else { 0x14171f }))
+        let mark = pulse.Color.hex(if g.light { 0x2c3a2c } else { 0xdfe6ff }).with_alpha(0.25)
+        c.rect(pulse.Rect.from_center(g.at, 11.0, 1.0), mark)
+        c.rect(pulse.Rect.from_center(g.at, 1.0, 11.0), mark)
+        // Where they begin stays in its place, however close one is.
+        c.transform(pulse.Transform.from_translation(g.at).scaled(g.zoom)) { mut c => c.particles(g.air) }
+    }
+}
+
+struct ParticleBench {
+    painter: Option<pulse.Painter> = .None
+    game: Option<pulse.Headless<Sky>> = .None
+    /// What the game has been made of, and which version it shows.
+    made: str = ""
+    taken: str = ""
+    asked: u64 = 0
+    /// When it was last drawn, and seconds until the next burst.
+    last_ns: u64 = 0
+    next: f32 = 0.0
+}
+
+fn ParticleBench.close(move b: ParticleBench) needs { pulse.Offscreen } {
+    let ParticleBench { painter, .. } = move b
+    if move painter is .Some(p) { pulse.Painter.release(move p) }
+}
+
+fn open_particles(l: Library, name: str) -> ParticleDoc needs { std.sys.Fs } fails { NoDoc } {
+    let stamp = stamp_of(l.path(name))
+    let text = std.text.from_utf8_lossy(l.read(name)?)
+    let d = ParticleDoc.open(name, text) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    d.stamp = move stamp
+    d
+}
+
+fn save_particles(l: Library, mut d: ParticleDoc) needs { std.sys.Fs } {
+    if !d.unsaved { return }
+    d.unsaved = false
+    let text = d.text()
+    if text == d.written { return }
+    if !l.write(d.name, std.bytes.of_str(text)) {
+        d.trouble = "cannot write ${d.name}"
+        return
+    }
+    d.trouble = ""
+    d.written = move text
+    d.stamp = stamp_of(l.path(d.name))
+    d.saves += 1
+}
+
+/// Takes in what another program has done to the file.
+fn follow_particles(l: Library, mut d: ParticleDoc) needs { std.sys.Fs } {
+    if d.unsaved { return }
+    let stamp = stamp_of(l.path(d.name))
+    if stamp == d.stamp { return }
+    d.stamp = move stamp
+    try {
+        let newer = open_particles(l, d.name)?
+        if newer.written != d.written || d.trouble != "" { d.reload(move newer) }
+    } catch { NoDoc { why } => {
+        d.trouble = why
+        d.rev += 1
+    } }
+}
+
+/// A slider that is dragged changes the file many times in a second, and the game makes itself again for each.
+priv const PARTICLES_SETTLED_NS: u64 = 300_000_000
+
+fn Workshop.show_particle_doc(mut w: Workshop, mut e: Editor, move d: ParticleDoc) {
+    e.refused = ""
+    e.airing.docs.push(move d)
+    e.go_to_particles(e.airing.docs.len() - 1)
+}
+
+/// A small burst of sparks, to begin with.
+fn create_particles(l: Library, typed: str) -> ParticleDoc needs { std.sys.Fs } fails { NoDoc } {
+    let plain = typed.trim().clone()
+    let name = "${plain_path(if is_particles(plain) { without_ending(plain) } else { move plain })?}.particles"
+    if std.sys.Fs.exists(l.path(name)) ?? false { fail NoDoc { why: "There is a $name already." } }
+    let d = ParticleDoc {
+        name: name.clone(), now: pulse.ParticlesFile { count: 20, life: pulse.Between { from: 0.4, to: 1.0 }, speed: pulse.Between { from: 40.0, to: 160.0 }, gravity: 200.0, drag: 1.5, size: 3.0, colors: ["#ffd34d", "#ff8a3c"], fade: 0.6 }
+        had: ["count", "life", "speed", "size", "colors"], unsaved: true
+    }
+    save_particles(l, mut d)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    d
+}
+
+/// Makes, saves and follows. True if the window has to be drawn again. `looked` if it is time to look at files.
+fn Workshop.turn_particles(mut w: Workshop, mut e: Editor, looked: bool, now: u64) -> bool needs { std.sys.Fs } {
+    let new = false
+    if looked && e.airing.files != w.library.particles {
+        e.airing.files = w.library.particles.clone()
+        new = true
+    }
+    if std.mem.replace(mut e.airing.creating, false) {
+        new = true
+        try {
+            let d = create_particles(w.library, e.airing.naming ?? "")?
+            e.airing.naming = .None
+            w.show_particle_doc(mut e, move d)
+        } catch { NoDoc { why } => { e.airing.refused = why } }
+    }
+    for i in 0..e.airing.docs.len() {
+        let before = (e.airing.docs[i].saves, e.airing.docs[i].trouble.clone(), e.airing.docs[i].rev)
+        // What is on its way out of sight is written at once.
+        if e.airing.front != .Some(i) || now - std.num.min(e.airing.docs[i].changed_ns, now) >= PARTICLES_SETTLED_NS { save_particles(w.library, mut e.airing.docs[i]) }
+        if looked { follow_particles(w.library, mut e.airing.docs[i]) }
+        if before != (e.airing.docs[i].saves, e.airing.docs[i].trouble.clone(), e.airing.docs[i].rev) { new = true }
+    }
+    if new { e.show_particles() }
+    new
+}
+
+/// The next picture of the particles in front, if it is time for one. True if there is.
+fn Workshop.paint_particles(mut w: Workshop, mut e: Editor, mut window: ui.Window, middle: ui.Size) -> bool needs { std.sys.Fs, ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    let d = if e.particles() is .Some(d) { d.clone() } else {
+        w.air.last_ns = 0
+        return false
+    }
+    let now = std.perf.now_ns()
+    // 30 in a second are enough to see how they move.
+    if now - std.num.min(w.air.last_ns, now) < 32_000_000 { return false }
+    let dt = if w.air.last_ns == 0 { 0.0f32 } else { std.f32.min((now - w.air.last_ns).to_f32() / 1.0e9, 0.1) }
+    w.air.last_ns = now
+    let room = screen_room(middle, SKY_W, SKY_H)
+    let scale = std.f32.clamp(std.f32.round(room.w * e.scale) / SKY_W, 0.05, 4.0)
+    let sprite = if d.now.sprite == "" { "" } else { "${folder_of(d.name)}${d.now.sprite}" }
+    let made = "${d.name} $scale $sprite"
+    for i in e.items { if i.name == sprite { made.push(" ${i.stamp}") } }
+    let why = w.air.make(w.library, d, sprite, made, scale)
+    if why != "" {
+        let new = e.airing.trouble != why
+        e.airing.trouble = move why
+        return new
+    }
+    let .Some(h) = w.air.game.take() else { return false }
+    if w.air.asked != e.airing.asked {
+        w.air.asked = e.airing.asked
+        w.air.next = 0.0
+        if d.way != .Burst { h.game.air.clear() }
+    }
+    h.game.at = d.at
+    h.game.zoom = d.zoom.to_f32()
+    h.game.light = d.light
+    w.air.next = h.game.pass(d, w.air.next, dt)
+    e.airing.alive = h.game.air.count()
+    let (image, trouble) = paint_game(mut w.air.painter, h, pulse.Transform.IDENTITY, mut window, e.pictures.particles)
+    e.pictures.particles = image
+    if trouble != "" { e.airing.trouble = move trouble }
+    w.air.game = .Some(move h)
+    true
+}
+
+/// Lets them go as `d` says, and moves them. `next` is how long until the next burst, and so is what it returns.
+fn Sky.pass(mut g: Sky, d: ParticleDoc, next: f32, dt: f32) -> f32 {
+    let name = d.called()
+    let left = next - dt
+    match d.way {
+        .Burst => if left <= 0.0 {
+            g.air.burst(name, pulse.Vec2.ZERO)
+            // When the last are gone, and then a moment.
+            left = d.now.life.to + 0.4
+        }
+        .Pour => g.air.pour(name, pulse.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, dt)
+        // As wide as the picture, and as high as most of it, seen from where they begin.
+        .Above => g.air.pour(name, pulse.Rect { x: -g.at.x / g.zoom, y: -g.at.y / g.zoom, w: SKY_W / g.zoom, h: SKY_H * 0.6 / g.zoom }, dt)
+    }
+    g.air.update(dt)
+    left
+}
+
+/// Brings the game up to the file, also to what is not written yet. Says why it cannot be.
+fn ParticleBench.make(mut b: ParticleBench, l: Library, d: ParticleDoc, sprite: str, made: str, scale: f32) -> str needs { std.sys.Fs } {
+    let version = "${d.name} ${d.rev}"
+    if b.made == made && b.taken == version && b.game is .Some(_) { return "" }
+    try {
+        if b.made == made { if move b.game.take() is .Some(h) {
+            let h = move h
+            let took = try h.game.air.take_file(d.called(), d.now)
+            b.game = .Some(move h)
+            if took is .Err(x) { fail x.clone() }
+            if took == .Ok(true) {
+                b.taken = version.clone()
+                return ""
+            }
+        } }
+        b.made = ""
+        let wanted: Vec<pulse.Asset> = if sprite == "" { [] } else { [.{ name: sprite.clone() }] }
+        let assets = pulse.AssetBundle.open_in(l.folder, wanted)?
+        assets.insert(d.name, std.bytes.of_str(d.text()))
+        let name = d.name.clone()
+        b.game = .Some(pulse.Headless.new({ mut a => Sky { air: a.particles([name.clone()])? } }, .{ width: SKY_W, height: SKY_H, scale, assets })?)
+        b.made = made.clone()
+        b.taken = move version
+        b.next = 0.0
+        ""
+    } catch { pulse.Error { message, .. } => message }
+}

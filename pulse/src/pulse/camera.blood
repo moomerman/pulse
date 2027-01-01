@@ -1,0 +1,77 @@
+/// Which part of a scene is in the picture, and how large. Pictures made of pixels stay sharp: each of theirs is a whole number of those of the display.
+namespace pulse
+
+/// A game makes one whenever it needs it, since it is only numbers: to draw, and to find out what was clicked.
+///
+/// One that follows somebody, and never looks beyond the edges of a map:
+///
+///     fn World.camera(g: World) -> pulse.Camera { pulse.Camera { at: g.hero, sight: .Some(.{ x: 480.0, y: 300.0 }), within: .Some(g.ground), pixel: 3.0 } }
+///
+/// One that shows a room, and nothing of those beside it:
+///
+///     pulse.Camera { at: room.center(), sight: .Some(.{ x: room.w, y: room.h }), cut: true }
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    /// The point of the scene that it looks at. That is in the middle of the picture, unless `within` keeps it from there.
+    pub at: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+    /// How much of the scene is in sight, in its own points, whatever the size of the window: this much across and this much down, and more one way if the window has
+    /// another shape. Without it a point of the scene is always as large as one of the window.
+    pub sight: Option<Vec2> = .None
+    /// It does not look beyond this area, `TileMap.bounds` for instance, and with a `sight` goes closer where it would have to. Otherwise, what is smaller than the
+    /// window is in its middle.
+    pub within: Option<Rect> = .None
+    /// How many points of the scene a pixel of its pictures has: the `scale` of its map. 0 if it has none that have to stay sharp.
+    pub pixel: f32 = 1.0
+    /// Pixels that are whole seldom go with `sight` exactly. Then the camera is a little farther away and shows more, or with this nearer, and shows less.
+    pub nearer: bool = false
+    /// Draws nothing outside `sight`.
+    pub cut: bool = false
+}
+
+/// Far less than anybody sees, and more than what is lost in working it out.
+priv const ALMOST: f32 = 0.01
+
+/// How large a point of the scene is in an area of the window of this size. `scale` is that of the window: `Canvas.scale` or `Window.scale`.
+pub fn Camera.zoom(camera: Camera, area: Rect, scale: f32) -> f32 {
+    let .Some(sight) = camera.sight else { return 1.0 }
+    let wanted = std.f32.min(area.w / sight.x, area.h / sight.y)
+    let least = if camera.within is .Some(all) { std.f32.max(area.w / all.w, area.h / all.h) } else { 0.0f32 }
+    let pixel = camera.pixel * scale
+    if !(pixel > 0.0) { return std.f32.max(wanted, least) }
+    // In pixels of the display for each of the pictures'.
+    let low = wanted * pixel
+    let near = if low + ALMOST < 1.0 { low } else if camera.nearer { std.f32.ceil(low - ALMOST) } else { std.f32.floor(low + ALMOST) }
+    std.f32.max(near, if least > 0.0 { std.f32.ceil(least * pixel - ALMOST) } else { 0.0 }) / pixel
+}
+
+/// From the scene to the window, where it shows it in `area`: `c.bounds()`, or a part of that. `try_inverse` of it is the way back:
+///
+///     let clicked = g.camera().transform(w.bounds(), w.scale()).try_inverse()?.transform_point(w.mouse.position())
+pub fn Camera.transform(camera: Camera, area: Rect, scale: f32) -> Transform {
+    let zoom = camera.zoom(area, scale)
+    let (x, y) = if camera.within is .Some(all) {
+        (along(camera.at.x, zoom, area.w, all.x, all.w), along(camera.at.y, zoom, area.h, all.y, all.h))
+    } else { (area.w / 2.0 - camera.at.x * zoom, area.h / 2.0 - camera.at.y * zoom) }
+    Transform.from_translation(.{ x: on_a_pixel(area.x + x, scale), y: on_a_pixel(area.y + y, scale) }).scaled(zoom)
+}
+
+/// Where the scene begins one way, if its edges are at `start` and `size` after that.
+priv fn along(at: f32, zoom: f32, room: f32, start: f32, size: f32) -> f32 {
+    if room > size * zoom { return (room - size * zoom) / 2.0 - start * zoom }
+    std.f32.clamp(room / 2.0 - at * zoom, room - (start + size) * zoom, -start * zoom)
+}
+
+/// The nearest. Half way it is always the same side, so that a picture does not jump where its numbers go through 0.
+priv fn on_a_pixel(x: f32, scale: f32) -> f32 { if scale > 0.0 { std.f32.floor(x * scale + 0.5) / scale } else { x } }
+
+/// Draws what `body` draws as the camera sees it, in points of the scene. `area` is the part of the canvas that it fills, or all of it.
+///
+///     c.camera(g.camera()) { mut c => c.scene(g.village, time: g.time) }
+pub fn Canvas.camera(mut c: Canvas, camera: Camera, area: Option<Rect> = .None, body: |mut Canvas| -> () fails E) fails E {
+    let t = camera.transform(area ?? c.bounds(), c.scale())
+    if camera.cut && camera.sight is .Some(sight) {
+        let low = t.transform_point(camera.at.sub(sight.scale(0.5)))
+        let high = t.transform_point(camera.at.add(sight.scale(0.5)))
+        c.clip(.{ x: low.x, y: low.y, w: high.x - low.x, h: high.y - low.y }) { mut c => c.transform(t, body)? }?
+    } else { c.transform(t, body)? }
+}

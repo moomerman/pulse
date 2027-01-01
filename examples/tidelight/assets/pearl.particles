@@ -1,0 +1,12 @@
+{
+    "count": 14,
+    "life": { "from": 0.4, "to": 1.1 },
+    "speed": { "from": 15, "to": 50 },
+    "push": { "x": 0, "y": -20 },
+    "gravity": 90,
+    "drag": 1.6,
+    "size": 1,
+    "colors": ["#f4dcf0"],
+    "fade": 1,
+    "glows": true
+}

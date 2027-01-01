@@ -7,7 +7,7 @@ namespace bloom
 /// The files in assets/ that the game needs.
 pub const ASSETS: Vec<pulse.Asset> = with_levels([
     .{ name: "title.screen" }, .{ name: "play.screen" }, .{ name: "done.screen" }
-    .{ name: "pots.sprite" }, .{ name: "gardener.sprite" }, .{ name: "petal.sprite" }
+    .{ name: "pots.sprite" }, .{ name: "gardener.sprite" }, .{ name: "opening.particles" }, .{ name: "falling.particles" }
     .{ name: "shed_outside.png" }, .{ name: "glasshouse_outside.png" }, .{ name: "night_garden_outside.png" }
     .{ name: "step.sound" }, .{ name: "push.sound" }, .{ name: "blocked.sound" }, .{ name: "bloom.sound" }, .{ name: "wilt.sound" }, .{ name: "back.sound" }, .{ name: "done.sound" }
     .{ name: "day.song" }, .{ name: "night.song" }
@@ -39,7 +39,6 @@ pub struct Bloom {
     pub screens: pulse.Screens
     pots: pulse.Sprite
     gardener: pulse.Sprite
-    petal: pulse.Sprite
     outside: Vec<pulse.Texture>
     iris: pulse.Shader
     sounds: Sounds
@@ -50,7 +49,7 @@ pub struct Bloom {
     moving: Option<Move>
     /// For each pot, since when it has been where it is, in the sun or not.
     since: Vec<f64>
-    petals: Petals
+    petals: pulse.Particles
     pub state: State
 }
 
@@ -100,7 +99,7 @@ pub fn Bloom.new(mut assets: pulse.Assets) -> Bloom fails { pulse.Error } {
     let room = rooms[0].clone()
     let g = Bloom {
         scenes: move scenes, rooms: move rooms, room: move room, screens: assets.screens("title.screen")?
-        pots: assets.sprite("pots.sprite")?, gardener: assets.sprite("gardener.sprite")?, petal: assets.sprite("petal.sprite")?
+        pots: assets.sprite("pots.sprite")?, gardener: assets.sprite("gardener.sprite")?, petals: assets.particles(["opening.particles", "falling.particles"])?
         outside: [assets.texture("shed_outside.png", wrap: .Repeat)?, assets.texture("glasshouse_outside.png", wrap: .Repeat)?, assets.texture("night_garden_outside.png", wrap: .Repeat)?]
         iris: assets.shader("iris")?
         sounds: Sounds {
@@ -108,7 +107,7 @@ pub fn Bloom.new(mut assets: pulse.Assets) -> Bloom fails { pulse.Error } {
             wilt: assets.sound("wilt.sound")?, back: assets.sound("back.sound")?, done: assets.sound("done.sound")?
             day: assets.song("day.song")?, night: assets.song("night.song")?
         }
-        steps: pulse.Steps.new(0.2, STEP), undoing: pulse.Repeat.new(0.3, 0.09), coming: [], moving: .None, since: [], petals: Petals {}
+        steps: pulse.Steps.new(0.2, STEP), undoing: pulse.Repeat.new(0.3, 0.09), coming: [], moving: .None, since: []
         state: State { best: move best }
     }
     g.screens.need(["progress", "level", "pushes", "fewest", "hint", "undo", "verdict", "words", "next", "flower"])?
@@ -157,7 +156,7 @@ fn Bloom.begin(mut g: Bloom, i: u64) {
     g.state.before = ""
     g.room = g.rooms[i].clone()
     g.settle()
-    g.petals = Petals {}
+    g.petals.clear()
     g.state.ended = .None
     g.state.showing = .None
     g.state.began = g.state.time
@@ -200,7 +199,7 @@ fn Bloom.play(mut g: Bloom, mut w: pulse.Window, dt: f32) {
     let undo = g.undoing.update(w.keys.any_held([.Z, .U, .Backspace]) || w.pads.is_held(.West), dt) || g.screens.said("undo")
     let clicked = g.clicked(w)
     if g.state.ended is .Some(at) {
-        g.petals.fall(g.petal_area(), dt)
+        g.petals.pour("falling", g.petal_area(), dt)
         if g.state.time - at >= ADMIRE { g.screens.go("done") }
         g.pass(mut w, dt)
         return
@@ -287,7 +286,8 @@ fn Bloom.step(mut g: Bloom, mut w: pulse.Window, way: pulse.Way, span: f32) -> b
             if sunny && !was_sunny[i] {
                 // Each one higher than the one before.
                 w.sounds.play(g.sounds.bloom, pitch: SCALE[std.num.min(g.room.blooming(), 5) - 1])
-                g.petals.burst(middle_of(at), g.kind_of(i))
+                // They wait until the pot has arrived.
+                g.petals.burst("opening", middle_of(at).add(.{ x: 0.0, y: -26.0 }), color: .Some(g.kind_of(i)), after: STEP)
             }
             if !sunny && !g.room.has_hope(at) { w.sounds.play(g.sounds.wilt) }
         }

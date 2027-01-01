@@ -1,0 +1,166 @@
+/// What a click or a key does while particles are in front. Nothing here draws, or touches a file.
+namespace editor
+
+struct Airing {
+    /// Those that are open, one tab each.
+    docs: Vec<ParticleDoc> = []
+    front: Option<u64> = .None
+    /// All that the project has.
+    files: Vec<str> = []
+    /// The colours as they are typed, and as they are.
+    typed: Vec<str> = []
+    shown: Vec<str> = []
+    trouble: str = ""
+    /// The name of a new file as it is typed, why it cannot be, and for the loop whether to make it.
+    naming: Option<str> = .None
+    refused: str = ""
+    creating: bool = false
+    /// Another number for each click on the picture, and for each other way to show them.
+    asked: u64 = 0
+    /// How many there are in the picture.
+    alive: u64 = 0
+}
+
+enum ParticleDo {
+    Change(ParticleChange)
+    /// A slider, by its place among `PARTICLE_KNOBS`.
+    Turn(u64, f32)
+    /// A colour as it is typed, and what is typed taken.
+    Type(u64, str), Apply
+    Way(ParticleWay), Zoom(u32), Light(bool)
+    Undo, Redo
+    /// The pixels of its sprite, in a tab.
+    Edit
+    /// A form for a new file, its name as it is typed, and the file itself.
+    Plus, Name(str), Create
+}
+
+fn Editor.particles(e: Editor) -> Option<view ParticleDoc> {
+    let i = e.airing.front?
+    if i < e.airing.docs.len() { .Some(e.airing.docs[i]) } else { .None }
+}
+
+fn Editor.go_to_particles(mut e: Editor, i: u64) {
+    if i >= e.airing.docs.len() { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.airing.front = .Some(i)
+    e.airing.shown.clear()
+    e.airing.asked += 1
+    e.show_particles()
+}
+
+fn Editor.leave_particles(mut e: Editor) {
+    e.take_particles(true)
+    e.airing.front = .None
+    e.airing.trouble = ""
+}
+
+fn Editor.close_particles(mut e: Editor, i: u64) {
+    if i >= e.airing.docs.len() { return }
+    let front = e.airing.front
+    if front is .Some(_) { e.leave_particles() }
+    // What is not in the file yet would be lost.
+    if e.airing.docs[i].unsaved && e.airing.docs[i].trouble == "" {
+        e.airing.front = front
+        e.airing.trouble = "It is being saved. Try again."
+        return
+    }
+    let _ = try e.airing.docs.remove(i)
+    let .Some(f) = front else { return }
+    if e.airing.docs.is_empty() { e.go_to_tab(.None) } else { e.go_to_particles(if f > i || f == e.airing.docs.len() { f - 1 } else { f }) }
+}
+
+/// A press on the picture lets them go from there.
+fn Editor.point_at_particles(mut e: Editor, ev: ui.InputEvent) {
+    let .Some(i) = e.airing.front else { return }
+    if !(ev.kind is .Down { .. }) || ev.rect.w < 1.0 || ev.rect.h < 1.0 || i >= e.airing.docs.len() { return }
+    e.airing.docs[i].at = pulse.Vec2 { x: ev.x * SKY_W / ev.rect.w, y: ev.y * SKY_H / ev.rect.h }
+    e.airing.asked += 1
+}
+
+fn Editor.do_on_particles(mut e: Editor, move what: ParticleDo, now: u64) {
+    e.airing.trouble = ""
+    match move what {
+        .Plus => {
+            e.airing.naming = if e.airing.naming is .Some(_) { .None } else { .Some("") }
+            e.airing.refused = ""
+            return
+        }
+        .Name(text) => {
+            e.airing.naming = .Some(move text)
+            e.airing.refused = ""
+            return
+        }
+        .Create => {
+            e.airing.creating = e.airing.naming is .Some(_)
+            return
+        }
+        .Type(k, text) => {
+            if k < e.airing.typed.len() { e.airing.typed[k] = move text }
+            return
+        }
+        .Apply => e.take_particles(false)
+        what => {
+            e.take_particles(true)
+            let .Some(i) = e.airing.front else { return }
+            if i >= e.airing.docs.len() { return }
+            match what {
+                .Change(change) => { e.airing.trouble = e.airing.docs[i].change(change, now) }
+                .Turn(k, place) => { if k < PARTICLE_KNOBS.len() { e.airing.trouble = e.airing.docs[i].change(.Number(PARTICLE_KNOBS[k].key.clone(), PARTICLE_KNOBS[k].at(place)), now) } }
+                .Way(way) => {
+                    e.airing.docs[i].way = way
+                    e.airing.asked += 1
+                }
+                .Zoom(zoom) => { e.airing.docs[i].zoom = zoom }
+                .Light(light) => { e.airing.docs[i].light = light }
+                .Undo => e.airing.docs[i].step(true)
+                .Redo => e.airing.docs[i].step(false)
+                .Edit => {
+                    let d = e.airing.docs[i]
+                    let sprite = if d.now.sprite == "" { "" } else { "${folder_of(d.name)}${d.now.sprite}" }
+                    if sprite != "" { e.open_named(sprite) }
+                }
+                _ => {}
+            }
+        }
+    }
+    e.show_particles()
+}
+
+/// Fills the fields, if anything is different.
+fn Editor.show_particles(mut e: Editor) {
+    // The last is for one more.
+    let now: Vec<str> = if e.particles() is .Some(d) { d.now.colors.clone() } else { [] }
+    if e.particles() is .Some(_) { now.push("") }
+    if now != e.airing.shown {
+        e.airing.typed = now.clone()
+        e.airing.shown = move now
+    }
+}
+
+/// Takes the colours that are typed. `quietly` if somebody has gone on to something else: what makes no sense is dropped then.
+fn Editor.take_particles(mut e: Editor, quietly: bool) {
+    let .Some(i) = e.airing.front else { return }
+    if i >= e.airing.docs.len() || e.airing.typed == e.airing.shown { return }
+    // From the last, since one that is taken away moves those after it.
+    let k = e.airing.typed.len()
+    while k > 0 {
+        k -= 1
+        if k >= e.airing.shown.len() || e.airing.typed[k] == e.airing.shown[k] { continue }
+        let why = e.airing.docs[i].change(.Color(k, e.airing.typed[k].clone()), 0)
+        if why != "" && !quietly {
+            e.airing.trouble = move why
+            return
+        }
+    }
+    e.airing.shown.clear()
+    e.show_particles()
+}
+
+fn Editor.particles_line(e: Editor) -> str {
+    let .Some(d) = e.particles() else { return "" }
+    let out = "${d.line()}; shown as ${PARTICLE_WAY_WORDS[particle_way_place(d.way)]}, ${e.airing.alive} in the picture"
+    if e.airing.trouble != "" { out.push("; ${e.airing.trouble}") }
+    out
+}

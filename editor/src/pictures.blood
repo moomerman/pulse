@@ -126,6 +126,8 @@ struct Pictures {
     scene: ui.ImageId = ui.ImageId.none()
     /// Of the look.
     look: ui.ImageId = ui.ImageId.none()
+    /// Of the particles in front.
+    particles: ui.ImageId = ui.ImageId.none()
     /// Of all screens, for the map.
     map: Vec<ui.ImageId> = []
 }
