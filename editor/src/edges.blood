@@ -170,6 +170,16 @@ fn Doc.change_solid(mut d: Doc) {
     let .Some(i) = d.art.play else { return }
     let before = d.art.clone()
     d.art.file.animations[i].solid = !d.art.file.animations[i].solid
+    if d.art.file.animations[i].solid { d.art.file.animations[i].ledge = false }
+    d.done(move before)
+}
+
+/// It is one or the other.
+fn Doc.change_ledge(mut d: Doc) {
+    let .Some(i) = d.art.play else { return }
+    let before = d.art.clone()
+    d.art.file.animations[i].ledge = !d.art.file.animations[i].ledge
+    if d.art.file.animations[i].ledge { d.art.file.animations[i].solid = false }
     d.done(move before)
 }
 

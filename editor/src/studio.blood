@@ -34,7 +34,7 @@ enum Do {
     Ink(Ink), ApplyInk
     Undo, Redo, Nudge(i32, i32), Wipe, Cut, Copy, Paste, SelectAll, SelectNone
     Frame(u64), Next, Previous, AddFrame, CopyFrame, RepeatFrame, RemoveFrame, MoveLeft, MoveRight
-    Show(Option<u64>), AddAnimation, RemoveAnimation, Faster, Slower, Loop, Solid, Mix, Edges, TouchUp, PlayPause, ApplyName
+    Show(Option<u64>), AddAnimation, RemoveAnimation, Faster, Slower, Loop, Solid, Ledge, Mix, Edges, TouchUp, PlayPause, ApplyName
     ApplySize, CutIntoFrames, HoldMiddle
 }
 
@@ -254,6 +254,7 @@ fn Editor.carry_out(mut e: Editor, what: Do) {
         .Slower => e.docs[i].change_speed(-1.0)
         .Loop => e.docs[i].change_loop()
         .Solid => e.docs[i].change_solid()
+        .Ledge => e.docs[i].change_ledge()
         .Mix => e.docs[i].change_mix()
         .Edges => e.docs[i].change_edges()
         .TouchUp => e.docs[i].touch_up_edges()

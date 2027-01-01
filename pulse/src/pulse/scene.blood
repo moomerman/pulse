@@ -532,12 +532,12 @@ pub fn Scene.remove(mut s: Scene, name: str) -> bool {
 }
 
 /// `TileMap.slide` with all of its maps: how far `box` gets if it wants to move `by`.
-pub fn Scene.slide(s: Scene, box: Rect, by: Vec2) -> Vec2 {
+pub fn Scene.slide(s: Scene, box: Rect, by: Vec2, options: SlideOptions = .{}) -> Vec2 {
     let x = by.x
     for m in s.maps { x = across(m, box, x) }
     let beside = box.translated(.{ x, y: 0.0 })
     let y = by.y
-    for m in s.maps { y = down(m, beside, y) }
+    for m in s.maps { y = down(m, beside, y, options.through) }
     Vec2 { x, y }
 }
 

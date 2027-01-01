@@ -133,6 +133,20 @@ test "a box stops at what is solid, and slides along it" {
     assert y.slide(box, .{ x: -9.0, y: 1000.0 }) == Vec2 { x: -2.0, y: 19.0 }
 }
 
+test "a ledge holds only what comes down on it" {
+    let files = yard_files(YARD)?
+    files.insert("yard/ground.sprite", std.bytes.of_str(GROUND.replace("\"name\": \"bridge\",", "\"name\": \"bridge\", \"ledge\": true,")))
+    let y = Headless.new(Yard.new, .{ assets: files })?.game.yard
+    // The bridge is from 34 to 42 and 36 to 44, and below it is water, which is solid.
+    let above = Rect { x: 36.0, y: 30.0, w: 4.0, h: 4.0 }
+    assert y.slide(above, .{ x: 0.0, y: 90.0 }).y == 2.0 && y.slide(above, .{ x: 0.0, y: 90.0 }, through: true).y == 10.0
+    // It goes on holding what stands on it, and is in nobody's way from below or beside.
+    assert y.slide(above.translated(.{ x: 0.0, y: 2.0 }), .{ x: 0.0, y: 1.0 }).y == 0.0
+    let inside = above.translated(.{ x: 0.0, y: 8.0 })
+    assert y.slide(inside, .{ x: 0.0, y: -8.0 }).y == -8.0 && y.slide(inside, .{ x: 0.0, y: 90.0 }).y == 2.0 && y.slide(inside, .{ x: 7.0, y: 0.0 }).x == 7.0
+    assert !map_of(y, "ground")?.is_solid(.{ x: 38.0, y: 40.0 }) && y.sees(.{ x: 38.0, y: 30.0 }, .{ x: 38.0, y: 43.0 })
+}
+
 test "many small steps get through no wall" {
     // With the gap at the right closed.
     let y = yard_of(YARD.replace("#..~\"", "#..~.#\"").replace("\"x\": 10, \"y\": 20", "\"x\": 9000.3, \"y\": -7000.7").replace("\"scale\": 2, \"base\"", "\"scale\": 2.7, \"base\""))?.game.yard

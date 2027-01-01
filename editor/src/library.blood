@@ -319,10 +319,11 @@ fn sprite_text(f: pulse.SpriteFile, before: str) -> str {
         if a.fps != 10.0 { fields.push("\"fps\": ${number_text(a.fps)}") }
         if !a.loops { fields.push("\"loops\": false") }
         if a.solid { fields.push("\"solid\": true") }
+        if a.ledge { fields.push("\"ledge\": true") }
         if a.mix { fields.push("\"mix\": true") }
         if !a.edges.is_empty() { fields.push("\"edges\": [${std.text.join(["$n" for n in a.edges], ", ")}]") }
         if a.shader != "" { fields.push("\"shader\": ${a.shader}") }
-        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops", "solid", "mix", "edges", "shader"])
+        add_others(mut fields, old_animation(old, a.name), ["name", "frames", "fps", "loops", "solid", "ledge", "mix", "edges", "shader"])
         parts.push("        { ${std.text.join(fields, ", ")} }")
     }
     if !parts.is_empty() { lines.push("\"animations\": [\n${std.text.join(parts, ",\n")}\n    ]") }
