@@ -118,7 +118,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
         }
     }
     if w.turn_sounds(mut e, looked != w.library.looked) { new = true }
-    if w.turn_songs(mut e, looked != w.library.looked) { new = true }
+    if w.turn_songs(mut e, looked != w.library.looked, std.perf.now_ns()) { new = true }
     if w.turn_screens(mut e, looked != w.library.looked) { new = true }
     if w.turn_look(mut e, looked != w.library.looked) { new = true }
     if w.turn_map(mut e, looked != w.library.looked) { new = true }

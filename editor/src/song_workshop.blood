@@ -2,9 +2,8 @@
 namespace editor
 
 /// Does what has been asked for, saves, and plays. True if the window has to be drawn again. `looked` if it is time to look at files.
-fn Workshop.turn_songs(mut w: Workshop, mut e: Editor, looked: bool) -> bool needs { std.sys.Fs, pulse.Offscreen } {
+fn Workshop.turn_songs(mut w: Workshop, mut e: Editor, looked: bool, now: u64) -> bool needs { std.sys.Fs, pulse.Offscreen } {
     let new = false
-    let now = std.perf.now_ns()
     if std.mem.replace(mut e.creating_song, false) {
         new = true
         if e.new_sound.take() is .Some(form) {
