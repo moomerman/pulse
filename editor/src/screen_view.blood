@@ -435,7 +435,7 @@ priv fn part_settings(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: 
     }
     if !(kind is .Slider | .Switch) { color_row(mut v, e, "color", if kind == .Picture { "Tint" } else { "Colour" }, "as in the look", .Color) }
     if kind == .Bar { color_row(mut v, e, "color to", "to", "the same", .ColorTo) }
-    if kind is .Picture | .Slider | .Bar { sprite_part(e, d, thing, mut v) }
+    if kind is .Picture | .Button | .Slider | .Bar { sprite_part(e, d, thing, mut v) }
     ui.kit.divider_h(mut v, "h4", .Dark)
     choices(mut v, "only", "Only", ONLY, ["everywhere", "touch", "keyboard", "gamepad", "desktop", "browser"], thing.only, .Only)
     v.col("flags", ui.Box { gap: 7.0 }) { mut v =>
@@ -453,7 +453,7 @@ priv fn part_settings(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: 
     apply_button(mut v, e)
 }
 
-/// The sprite of a picture, or of what moves along a slider or a bar.
+/// The sprite of a picture, of what is on a button, or of what moves along a slider or a bar.
 priv fn sprite_part(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: ui.View<Msg>) {
     let folder = folder_of(d.name)
     let values: Vec<str> = if thing.kind == .Picture { [] } else { [""] }

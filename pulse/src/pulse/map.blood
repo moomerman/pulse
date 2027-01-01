@@ -85,6 +85,14 @@ pub fn TileMap.area(m: TileMap, at: Vec2) -> Option<Rect> {
     .Some(area_of(m, i % m.columns, i / m.columns))
 }
 
+/// The middle of every place that has this tile, row after row: where the keys are, or where somebody begins. What is only the `base` counts too.
+///
+///     for at in ground.find("key") { g.keys.push(at) }
+pub fn TileMap.find(m: TileMap, tile: str) -> Vec<Vec2> {
+    let .Some(t) = find_animation(m.tiles, tile) else { return [] }
+    [area_of(m, i % m.columns, i / m.columns).center() for i in 0..m.cells.len().to_u32() if shown(m, m.cells[i.to_u64()]).to_u64() == t]
+}
+
 /// Whether the tile at a point is solid. Beyond the edges nothing is.
 pub fn TileMap.is_solid(m: TileMap, at: Vec2) -> bool {
     let .Some(i) = cell_at(m, at) else { return false }

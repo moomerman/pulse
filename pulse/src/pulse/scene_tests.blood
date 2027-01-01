@@ -155,6 +155,32 @@ priv fn count_of(frames: [f32], wanted: f32) -> u64 {
     n
 }
 
+test "a map finds all places that have a tile" {
+    let h = yard_of(YARD)?
+    let .Some(m) = h.game.yard.map("ground") else { return assert false }
+    assert m.find("water") == [Vec2 { x: 38.0, y: 48.0 }]
+    assert m.find("bridge").len() == 1 && m.find("wall").len() == 18 && m.find("grass").len() == 10 && m.find("lava").is_empty()
+    for at in m.find("wall") { assert m.tile(at) == "wall" }
+}
+
+/// Two scenes with the same tiles.
+priv struct Yards { first: Scene, second: Scene, made: u64 }
+impl Game for Yards { fn draw(_s: Yards, mut _c: Canvas) {} }
+
+test "scenes with the same pictures share their textures" {
+    let b = yard_files(YARD)?
+    b.insert("yard/again.scene", std.bytes.of_str(YARD))
+    let h = Headless.new({ mut a =>
+        let first = a.scene("yard/yard.scene")?
+        let before = a.textures.generations.len()
+        let second = a.scene("yard/again.scene")?
+        Yards { first: move first, second: move second, made: a.textures.generations.len() - before }
+    }, .{ assets: b })?
+    assert h.game.made == 0
+    let (.Some(one), .Some(two)) = (h.game.first.get("hen"), h.game.second.get("hen")) else { return assert false }
+    assert one.sprite.texture() == two.sprite.texture()
+}
+
 test "a map draws its base, then its tiles, and a mix stays as it is" {
     let h = yard_of(YARD)?
     h.game.below = "hen"

@@ -139,6 +139,27 @@ fn Swim.update(mut s: Swim, mut w: pulse.Window, dt: f32) {
 }
 impl pulse.Game for Swim { fn draw(s: Swim, mut c: pulse.Canvas) { s.diver.stick.draw(mut c) } }
 
+pub struct Mole { x: i32, y: i32, steps: pulse.Steps = pulse.Steps.new(0.22, 0.14), digs: pulse.Repeat = pulse.Repeat.new(0.35, 0.1), depth: u32 = 0 }
+
+fn Mole.update(mut m: Mole, mut w: pulse.Window, dt: f32) {
+    for way in m.steps.update(w, dt) {
+        let (x, y) = way.step()
+        m.x += x
+        m.y += y
+    }
+    if m.digs.update(w.keys.is_held(.Space) || w.pads.is_held(.South), dt) { m.depth += 1 }
+}
+
+impl pulse.Game for Mole { fn draw(_m: Mole, mut _c: pulse.Canvas) {} }
+
+test "a mole goes on while a key is held" {
+    let h = pulse.Headless.new({ _ => Mole { x: 0, y: 0 } }, .{ dt: 0.125 })
+    h.send(.Key { key: .Left, down: true })
+    h.send(.Key { key: .Space, down: true })
+    let _ = h.run(4, Mole.update)
+    assert h.game.x == -3 && h.game.y == 0 && h.game.depth == 2
+}
+
 const CHECKER: [u8; 16] = [230, 213, 198, 255, 60, 40, 70, 255, 60, 40, 70, 255, 230, 213, 198, 255]
 
 @derive(Copy)
