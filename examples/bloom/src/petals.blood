@@ -1,0 +1,59 @@
+/// Petals: a few when a flower opens, and many when all have. They are only for the eye, and are not saved.
+namespace bloom
+
+@derive(Copy)
+struct Petal { at: pulse.Vec2, speed: pulse.Vec2, color: u32, age: f32, life: f32 }
+
+struct Petals {
+    all: Vec<Petal> = []
+    /// For chance that nobody has to rely on.
+    seed: u32 = 7
+    /// Until the next one falls.
+    next: f32 = 0.0
+}
+
+/// From 0 to 1.
+fn Petals.chance(mut p: Petals) -> f32 {
+    // Small enough never to overflow.
+    p.seed = (p.seed * 171 + 11213) % 53125
+    p.seed.to_f32() / 53125.0
+}
+
+fn Petals.burst(mut p: Petals, from: pulse.Vec2, kind: u64) {
+    for _ in 0..12u64 {
+        let way = pulse.Vec2.from_angle(p.chance() * std.f32.TAU).scale(40.0 + 90.0 * p.chance())
+        let life = 0.7 + 0.6 * p.chance()
+        // They wait until the pot has arrived.
+        p.all.push(Petal { at: from.add(.{ x: 0.0, y: -26.0 }), speed: .{ x: way.x, y: way.y - 60.0 }, color: PETALS[kind], age: -STEP, life })
+    }
+}
+
+/// From above, all over the room.
+fn Petals.fall(mut p: Petals, area: pulse.Rect, dt: f32) {
+    p.next -= dt
+    if p.next > 0.0 { return }
+    p.next = 0.03
+    let at = pulse.Vec2 { x: area.x + area.w * p.chance(), y: area.y + area.h * p.chance() * 0.7 }
+    let color = PETALS[(p.chance() * 9.99).to_u64()]
+    p.all.push(Petal { at, speed: .{ x: -14.0, y: 20.0 }, color, age: 0.0, life: 1.6 + p.chance() })
+}
+
+fn Petals.update(mut p: Petals, dt: f32) {
+    for q in mut p.all {
+        q.age += dt
+        if q.age < 0.0 { continue }
+        // Air holds them, and then they sink.
+        let slower = std.f32.max(1.0 - 2.5 * dt, 0.0)
+        q.speed = .{ x: q.speed.x * slower, y: q.speed.y * slower + 70.0 * dt }
+        q.at = q.at.add(q.speed.scale(dt)).add(.{ x: std.f32.sin(q.age * 5.0 + q.life * 9.0) * 20.0 * dt, y: 0.0 })
+    }
+    p.all.retain { q => q.age < q.life }
+}
+
+fn Petals.draw(p: Petals, mut c: pulse.Canvas, sprite: pulse.Sprite) {
+    for q in p.all {
+        if q.age < 0.0 { continue }
+        let left = std.f32.min((q.life - q.age) * 3.0, 1.0)
+        c.sprite(sprite, q.at, time: (q.age + q.life).to_f64(), scale: PIXEL, tint: pulse.Color.hex(q.color).with_alpha(left))
+    }
+}

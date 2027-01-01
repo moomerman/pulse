@@ -1,0 +1,15 @@
+{
+    "scene": "title.scene",
+    "view": {"x": 600, "y": 360},
+    "area": {"x": 640, "y": 480},
+    "shade": "#2a104018",
+    "look": "bloom.look",
+    "things": [
+        { "kind": "text", "text": "In Bloom", "hold": "top", "at": { "x": 0, "y": 62 }, "size": 108, "outline": true },
+        { "kind": "text", "text": "Every pot wants to stand in the sun", "hold": "top", "at": { "x": 0, "y": 170 }, "size": 24, "outline": true },
+        { "kind": "button", "name": "play", "text": "Play", "at": { "x": 0, "y": 26 }, "w": 230, "h": 48, "first": true, "open": "levels" },
+        { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 92 }, "w": 230, "h": 48, "open": "settings" },
+        { "kind": "button", "name": "quit", "text": "Quit", "at": { "x": 0, "y": 158 }, "w": 230, "h": 48, "only": "desktop", "quit": true },
+        { "kind": "text", "name": "progress", "hold": "bottom_right", "at": { "x": -18, "y": -14 }, "size": 20, "outline": true }
+    ]
+}

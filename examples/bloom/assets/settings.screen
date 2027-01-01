@@ -1,0 +1,18 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "area": {"x": 440, "y": 400},
+    "grow": 1.4,
+    "things": [
+        { "kind": "panel", "w": 400, "h": 320 },
+        { "kind": "text", "text": "Settings", "at": { "x": 0, "y": -118 }, "size": 44 },
+        { "kind": "text", "text": "Music", "at": { "x": -174, "y": -60 }, "align": "left", "size": 25 },
+        { "kind": "slider", "name": "music", "setting": "music", "value": 0.7, "at": { "x": 76, "y": -60 }, "w": 190, "h": 34 },
+        { "kind": "text", "text": "Effects", "at": { "x": -174, "y": -14 }, "align": "left", "size": 25 },
+        { "kind": "slider", "name": "effects", "setting": "effects", "value": 1, "at": { "x": 76, "y": -14 }, "w": 190, "h": 34 },
+        { "kind": "text", "text": "Full screen", "at": { "x": -174, "y": 32 }, "align": "left", "size": 25 },
+        { "kind": "switch", "name": "full screen", "setting": "full screen", "at": { "x": 142, "y": 32 }, "w": 56, "h": 26 },
+        { "kind": "button", "name": "done", "text": "Done", "at": { "x": 0, "y": 106 }, "w": 210, "h": 48, "first": true, "back": true }
+    ]
+}

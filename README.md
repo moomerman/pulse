@@ -97,6 +97,13 @@ blood build windfall.main -o examples/windfall/windfall
 examples/windfall/windfall
 ```
 
+**In Bloom**, in `examples/bloom`, is a puzzle in thirty rooms, a Sokoban. Every potted plant wants to stand in the sun, and its flower opens there, but pots can only be pushed, and one at a time. Arrow keys, WASD, a gamepad or swipes walk, and so does a click on a place; Z takes back as many steps as you like, and R begins again. A flower wilts where its pot can never reach the sun any more. Three rooms ahead are open at any time, and one that is solved in the fewest pushes possible gets a golden flower. "Show me how" in the pause plays a solution. Each room is a [scene](#scenes-and-maps), `assets/level_01.scene` and so on, whose map has the pots and the gardener as tiles. After changing one, `python3 -I tools/solve_bloom.py examples/bloom` finds the fewest pushes again, and says if nobody can solve it. `python3 -I tools/draw_bloom.py examples/bloom/assets` draws the pictures.
+
+```sh
+blood build bloom.main -o examples/bloom/bloom
+examples/bloom/bloom
+```
+
 **Letters**, in `examples/letters`, is a page of [text](#text) in two fonts from files: in many languages, small and large, turning and zooming, and a menu that knows where the mouse is.
 
 ```sh
@@ -115,11 +122,12 @@ blood build sprites.embedded.web --target wasm32-unknown-unknown --emit cdylib -
 blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples/garden/web/garden.wasm
 blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
 blood build windfall.web --target wasm32-unknown-unknown --emit cdylib -o examples/windfall/web/windfall.wasm
+blood build bloom.web --target wasm32-unknown-unknown --emit cdylib -o examples/bloom/web/bloom.wasm
 blood build letters.web --target wasm32-unknown-unknown --emit cdylib -o examples/letters/web/letters.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall`, `bloom` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -753,6 +761,7 @@ The settings `music`, `effects`, `ambience` and `full screen` do what they say. 
 | `update(mut w)` | First in every update |
 | `said(word)` | Whether a button or a key has said it, in this update |
 | `is_playing()`, `is_open(name)`, `top()` | Where the player is |
+| `covers(at)` | Whether a button or the like is at a point of the window, so that a click there is not for the game |
 | `go(name)`, `back()` | The same as a button does |
 | `set_text(name, text)`, `set_value(name, value)`, `edit(name) { mut t => ... }` | Changes what has this name, on every screen |
 | `need(names)` | Fails if something with one of these names is missing: for when the game is made |

@@ -1,0 +1,19 @@
+{
+    "things": [
+        {
+            "kind": "map", "name": "room", "tiles": "night_garden.sprite", "scale": 3,
+            "key": { "#": "wall", "_": "floor", ".": "sun", "$": "pot", "*": "pot in the sun", "@": "gardener", "+": "gardener in the sun" },
+            "rows": [
+                "            ",
+                " ####  #### ",
+                " #__####__# ",
+                " #_$__$_$_# ",
+                " #___$___.# ",
+                " ###$_###_# ",
+                "   #@...#.# ",
+                "   ######## ",
+                "            "
+            ]
+        }
+    ]
+}

@@ -1,0 +1,15 @@
+{
+    "image": "shed.png",
+    "width": 16,
+    "height": 16,
+    "animations": [
+        { "name": "floor", "frames": [0, 1, 0, 2, 3], "mix": true },
+        { "name": "sun", "frames": [4], "edges": [5, 6, 7, 8] },
+        { "name": "wall", "frames": [9], "solid": true, "edges": [10, 11, 12, 13] },
+        { "name": "pot", "frames": [14] },
+        { "name": "pot in the sun", "frames": [15] },
+        { "name": "gardener", "frames": [16] },
+        { "name": "gardener in the sun", "frames": [17] },
+        { "name": "grass", "frames": [18, 19, 19], "mix": true }
+    ]
+}

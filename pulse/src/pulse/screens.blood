@@ -225,6 +225,11 @@ pub fn Screens.is_playing(s: Screens) -> bool {
 /// Whether a scene is behind the screens, so that nothing can be seen of what the game draws.
 pub fn Screens.has_scene(s: Screens) -> bool { s.screens[s.open[0].screen].scene is .Some(_) }
 
+/// Whether something to press is at this point of the window, on the highest screen: then a click there is not meant for the game below.
+///
+///     if w.mouse.pressed(.Left) && !g.screens.covers(w.mouse.position()) { g.dig(w.mouse.position()) }
+pub fn Screens.covers(s: Screens, at: Vec2) -> bool { s.thing_at(at, if s.controls == .Touch { 8.0 } else { 0.0 }) is .Some(_) }
+
 /// Whether a button or a key has said this word in the last update.
 pub fn Screens.said(s: Screens, word: str) -> bool { s.said.contains(word) }
 

@@ -1,0 +1,17 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "area": {"x": 400, "y": 470},
+    "grow": 1.4,
+    "keys": [{"keys": ["p"], "pads": ["start"], "back": true}],
+    "things": [
+        { "kind": "panel", "at": { "x": 0, "y": -5 }, "w": 300, "h": 384 },
+        { "kind": "text", "text": "Paused", "at": { "x": 0, "y": -168 }, "size": 46 },
+        { "kind": "button", "name": "go on", "text": "Go on", "at": { "x": 0, "y": -106 }, "w": 250, "h": 46, "first": true, "back": true },
+        { "kind": "button", "name": "show", "text": "Show me how", "at": { "x": 0, "y": -46 }, "w": 250, "h": 46, "say": "show", "open": "play" },
+        { "kind": "button", "name": "levels", "text": "Another level", "at": { "x": 0, "y": 14 }, "w": 250, "h": 46, "open": "levels" },
+        { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 74 }, "w": 250, "h": 46, "open": "settings" },
+        { "kind": "button", "name": "leave", "text": "Leave", "at": { "x": 0, "y": 134 }, "w": 250, "h": 46, "open": "title" }
+    ]
+}

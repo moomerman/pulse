@@ -1,0 +1,71 @@
+namespace bloom
+
+priv fn room_of(i: u64) -> Room needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = pulse.AssetBundle.open_in("examples/bloom/assets", ASSETS)?
+    let h = pulse.Headless.new(Bloom.new, .{ assets })?
+    h.game.rooms[i].clone()
+}
+
+priv fn walked(mut r: Room, path: str) -> Vec<Outcome> { [r.walk(w) for w in [way_of(l) ?? .Left for l in std.bytes.of_str(path)]] }
+
+test "a pot is pushed, but not into a wall or another pot, and never pulled" {
+    provide { std.sys.Host } {
+        // ####  @$.  with a second pot in the row below.
+        let r = room_of(1)?
+        assert r.pots.len() == 2 && !r.is_done() && r.blooming() == 0
+        let first = r.pots[0].at
+        assert walked(mut r, "r") == [.Pushed { pot: 0 }] && r.pots[0].at == first.next(.Right) && r.pushes == 1 && r.path == "R"
+        assert walked(mut r, "l") == [.Walked] && r.pots[0].at == first.next(.Right)
+        assert walked(mut r, "rrr") == [.Walked, .Pushed { pot: 0 }, .Pushed { pot: 0 }] && walked(mut r, "r") == [.Blocked]
+        assert r.pushes == 3 && r.path == "RlrRR" && r.has_hope(r.pots[0].at) && !r.has_hope(Place { x: 2, y: 2 })
+    }
+}
+
+test "every step can be taken back" {
+    provide { std.sys.Host } {
+        let r = room_of(5)?
+        let (pots, at) = ([p.at for p in r.pots], r.gardener)
+        r.replay(LEVELS[5].solution)
+        assert r.is_done() && r.path == LEVELS[5].solution && r.pushes == fewest(5)
+        while r.take_back() is .Some(_) {}
+        let again = [p.at for p in r.pots]
+        assert again == pots && r.gardener == at && r.path == "" && r.pushes == 0
+    }
+}
+
+test "the gardener finds a way around pots, and none through them" {
+    provide { std.sys.Host } {
+        let r = room_of(2)?
+        let to = r.gardener.next(.Up).next(.Up)
+        let .Some(way) = r.way_to(to) else { return assert false }
+        for w in way { assert r.walk(w) == .Walked }
+        assert r.gardener == to && r.way_to(r.pots[0].at) is .None && r.way_to(Place { x: 0, y: 0 }) is .None
+    }
+}
+
+test "every level can be solved, as tools/solve_bloom.py says" {
+    provide { std.sys.Host } {
+        let assets = pulse.AssetBundle.open_in("examples/bloom/assets", ASSETS)?
+        let h = pulse.Headless.new(Bloom.new, .{ assets })?
+        for i in 0..LEVELS.len() {
+            let r = h.game.rooms[i].clone()
+            for p in r.pots { assert r.has_hope(p.at) }
+            r.replay(LEVELS[i].solution)
+            assert r.is_done() && r.path == LEVELS[i].solution && r.pushes == fewest(i)
+            // They get harder, more or less.
+            if i >= 4 { assert fewest(i) + 1 >= fewest(i - 1) }
+        }
+    }
+}
+
+test "a level that is half drawn stops neither the game nor the others" {
+    provide { std.sys.Host } {
+        let assets = pulse.AssetBundle.open_in("examples/bloom/assets", ASSETS)?
+        assets.insert("level_02.scene", std.bytes.of_str("{ \"things\": [{ \"kind\": \"map\", \"name\": \"room\", \"tiles\": \"shed.sprite\", \"scale\": 3, \"base\": \"floor\", \"key\": { \"o\": \"sun\" }, \"rows\": [\"  o \"] }] }"))
+        let h = pulse.Headless.new(Bloom.new, .{ assets })?
+        assert h.game.rooms[1].missing == "This room needs a gardener" && !h.game.rooms[1].is_done() && h.game.rooms[0].missing == ""
+        h.game.begin(1)
+        assert h.run(60, Bloom.update) == 60
+        let _ = h.draw()
+    }
+}

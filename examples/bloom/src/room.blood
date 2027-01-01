@@ -1,0 +1,185 @@
+/// The rules: a gardener who pushes pots, one at a time, and never pulls. A room is in bloom when every pot stands in the sun. Nothing here draws,
+/// plays or knows about keys, so a test can try every level.
+///
+/// All that has happened in a room is `path`, a letter for each step. Taking back one, and saving a room, need no more than that.
+namespace bloom
+
+@derive(Copy, Eq, Show)
+struct Place { x: i32, y: i32 }
+
+@derive(Copy)
+struct Pot {
+    at: Place
+    /// Which flower it is.
+    kind: u64
+}
+
+struct Room {
+    columns: i32
+    rows: i32
+    /// By place, row after row.
+    floor: Vec<bool>
+    sun: Vec<bool>
+    /// From where a pot can still get into some sun. Elsewhere its flower wilts, which says that it is time to take something back.
+    hopeful: Vec<bool>
+    pots: Vec<Pot>
+    gardener: Place
+    faces: pulse.Way
+    /// `l`, `r`, `u` and `d`, in capitals where a pot was pushed.
+    path: str
+    pushes: u64
+    /// What the level still needs to be one, while somebody draws it in the editor. The other levels can be played all the same.
+    missing: str = ""
+}
+
+/// What a step did.
+@derive(Copy, Eq, Show)
+enum Outcome {
+    Walked
+    /// The pot of this number.
+    Pushed { pot: u64 }
+    Blocked
+}
+
+fn Place.next(p: Place, way: pulse.Way) -> Place {
+    let (x, y) = way.step()
+    Place { x: p.x + x, y: p.y + y }
+}
+
+const WAYS: [pulse.Way; 4] = [.Left, .Right, .Up, .Down]
+
+/// Reads a room from the map of a level.
+fn Room.new(m: pulse.TileMap) -> Room {
+    let (columns, rows) = (m.columns().to_i32(), m.rows().to_i32())
+    let b = m.bounds()
+    let (w, h) = (b.w / columns.to_f32(), b.h / rows.to_f32())
+    let r = Room { columns, rows, floor: [], sun: [], hopeful: [], pots: [], gardener: Place { x: -1, y: -1 }, faces: .Down, path: "", pushes: 0 }
+    for y in 0..rows { for x in 0..columns {
+        let tile = m.tile(.{ x: b.x + (x.to_f32() + 0.5) * w, y: b.y + (y.to_f32() + 0.5) * h })
+        r.floor.push(tile != "" && tile != "wall")
+        r.sun.push(tile == "sun" || tile.ends_with("in the sun"))
+        if tile.starts_with("pot") { r.pots.push(Pot { at: Place { x, y }, kind: r.pots.len() }) }
+        if tile.starts_with("gardener") { r.gardener = Place { x, y } }
+    } }
+    let places = 0u64
+    for s in r.sun { if s { places += 1 } }
+    if r.gardener.x < 0 {
+        r.missing = "This room needs a gardener"
+        r.gardener = Place { x: 0, y: 0 }
+    } else if r.pots.is_empty() || places != r.pots.len() { r.missing = "Pots: ${r.pots.len()}, places in the sun: $places" }
+    r.hopeful = hope(r)
+    r
+}
+
+/// Goes back from every place in the sun, as if the pots were pulled.
+fn hope(r: Room) -> Vec<bool> {
+    let found = r.sun.clone()
+    let todo: Vec<Place> = [Place { x: i.to_i32() % r.columns, y: i.to_i32() / r.columns } for i in 0..r.sun.len() if r.sun[i]]
+    let k = 0u64
+    while k < todo.len() {
+        let at = todo[k]
+        k += 1
+        for way in WAYS {
+            let from = at.next(way)
+            if r.is_floor(from) && r.is_floor(from.next(way)) && !found[r.index(from)] {
+                found[r.index(from)] = true
+                todo.push(from)
+            }
+        }
+    }
+    found
+}
+
+fn Room.index(r: Room, p: Place) -> u64 { (p.y * r.columns + p.x).to_u64() }
+fn Room.is_floor(r: Room, p: Place) -> bool { p.x >= 0 && p.y >= 0 && p.x < r.columns && p.y < r.rows && r.floor[r.index(p)] }
+fn Room.is_sunny(r: Room, p: Place) -> bool { r.is_floor(p) && r.sun[r.index(p)] }
+fn Room.has_hope(r: Room, p: Place) -> bool { r.is_floor(p) && r.hopeful[r.index(p)] }
+fn Room.pot_at(r: Room, p: Place) -> Option<u64> {
+    for i in 0..r.pots.len() { if r.pots[i].at == p { return .Some(i) } }
+    .None
+}
+fn Room.blooming(r: Room) -> u64 {
+    let n = 0u64
+    for p in r.pots { if r.is_sunny(p.at) { n += 1 } }
+    n
+}
+fn Room.is_done(r: Room) -> bool { r.missing == "" && r.blooming() == r.pots.len() }
+
+fn letter_of(way: pulse.Way, pushes: bool) -> str {
+    match way { .Left => if pushes { "L" } else { "l" }, .Right => if pushes { "R" } else { "r" }, .Up => if pushes { "U" } else { "u" }, .Down => if pushes { "D" } else { "d" } }
+}
+fn way_of(letter: u8) -> Option<pulse.Way> {
+    match letter { 'l' | 'L' => .Some(.Left), 'r' | 'R' => .Some(.Right), 'u' | 'U' => .Some(.Up), 'd' | 'D' => .Some(.Down), _ => .None }
+}
+
+/// One step, if nothing is in the way.
+fn Room.walk(mut r: Room, way: pulse.Way) -> Outcome {
+    r.faces = way
+    let to = r.gardener.next(way)
+    if !r.is_floor(to) { return .Blocked }
+    let pot = r.pot_at(to)
+    if pot is .Some(i) {
+        let beyond = to.next(way)
+        if !r.is_floor(beyond) || r.pot_at(beyond) is .Some(_) { return .Blocked }
+        r.pots[i].at = beyond
+        r.pushes += 1
+    }
+    r.gardener = to
+    r.path.push(letter_of(way, pot is .Some(_)))
+    if pot is .Some(i) { .Pushed { pot: i } } else { .Walked }
+}
+
+/// Takes back the last step: which way that went, and the pot that it pushed.
+fn Room.take_back(mut r: Room) -> Option<(pulse.Way, Option<u64>)> {
+    let n = r.path.len()
+    if n == 0 { return .None }
+    let letter = std.bytes.of_str(r.path)[n - 1]
+    let way = way_of(letter)?
+    r.path = r.path[0..n - 1].clone()
+    let moved: Option<u64> = .None
+    if letter < 'a' {
+        moved = r.pot_at(r.gardener.next(way))
+        if moved is .Some(i) { r.pots[i].at = r.gardener }
+        r.pushes -= 1
+    }
+    r.gardener = r.gardener.next(way.opposite())
+    r.faces = way
+    .Some((way, moved))
+}
+
+/// Goes through a path from the beginning, as far as that is possible: the room may have changed since.
+fn Room.replay(mut r: Room, path: str) { for letter in std.bytes.of_str(path) { if way_of(letter) is .Some(way) { let _ = r.walk(way) } } }
+
+/// The shortest way to a place past all pots, or none.
+fn Room.way_to(r: Room, to: Place) -> Option<Vec<pulse.Way>> {
+    if !r.is_floor(to) || r.pot_at(to) is .Some(_) { return .None }
+    // From the end, so that the first step is known first.
+    let steps: Vec<u32> = [9999 for _ in r.floor]
+    steps[r.index(to)] = 0
+    let queue: Vec<Place> = [to]
+    let k = 0u64
+    while k < queue.len() {
+        let at = queue[k]
+        k += 1
+        for way in WAYS {
+            let n = at.next(way)
+            if !r.is_floor(n) || r.pot_at(n) is .Some(_) || steps[r.index(n)] != 9999 { continue }
+            steps[r.index(n)] = steps[r.index(at)] + 1
+            queue.push(n)
+        }
+    }
+    let at = r.gardener
+    if steps[r.index(at)] == 9999 { return .None }
+    let all: Vec<pulse.Way> = []
+    while at != to {
+        for way in WAYS {
+            let n = at.next(way)
+            if r.is_floor(n) && steps[r.index(n)] < steps[r.index(at)] {
+                all.push(way)
+                at = n
+                break
+            }
+        }
+    }
+    .Some(all)
+}

@@ -1,0 +1,125 @@
+/// The pictures: the room with its pots and its gardener, the light that falls in, the petals, and the screens over that.
+namespace bloom
+
+/// Of a place, in points of the scene, and how many of those a pixel of the art has.
+const TILE: f32 = 48.0
+const PIXEL: f32 = 3.0
+
+/// Room for the numbers above a room, for the buttons below it, and at its sides.
+const ABOVE: f32 = 78.0
+const BELOW: f32 = 62.0
+const BESIDE: f32 = 10.0
+
+/// The light in each place, and what colours its petals have: one for each flower.
+const LIGHT: [u32; 3] = [0xffd070, 0xfff0b0, 0x9cc8ff]
+const SHADE: [u32; 3] = [0xe2d4de, 0xe4ece8, 0xb6bce6]
+const PETALS: [u32; 10] = [0xf2605a, 0xffffff, 0xffc62e, 0x8c9af4, 0xff9ac0, 0xd8a8ff, 0xf4fbff, 0xffe890, 0x8ef0e8, 0xffb8e8]
+
+fn middle_of(p: Place) -> pulse.Vec2 { pulse.Vec2 { x: (p.x.to_f32() + 0.5) * TILE, y: (p.y.to_f32() + 0.5) * TILE } }
+
+/// From the scene to the window: all of the room, as large as fits with pixels that are whole ones of the display.
+fn Bloom.camera(g: Bloom, window: pulse.Rect, scale: f32) -> pulse.Transform {
+    let (w, h) = (g.room.columns.to_f32() * TILE, g.room.rows.to_f32() * TILE)
+    let free = pulse.Rect { x: BESIDE, y: ABOVE, w: std.f32.max(window.w - 2.0 * BESIDE, 1.0), h: std.f32.max(window.h - ABOVE - BELOW, 1.0) }
+    // The outermost places are empty, and need not be seen.
+    let (least_w, least_h) = (w - 1.8 * TILE, h - 1.8 * TILE)
+    let zoom = std.f32.max(std.f32.floor(std.f32.min(free.w / least_w, free.h / least_h) * PIXEL * scale + 0.01), 1.0) / (PIXEL * scale)
+    let at = free.center().sub(.{ x: w * zoom / 2.0, y: h * zoom / 2.0 })
+    pulse.Transform.from_translation(.{ x: std.f32.round(at.x * scale) / scale, y: std.f32.round(at.y * scale) / scale }).scaled(zoom)
+}
+
+fn Bloom.petal_area(g: Bloom) -> pulse.Rect { pulse.Rect { x: 0.0, y: -TILE, w: g.room.columns.to_f32() * TILE, h: g.room.rows.to_f32() * TILE } }
+fn Bloom.place(g: Bloom) -> u64 { g.state.level / IN_A_PLACE }
+/// Which flower pot `i` has. At night there are others.
+fn Bloom.kind_of(g: Bloom, i: u64) -> u64 { (g.room.pots[i].kind + g.state.level) % 5 + (if g.place() == 2 { 5 } else { 0 }) }
+
+/// How far what moves still is from where it will be.
+fn Move.behind(m: Move) -> pulse.Vec2 {
+    let left = m.left / m.span
+    let by = m.way.to_vec2()
+    match m.kind {
+        .Step => by.scale(-left * TILE)
+        .Back => by.scale(left * TILE)
+        // There and back.
+        .Bump => by.scale((1.0 - std.f32.abs(2.0 * left - 1.0)) * 6.0)
+    }
+}
+
+fn Bloom.draw_gardener(g: Bloom, mut c: pulse.Canvas) {
+    let at = middle_of(g.room.gardener).add(.{ x: 0.0, y: 19.0 })
+    let walks = false
+    if g.moving is .Some(m) {
+        at = at.add(m.behind())
+        walks = m.kind != .Bump
+    }
+    let side = match g.room.faces { .Left | .Right => "side", .Up => "up", .Down => "down" }
+    shadow(mut c, at)
+    // Two steps to a place.
+    let play = if walks { "walk $side" } else { "stand $side" }
+    c.sprite(g.gardener, at, play: play, time: g.state.time, scale: PIXEL, flip_x: g.room.faces == .Left)
+}
+
+fn shadow(mut c: pulse.Canvas, at: pulse.Vec2) {
+    c.transform(pulse.Transform.from_translation(.{ x: at.x, y: at.y - 1.0 }).stretched(1.0, 0.36)) { mut c => c.circle(pulse.Vec2.ZERO, 19.0, pulse.Color.BLACK.with_alpha(0.22)) }
+}
+
+fn Bloom.draw_pot(g: Bloom, mut c: pulse.Canvas, i: u64) {
+    let p = g.room.pots[i]
+    let at = middle_of(p.at).add(.{ x: 0.0, y: 20.0 })
+    if g.moving is .Some(m) { if m.pot == .Some(i) { at = at.add(m.behind()) } }
+    let kind = g.kind_of(i)
+    let age = g.state.time - g.since[i]
+    let looks = if !g.room.is_sunny(p.at) { if g.room.has_hope(p.at) { "bud" } else { "wilted" } } else if age < 0.0 { "bud" } else if age < 0.3 { "opens" } else { "blooms" }
+    shadow(mut c, at)
+    // Not all of them sway at once.
+    let time = if looks == "opens" { age } else { g.state.time + i.to_f64() * 0.7 }
+    let play = "$looks $kind"
+    c.sprite(g.pots, at, play: play, time: time, scale: PIXEL)
+}
+
+/// Light that falls in from the upper right onto every place in the sun.
+fn Bloom.draw_light(g: Bloom, mut c: pulse.Canvas) {
+    let r = g.room
+    let color = pulse.Color.hex(LIGHT[g.place()])
+    // When all is in bloom, it is brighter.
+    let more = if g.state.ended is .Some(at) { std.f64.clamp((g.state.time - at) * 2.0, 0.0, 1.0).to_f32() } else { 0.0 }
+    for y in 0..r.rows { for x in 0..r.columns {
+        if !r.sun[r.index(Place { x, y })] { continue }
+        let at = pulse.Vec2 { x: x.to_f32() * TILE, y: y.to_f32() * TILE }
+        let flicker = std.f64.sin(g.state.time * 0.7 + (x * 3 + y * 5).to_f64()).to_f32() * 0.03
+        let strong = color.with_alpha(0.2 + flicker + 0.15 * more)
+        let up = pulse.Vec2 { x: 54.0, y: -150.0 }
+        let low = at.y + TILE - 6.0
+        c.gradient_quad(.{ x: at.x + 5.0, y: low }, .{ x: at.x + TILE - 5.0, y: low }, .{ x: at.x + TILE - 5.0 + up.x, y: low + up.y }, .{ x: at.x + 5.0 + up.x, y: low + up.y }, strong, color.with_alpha(0.0))
+    } }
+}
+
+impl pulse.Game for Bloom {
+    fn draw(g: Bloom, mut c: pulse.Canvas) {
+        // The title and the levels have a garden of their own.
+        if !g.screens.has_scene() {
+            let camera = g.camera(c.bounds(), c.scale())
+            let origin = camera.transform_point(pulse.Vec2.ZERO)
+            let pixel = camera.transform_point(.{ x: PIXEL, y: 0.0 }).x - origin.x
+            // The ground outside goes on with the pixels of the room.
+            c.image(g.outside[g.place()], c.bounds(), source: .Some(.{ x: -origin.x / pixel, y: -origin.y / pixel, w: c.width() / pixel, h: c.height() / pixel }))
+            c.transform(camera) { mut c => {
+                c.scene(g.scenes[g.state.level], time: g.state.time)
+                // Who is lower is in front.
+                for y in 0..g.room.rows {
+                    for i in 0..g.room.pots.len() { if g.room.pots[i].at.y == y { g.draw_pot(mut c, i) } }
+                    if g.room.gardener.y == y { g.draw_gardener(mut c) }
+                }
+            } }
+            c.blend(.Multiply) { mut c => c.rect(c.bounds(), pulse.Color.hex(SHADE[g.place()])) }
+            c.blend(.Additive) { mut c => c.transform(camera) { mut c => g.draw_light(mut c) } }
+            c.transform(camera) { mut c => g.petals.draw(mut c, g.petal) }
+            let opened = ((g.state.time - g.state.began) / 0.6).to_f32()
+            if opened < 1.0 {
+                let at = camera.transform_point(middle_of(g.room.gardener))
+                c.shade_picture(g.iris.with_color("color", pulse.Color.hex(0x1a1420)).with("closed", (1.0 - opened) * (1.0 - opened)).with("x", at.x / c.width()).with("y", at.y / c.height()), time: g.state.time)
+            }
+        }
+        c.screens(g.screens)
+    }
+}
