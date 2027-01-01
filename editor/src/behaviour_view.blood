@@ -1,0 +1,56 @@
+/// In the settings of a sprite: what it does by itself.
+namespace editor
+
+fn behaviour_part(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let all = e.does()
+    let rows = e.does_rows()
+    ui.kit.divider_h(mut v, "h9", .Dark)
+    v.row("behaviour", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        head(mut v, "title", "Behaviour")
+        v.space()
+        for k in pulse.behaviours() {
+            if (std.slice.any(all) { b => b.name == k.name }) { continue }
+            ui.kit.button(mut v, k.name, capital(k.name), ui.kit.ButtonStyle { size: .Sm, kind: .Secondary }, .Dark, .Scene(.Behave(k.name.clone())))
+        }
+    }
+    if e.scene() is .Some(d) { if d.chosen() is .Some(thing) { if thing.entry is .Sprite { sprite } { if (try sprite.behaviours()) is .Err(x) {
+        v.text_box("wrong", "What it does cannot be read: ${x.message}", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) }))
+        return
+    } } } }
+    if all.is_empty() {
+        v.text_box("why", "With one of these the player moves it, with keys, a gamepad, the mouse or a finger. Nobody has to write that.", .Fill, .Hug, quiet)
+        return
+    }
+    for which in 0..all.len() {
+        let kind = kind_named(all[which].name)
+        v.row("does $which", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            words(mut v, "name", capital(all[which].name), 12.5, ui.FACE_MEDIUM, t.text)
+            v.space()
+            ui.kit.button(mut v, "remove", "Remove", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Unbehave(all[which].name.clone())))
+        }
+        v.text_box("about $which", if kind is .Some(k) { k.about.clone() } else { "One of this game's own: its code says what it does." }, .Fill, .Hug, quiet)
+        for k in 0..rows.len() { if rows[k].which == which { does_row(e, k, rows[k], mut v) } }
+    }
+    if e.is_moved_by_pulse() { v.text_box("code", "It moves while the game plays. The game needs the lines at the end of this panel for that, once for all that moves.", .Fill, .Hug, quiet) }
+}
+
+priv fn does_row(e: Editor, k: u64, r: DoesRow, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let name = capital(r.setting.name.replace("_", " "))
+    v.row("does setting $k", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, name)
+        match r.value {
+            .Switch(on) => ui.kit.checkbox(mut v, "switch", if r.setting.note == "" { "Plays it" } else { capital(r.setting.note) }, if on { .Checked } else { .Unchecked }, .Scene(.Turn(k)), .Dark)
+            .Number(x) => {
+                if is_ranged(r) && r.setting.kind is .Number { low, high, .. } {
+                    ui.kit.slider(mut v, "slider", name, std.f32.clamp((x - low) / (high - low), 0.0, 1.0), ui.kit.SliderSpec { width: 152.0 }, .Dark) { to => .SlideDoes(k, to) }
+                }
+                v.field("value", "", e.typed_setting(.Does(k)), field_spec(mut v, .Fill)) { move s => .Setting(.Does(k), move s) }
+                v.on_key(.Enter, ui.Mods {}, .Scene(.Apply))
+            }
+        }
+    }
+    if r.setting.note != "" && r.value is .Number(_) { v.text_box("does note $k", r.setting.note, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.subtle), pad: ui.Insets { left: 70.0 } })) }
+}

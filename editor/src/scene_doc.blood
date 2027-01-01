@@ -70,7 +70,7 @@ fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
         let others: Vec<str> = []
         if i < parts.len() {
             match file.things[i] {
-                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "solid", "ledge", "tags", "shader"])
+                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "solid", "ledge", "tags", "shader", "does"])
                 .Map { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "tiles", "at", "scale", "base", "key", "rows"])
                 .Sound { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sound", "at", "near", "far", "volume", "off", "tags"])
             }
@@ -105,6 +105,7 @@ priv fn thing_text(t: Thing) -> str {
             if s.ledge { fields.push("\"ledge\": true") }
             if !s.tags.is_empty() { fields.push("\"tags\": [${std.text.join([std.json.encode(x) for x in s.tags], ", ")}]") }
             if s.shader != "" { fields.push("\"shader\": ${s.shader}") }
+            if s.does != "" { fields.push("\"does\": ${s.does}") }
             for o in t.others { fields.push(o.clone()) }
             "        { ${std.text.join(fields, ", ")} }"
         }
@@ -436,6 +437,8 @@ enum Arrange {
     Rename(str), Scale(f32), Turn(f32), FlipX, FlipY, Play(str), Tint(str), Hide, Block, Hold, Tags(Vec<str>)
     /// As `pulse.SceneSprite.shader` has it.
     Shader(str)
+    /// As `pulse.SceneSprite.does` has it. Without a name it gets one.
+    Does(str)
     /// Of a sound: up to where it is loud, from where it is silent, and how loud.
     Reach(f32, f32), Volume(f32)
     Raise, Lower, Duplicate, Remove
@@ -453,6 +456,7 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
         .PlaceAt(at) => d.put_at(at)
         .Rename(name) => {
             let wanted = name.trim().clone()
+            if wanted == "" && d.now.things[i].entry is .Sprite { sprite } && sprite.does != "" { return "What does something by itself needs a name." }
             for k in 0..d.now.things.len() { if k != i && wanted != "" && d.now.things[k].name() == wanted { return "Another thing in this scene is called $wanted." } }
             d.now.things[i].entry = match d.now.things[i].entry {
                 .Sprite { sprite } => .Sprite { sprite: pulse.SceneSprite { name: move wanted, ..sprite.clone() } }
@@ -535,6 +539,10 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
                 }
                 .Tags(tags) => { s.tags = tags.clone() }
                 .Shader(shader) => { s.shader = shader.clone() }
+                .Does(does) => {
+                    s.does = does.clone()
+                    if does != "" && s.name == "" { s.name = d.free_name(without_ending(base_name(s.sprite))) }
+                }
                 .Reach(_, _) | .Volume(_) => return "Only a sound has that."
                 _ => {}
             }
@@ -546,11 +554,16 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
 }
 
 /// Changes a setting of the chosen sprite's shader, whose whole text is `shader` then. `now` is 0 for a change that is one by itself.
-fn SceneDoc.turn_shader(mut d: SceneDoc, shader: str, setting: str, now: u64) {
+fn SceneDoc.turn_shader(mut d: SceneDoc, shader: str, setting: str, now: u64) { d.turn(.Shader(shader.clone()), setting, now) }
+
+/// The same for a setting of what it does by itself.
+fn SceneDoc.turn_does(mut d: SceneDoc, does: str, setting: str, now: u64) { d.turn(.Does(does.clone()), "does $setting", now) }
+
+priv fn SceneDoc.turn(mut d: SceneDoc, to: Arrange, setting: str, now: u64) {
     let key = "${d.now.chosen ?? 0} $setting"
     let goes_on = d.turned is .Some((what, at)) && what == key && now != 0 && now - std.num.min(at, now) < ONE_TURN_NS
     let steps = d.undo.len()
-    if d.arrange(.Shader(shader.clone())) != "" { return }
+    if d.arrange(to) != "" { return }
     // It is the state before the first of them that undo brings back.
     if goes_on && d.undo.len() == steps + 1 { let _ = try d.undo.pop() }
     if now != 0 { d.turned = .Some((move key, now)) }

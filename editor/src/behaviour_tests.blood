@@ -1,0 +1,118 @@
+namespace editor
+
+priv fn pen(does: str) -> Editor fails { pulse.Error } {
+    let e = Editor { name: "farm", pad: Pad { width: 400.0, height: 300.0 }, facts: running() }
+    let file = r#"{ "things": [
+        { "kind": "map", "name": "ground", "tiles": "ground.sprite", "rows": ["gg"] },
+        { "kind": "sprite", "name": "hen", "sprite": "hen.sprite"DOES },
+        { "kind": "sprite", "sprite": "egg.sprite" }
+    ] }"#
+    e.arranging.files = ["farm.scene"]
+    e.arranging.scenes = [SceneDoc.open("farm.scene", file.replace("DOES", if does == "" { "" } else { ", \"does\": $does" }))?]
+    e.arranging.front = .Some(0)
+    e.arranging.views = [pulse.SceneView { file: "farm.scene", transform: pulse.Transform.IDENTITY, moved: [] }]
+    e.do_in_scene(.Toggle)
+    e.do_in_scene(.Choose(.Some(1)))
+    e.show_settings()
+    e
+}
+
+priv fn does_of(e: Editor, thing: u64) -> str {
+    if e.scene() is .Some(d) { if d.now.things[thing].entry is .Sprite { sprite } { return sprite.does.clone() } }
+    "?"
+}
+priv fn undo_steps(e: Editor) -> u64 { if e.scene() is .Some(d) { d.undo.len() } else { 0 } }
+priv fn row_of(e: Editor, name: str) -> u64 {
+    let rows = e.does_rows()
+    for i in 0..rows.len() { if rows[i].setting.name == name { return i } }
+    99
+}
+
+test "a sprite is given a behaviour, another one, and none" {
+    let e = pen("")?
+    e.do_in_scene(.Behave("walker"))
+    assert does_of(e, 1) == r#"[{ "use": "walker" }]"# && e.scene_line().contains("does walker")
+    assert std.text.join(e.scene_code(), "\n").contains("g.state.actors.update(mut g.farm, w, dt)")
+    e.slide_does(row_of(e, "speed"), 0.5, 0)
+    e.slide_does(row_of(e, "jump"), 0.5, 0)
+    e.do_in_scene(.Turn(row_of(e, "keys")))
+    assert does_of(e, 1) == r#"[{ "use": "walker", "speed": 300, "keys": false }]"#
+    // What both have stays.
+    e.do_in_scene(.Behave("platformer"))
+    assert does_of(e, 1) == r#"[{ "use": "platformer", "speed": 300, "keys": false }]"#
+    e.do_in_scene(.Turn(row_of(e, "keys")))
+    assert does_of(e, 1) == r#"[{ "use": "platformer", "speed": 300 }]"#
+    e.do_in_scene(.Unbehave("platformer"))
+    assert does_of(e, 1) == "" && !std.text.join(e.scene_code(), "\n").contains("actors")
+    for _ in 0..undo_steps(e) { e.do_in_scene(.Undo) }
+    assert does_of(e, 1) == "" && e.does().is_empty()
+    // Not for a map.
+    e.do_in_scene(.Choose(.Some(0)))
+    e.do_in_scene(.Behave("walker"))
+    assert e.arranging.trouble != ""
+}
+
+test "what does something by itself has a name" {
+    let e = pen("")?
+    e.do_in_scene(.Choose(.Some(2)))
+    e.do_in_scene(.Behave("walker"))
+    assert undo_steps(e) == 1 && e.scene() is .Some(d) && d.now.things[2].name() == "egg"
+    e.do_in_scene(.Change(.Rename("")))
+    assert e.scene() is .Some(d) && d.now.things[2].name() == "egg"
+}
+
+test "a slider of a behaviour is one step to undo, and what is typed another" {
+    let e = pen(r#"[{ "use": "walker" }]"#)?
+    let second = 1_000_000_000u64
+    for i in 1..5u64 { e.slide_does(0, i.to_f32() / 8.0, second + i * 20_000_000) }
+    assert does_of(e, 1) == r#"[{ "use": "walker", "speed": 300 }]"# && undo_steps(e) == 1
+    e.show_settings()
+    assert e.typed_setting(.Does(0)) == "300"
+    // A game may go beyond the slider.
+    e.type_setting(.Does(0), "900")
+    e.do_in_scene(.Apply)
+    assert does_of(e, 1).contains("900") && undo_steps(e) == 2
+    e.type_setting(.Does(0), "fast")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble != "" && does_of(e, 1).contains("900")
+    e.type_setting(.Does(0), "-5")
+    e.do_in_scene(.Apply)
+    assert e.arranging.trouble.contains("0 or more")
+    e.type_setting(.Does(0), "150")
+    e.type_setting(.Does(row_of(e, "gamepad")), "off")
+    e.do_in_scene(.Apply)
+    assert does_of(e, 1) == r#"[{ "use": "walker", "gamepad": false }]"#
+    e.do_in_scene(.Undo)
+    e.do_in_scene(.Undo)
+    e.do_in_scene(.Undo)
+    assert does_of(e, 1).contains("300")
+}
+
+test "a behaviour of the game's own keeps what it has, and is set here too" {
+    let e = pen(r#"[{ "use": "shy", "near": 40, "hides": true }, { "use": "walker" }]"#)?
+    assert !is_ranged(e.does_rows()[0]) && e.does_rows().len() > 2
+    e.type_setting(.Does(0), "-2.5")
+    e.do_in_scene(.Apply)
+    e.do_in_scene(.Turn(1))
+    e.do_in_scene(.Behave("platformer"))
+    assert does_of(e, 1) == r#"[{ "use": "shy", "near": -2.5, "hides": false }, { "use": "platformer" }]"#
+}
+
+test "what a sprite does is written, read and kept" {
+    let does = r#"[{ "use": "walker", "speed": 90 }]"#
+    let e = pen(does)?
+    let .Some(d) = e.scene() else { assert false }
+    let again = SceneDoc.open("farm.scene", d.text())?
+    assert again.now.things == d.now.things && d.text().contains("\"does\": $does") && d.now.things[1].others.is_empty()
+}
+
+test "all settings of Pulse's behaviours have a field and a slider that reaches where they start" {
+    for k in pulse.behaviours() {
+        assert k.settings.len() + 8 <= MOST_DOES
+        for s in k.settings { if s.kind is .Number { low, high, start } { assert low <= start && start <= high } }
+    }
+}
+
+test "a script sets what a sprite does" {
+    assert (try parse_script("behave walker; behaves speed 200; unbehave walker")) is .Ok(_)
+}

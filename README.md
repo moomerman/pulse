@@ -612,6 +612,7 @@ The `.scene` file brings along the `.sprite` and `.sound` files that it names, a
 | `hidden`, `tags` | Not drawn. Words of your own |
 | `solid`, `ledge` | Keeps out whatever moves with `slide`, as a tile does: a door, a crate. Or only holds what comes down on it: a raft |
 | `shader` | [A shader](#shaders) and its settings: `{ "use": "outline", "width": 2, "color": "#ffd34d" }`. A `.wgsl` file comes with the scene |
+| `does` | [What it does by itself](#behaviours): `[{ "use": "walker", "speed": 120 }]` |
 
 Beside `things` a `.scene` file may have `shaders`, [for the whole picture](#shaders), in the order in which it goes through them. They come after the last thing of the scene, and with `below` after the part above. `g.farm.edit_shader("dusk") { mut s => s.set("amount", 0.5) }` changes one, by what its `use` says:
 
@@ -661,6 +662,56 @@ A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)
 `c.scene(g.farm, below: "hen")` draws only what is below the hen, and `above: "hen"` what is above it: with both, a game can draw something of its own in between.
 
 Nothing of this changes the file, and what a game changes in its scene is not saved with the game: [`examples/village`](#the-examples) keeps the position of its gardener in its state, and puts it into the scene. A mistake in the file is a `pulse.Error` when the game is made: `farm.scene: "ground": row 2 has a "x", which is not in the key`.
+
+#### Behaviours
+
+What the player moves needs no code of its own. In the `.scene` file, or in [the editor](#arranging-a-scene), a sprite says what it does by itself:
+
+```json
+{ "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 96, "y": 84 }, "does": [{ "use": "walker", "speed": 120 }] }
+```
+
+The game has these lines once, for everything that moves in this way:
+
+```blood
+/// The game is saved, and so is how far the hen has walked.
+@derive(Eq, Show, std.Json)
+struct Walked { pub actors: pulse.Actors = pulse.Actors {} }
+
+struct Yard { yard: pulse.Scene, state: Walked }
+
+fn Yard.update(mut y: Yard, mut w: pulse.Window, dt: f32) { y.state.actors.update(mut y.yard, w, dt) }
+
+fn Yard.load(mut y: Yard, text: str) fails { std.json.Bad } {
+    y.state = std.json.decode<Walked>(text)?
+    y.state.actors.arrange(mut y.yard)
+}
+```
+
+A setting that is left out is as in this table. The ways to play are all on, and `"keys": false`, `"gamepad": false` or `"pointer": false` turns one off.
+
+| | `walker`: all ways, seen from above | `platformer`: runs, jumps and falls, seen from the side |
+|---|---|---|
+| `speed` | 150 points a second | 180 |
+| `start` | 0.08 seconds until it is that fast, or stands | The same |
+| `jump`, `gravity` | | 110 points high, and lower if the player lets go. 1600 |
+| `leeway` | | 0.1 seconds in which a jump may be too early, or too late at the end of a ledge |
+| `width`, `height` | What walls stop, as a part of the picture, at its bottom: 0.5 and 0.3 | 0.5 and 0.9 |
+| `keys` | Arrows and WASD | Arrows, A and D. Space, up or W jumps. Down falls through a ledge |
+| `gamepad` | The left stick or the cross, slowly if it is pushed a little | The same, and the lowest button jumps |
+| `pointer` | Goes to the mouse or the finger that is held down | The same, and jumps if that is higher up |
+
+They stop at what is `solid`, as with `slide`. A game with [a camera](#a-camera) passes `view: camera.transform(w.bounds(), w.scale())` to `update`, so that the pointer is where it seems to be.
+
+If the sprite has animations called `walk side`, `walk up`, `walk down` and the same with `stand`, or only `walk` and `stand`, the right one is played. A platformer may have `jump` and `fall`. To the side they look to the right.
+
+| `pulse.Actors` | |
+|---|---|
+| `get(name)` | How far it `went`, its `speed`, `faces`, `moves`, `on_ground` |
+| `edit(name) { mut it => ... }` | Changes that. `it.pace = 0.5` makes it half as fast, in mud for instance |
+| `send_back(name)` | To where the file has it |
+
+**A behaviour of your own** has a name that Pulse does not know, and nothing happens by itself then. The code looks for it: `if s.behaviour("shy") is .Some(shy) { ... shy.get("near", 40.0) ... }` for each `s` of `g.yard.sprites()`. Its settings are numbers, `true` or `false`, and the editor shows those that the file has.
 
 #### A camera
 
@@ -1582,6 +1633,8 @@ Click any other scene under Scenes to arrange that one, such as the tenth level 
 - A version with a mistake is told below the game, with its line. The pictures and the game go on with the last one that was right.
 - The time stands still in the paused game, so there a shader that moves does not. The pictures do.
 
+**A sprite gets a behaviour** under "Behaviour" in the panel: "Walker" or "Platformer" makes it one that [the player moves](#behaviours), with a slider for each number and a tick for each way to play. What is changed while the game runs is there at once. At the end of the panel are the lines that the game needs for it, once.
+
 **A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
 
 - The brush (B), the eraser (E), fill (G), a rectangle (R) and picking a tile from the map (I) are beside the tiles. The right button erases and Alt picks, whatever the tool. Esc puts the brush down, so that a drag moves the view again; with a brush the middle button does that, and a drag that begins outside the map.
@@ -1597,6 +1650,7 @@ What the game's code moves is elsewhere than in the file. The panel says how far
 ```sh
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; set x 800; wait 30; print"
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; shader outline; shade width 2; wait 30; screenshot /tmp/a.png"
+editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose duck 1; behave walker; behaves speed 200; wait 30; print"
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; shaders on; shade amount 1; wait 30; screenshot /tmp/a.png"
 editor/editor examples/village --offscreen --do "until running; arrange; until paused; wait 20; choose ground; tile water; click 420 400; wait 20; print"
 ```

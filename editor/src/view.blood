@@ -10,7 +10,7 @@ enum Msg {
     /// While a frame is taken apart.
     Study(StudyDo)
     /// The scene: what a button asks for, the pointer on the paused game, and a setting as it is typed.
-    Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str), Slide(u64, f32)
+    Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str), Slide(u64, f32), SlideDoes(u64, f32)
     Ask(Ask), Input(ui.InputEvent), Dismiss, Share(ShareDo)
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
@@ -206,6 +206,11 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Slide(k, x) => {
             e.apply_typed(true)
             e.slide_shader(k, x, std.perf.now_ns())
+            e.show_settings()
+        }
+        .SlideDoes(k, x) => {
+            e.apply_typed(true)
+            e.slide_does(k, x, std.perf.now_ns())
             e.show_settings()
         }
         .Screen(what) => {

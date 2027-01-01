@@ -1,0 +1,352 @@
+/// Behaviours: what a sprite in a scene does by itself, such as walk where the player says. Which one, and how, is in the `.scene` file:
+///
+///     { "kind": "sprite", "name": "hero", "sprite": "hero.sprite", "at": { "x": 96, "y": 84 }, "does": [{ "use": "walker", "speed": 150 }] }
+///
+/// `Actors` carries them out. A name that is not among `behaviours()` is one of the game's own: nothing happens by itself then, and
+/// the game asks the sprite for its settings with `PlacedSprite.behaviour`.
+namespace pulse
+
+/// One of those that come with Pulse, with its settings. It is for tools that show them.
+@derive(Eq, Show)
+pub struct BehaviourKind {
+    /// What a `.scene` file calls it.
+    pub name: str
+    /// What it does, in a sentence.
+    pub about: str
+    pub settings: Vec<BehaviourSetting>
+}
+
+@derive(Eq, Show)
+pub struct BehaviourSetting {
+    pub name: str
+    pub kind: BehaviourSetting.Kind
+    pub note: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum BehaviourSetting.Kind {
+    /// A game may go beyond `low` and `high`: they are for a slider. But nothing is below 0.
+    Number { low: f32, high: f32, start: f32 }
+    /// `true` or `false` in the file.
+    Switch { start: bool }
+}
+
+priv fn number(name: str, low: f32, high: f32, start: f32, note: str = "") -> BehaviourSetting { BehaviourSetting { name: name.clone(), kind: .Number { low, high, start }, note: note.clone() } }
+priv fn switch(name: str, note: str = "") -> BehaviourSetting { BehaviourSetting { name: name.clone(), kind: .Switch { start: true }, note: note.clone() } }
+
+pub fn behaviours() -> Vec<BehaviourKind> {
+    [
+        BehaviourKind {
+            name: "walker", about: "Walks all ways where the player says, for a place seen from above."
+            settings: [
+                number("speed", 0.0, 600.0, 150.0, "points a second")
+                number("start", 0.0, 1.0, 0.08, "seconds until it is that fast, or stands")
+                number("width", 0.05, 1.0, 0.5, "its feet, as a part of the picture")
+                number("height", 0.05, 1.0, 0.3)
+                switch("keys", "arrows and WASD"), switch("gamepad"), switch("pointer", "goes to the mouse or finger that is held down")
+            ]
+        }
+        BehaviourKind {
+            name: "platformer", about: "Runs, jumps and falls where the player says, for a place seen from the side."
+            settings: [
+                number("speed", 0.0, 600.0, 180.0, "points a second")
+                number("start", 0.0, 1.0, 0.08, "seconds until it is that fast, or stands")
+                number("jump", 0.0, 400.0, 110.0, "how high, in points")
+                number("gravity", 100.0, 4000.0, 1600.0, "how fast it falls")
+                number("leeway", 0.0, 0.3, 0.1, "seconds in which a jump may be too late or too early")
+                number("width", 0.05, 1.0, 0.5, "its body, as a part of the picture")
+                number("height", 0.05, 1.0, 0.9)
+                switch("keys", "arrows and AD, Space jumps"), switch("gamepad"), switch("pointer", "goes to the mouse or finger, and jumps if that is higher up")
+            ]
+        }
+    ]
+}
+
+@derive(Copy, Eq, Show)
+pub enum BehaviourValue { Number(f32), Switch(bool) }
+
+/// One that a sprite has.
+@derive(Eq, Show)
+pub struct Behaviour {
+    pub name: str
+    /// As the file has them. What is left out is as it starts.
+    pub settings: Vec<(str, BehaviourValue)> = []
+}
+
+/// The value of a setting, where a switch is 1 or 0: its own, what the behaviour starts with, or `otherwise` if there is none of this name.
+pub fn Behaviour.get(b: Behaviour, name: str, otherwise: f32 = 0.0) -> f32 {
+    for (key, value) in b.settings { if key == name { return number_of(value) } }
+    for k in behaviours() { if k.name == b.name { for s in k.settings { if s.name == name { return start_of(s) } } } }
+    otherwise
+}
+
+priv fn number_of(v: BehaviourValue) -> f32 { match v { .Number(x) => x, .Switch(on) => if on { 1.0 } else { 0.0 } } }
+priv fn start_of(s: BehaviourSetting) -> f32 { number_of(s.start()) }
+
+/// What it is if the file does not say.
+pub fn BehaviourSetting.start(s: BehaviourSetting) -> BehaviourValue { match s.kind { .Number { start, .. } => .Number(start), .Switch { start } => .Switch(start) } }
+
+/// Gives a setting another value while the game runs. The file stays as it is.
+pub fn Behaviour.set(mut b: Behaviour, name: str, value: f32) {
+    for s in mut b.settings { if s.0 == name {
+        s.1 = .Number(value)
+        return
+    } }
+    b.settings.push((name.clone(), .Number(value)))
+}
+
+/// The behaviours in the `does` of a `SceneSprite`. Fails if they make no sense.
+pub fn SceneSprite.behaviours(s: SceneSprite) -> Vec<Behaviour> fails { Error } {
+    if s.does == "" { return [] }
+    let .Ok(list) = (try read_behaviours(std.bytes.of_str(s.does))) else {
+        fail asset_error("what it does should look like [{ \"use\": \"walker\", \"speed\": 150 }], and each setting should be a number, true or false")
+    }
+    let moves = 0u32
+    for b in list {
+        for k in behaviours() { if k.name == b.name {
+            moves += 1
+            for (key, value) in b.settings {
+                let known: Option<BehaviourSetting.Kind> = .None
+                for x in k.settings { if x.name == key { known = .Some(x.kind) } }
+                let .Some(kind) = known else { fail asset_error("${b.name} has no such setting: \"$key\". It has ${std.text.join([x.name.clone() for x in k.settings], ", ")}") }
+                match (kind, value) {
+                    (.Number { .. }, .Number(x)) => if !(x >= 0.0 && std.f32.is_finite(x)) { fail asset_error("$key of ${b.name} should be 0 or more") }
+                    (.Number { .. }, .Switch(_)) => fail asset_error("$key of ${b.name} should be a number")
+                    (.Switch { .. }, .Number(_)) => fail asset_error("$key of ${b.name} should be true or false")
+                    _ => {}
+                }
+            }
+        } }
+    }
+    if moves > 0 && s.name == "" { fail asset_error("what does something by itself needs a name") }
+    if moves > 1 { fail asset_error("it can be a walker or a platformer, but not both") }
+    list
+}
+
+priv fn read_behaviours(bytes: [u8]) -> Vec<Behaviour> fails { std.json.Bad } {
+    let out: Vec<Behaviour> = []
+    let p = std.json.Pull.new(bytes)
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(_) {
+        let b = Behaviour { name: "" }
+        p.enter_object()?
+        while p.next_field_key()? is .Some(raw) {
+            let key = std.json.key_str(raw)?
+            if key == "use" { b.name = p.read_str()? } else if p.peek_kind()? == .Bool { b.settings.push((move key, .Switch(p.read_bool()?))) } else { b.settings.push((move key, .Number(p.read_f64()?.to_f32()))) }
+        }
+        out.push(move b)
+    }
+    out
+}
+
+/// The behaviour of this name that it has.
+pub fn PlacedSprite.behaviour(p: PlacedSprite, name: str) -> Option<view Behaviour> {
+    for i in 0..p.does.len() { if p.does[i].name == name { return .Some(p.does[i]) } }
+    .None
+}
+
+/// How far everything has come that does something by itself. It is part of what a game saves:
+///
+///     @derive(Eq, Show, std.Json)
+///     pub struct State { pub actors: pulse.Actors = pulse.Actors {} }
+///
+/// with `g.state.actors.update(mut g.village, w, dt)` in `update`, and `g.state.actors.arrange(mut g.village)` in `load`.
+@derive(Eq, Show, std.Json)
+pub struct Actors { pub all: Vec<Actor> = [] }
+
+@derive(Eq, Show, std.Json)
+pub struct Actor {
+    /// That of its sprite.
+    pub name: str = ""
+    /// How far it is from where the file has it. So one that is moved in the file moves in a game that goes on, too.
+    pub went: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+    /// Points a second.
+    pub speed: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+    /// Multiplies how fast it can go: more on a path, less in mud.
+    pub pace: f32 = 1.0
+    /// "down", "up" or "side".
+    pub faces: str = "down"
+    pub goes_left: bool = false
+    /// The player wants it to go somewhere.
+    pub moves: bool = false
+    /// Of a platformer.
+    pub on_ground: bool = false
+    /// Seconds since it stood on something, and since a jump was wanted.
+    pub since_ground: f32 = 9.0
+    pub since_wish: f32 = 9.0
+    /// It rises from a jump that ends if the player lets go.
+    pub rises: bool = false
+}
+
+/// What the player wants.
+@derive(Copy)
+priv struct Wish { way: Vec2 = Vec2 { x: 0.0, y: 0.0 }, jump: bool = false, holds_jump: bool = false, down: bool = false }
+
+/// What is left of the speed of a jump that the player lets go.
+priv const JUMP_CUT: f32 = 0.45
+/// Nothing falls faster than what falls from so many jumps.
+priv const MOST_FALL: f32 = 3.0
+/// A finger that is so near is where it should be, in points.
+priv const THERE: f32 = 6.0
+
+pub struct ActorOptions {
+    /// What turns the points of the scene into those of the window, for the mouse and fingers.
+    pub view: Transform = Transform.IDENTITY
+}
+
+/// Moves everything in the scene that has one of Pulse's behaviours. In every update.
+///
+/// A game that draws the scene with a camera says so, or the mouse points elsewhere:
+///
+///     g.state.actors.update(mut g.village, w, dt, view: g.camera().transform(w.bounds(), w.scale()))
+pub fn Actors.update(mut a: Actors, mut s: Scene, w: Window, dt: f32, options: ActorOptions = .{}) {
+    let doing: Vec<(u64, Behaviour)> = []
+    for i in 0..s.sprites.len() { for b in s.sprites[i].does { if b.name == "walker" || b.name == "platformer" { doing.push((i, b.clone())) } } }
+    for (i, b) in doing {
+        let k = a.place_of(s.sprites[i].name)
+        let it = a.all[k].clone()
+        // Whatever the game did to its sprite since: where it is, `went` says.
+        s.sprites[i].at = s.sprites[i].start().add(it.went)
+        let p = s.sprites[i]
+        let full = p.bounds()
+        let (width, height) = (full.w * b.get("width"), full.h * b.get("height"))
+        let box = Rect { x: full.x + (full.w - width) / 2.0, y: full.y + full.h - height, w: width, h: height }
+        let wish = wish_of(w, b, box, options.view)
+        if b.name == "walker" { walk_about(mut it, s, b, box, wish, dt) } else { run_and_jump(mut it, s, b, box, wish, dt) }
+        show(it, mut s.sprites[i])
+        a.all[k] = move it
+    }
+}
+
+/// Puts everything where it has come to in the scene. `update` does that too, so it is for `load`.
+pub fn Actors.arrange(a: Actors, mut s: Scene) {
+    for it in a.all { for p in mut s.sprites { if p.name == it.name && p.name != "" && !p.does.is_empty() { show(it, mut p) } } }
+}
+
+pub fn Actors.get(a: Actors, name: str) -> Option<view Actor> {
+    for i in 0..a.all.len() { if a.all[i].name == name { return .Some(a.all[i]) } }
+    .None
+}
+
+/// Changes one, or begins with it if it has not moved yet.
+///
+///     g.state.actors.edit("hero") { mut it => it.pace = if g.is_on_path { 1.5 } else { 1.0 } }
+pub fn Actors.edit(mut a: Actors, name: str, body: |mut Actor| -> ()) {
+    let k = a.place_of(name)
+    body(mut a.all[k])
+}
+
+/// It is where the file has it again, and stands.
+pub fn Actors.send_back(mut a: Actors, name: str) {
+    for it in mut a.all { if it.name == name { it = Actor { name: name.clone(), pace: it.pace } } }
+}
+
+priv fn Actors.place_of(mut a: Actors, name: str) -> u64 {
+    for i in 0..a.all.len() { if a.all[i].name == name { return i } }
+    a.all.push(Actor { name: name.clone() })
+    a.all.len() - 1
+}
+
+priv fn wish_of(w: Window, b: Behaviour, box: Rect, view: Transform) -> Wish {
+    let out = Wish {}
+    if b.get("keys") > 0.0 {
+        if w.keys.any_held([.Left, .A]) { out.way.x -= 1.0 }
+        if w.keys.any_held([.Right, .D]) { out.way.x += 1.0 }
+        if w.keys.any_held([.Up, .W]) { out.way.y -= 1.0 }
+        if w.keys.any_held([.Down, .S]) { out.way.y += 1.0 }
+        // For a platformer up is a jump and not a way.
+        if b.name == "walker" { out.way = out.way.normalize_or_zero() }
+        out.jump = w.keys.any_pressed([.Space, .Up, .W])
+        out.holds_jump = w.keys.any_held([.Space, .Up, .W])
+    }
+    if b.get("gamepad") > 0.0 {
+        // A stick can be pushed a little, to go slowly.
+        if out.way == Vec2.ZERO { out.way = w.pads.direction() }
+        out.jump = out.jump || w.pads.pressed(.South)
+        out.holds_jump = out.holds_jump || w.pads.is_held(.South)
+    }
+    if b.get("pointer") > 0.0 && w.mouse.is_held(.Left) && view.try_inverse() is .Some(back) {
+        let to = back.transform_point(w.mouse.position()).sub(box.center())
+        if b.name == "walker" { if out.way == Vec2.ZERO && to.length() > THERE { out.way = to.normalize_or_zero() } } else {
+            if out.way.x == 0.0 && std.f32.abs(to.x) > std.f32.max(THERE, box.w / 2.0) { out.way.x = if to.x < 0.0 { -1.0 } else { 1.0 } }
+            let is_above = to.y < -box.h
+            out.jump = out.jump || is_above && w.mouse.pressed(.Left)
+            out.holds_jump = out.holds_jump || is_above
+        }
+    }
+    out.down = out.way.y > 0.5
+    out
+}
+
+/// From `now` towards `to`, by `most` at most.
+priv fn nearer(now: f32, to: f32, most: f32) -> f32 { now + std.f32.clamp(to - now, -most, most) }
+
+/// How much a speed may change in `dt`.
+priv fn gain(b: Behaviour, fastest: f32, dt: f32) -> f32 {
+    let start = b.get("start")
+    if start > 0.0 { fastest * dt / start } else { 1.0e9 }
+}
+
+priv fn walk_about(mut it: Actor, s: Scene, b: Behaviour, box: Rect, wish: Wish, dt: f32) {
+    let fastest = b.get("speed") * it.pace
+    let change = wish.way.scale(fastest).sub(it.speed)
+    let most = gain(b, fastest, dt)
+    it.speed = if change.length() <= most { wish.way.scale(fastest) } else { it.speed.add(change.normalize_or_zero().scale(most)) }
+    let by = it.speed.scale(dt)
+    let step = s.slide(box, by)
+    it.went = it.went.add(step)
+    // What a wall has stopped does not go on when that ends.
+    if step.x != by.x { it.speed.x = 0.0 }
+    if step.y != by.y { it.speed.y = 0.0 }
+    it.moves = wish.way != Vec2.ZERO
+    if it.moves { it.faces = if std.f32.abs(wish.way.x) >= std.f32.abs(wish.way.y) { "side" } else if wish.way.y < 0.0 { "up" } else { "down" } }
+    if wish.way.x != 0.0 { it.goes_left = wish.way.x < 0.0 }
+}
+
+priv fn run_and_jump(mut it: Actor, s: Scene, b: Behaviour, box: Rect, wish: Wish, dt: f32) {
+    let fastest = b.get("speed") * it.pace
+    let gravity = b.get("gravity")
+    let leeway = b.get("leeway")
+    let off = std.f32.sqrt(2.0 * gravity * b.get("jump"))
+    it.speed.x = nearer(it.speed.x, std.f32.clamp(wish.way.x, -1.0, 1.0) * fastest, gain(b, fastest, dt))
+    it.since_ground += dt
+    it.since_wish += dt
+    if it.speed.y >= 0.0 && s.slide(box, .{ x: 0.0, y: 1.0 }, through: wish.down).y < 0.5 { it.since_ground = 0.0 }
+    if wish.jump { it.since_wish = 0.0 }
+    if off > 0.0 && it.since_wish <= leeway && it.since_ground <= leeway {
+        it.speed.y = -off
+        it.rises = true
+        it.since_ground = 9.0
+        it.since_wish = 9.0
+    }
+    if it.rises && it.speed.y < 0.0 && !wish.holds_jump { it.speed.y *= JUMP_CUT }
+    if !wish.holds_jump || it.speed.y >= 0.0 { it.rises = false }
+    // With the mean of the speed before and after, it comes as high as the setting says, whatever `dt` is.
+    let before = it.speed.y
+    it.speed.y = std.f32.min(before + gravity * dt, std.f32.max(off, 100.0) * std.f32.sqrt(MOST_FALL))
+    let by = Vec2 { x: it.speed.x * dt, y: (before + it.speed.y) / 2.0 * dt }
+    let step = s.slide(box, by, through: wish.down)
+    it.went = it.went.add(step)
+    if step.x != by.x { it.speed.x = 0.0 }
+    if step.y != by.y { it.speed.y = 0.0 }
+    it.on_ground = it.since_ground == 0.0 || by.y > 0.0 && step.y != by.y
+    it.moves = wish.way.x != 0.0
+    it.faces = "side"
+    if it.moves { it.goes_left = wish.way.x < 0.0 }
+}
+
+/// Where it is, and the animation for what it does: `walk side`, `walk up` and so on, or else `walk`, and `stand` in the same way. A platformer may have
+/// `jump` and `fall` too. All of them look to the right. A sprite without them keeps the one that it has.
+priv fn show(it: Actor, mut p: PlacedSprite) {
+    p.at = p.start().add(it.went)
+    let does = if it.moves { "walk" } else { "stand" }
+    let wanted: Vec<str> = ["$does ${it.faces}", "$does"]
+    if p.behaviour("platformer") is .Some(_) && !it.on_ground { wanted = [if it.speed.y < 0.0 { "jump" } else { "fall" }, "jump", "walk side", "walk"] }
+    for name in wanted { if p.sprite.has(name) {
+        p.play = name.clone()
+        break
+    } }
+    // From the front and from behind it looks the same both ways.
+    let turned = it.goes_left && !p.play.ends_with(" up") && !p.play.ends_with(" down")
+    p.flip_x = turned != (p.placed is .Some(from) && from.flip_x)
+}

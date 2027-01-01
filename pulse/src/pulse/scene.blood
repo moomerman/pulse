@@ -76,6 +76,10 @@ pub struct SceneSprite {
     /// like the tint: `{ "use": "outline", "color": "#ffd34d", "width": 2 }`.
     @std.Json(raw: true, omit_empty)
     pub shader: str = ""
+    /// The text of a list, for `behaviours`, or "" for none: what it does by itself. Each has the name of a behaviour and its settings, numbers, `true` or `false`:
+    /// `[{ "use": "walker", "speed": 150 }]`.
+    @std.Json(raw: true, omit_empty)
+    pub does: str = ""
 }
 
 /// A map in a `SceneFile`.
@@ -165,12 +169,14 @@ pub struct PlacedSprite {
     pub tags: Vec<str> = []
     /// What it is drawn with. `set` changes its settings.
     pub shader: Option<Shader> = .None
+    /// What it does by itself: see behaviours.blood. Without them, or with an empty list, `Actors` leaves it alone.
+    pub does: Vec<Behaviour> = []
     /// Which thing it is in the file, and where that has it. `.None` for one that the game has added.
     priv placed: Option<Placed> = .None
 }
 
 @derive(Copy, Eq)
-priv struct Placed { thing: u32, at: Vec2 }
+priv struct Placed { thing: u32, at: Vec2, flip_x: bool = false }
 
 /// Whether it has this tag.
 pub fn PlacedSprite.has_tag(p: PlacedSprite, tag: str) -> bool { std.slice.any(p.tags) { t => t == tag } }
@@ -362,7 +368,7 @@ priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite, move shad
             let .Some(tint) = tint_of(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
             s.add(PlacedSprite {
                 name: f.name.clone(), sprite: sprite.clone(), at: f.at, scale: f.scale, turn: f.turn * std.f32.PI / 180.0
-                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, solid: f.solid, ledge: f.ledge, tags: f.tags.clone(), shader: move shader, placed: .Some(Placed { thing, at: f.at })
+                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, solid: f.solid, ledge: f.ledge, tags: f.tags.clone(), shader: move shader, does: f.behaviours()?, placed: .Some(Placed { thing, at: f.at, flip_x: f.flip_x })
             })
         }
         .Map { map: f } => {

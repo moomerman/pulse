@@ -1,0 +1,171 @@
+namespace pulse
+
+/// Tiles of 10 points: a room with a shelf of ledges in it.
+priv const TILES: str = r#"{ "image": "t.png", "width": 10, "height": 10, "animations": [{ "name": "wall", "frames": [0], "solid": true }, { "name": "shelf", "frames": [0], "ledge": true }] }"#
+priv const HERO: str = r#"{ "image": "h.png", "width": 10, "height": 10, "hold": { "x": 5, "y": 10 }, "animations": [
+    { "name": "stand down" }, { "name": "stand side" }, { "name": "walk side" }, { "name": "walk up" }, { "name": "walk down" }, { "name": "jump" }] }"#
+
+priv struct Hall { room: Scene, actors: Actors = Actors {}, view: Transform = Transform.IDENTITY }
+priv fn Hall.new(mut a: Assets) -> Hall fails { Error } { Hall { room: a.scene("r.scene")? } }
+priv fn Hall.update(mut r: Hall, mut w: Window, dt: f32) { r.actors.update(mut r.room, w, dt, view: r.view) }
+impl Game for Hall { fn draw(r: Hall, mut c: Canvas) { c.scene(r.room) } }
+
+priv fn hall_with(does: str, more: str = "") -> Headless<Hall> fails { Error } {
+    let b = AssetBundle.new()
+    b.insert("t.sprite", std.bytes.of_str(TILES))
+    b.insert("h.sprite", std.bytes.of_str(HERO))
+    b.insert("t.png", Pixels.filled(10, 10, NAVY).to_png()?)
+    b.insert("h.png", Pixels.filled(10, 10, RUBY).to_png()?)
+    b.insert("r.scene", std.bytes.of_str("""
+    { "things": [
+        { "kind": "map", "tiles": "t.sprite", "key": { "#": "wall", "-": "shelf" }, "rows": [
+            "####################", "#                  #", "#                  #", "#                  #", "#                  #", "#                  #", "#   ------         #", "#                  #", "#                  #", "####################"] },
+        { "kind": "sprite", "name": "hero", "sprite": "h.sprite", "at": { "x": 60, "y": 90 }$more, "does": $does }
+    ] }
+    """))
+    Headless.new(Hall.new, .{ width: 200.0, height: 100.0, dt: 0.01, assets: b })?
+}
+
+priv fn hall_message(does: str, more: str = "") -> str { match try hall_with(does, more) { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+priv fn hero(h: Headless<Hall>) -> PlacedSprite { h.game.room.sprites()[0].clone() }
+
+priv fn hold_key(mut h: Headless<Hall>, key: Key, updates: u64) {
+    h.send(.Key { key, down: true })
+    let _ = h.run(updates, Hall.update)
+    h.send(.Key { key, down: false })
+}
+
+test "a walker walks as fast as the file says, and stops at a wall" {
+    let h = hall_with(r#"[{ "use": "walker", "speed": 50, "start": 0 }]"#)?
+    let _ = h.step(Hall.update)
+    hold_key(mut h, .Right, 100)
+    assert std.f32.abs(hero(h).at.x - 110.0) < 0.01 && hero(h).at.y == 90.0 && hero(h).play == "walk side" && !hero(h).flip_x
+    // Its feet are half as wide as the picture, and the wall begins at 190.
+    hold_key(mut h, .D, 300)
+    assert std.f32.abs(hero(h).at.x - 187.5) < 0.01
+    hold_key(mut h, .Left, 10)
+    assert hero(h).flip_x
+    hold_key(mut h, .Up, 10)
+    assert hero(h).play == "walk up" && !hero(h).flip_x
+    let _ = h.step(Hall.update)
+    // There is no "stand up", nor a "stand": the last one stays.
+    assert hero(h).play == "walk up" && h.game.actors.get("hero") is .Some(it) && !it.moves && it.faces == "up"
+}
+
+test "a walker takes a moment to get going" {
+    let h = hall_with(r#"[{ "use": "walker", "speed": 50, "start": 1 }]"#)?
+    let _ = h.step(Hall.update)
+    hold_key(mut h, .Right, 50)
+    assert h.game.actors.get("hero") is .Some(it) && std.f32.abs(it.speed.x - 25.0) < 0.1
+}
+
+test "a stick goes slowly if it is pushed a little, and each way to play can be turned off" {
+    let h = hall_with(r#"[{ "use": "walker", "speed": 50, "start": 0, "keys": false }]"#)?
+    let _ = h.step(Hall.update)
+    hold_key(mut h, .Right, 10)
+    assert hero(h).at.x == 60.0
+    h.send(.PadStick { pad: 0, side: .Left, to: .{ x: 0.575, y: 0.0 } })
+    let _ = h.run(20, Hall.update)
+    assert hero(h).at.x > 61.0 && hero(h).at.x < 69.0
+    let off = hall_with(r#"[{ "use": "walker", "gamepad": false, "pointer": false }]"#)?
+    off.send(.PadStick { pad: 0, side: .Left, to: .{ x: 1.0, y: 0.0 } })
+    off.send(.TouchDown { id: 0, at: .{ x: 150.0, y: 90.0 } })
+    let _ = off.run(20, Hall.update)
+    assert hero(off).at.x == 60.0
+}
+
+test "a walker goes to the pointer, where the scene is shown, and stays there" {
+    let h = hall_with(r#"[{ "use": "walker", "speed": 50 }]"#)?
+    h.game.view = Transform.from_translation(.{ x: 20.0, y: 0.0 }).scaled(2.0)
+    // 100, 50 in the scene.
+    h.send(.TouchDown { id: 0, at: .{ x: 220.0, y: 100.0 } })
+    let _ = h.run(200, Hall.update)
+    let at = hero(h).at
+    assert at.distance(.{ x: 100.0, y: 51.5 }) < 8.0
+    let _ = h.run(20, Hall.update)
+    assert hero(h).at.distance(at) < 1.0
+}
+
+/// The highest place that it comes to, and where it is then.
+priv fn jump(mut h: Headless<Hall>, held: u64) -> (f32, f32) {
+    let top = hero(h).at.y
+    h.send(.Key { key: .Space, down: true })
+    for i in 0..150u64 {
+        if i == held { h.send(.Key { key: .Space, down: false }) }
+        let _ = h.step(Hall.update)
+        top = std.f32.min(top, hero(h).at.y)
+    }
+    (top, hero(h).at.y)
+}
+
+test "a platformer jumps as high as the file says, whatever the pictures a second, and less if it is let go" {
+    for (dt, slack) in [(0.01f64, 0.1f32), (0.033, 1.0)] {
+        // Beside the shelf.
+        let h = hall_with(r#"[{ "use": "platformer", "jump": 60 }]"#, r#", "scale": 1, "turn": 0"#)?
+        h.game.actors.edit("hero") { mut it => it.went.x = 80.0 }
+        let _ = h.run(20, Hall.update)
+        assert hero(h).at.y == 90.0 && h.game.actors.get("hero") is .Some(it) && it.on_ground
+        let top = 90.0f32
+        h.send(.Key { key: .Space, down: true })
+        for _ in 0..60 {
+            let _ = h.step_by(dt, Hall.update)
+            top = std.f32.min(top, hero(h).at.y)
+        }
+        h.send(.Key { key: .Space, down: false })
+        assert std.f32.abs(top - 30.0) < slack
+        let _ = h.run(60, Hall.update)
+        let (low, end) = jump(mut h, 5)
+        assert low > 45.0 && low < 85.0 && std.f32.abs(end - 90.0) < 0.05
+    }
+}
+
+test "a platformer lands on a ledge from above, and falls through with down" {
+    let h = hall_with(r#"[{ "use": "platformer", "jump": 50 }]"#)?
+    let _ = h.run(20, Hall.update)
+    let (_, end) = jump(mut h, 150)
+    assert std.f32.abs(end - 60.0) < 0.05
+    h.send(.Key { key: .Space, down: false })
+    hold_key(mut h, .Down, 20)
+    let _ = h.run(60, Hall.update)
+    assert std.f32.abs(hero(h).at.y - 90.0) < 0.05
+}
+
+test "a jump may be a moment too late, and its animation is shown" {
+    let h = hall_with(r#"[{ "use": "platformer" }]"#)?
+    h.game.actors.edit("hero") { mut it => it.since_ground = 0.03; it.went = .{ x: 90.0, y: -5.0 } }
+    h.tap(.Space)
+    let _ = h.step(Hall.update)
+    assert h.game.actors.get("hero") is .Some(it) && it.speed.y < 0.0 && hero(h).play == "jump"
+}
+
+test "what it has done is saved and comes back, and it can be sent back" {
+    let h = hall_with(r#"[{ "use": "walker" }]"#)?
+    hold_key(mut h, .Left, 20)
+    let text = std.json.encode(h.game.actors)
+    let again = hall_with(r#"[{ "use": "walker" }]"#)?
+    again.game.actors = std.json.decode<Actors>(text)?
+    let actors = again.game.actors.clone()
+    actors.arrange(mut again.game.room)
+    assert hero(again).at == hero(h).at && hero(h).at.x < 59.0 && hero(again).flip_x
+    again.game.actors.send_back("hero")
+    let _ = again.step(Hall.update)
+    assert hero(again).at.x == 60.0
+}
+
+test "a game has behaviours of its own" {
+    let h = hall_with(r#"[{ "use": "shy", "near": 40, "hides": true }, { "use": "walker" }]"#)?
+    let p = hero(h)
+    let .Some(shy) = p.behaviour("shy") else { assert false }
+    assert shy.get("near") == 40.0 && shy.get("hides") == 1.0 && shy.get("far", 7.0) == 7.0
+    assert p.behaviour("walker") is .Some(w) && w.get("speed") == 150.0 && p.behaviour("platformer") is .None
+}
+
+test "a mistake in what something does is found when the game is made" {
+    assert hall_message(r#"[{ "use": "walker", "sped": 2 }]"#) == "r.scene: \"hero\": walker has no such setting: \"sped\". It has speed, start, width, height, keys, gamepad, pointer"
+    assert hall_message(r#"[{ "use": "walker" }, { "use": "platformer" }]"#).contains("not both")
+    assert hall_message(r#"[{ "use": "walker", "speed": "fast" }]"#).contains("should look like")
+    assert hall_message(r#"[{ "use": "walker", "speed": -1 }]"#).contains("0 or more")
+    assert hall_message(r#"[{ "use": "walker", "speed": true }]"#).contains("a number") && hall_message(r#"[{ "use": "walker", "keys": 1 }]"#).contains("true or false")
+    assert hall_message(r#"[{ "use": "walker" }]"#) == ""
+}
