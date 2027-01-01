@@ -274,6 +274,25 @@ The first finger is also the mouse, with the left button held, so a game that ne
 
 A pad that its maker laid out in a way nobody has told GLFW or the browser about is not seen. A browser shows a pad only after one of its buttons was pressed. While the game has not got the keyboard, pads and fingers count as let go. In a test, `h.tap_pad(.South)` and `h.touch(at)` are like `h.tap`. To try touch without a phone, use the device mode in a browser's developer tools.
 
+### Steps on a grid
+
+In a puzzle or a maze a press is one step, and a key that stays down goes on after a moment. `pulse.Steps` says when, for the arrow keys and WASD, a gamepad and a finger that swipes:
+
+```blood
+pub struct Mole { x: i32, y: i32, steps: pulse.Steps = pulse.Steps.new(0.22, 0.14), digs: pulse.Repeat = pulse.Repeat.new(0.35, 0.1), depth: u32 = 0 }
+
+fn Mole.update(mut m: Mole, mut w: pulse.Window, dt: f32) {
+    for way in m.steps.update(w, dt) {
+        let (x, y) = way.step()
+        m.x += x
+        m.y += y
+    }
+    if m.digs.update(w.keys.is_held(.Space) || w.pads.is_held(.South), dt) { m.depth += 1 }
+}
+```
+
+A step is a `pulse.Way`: `.Left`, `.Right`, `.Up` or `.Down`, with `to_vec2()` and `opposite()`. `Steps.new` takes the seconds until a way goes on, and from each step to the next: make that as long as the game takes to show one. `pulse.Repeat` does the same for anything else that is held, such as undo. A finger that is lifted where it came down is no swipe, and `touch.is_tap()` is true.
+
 ### Transforms
 
 This game thinks in a room of 800 by 600, whatever the size of the window:
@@ -421,7 +440,7 @@ test "the cat walks to the mouse" {
 
 | `pulse.Assets`, in the function that makes the game | |
 |---|---|
-| `texture(name, options)` | A texture of a PNG file. The options are those of `create` |
+| `texture(name, options)` | A texture of a PNG file. The options are those of `create`. The same file again is the same texture |
 | `sprite(name, options)` | A [sprite](#sprites), from a `.sprite` file and its picture |
 | `screens(first)` | [Screens](#screens), from `.screen` files that lead on to each other |
 | `scene(name, options)` | [A scene](#scenes-and-maps), from a `.scene` file and all that it names |
@@ -618,7 +637,7 @@ A pattern that is made of `thing.place`, as that of `water` is, runs on from til
 | `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
 | `sound(name)`, `sounds()`, `edit_sound(name) { mut s => ... }`, `add_sound(sound)` | The same for each `pulse.PlacedSound` |
 
-A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)`, `bounds`, `columns`, `rows` and `slide`, and `set(at, tile)` changes one. Only the tiles in view are drawn, all in one draw call, so a large map costs no more than a small one.
+A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)`, `bounds`, `columns`, `rows` and `slide`, and `set(at, tile)` changes one. `find(tile)` is the middle of every place that has a tile: a game can take keys, crates and the place where one begins from a map that way, and put floor there instead. Only the tiles in view are drawn, all in one draw call, so a large map costs no more than a small one.
 
 `c.scene(g.farm, below: "hen")` draws only what is below the hen, and `above: "hen"` what is above it: with both, a game can draw something of its own in between.
 
@@ -692,7 +711,7 @@ Everything on it has a `kind`, and may have a `name`. `hold` says what it holds 
 | `kind` | |
 |---|---|
 | `text` | `text`, `size`, `color`, `align`, and `outline` for one that is read over a picture |
-| `button` | `text`, `w`, `h`. It may `open` a screen, go `back`, `quit` and `say` a word to the game. `first` is chosen at the beginning, and `off` cannot be |
+| `button` | `text`, `w`, `h`. It may `open` a screen, go `back`, `quit` and `say` a word to the game. A `sprite` with its `play` and `scale` is before the text, or alone in the middle. `first` is chosen at the beginning, and `off` cannot be |
 | `slider` | `setting`, `w`, `h`, `value` at the beginning, `low`, `high`, and `step` for the arrow keys. A `sprite` may be its knob |
 | `switch` | `setting`, `w`, `h`, `value` |
 | `picture` | `sprite`, `play`, `scale` |

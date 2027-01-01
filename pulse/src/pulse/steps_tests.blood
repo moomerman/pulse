@@ -1,0 +1,74 @@
+namespace pulse
+
+priv fn stepped() -> Window { new_window(0.0, true, new_textures(), new_sounds(), Kept.new()) }
+/// How often something steps in so many updates of a tenth of a second.
+priv fn steps_in(mut s: Steps, mut w: Window, updates: u64) -> Vec<Way> {
+    let all: Vec<Way> = []
+    for _ in 0..updates {
+        take_events(mut w, [])
+        for way in s.update(w, 0.1) { all.push(way) }
+    }
+    all
+}
+
+test "steps: one for each press, in their order, and more while a key is held" {
+    let w = stepped()
+    let s = Steps.new(0.35, 0.2)
+    take_events(mut w, [.Key { key: .Up, down: true }, .Key { key: .Up, down: false }, .Key { key: .D, down: true }])
+    assert s.update(w, 0.1) == [.Up, .Right]
+    assert steps_in(mut s, mut w, 3).is_empty()
+    assert steps_in(mut s, mut w, 5) == [.Right, .Right, .Right]
+    // The last that was pressed counts, and then the one that is still held.
+    take_events(mut w, [.Key { key: .Left, down: true }])
+    assert s.update(w, 0.1) == [.Left]
+    take_events(mut w, [.Key { key: .Left, down: false }])
+    assert s.update(w, 0.1).is_empty()
+    assert steps_in(mut s, mut w, 3) == [.Right]
+    take_events(mut w, [.FocusLost])
+    assert s.update(w, 0.1).is_empty() && steps_in(mut s, mut w, 9).is_empty()
+}
+
+test "steps: a directional pad and a stick" {
+    let w = stepped()
+    let s = Steps.new(0.35, 0.2)
+    take_events(mut w, [.PadButton { pad: 0, button: .Down, down: true }, .PadButton { pad: 0, button: .Down, down: false }])
+    assert s.update(w, 0.1) == [.Down]
+    take_events(mut w, [.PadStick { pad: 0, side: .Left, to: .{ x: -0.9, y: 0.2 } }])
+    assert s.update(w, 0.1) == [.Left]
+    assert steps_in(mut s, mut w, 4) == [.Left]
+    take_events(mut w, [.PadStick { pad: 0, side: .Left, to: .{ x: 0.1, y: 0.0 } }])
+    assert s.update(w, 0.1).is_empty() && steps_in(mut s, mut w, 9).is_empty()
+}
+
+test "steps: a finger swipes, goes on, and turns without being lifted, and a tap is none" {
+    let w = stepped()
+    let s = Steps.new(0.35, 0.2)
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 50.0, y: 50.0 } }, .TouchUp { id: 1 }])
+    assert s.update(w, 0.1).is_empty() && w.touches.all()[0].is_tap()
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 50.0, y: 50.0 } }, .TouchMove { id: 1, to: .{ x: 90.0, y: 52.0 } }, .TouchUp { id: 1 }])
+    assert s.update(w, 0.1) == [.Right] && !w.touches.all()[0].is_tap()
+    assert steps_in(mut s, mut w, 9).is_empty()
+    take_events(mut w, [.TouchDown { id: 1, at: .{ x: 50.0, y: 50.0 } }])
+    assert s.update(w, 0.1).is_empty()
+    take_events(mut w, [.TouchMove { id: 1, to: .{ x: 52.0, y: 20.0 } }])
+    assert s.update(w, 0.1) == [.Up]
+    // A longer swipe is still one step.
+    take_events(mut w, [.TouchMove { id: 1, to: .{ x: 52.0, y: -20.0 } }])
+    assert s.update(w, 0.1).is_empty()
+    assert steps_in(mut s, mut w, 3) == [.Up]
+    take_events(mut w, [.TouchMove { id: 1, to: .{ x: 20.0, y: -20.0 } }])
+    assert s.update(w, 0.1) == [.Left]
+    take_events(mut w, [.TouchUp { id: 1 }])
+    assert s.update(w, 0.1).is_empty() && steps_in(mut s, mut w, 9).is_empty()
+}
+
+test "what is held happens at once, and then again and again" {
+    let r = Repeat.new(0.35, 0.2)
+    let n: Vec<bool> = [r.update(i != 9, 0.1) for i in 0..11u64]
+    assert n == [true, false, false, false, true, false, true, false, true, false, true]
+}
+
+test "which way something goes" {
+    assert Way.of(.{ x: -5.0, y: 2.0 }) == .Some(.Left) && Way.of(.{ x: 5.0, y: 5.0 }) == .None && Way.of(.{ x: 1.0, y: 7.0 }, 8.0) == .None
+    assert Way.of(Vec2.ZERO) == .None && Way.Up.step() == (0, -1) && Way.Up.opposite() == .Down && Way.Right.to_vec2() == (Vec2 { x: 1.0, y: 0.0 })
+}

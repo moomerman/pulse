@@ -17,6 +17,9 @@ pub struct Touch {
     pub ended: bool
 }
 
+/// Whether it was just lifted close to where it came down, so that it pressed something rather than swiped: see `Steps`.
+pub fn Touch.is_tap(t: Touch) -> bool { t.ended && t.at.distance(t.start) < SWIPE }
+
 /// The fingers on the screen. `Window.touches` in an update.
 ///
 /// The first finger is the mouse as well, with its left button held. So a game that asks only for the mouse can be played with a finger.

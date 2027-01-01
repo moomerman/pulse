@@ -107,7 +107,7 @@ pub struct ScreenThing {
     /// Without it, what `hold` says: at the left edge of the window it begins at `at`, and at the right one it ends there.
     pub align: Option<Align> = .None
 
-    /// The `.sprite` file of a picture, or of what moves along a slider or a bar.
+    /// The `.sprite` file of a picture, of what is on a button before its text, or of what moves along a slider or a bar.
     pub sprite: str = ""
     pub play: str = ""
     pub scale: f32 = 3.0

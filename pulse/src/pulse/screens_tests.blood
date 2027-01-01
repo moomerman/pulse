@@ -222,6 +222,24 @@ test "a game changes what is on its screens" {
     assert failed.contains("moth")
 }
 
+test "a button has a picture, alone in the middle or before its text" {
+    provide { std.sys.Host, std.Unsafe, Offscreen } {
+        let b = with_screens([("a.screen", r#"{ "look": "plain", "area": { "x": 200, "y": 200 }, "things": [
+            { "kind": "button", "at": { "x": 0, "y": -50 }, "w": 120, "h": 40, "sprite": "dot.sprite", "scale": 2 },
+            { "kind": "button", "text": "Undo", "at": { "x": 0, "y": 50 }, "w": 120, "h": 40, "sprite": "dot.sprite", "scale": 2 }
+        ] }"#), ("dot.sprite", r#"{ "image": "dot.png" }"#)])
+        b.insert("dot.png", Pixels.filled(8, 8, [255, 0, 0, 255]).to_png()?)
+        let h = Headless.new({ mut a => Menus { screens: a.screens("a.screen")?, said: [], played: 0 } }, .{ width: 200.0, height: 200.0, assets: b })?
+        let _ = h.step(menus_update)
+        let p = h.picture()?
+        // The columns of a row that are red.
+        let alone: Vec<u32> = [x for x in 0..200u32 if p.at(x, 50) == [255, 0, 0, 255]]
+        let before: Vec<u32> = [x for x in 0..200u32 if p.at(x, 150) == [255, 0, 0, 255]]
+        assert alone.len() == 16 && alone[0] == 92
+        assert before.len() >= 15 && before[0] > 50 && before[before.len() - 1] < 92
+    }
+}
+
 priv fn why(files: [(str, str)]) -> str {
     match move (try Headless.new({ mut a => Menus { screens: a.screens("title.screen")?, said: [], played: 0 } }, .{ assets: with_screens(files) })) { .Ok(_) => "", .Err(e) => e.message }
 }
