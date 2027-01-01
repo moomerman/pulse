@@ -11,6 +11,8 @@ struct Arranging {
     files: Vec<str> = []
     /// Where scenes are in the game's picture, from the lowest to the highest.
     views: Vec<pulse.SceneView> = []
+    /// The same of the editor's own picture of a scene that the game does not show: see `Editor.is_apart`.
+    apart: Option<pulse.SceneView> = .None
     /// The editor's own view of the game: farther up, or closer.
     look: pulse.Transform = pulse.Transform.IDENTITY
     /// Where the pointer was when it took hold of that, in the game's points, and the view then.
@@ -133,7 +135,10 @@ fn Editor.let_scene_go(mut e: Editor) {
 
 fn Editor.open_scene(mut e: Editor, name: str) {
     e.apply_typed(true)
+    let was_apart = e.is_apart()
     for i in 0..e.arranging.scenes.len() { if e.arranging.scenes[i].name == name { e.arranging.front = .Some(i) } }
+    // That view was of another picture.
+    if was_apart || !e.is_in_game(name) { e.arranging.look = pulse.Transform.IDENTITY }
     if !(e.scene() is .Some(d) && d.name == name) { e.wanted.push(name.clone()) }
     if !e.is_arranging() { e.start_arranging() }
     e.show_settings()
@@ -165,8 +170,9 @@ fn Editor.item_of(e: Editor, d: SceneDoc, t: Thing) -> Option<u64> {
     .None
 }
 
-/// Where the game shows this scene, the highest if it does so twice.
+/// Where this scene is in the picture that is arranged on, the highest if it is there twice.
 fn Editor.view_of(e: Editor, name: str) -> Option<view pulse.SceneView> {
+    if e.is_apart() && e.arranging.apart is .Some(v) { return if v.file == name { .Some(v) } else { .None } }
     let k = e.arranging.views.len()
     while k > 0 {
         k -= 1
@@ -260,10 +266,11 @@ fn Editor.point_at_scene(mut e: Editor, ev: ui.InputEvent) {
 priv fn Editor.take_hold(mut e: Editor, at: pulse.Vec2) -> bool {
     if e.take_circle(at) { return true }
     let best: Option<(u64, u64, u64)> = .None
-    let k = e.arranging.views.len()
+    let views = e.seen()
+    let k = views.len()
     while k > 0 {
         k -= 1
-        let v = e.arranging.views[k]
+        let v = views[k]
         let .Some(p) = point_in(v, at) else { continue }
         for i in 0..e.arranging.scenes.len() {
             let d = e.arranging.scenes[i]
@@ -281,7 +288,7 @@ priv fn Editor.take_hold(mut e: Editor, at: pulse.Vec2) -> bool {
     }
     e.arranging.front = .Some(i)
     e.arranging.tool = .None
-    let v = e.arranging.views[k].clone()
+    let v = views[k].clone()
     let shapes = e.shapes_for(e.arranging.scenes[i])
     if point_in(v, at) is .Some(p) { e.arranging.scenes[i].press(p, shapes, v.moved, e.grain(v)) }
     e.arranging.held_by = moved_by(v.moved, t)
@@ -671,7 +678,7 @@ fn Editor.scene_code(e: Editor) -> Vec<str> {
     let field = field_name(d.name)
     // From where the player is.
     let hears: Vec<str> = if (std.slice.any(d.now.things) { t => t.entry is .Sound { .. } }) { ["// in update", "w.sounds.scene(g.$field, g.at)"] } else { [] }
-    if e.view_of(d.name) is .None {
+    if !e.is_in_game(d.name) {
         let all: Vec<str> = [
             "// in ASSETS", ".{ name: \"${d.name}\" }", "// in your game's struct", "$field: pulse.Scene", "// in new", "$field: assets.scene(\"${d.name}\")?"
             "// in draw", "c.scene(g.$field, time: g.time)"
@@ -726,7 +733,7 @@ fn Editor.scene_line(e: Editor) -> str {
     if e.worn() is .Some(w) { out.push("; shader ${w.name}${if e.dyed_tile() is .Some(_) { " on all \"${e.tile()}\"" } else if e.is_veiling() { " on the whole picture, ${d.now.veils.len()} in all" } else { "" }}") }
     if e.listened() is .Some((_, o)) { out.push("; heard at ${short(o.volume * 100.0)}%, ${short(o.pan * 100.0)}% to the right") }
     if e.brush() is .Some(tool) { out.push("; ${tool.words().0} with \"${e.tile()}\"${if e.arranging.under is .Some(c) { " at ${c.column}, ${c.row}" } else { "" }}") }
-    out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })
+    out.push(if e.view_of(d.name) is .None { "; the game does not show it" } else if e.is_apart() { "; shown by itself, at ${short(e.arranging.look.x_axis.x * 100.0)}%" } else { "; seen at ${short(e.arranging.look.x_axis.x * 100.0)}%" })
     if d.unsaved { out.push(", not saved") }
     if d.trouble != "" { out.push("; ${d.trouble}") }
     if e.arranging.trouble != "" { out.push("; ${e.arranging.trouble}") }

@@ -66,7 +66,8 @@ fn Stage.show(mut st: Stage, new: bool, busy: bool) needs { std.sys.Env, std.sys
     let shares = share(ui.Size { w: size.w, h: size.h - st.e.top }, ui.Size { w: st.e.pad.width, h: st.e.pad.height }, !st.e.problems().is_empty(), st.e.shows_game())
     st.e.paint_speed(mut st.desk.window, if shares.strip > 0.0 { shares.middle.w } else { 0.0 })
     st.workshop.paint(mut st.e, mut st.desk.window, shares.middle)
-    st.desk.show(st.e, new || changed, busy || st.e.is_moving())
+    let painted = st.workshop.paint_scene(mut st.e, mut st.desk.window, shares.game)
+    st.desk.show(st.e, new || changed || painted, busy || st.e.is_moving())
 }
 
 /// The rest of a turn: the game's part if there is one, and drawing.
@@ -100,7 +101,7 @@ fn Stage.work(mut st: Stage) needs { std.sys.Env, std.sys.Fs, std.sys.Process, w
         if !s.is_playing() { s.play() }
     }
     if st.e.to_show.take() is .Some(number) { s.show(number, st.e.picture_view()) }
-    s.look(if st.e.is_arranging() { st.e.arranging.look } else { pulse.Transform.IDENTITY })
+    s.look(if st.e.is_arranging() && !st.e.is_apart() { st.e.arranging.look } else { pulse.Transform.IDENTITY })
     // Its music may be the song that somebody is writing.
     s.mute(st.e.song_front is .Some(_))
     for event in st.e.pad.events { s.send(event) }

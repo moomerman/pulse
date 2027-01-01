@@ -1437,6 +1437,8 @@ editor/editor examples/garden --offscreen --do "open meadow.song; at 0 2; tap z;
 
 If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.
 
+Click any other scene under Scenes to arrange that one, such as the tenth level while the game is at the first. If the game does not show it now, the editor shows it by itself, and all of it.
+
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
 - Below the game are the project's sprites and sounds. A click places one in the middle of what you see. For a chosen sprite there are [shaders](#shaders) instead; "Place" above them goes back.

@@ -1,0 +1,79 @@
+namespace editor
+
+/// Six by three tiles of 32 points, with a hen in them, in a game of 400 by 300 points that shows another scene.
+priv const YARD: str = r#"{ "things": [
+    { "kind": "map", "name": "ground", "tiles": "ground.sprite", "scale": 2, "base": "grass", "rows": ["......", "......", "......"] },
+    { "kind": "sprite", "name": "hen", "sprite": "hen.sprite", "at": { "x": 40, "y": 40 }, "scale": 2 }
+] }"#
+
+priv fn yard_sprite(name: str, side: f32) -> Item {
+    Item { name: "$name.sprite", stamp: "", shape: .Some(Shape { name: "$name.sprite", width: side, height: side, hold: pulse.Vec2 { x: side / 2.0, y: side / 2.0 } }) }
+}
+
+priv fn elsewhere() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "farm", pad: Pad { width: 400.0, height: 300.0 }, facts: running() }
+    e.items = [yard_sprite("ground", 16.0), yard_sprite("hen", 8.0)]
+    e.arranging.scenes = [SceneDoc.open("title.scene", YARD)?, SceneDoc.open("yard.scene", YARD)?]
+    e.arranging.views = [pulse.SceneView { file: "title.scene", transform: pulse.Transform.IDENTITY }]
+    e.arranging.front = .Some(0)
+    e.do_in_scene(.Toggle)
+    e
+}
+
+test "a scene that the game does not show is arranged on a picture of its own" {
+    let e = elsewhere()?
+    assert !e.is_apart() && e.view_of("yard.scene") is .None
+    e.do_in_scene(.Zoom(2.0))
+    e.open_scene("yard.scene")
+    assert e.arranging.look == pulse.Transform.IDENTITY && e.scene_line().contains("does not show it")
+    // As the picture has it, which the loop makes.
+    let d = e.arranging.scenes[1]
+    let fit = e.fit_of(d)
+    e.arranging.apart = .Some(pulse.SceneView { file: "yard.scene", transform: fit })
+    assert e.is_apart() && e.view_of("yard.scene") is .Some(_) && e.view_of("title.scene") is .None
+    assert e.scene_line().contains("shown by itself") && e.placing_line().0.contains("by itself")
+    // It is the hen of this scene that is under the pointer, and not that of the one in the game.
+    let at = fit.transform_point(pulse.Vec2 { x: 40.0, y: 40.0 })
+    e.point_at_scene(ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: at.x, y: at.y, rect: ui.Rect.new(0.0, 0.0, 400.0, 300.0), mods: ui.Mods {}, time_ns: 0 })
+    assert e.arranging.front == .Some(1) && e.scene() is .Some(s) && s.chosen() is .Some(t) && t.name() == "hen"
+    // The game still has to load it.
+    assert std.text.join(e.scene_code(), "\n").contains("// in ASSETS")
+    // As soon as the game shows it, that is what counts.
+    e.arranging.views.push(pulse.SceneView { file: "yard.scene", transform: pulse.Transform.IDENTITY })
+    assert !e.is_apart() && e.view_of("yard.scene") is .Some(v) && v.transform == pulse.Transform.IDENTITY
+}
+
+test "all of it is in that picture, in its middle" {
+    let e = elsewhere()?
+    let d = e.arranging.scenes[1]
+    let fit = e.fit_of(d)
+    let (low, high) = (fit.transform_point(pulse.Vec2.ZERO), fit.transform_point(pulse.Vec2 { x: 192.0, y: 96.0 }))
+    assert low.x > 0.0 && low.y > 0.0 && std.f32.abs(low.x + high.x - 400.0) < 0.01 && std.f32.abs(low.y + high.y - 300.0) < 0.01
+    assert high.x - low.x > 360.0
+    assert e.fit_of(SceneDoc.open("empty.scene", "{ \"things\": [] }")?) == pulse.Transform.IDENTITY
+}
+
+test "the editor makes that picture, and not the game" {
+    provide { std.Unsafe, pulse.Offscreen, std.sys.SystemFs } {
+        let l = Library { folder: "examples/windfall/assets", staging: "/tmp" }
+        let _ = l.look(true)
+        assert !l.scenes.is_empty()
+        for name in l.scenes {
+            let e = Editor { name: "windfall", pad: Pad { width: 960.0, height: 600.0 } }
+            e.items = l.items.clone()
+            let fit = e.fit_of(read_scene(l, name)?)
+            let b = SceneBench { fit }
+            defer SceneBench.close(move b)
+            assert b.make(l, name, "made", 960.0, 600.0, 0.5) == ""
+            let .Some(h) = b.game.take() else { fail pulse.Error { kind: .Gpu, message: "no game" } }
+            let painter = pulse.Painter.new()?
+            defer pulse.Painter.release(move painter)
+            let p = painter.picture(h)?
+            assert p.width() == 480 && p.at(0, 0) != p.at(240, 150)
+            assert painter.scenes().len() == 1 && painter.scenes()[0].file == name && painter.scenes()[0].transform == fit
+        }
+        let b = SceneBench {}
+        assert b.make(l, "nothing.scene", "made", 960.0, 600.0, 0.5).contains("nothing.scene")
+        SceneBench.close(move b)
+    }
+}

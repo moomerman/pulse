@@ -209,17 +209,21 @@ fn Workshop.paint_screen(mut w: Workshop, mut e: Editor, mut window: ui.Window, 
 }
 
 /// Uploads a picture of the game in place of `before`. Says what has gone wrong.
-fn Easel.paint(mut s: Easel, h: pulse.Headless<Shown>, mut window: ui.Window, before: ui.ImageId) -> (ui.ImageId, str) needs { ui.WindowHost, std.Unsafe, pulse.Offscreen } {
-    let painter: Option<pulse.Painter> = match move s.painter.take() {
+fn Easel.paint(mut s: Easel, h: pulse.Headless<Shown>, mut window: ui.Window, before: ui.ImageId) -> (ui.ImageId, str) needs { ui.WindowHost, std.Unsafe, pulse.Offscreen } { paint_game(mut s.painter, h, pulse.Transform.IDENTITY, mut window, before) }
+
+/// The same of any game, with a painter that is made if there is none, and as `pulse.Painter.look` says.
+fn paint_game<G: pulse.Game>(mut kept: Option<pulse.Painter>, h: pulse.Headless<G>, look: pulse.Transform, mut window: ui.Window, before: ui.ImageId) -> (ui.ImageId, str) needs { ui.WindowHost, std.Unsafe, pulse.Offscreen } {
+    let painter: Option<pulse.Painter> = match move kept.take() {
         .Some(p) => .Some(move p)
         .None => match move (try pulse.Painter.new()) { .Ok(p) => .Some(move p), .Err(_) => .None }
     }
     if move painter is .Some(p) {
+        p.look(look)
         let out = match try p.picture(h) {
             .Ok(picture) => (upload(mut window, before, picture), "")
             .Err(x) => (before, x.message.clone())
         }
-        if move std.mem.replace(mut s.painter, .Some(move p)) is .Some(old) { pulse.Painter.release(move old) }
+        if move std.mem.replace(mut kept, .Some(move p)) is .Some(old) { pulse.Painter.release(move old) }
         return out
     }
     (before, "There is no graphics device to draw it with.")
