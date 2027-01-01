@@ -153,6 +153,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,6 +170,18 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
           PLAY_URL: ${{ needs.games.outputs.play }}
         run: python3 tools/bench_comment.py "$RUNNER_TEMP/games"
+      - name: Open the page to play on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAY_URL: ${{ needs.games.outputs.play }}
+        run: |
+          url=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/${PLAY_URL##*/}/zip")
+          curl -s -D - -o /dev/null "$url" | grep -v -i '^x-ms'
+          for at in '' '#bloom'; do
+            google-chrome --headless=new --no-sandbox --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --timeout=15000 --enable-logging=stderr --dump-dom "$url$at" 2>err.txt | sed 's/"data":"[^"]*"//g; s/base64,[^"]*//g' | cut -c1-300 | tail -40
+            grep CONSOLE err.txt | cut -c1-300 || true
+            echo =====
+          done
 
   macos:
     name: macOS

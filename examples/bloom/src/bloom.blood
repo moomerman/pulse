@@ -287,7 +287,7 @@ fn Bloom.step(mut g: Bloom, mut w: pulse.Window, way: pulse.Way, span: f32) -> b
                 // Each one higher than the one before.
                 w.sounds.play(g.sounds.bloom, pitch: SCALE[std.num.min(g.room.blooming(), 5) - 1])
                 // They wait until the pot has arrived.
-                g.petals.burst("opening", middle_of(at).add(.{ x: 0.0, y: -26.0 }), color: .Some(g.kind_of(i)), after: STEP)
+                g.petals.burst("opening", middle_of(at).add(.{ x: 0.0, y: -40.0 }), color: .Some(g.kind_of(i)), after: STEP)
             }
             if !sunny && !g.room.has_hope(at) { w.sounds.play(g.sounds.wilt) }
         }
@@ -370,7 +370,7 @@ fn Bloom.write_down(mut g: Bloom) {
     g.screens.edit("touch hint") { mut t => t.text = if shows { "This is how. A tap takes over." } else { hint_for(i, t.only) } }
     g.screens.edit("pad hint") { mut t => t.text = if shows { "This is how. Any step takes over." } else { hint_for(i, t.only) } }
     let golden = pushes <= least
-    g.screens.set_text("verdict", if shows { "That is how" } else if golden { "Golden!" } else { "In bloom!" })
+    g.screens.set_text("verdict", if shows { "That is how" } else if golden { "All gold!" } else { "In bloom!" })
     g.screens.set_text("words", if shows { "Now you." } else if golden { "${count(pushes)}. Nobody needs fewer." } else { "${count(pushes)}. It can be done in $least." })
     g.screens.edit("flower") { mut p => p.play = if shows { "bud" } else if golden { "best" } else { "bloom" } }
     let more = i + 1 < LEVELS.len() && !shows

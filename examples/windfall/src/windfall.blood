@@ -89,7 +89,7 @@ pub fn Windfall.load(mut g: Windfall, text: str) fails { std.json.Bad } {
     g.state.place = std.num.min(g.state.place, LAST)
     g.state.day.meet(g.scenes[g.state.place])
     g.arrange()
-    g.write_down()
+    for _ in 0..3u64 { g.write_down() }
 }
 
 /// Where the day is.
@@ -125,7 +125,7 @@ pub fn Windfall.update(mut g: Windfall, mut w: pulse.Window, dt: f32) {
         g.state.appeared += 1
     }
     g.arrange()
-    g.write_down()
+    for _ in 0..3u64 { g.write_down() }
     if !waits && !g.screens.has_scene() { w.sounds.scene(g.scene(), g.gardener()) }
     let in_a_day = g.screens.is_open("play") && !g.state.day.is_over()
     w.sounds.music(if !in_a_day { g.sounds.title_song } else if g.state.day.left < DAY * DUSK { g.sounds.dusk_song } else { g.sounds.day_song })
