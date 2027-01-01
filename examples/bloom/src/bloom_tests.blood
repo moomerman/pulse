@@ -1,0 +1,183 @@
+namespace bloom
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "examples/bloom/assets"
+
+priv fn opened(kept: pulse.Kept) -> pulse.Headless<Bloom> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = pulse.AssetBundle.open_in(FOLDER, ASSETS)?
+    let h = pulse.Headless.new(Bloom.new, .{ width: 960.0, height: 600.0, dt: 0.03125, assets, kept: kept.clone() })?
+    let _ = h.step(Bloom.update)
+    h
+}
+priv fn press(mut h: pulse.Headless<Bloom>, name: str) {
+    h.game.screens.press(name)
+    let _ = h.step(Bloom.update)
+}
+/// In a level that has begun, whether it is open yet or not.
+priv fn playing(i: u64) -> pulse.Headless<Bloom> needs { std.sys.Fs } fails { pulse.Error } {
+    let kept = pulse.Kept.new()
+    for k in 0..i { kept.set_number("pushes ${k + 1}", 99.0) }
+    let h = opened(kept)?
+    press(mut h, "play")
+    press(mut h, button_of(i))
+    h
+}
+/// Until nothing is under way.
+priv fn rest(mut h: pulse.Headless<Bloom>) { let _ = h.run(12, Bloom.update) }
+priv fn tap(mut h: pulse.Headless<Bloom>, key: pulse.Key) {
+    h.tap(key)
+    rest(mut h)
+}
+priv fn click(mut h: pulse.Headless<Bloom>, to: Place) {
+    let at = h.game.camera(.{ x: 0.0, y: 0.0, w: 960.0, h: 600.0 }, 1.0).transform_point(middle_of(to))
+    h.send(.MouseMove { to: at })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(Bloom.update)
+    h.send(.Button { button: .Left, down: false })
+    rest(mut h)
+}
+
+test "the first level: one push, the flower opens, and the next level begins" {
+    provide { std.sys.Host } {
+        let h = playing(0)?
+        assert h.game.screens.is_playing() && h.game.state.level == 0 && !h.game.room.is_done()
+        h.tap(.Up)
+        let _ = h.step(Bloom.update)
+        assert h.game.room.is_done() && std.slice.any(h.played()) { s => s == "bloom.sound" }
+        // One can look at it for a while.
+        assert h.game.screens.top() == "play"
+        let _ = h.run(60, Bloom.update)
+        assert h.game.screens.top() == "done" && h.kept().number("pushes 1") == .Some(1.0)
+        let .Some(verdict) = h.game.screens.get("verdict") else { return assert false }
+        assert verdict.text == "Golden!"
+        // Next is chosen already.
+        h.tap(.Space)
+        let _ = h.run(2, Bloom.update)
+        assert h.game.screens.top() == "play" && h.game.state.level == 1 && h.game.state.ended is .None
+    }
+}
+
+test "keys pressed fast are all taken, and one that is held goes on" {
+    provide { std.sys.Host } {
+        let h = playing(1)?
+        h.tap(.Right)
+        h.tap(.Left)
+        rest(mut h)
+        assert h.game.room.path == "Rl"
+        h.send(.Key { key: .Right, down: true })
+        let _ = h.run(40, Bloom.update)
+        // As far as the wall.
+        assert h.game.room.path == "RlrRR"
+    }
+}
+
+test "steps are taken back, also those of before one began again" {
+    provide { std.sys.Host } {
+        let h = playing(1)?
+        for key in [pulse.Key.Right, .Right, .Left] { tap(mut h, key) }
+        assert h.game.room.path == "RRl" && h.game.room.pushes == 2
+        tap(mut h, .Z)
+        assert h.game.room.path == "RR"
+        tap(mut h, .R)
+        assert h.game.room.path == "" && h.game.room.pushes == 0
+        tap(mut h, .Z)
+        assert h.game.room.path == "RR"
+        h.send(.Key { key: .Z, down: true })
+        let _ = h.run(30, Bloom.update)
+        assert h.game.room.path == ""
+    }
+}
+
+test "a click walks there, a click on a pot beside the gardener pushes it, and one on a button does neither" {
+    provide { std.sys.Host } {
+        let h = playing(1)?
+        let from = h.game.room.gardener
+        click(mut h, from.next(.Right))
+        assert h.game.room.path == "R"
+        click(mut h, from.next(.Up))
+        assert h.game.room.gardener == from.next(.Up) && h.game.room.pushes == 1
+        h.send(.MouseMove { to: .{ x: 960.0 - 176.0, y: 600.0 - 41.0 } })
+        assert h.game.screens.top() == "play"
+    }
+}
+
+test "it can show how every level is done, and that does not count" {
+    provide { std.sys.Host } {
+        let h = playing(3)?
+        tap(mut h, .P)
+        assert h.game.screens.top() == "pause"
+        press(mut h, "show")
+        assert h.game.screens.is_playing() && h.game.state.showing is .Some(_)
+        let _ = h.run(200, Bloom.update)
+        assert h.game.room.is_done() && h.game.screens.top() == "done" && h.game.state.best[3] == 0
+        press(mut h, "again")
+        assert h.game.room.path == "" && h.game.state.showing is .None
+        // And whoever presses a key while it does goes on from there.
+        tap(mut h, .P)
+        press(mut h, "show")
+        let _ = h.run(20, Bloom.update)
+        tap(mut h, .Z)
+        let n = h.game.room.path.len()
+        let _ = h.run(40, Bloom.update)
+        assert h.game.state.showing is .None && h.game.room.path.len() == n
+    }
+}
+
+test "three levels ahead are open, and what is solved is there again next time" {
+    provide { std.sys.Host } {
+        let kept = pulse.Kept.new()
+        kept.set_number("pushes 1", 1.0)
+        kept.set_number("pushes 2", 9.0)
+        let h = opened(kept)?
+        for (i, play, off) in [(0u64, "best", false), (1, "bloom", false), (2, "bud", false), (4, "bud", false), (5, "shut", true)] {
+            let .Some(b) = h.game.screens.get(button_of(i)) else { return assert false }
+            assert b.play == play && b.off == off
+        }
+        let .Some(progress) = h.game.screens.get("progress") else { return assert false }
+        assert progress.text == "2 of 30 in bloom, 1 golden"
+        press(mut h, "play")
+        press(mut h, button_of(5))
+        assert h.game.screens.top() == "levels"
+        // The first that is not solved is chosen.
+        h.tap(.Space)
+        let _ = h.run(2, Bloom.update)
+        assert h.game.state.level == 2
+    }
+}
+
+test "what is saved is all there is to it" {
+    provide { std.sys.Host } {
+        let h = playing(12)?
+        for key in [pulse.Key.Right, .Down, .Left, .Up] { tap(mut h, key) }
+        let _ = h.run(60, Bloom.update)
+        let again = opened(pulse.Kept.new())?
+        again.game.load(h.game.save())?
+        assert again.game.save() == h.game.save()
+        // A level that has become another one since goes on as far as it can.
+        again.game.load(h.game.save().replace("\"level\":12", "\"level\":99"))?
+        assert again.game.state.level == 29
+    }
+}
+
+test "a room takes few draw calls" {
+    provide { std.sys.Host } {
+        let h = playing(20)?
+        let _ = h.run(40, Bloom.update)
+        assert pulse.debug.draw_calls(h.draw()) < 40
+    }
+}
+
+test "the browser's export and the player's show the same picture" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let h = opened(pulse.Kept.new())?
+        let files = pulse.AssetBundle.open_in(FOLDER, ASSETS)?
+        let c = pulse.debug.web_canvas(.{ width: 960.0, height: 600.0, dt: 0.03125, assets: files }, 0) { mut call => bloom.web.game(mut call) }
+        assert pulse.debug.vertices(c).len() == pulse.debug.vertices(h.draw()).len()
+        let painter = pulse.hot.PainterBox.open()?
+        let i = pulse.hot.Instance.open(.{ width: 960.0, height: 600.0, folder: FOLDER }, .None) { mut call => bloom.hot.game(mut call) }?
+        let _ = i.step(0.03125) { mut call => bloom.hot.game(mut call) }?
+        assert i.picture(painter) { mut call => bloom.hot.game(mut call) }? == h.picture()?
+        i.close() { mut call => bloom.hot.game(mut call) }
+        painter.close()
+    }
+}

@@ -1,0 +1,395 @@
+/// In Bloom: every potted plant wants to stand in the sun, and they are too heavy to pull. Thirty rooms in three places.
+///
+/// room.blood has the rules, draw.blood the pictures, levels.blood what the levels are called and how they are solved, and the `.scene` files in
+/// assets/ their rooms. This file is what goes on around a room: it takes the player's steps, one after another, and remembers what is solved.
+namespace bloom
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = with_levels([
+    .{ name: "title.screen" }, .{ name: "play.screen" }, .{ name: "done.screen" }
+    .{ name: "pots.sprite" }, .{ name: "gardener.sprite" }, .{ name: "petal.sprite" }
+    .{ name: "shed_outside.png" }, .{ name: "glasshouse_outside.png" }, .{ name: "night_garden_outside.png" }
+    .{ name: "step.sound" }, .{ name: "push.sound" }, .{ name: "blocked.sound" }, .{ name: "bloom.sound" }, .{ name: "wilt.sound" }, .{ name: "back.sound" }, .{ name: "done.sound" }
+    .{ name: "day.song" }, .{ name: "night.song" }
+])
+fn with_levels(others: Vec<pulse.Asset>) -> Vec<pulse.Asset> {
+    let all = others.clone()
+    for i in 0..LEVELS.len() { all.push(pulse.Asset { name: level_file(i) }) }
+    all
+}
+
+/// Seconds that a step takes, one that is taken back, and one that runs into something.
+const STEP: f32 = 0.13
+const STEP_BACK: f32 = 0.07
+const BUMP: f32 = 0.12
+/// Each step while it shows how it is done.
+const SHOWN_STEP: f32 = 0.2
+/// Seconds to look at a room in bloom, before the next thing.
+const ADMIRE: f64 = 1.5
+/// So many levels that are not solved are open at once. Nobody has to be stuck in one.
+const OPEN_AHEAD: u64 = 3
+
+pub struct Bloom {
+    /// One for each level. The pots and the gardener are not in them any more.
+    scenes: Vec<pulse.Scene>
+    /// As they begin.
+    rooms: Vec<Room>
+    /// The one that is played.
+    room: Room
+    pub screens: pulse.Screens
+    pots: pulse.Sprite
+    gardener: pulse.Sprite
+    petal: pulse.Sprite
+    outside: Vec<pulse.Texture>
+    iris: pulse.Shader
+    sounds: Sounds
+    steps: pulse.Steps
+    undoing: pulse.Repeat
+    /// Steps that are still to come: pressed while another one was under way, or on the way to a place that was clicked.
+    coming: Vec<pulse.Way>
+    moving: Option<Move>
+    /// For each pot, since when it has been where it is, in the sun or not.
+    since: Vec<f64>
+    petals: Petals
+    pub state: State
+}
+
+/// What is under way. The room has it already; the picture comes after.
+@derive(Copy)
+struct Move { way: pulse.Way, kind: MoveKind, pot: Option<u64>, left: f32, span: f32 }
+@derive(Copy, Eq)
+enum MoveKind { Step, Back, Bump }
+
+@derive(Copy)
+struct Sounds { step: pulse.Sound, push: pulse.Sound, blocked: pulse.Sound, bloom: pulse.Sound, wilt: pulse.Sound, back: pulse.Sound, done: pulse.Sound, day: pulse.Sound, night: pulse.Sound }
+
+/// A new field needs a default, or a state that was saved before it was there cannot be loaded.
+@derive(Eq, Show, std.Json)
+pub struct State {
+    pub screens: pulse.ScreensState = pulse.ScreensState {}
+    pub level: u64 = 0
+    /// `Room.path`.
+    pub path: str = ""
+    /// The path before the room was begun again, so that even that can be taken back.
+    pub before: str = ""
+    /// The fewest pushes that each level was solved with. 0 if it was not.
+    pub best: Vec<u64> = []
+    /// How far it has got with showing how it is done.
+    pub showing: Option<u64> = .None
+    /// When the room was in bloom, and when it was begun, by `time`.
+    pub ended: Option<f64> = .None
+    pub began: f64 = -10.0
+    /// For what moves in the picture. It stands still in a pause.
+    pub time: f64 = 0.0
+}
+
+pub fn Bloom.new(mut assets: pulse.Assets) -> Bloom fails { pulse.Error } {
+    let scenes: Vec<pulse.Scene> = []
+    let rooms: Vec<Room> = []
+    for i in 0..LEVELS.len() {
+        let scene = assets.scene(level_file(i))?
+        let .Some(map) = scene.map("room") else { fail pulse.Error { kind: .Asset, message: "${level_file(i)}: there is no map called \"room\"" } }
+        let room = Room.new(map)
+        scene.edit_map("room") { mut m => for (tile, under) in [("pot", "floor"), ("pot in the sun", "sun"), ("gardener", "floor"), ("gardener in the sun", "sun")] {
+            for at in m.find(tile) { let _ = m.set(at, under) }
+        } }
+        scenes.push(move scene)
+        rooms.push(move room)
+    }
+    let best: Vec<u64> = [(assets.kept.number("pushes ${i + 1}") ?? 0.0).to_u64() for i in 0..LEVELS.len()]
+    let room = rooms[0].clone()
+    let g = Bloom {
+        scenes: move scenes, rooms: move rooms, room: move room, screens: assets.screens("title.screen")?
+        pots: assets.sprite("pots.sprite")?, gardener: assets.sprite("gardener.sprite")?, petal: assets.sprite("petal.sprite")?
+        outside: [assets.texture("shed_outside.png", wrap: .Repeat)?, assets.texture("glasshouse_outside.png", wrap: .Repeat)?, assets.texture("night_garden_outside.png", wrap: .Repeat)?]
+        iris: assets.shader("iris")?
+        sounds: Sounds {
+            step: assets.sound("step.sound")?, push: assets.sound("push.sound")?, blocked: assets.sound("blocked.sound")?, bloom: assets.sound("bloom.sound")?
+            wilt: assets.sound("wilt.sound")?, back: assets.sound("back.sound")?, done: assets.sound("done.sound")?
+            day: assets.song("day.song")?, night: assets.song("night.song")?
+        }
+        steps: pulse.Steps.new(0.2, STEP), undoing: pulse.Repeat.new(0.3, 0.09), coming: [], moving: .None, since: [], petals: Petals {}
+        state: State { best: move best }
+    }
+    g.screens.need(["progress", "level", "pushes", "fewest", "hint", "undo", "verdict", "words", "next", "flower"])?
+    for i in 0..LEVELS.len() { g.screens.need([button_of(i)])? }
+    g.settle()
+    g.mark_levels()
+    g.write_down()
+    g
+}
+
+/// As levels.screen calls it, and says it.
+fn button_of(i: u64) -> str { "level ${i + 1}" }
+
+pub fn Bloom.save(g: Bloom) -> str { std.json.encode(State { screens: g.screens.state(), path: g.room.path.clone(), ..g.state.clone() }) }
+pub fn Bloom.load(mut g: Bloom, text: str) fails { std.json.Bad } {
+    g.state = std.json.decode<State>(text)?
+    while g.state.best.len() < LEVELS.len() { g.state.best.push(0) }
+    g.state.level = std.num.min(g.state.level, LEVELS.len() - 1)
+    g.room = g.rooms[g.state.level].clone()
+    g.room.replay(g.state.path)
+    if !g.room.is_done() { g.state.ended = .None }
+    g.settle()
+    g.mark_levels()
+    g.screens.restore(g.state.screens)
+    g.write_down()
+}
+
+/// Nothing is under way, and all flowers have been as they are for a while.
+fn Bloom.settle(mut g: Bloom) {
+    g.coming.clear()
+    g.moving = .None
+    g.since = [-10.0 for _ in g.room.pots]
+}
+
+fn Bloom.solved(g: Bloom) -> u64 {
+    let n = 0u64
+    for b in g.state.best { if b > 0 { n += 1 } }
+    n
+}
+fn Bloom.is_golden(g: Bloom, i: u64) -> bool { g.state.best[i] > 0 && g.state.best[i] <= fewest(i) }
+fn Bloom.is_open(g: Bloom, i: u64) -> bool { g.state.best[i] > 0 || i < g.solved() + OPEN_AHEAD }
+
+/// Begins a level.
+fn Bloom.begin(mut g: Bloom, i: u64) {
+    g.state.level = i
+    g.state.before = ""
+    g.room = g.rooms[i].clone()
+    g.settle()
+    g.petals = Petals {}
+    g.state.ended = .None
+    g.state.showing = .None
+    g.state.began = g.state.time
+}
+
+/// The same level again.
+fn Bloom.again(mut g: Bloom) {
+    if g.room.path != "" { g.state.before = g.room.path.clone() }
+    g.room = g.rooms[g.state.level].clone()
+    g.settle()
+    g.state.ended = .None
+    g.state.showing = .None
+}
+
+pub fn Bloom.update(mut g: Bloom, mut w: pulse.Window, dt: f32) {
+    g.screens.update(mut w)
+    for i in 0..LEVELS.len() { if g.screens.said(button_of(i)) { g.begin(i) } }
+    if g.screens.said("next") { g.begin(std.num.min(g.state.level + 1, LEVELS.len() - 1)) }
+    if g.screens.said("again") {
+        g.again()
+        w.sounds.play(g.sounds.back)
+    }
+    if g.screens.said("show") {
+        g.again()
+        g.state.showing = .Some(0)
+    }
+    if g.screens.is_playing() { g.play(mut w, dt) }
+    // Only a pause stops the flowers.
+    if g.screens.top() != "pause" && g.screens.top() != "settings" {
+        g.state.time += dt.to_f64()
+        g.petals.update(dt)
+    }
+    g.write_down()
+    let at_night = g.screens.is_open("play") && g.state.level / IN_A_PLACE == 2
+    w.sounds.music(if at_night { g.sounds.night } else { g.sounds.day })
+}
+
+fn Bloom.play(mut g: Bloom, mut w: pulse.Window, dt: f32) {
+    let steps = g.steps.update(w, dt)
+    let undo = g.undoing.update(w.keys.any_held([.Z, .U, .Backspace]) || w.pads.is_held(.West), dt) || g.screens.said("undo")
+    let clicked = g.clicked(w)
+    if g.state.ended is .Some(at) {
+        g.petals.fall(g.petal_area(), dt)
+        if g.state.time - at >= ADMIRE { g.screens.go("done") }
+        g.pass(mut w, dt)
+        return
+    }
+    if g.state.showing is .Some(_) {
+        // Whoever presses something has seen enough, and may go on from there.
+        if steps.is_empty() && !undo && clicked is .None {
+            g.show(mut w, dt)
+            return
+        }
+        g.state.showing = .None
+        g.coming.clear()
+    }
+    if undo {
+        g.coming.clear()
+        g.undo(mut w)
+    }
+    if !steps.is_empty() {
+        // On the way to somewhere, a key is a change of mind.
+        if g.coming.len() > 2 { g.coming.clear() }
+        for way in steps { if g.coming.len() < 2 { g.coming.push(way) } }
+    }
+    if clicked is .Some(to) {
+        g.coming.clear()
+        if g.room.pot_at(to) is .Some(_) {
+            // A pot beside the gardener is pushed.
+            for way in WAYS { if g.room.gardener.next(way) == to { g.coming.push(way) } }
+        } else if g.room.way_to(to) is .Some(way) { g.coming = way.clone() }
+    }
+    g.pass(mut w, dt)
+}
+
+/// The place that was clicked or tapped, if it was no button.
+fn Bloom.clicked(g: Bloom, w: pulse.Window) -> Option<Place> {
+    let at: Option<pulse.Vec2> = .None
+    if !w.mouse.is_touch() && w.mouse.pressed(.Left) { at = .Some(w.mouse.position()) }
+    for f in w.touches.all() { if f.is_tap() { at = .Some(f.at) } }
+    let p = at?
+    if g.screens.covers(p) { return .None }
+    let back = g.camera(w.bounds(), w.scale()).try_inverse()?
+    let q = back.transform_point(p)
+    .Some(Place { x: std.f32.floor(q.x / TILE).to_i32(), y: std.f32.floor(q.y / TILE).to_i32() })
+}
+
+/// Goes on with the step that is under way, and begins the next ones.
+fn Bloom.pass(mut g: Bloom, mut w: pulse.Window, dt: f32) {
+    let time = dt
+    loop {
+        if g.moving is .Some(m) {
+            if m.left > time {
+                g.moving = .Some(Move { left: m.left - time, ..m })
+                return
+            }
+            // What is left of this update goes to the next step, so that walking is even.
+            time -= m.left
+            g.moving = .None
+        }
+        if g.coming.is_empty() || g.state.ended is .Some(_) { return }
+        let .Ok(way) = try g.coming.remove(0) else { return }
+        if !g.step(mut w, way, STEP) { g.coming.clear() }
+    }
+}
+
+/// False if something is in the way.
+fn Bloom.step(mut g: Bloom, mut w: pulse.Window, way: pulse.Way, span: f32) -> bool {
+    let was_sunny: Vec<bool> = [g.room.is_sunny(p.at) for p in g.room.pots]
+    let what = g.room.walk(way)
+    match what {
+        .Blocked => {
+            g.moving = .Some(Move { way, kind: .Bump, pot: .None, left: BUMP, span: BUMP })
+            w.sounds.play(g.sounds.blocked)
+            return false
+        }
+        .Walked => {
+            g.moving = .Some(Move { way, kind: .Step, pot: .None, left: span, span })
+            w.sounds.play(g.sounds.step)
+        }
+        .Pushed { pot: i } => {
+            g.moving = .Some(Move { way, kind: .Step, pot: .Some(i), left: span, span })
+            w.sounds.play(g.sounds.push)
+            let at = g.room.pots[i].at
+            let sunny = g.room.is_sunny(at)
+            if sunny != was_sunny[i] { g.since[i] = g.state.time + span.to_f64() }
+            if sunny && !was_sunny[i] {
+                // Each one higher than the one before.
+                w.sounds.play(g.sounds.bloom, pitch: SCALE[std.num.min(g.room.blooming(), 5) - 1])
+                g.petals.burst(middle_of(at), g.kind_of(i))
+            }
+            if !sunny && !g.room.has_hope(at) { w.sounds.play(g.sounds.wilt) }
+        }
+    }
+    g.state.before = ""
+    if g.room.is_done() { g.win(mut w) }
+    true
+}
+
+/// Semitones.
+const SCALE: [f32; 5] = [0.0, 4.0, 7.0, 12.0, 16.0]
+
+fn Bloom.win(mut g: Bloom, mut w: pulse.Window) {
+    g.state.ended = .Some(g.state.time)
+    w.sounds.play(g.sounds.done)
+    // Watching it is not solving it.
+    if g.state.showing is .Some(_) { return }
+    let (i, pushes) = (g.state.level, g.room.pushes)
+    if g.state.best[i] == 0 || pushes < g.state.best[i] {
+        g.state.best[i] = pushes
+        w.kept.set_number("pushes ${i + 1}", pushes.to_f64())
+    }
+    g.mark_levels()
+}
+
+fn Bloom.undo(mut g: Bloom, mut w: pulse.Window) {
+    let was_sunny: Vec<bool> = [g.room.is_sunny(p.at) for p in g.room.pots]
+    if g.room.take_back() is .Some((way, pot)) {
+        g.moving = .Some(Move { way, kind: .Back, pot, left: STEP_BACK, span: STEP_BACK })
+        if pot is .Some(i) { if g.room.is_sunny(g.room.pots[i].at) != was_sunny[i] { g.since[i] = g.state.time } }
+        w.sounds.play(g.sounds.back)
+    } else if g.state.before != "" {
+        g.room.replay(std.mem.take(mut g.state.before))
+        g.settle()
+        w.sounds.play(g.sounds.back)
+    }
+}
+
+/// Goes on with showing how it is done.
+fn Bloom.show(mut g: Bloom, mut w: pulse.Window, dt: f32) {
+    if g.state.showing is .Some(n) && g.moving is .None {
+        let solution = std.bytes.of_str(LEVELS[g.state.level].solution)
+        if n < solution.len() {
+            g.state.showing = .Some(n + 1)
+            if way_of(solution[n]) is .Some(way) { let _ = g.step(mut w, way, SHOWN_STEP) }
+        }
+    }
+    g.pass(mut w, dt)
+}
+
+/// Puts on the buttons of levels.screen what has become of each level.
+fn Bloom.mark_levels(mut g: Bloom) {
+    let following: Option<u64> = .None
+    for i in 0..LEVELS.len() { if g.state.best[i] == 0 && following is .None { following = .Some(i) } }
+    let golden = 0u64
+    for i in 0..LEVELS.len() {
+        let (is_open, is_golden, is_solved) = (g.is_open(i), g.is_golden(i), g.state.best[i] > 0)
+        if is_golden { golden += 1 }
+        let first = following == .Some(i) || (following is .None && i == 0)
+        g.screens.edit(button_of(i)) { mut b => {
+            b.off = !is_open
+            b.first = first
+            b.text = if is_open { "${i + 1}" } else { "" }
+            b.play = if !is_open { "shut" } else if is_golden { "best" } else if is_solved { "bloom" } else { "bud" }
+        } }
+    }
+    let solved = g.solved()
+    g.screens.set_text("progress", if solved == 0 { "" } else if golden == 0 { "$solved of ${LEVELS.len()} in bloom" } else { "$solved of ${LEVELS.len()} in bloom, $golden golden" })
+}
+
+/// Puts the numbers on the screens.
+fn Bloom.write_down(mut g: Bloom) {
+    let i = g.state.level
+    let (pushes, least, best) = (g.room.pushes, fewest(i), g.state.best[i])
+    g.screens.set_text("level", if g.room.missing != "" { g.room.missing.clone() } else { "${i + 1}  ${LEVELS[i].name}" })
+    g.screens.set_text("pushes", if pushes == 1 { "1 push" } else { "$pushes pushes" })
+    g.screens.set_text("fewest", if best > 0 { "best $best" } else { "" })
+    let shows = g.state.showing is .Some(_)
+    g.screens.edit("hint") { mut t => t.text = if shows { "This is how. Any key takes over." } else { hint_for(i, t.only) } }
+    g.screens.edit("touch hint") { mut t => t.text = if shows { "This is how. A tap takes over." } else { hint_for(i, t.only) } }
+    g.screens.edit("pad hint") { mut t => t.text = if shows { "This is how. Any step takes over." } else { hint_for(i, t.only) } }
+    let golden = pushes <= least
+    g.screens.set_text("verdict", if shows { "That is how" } else if golden { "Golden!" } else { "In bloom!" })
+    g.screens.set_text("words", if shows { "Now you." } else if golden { "${count(pushes)}. Nobody needs fewer." } else { "${count(pushes)}. It can be done in $least." })
+    g.screens.edit("flower") { mut p => p.play = if shows { "bud" } else if golden { "best" } else { "bloom" } }
+    let more = i + 1 < LEVELS.len() && !shows
+    g.screens.edit("next") { mut b => b.hidden = !more }
+}
+
+fn count(pushes: u64) -> str { if pushes == 1 { "One push" } else { "$pushes pushes" } }
+
+/// What to know in the first levels, for who plays with `controls`.
+fn hint_for(i: u64, controls: str) -> str {
+    match (i, controls) {
+        (0, "touch") => "Swipe to walk, and push the pot into the sun"
+        (0, "pad") => "Walk with the stick, and push the pot into the sun"
+        (0, _) => "Walk with the arrow keys, and push the pot into the sun"
+        (1, _) => "You can push one pot at a time, and never pull"
+        (2, "touch") => "The arrow takes a step back, as often as you like"
+        (2, "pad") => "The left button takes a step back, and the top one begins again"
+        (2, _) => "Z takes a step back, and R begins again"
+        (3, _) => "A flower wilts where its pot can never reach the sun"
+        _ => ""
+    }
+}

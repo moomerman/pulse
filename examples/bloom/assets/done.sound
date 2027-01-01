@@ -1,0 +1,13 @@
+{
+  "effect": {
+    "tone": "triangle",
+    "note": 79,
+    "jump": 5,
+    "jump_at": 0.12,
+    "hold": 0.15,
+    "fall": 1.1,
+    "wobble": 0.1,
+    "wobble_speed": 6
+  },
+  "volume": 0.4
+}

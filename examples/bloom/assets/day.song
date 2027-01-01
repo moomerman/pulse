@@ -1,0 +1,28 @@
+{
+    "tempo": 84,
+    "beat": 4,
+    "volume": 0.3,
+    "instruments": [
+        {"name": "pluck", "effect": {"tone": "triangle", "hold": 0.02, "fall": 0.7, "high_cut": 3200}, "volume": 0.7},
+        {"name": "bass", "effect": {"tone": "sine", "rise": 0.01, "hold": 0.1, "fall": 0.9}, "volume": 0.9},
+        {"name": "reed", "effect": {"tone": "triangle", "rise": 0.12, "fall": 0.4, "wobble": 0.1, "wobble_speed": 4.5, "high_cut": 1800}, "volume": 0.35, "sustain": true}
+    ],
+    "tracks": [{ "instrument": "pluck" }, { "instrument": "bass" }, { "instrument": "reed" }],
+    "patterns": [
+        { "name": "A", "steps": 32, "tracks": [
+            "C5 . E5/70 . | G5 . . E5/60 | D5 . . . | G4/70 . A4 . | C5 . E5/70 . | A5 . . G5/70 | E5 . . . | . . . .",
+            "C3 . . . | G3/60 . . . | B2 . . . | G3/60 . . . | A2 . . . | E3/60 . . . | F2 . . . | C3/60 . . ."
+        ] },
+        { "name": "B", "steps": 32, "tracks": [
+            "F5 . . E5/70 | C5 . D5/70 . | E5 . . . | . . G4/60 . | A4 . C5/70 . | D5 . . E5/70 | G5 . . . | D5/70 . . .",
+            "F2 . . . | C3/60 . . . | C3 . . . | G3/60 . . . | D3 . . . | A3/60 . . . | G2 . . . | D3/60 . . .",
+            "A4 . . . | . . . . | G4 . . . | . . . . | F4 . . . | . . . . | B4 . . . | . . - ."
+        ] },
+        { "name": "C", "steps": 32, "tracks": [
+            "E5 . . G5/70 | C6 . . . | B5/80 . A5 . | G5 . . . | F5 . A5/70 . | G5 . E5/70 . | C5 . . . | . . . .",
+            "C3 . . . | E3/60 . . . | G2 . . . | D3/60 . . . | F2 . . . | G2/70 . . . | C3 . . . | G3/60 . . .",
+            "G4 . . . | . . . . | D4 . . . | . . . . | A4 . . . | B4 . . . | C5 . . . | - . . ."
+        ] }
+    ],
+    "order": ["A", "B", "A", "C"]
+}

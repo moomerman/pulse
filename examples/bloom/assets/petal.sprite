@@ -1,0 +1,6 @@
+{
+    "image": "petal.png",
+    "width": 4,
+    "height": 4,
+    "animations": [{ "name": "turns", "frames": [0, 1, 2, 1], "fps": 6 }]
+}
