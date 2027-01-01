@@ -100,7 +100,7 @@ priv fn read_setting(line: str) -> ShaderSetting fails { BadSetting } {
         for start in ["colour = ", "color = "] {
             if !comment.starts_with(start) { continue }
             let (value, note) = value_and_note(comment[start.len()..comment.len()])
-            if tint_of(value) is .Some(color) { return ShaderSetting { name, kind: .Color { start: color }, note } }
+            if Color.parse(value) is .Some(color) { return ShaderSetting { name, kind: .Color { start: color }, note } }
         }
         fail BadSetting { why: "the comment after \"$name\" should give a colour to start with: // colour = #ff8000" }
     }

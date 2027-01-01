@@ -1,0 +1,9 @@
+{
+    "image": "loom.png",
+    "width": 22,
+    "height": 26,
+    "hold": { "x": 11, "y": 17 },
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

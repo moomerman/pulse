@@ -84,6 +84,28 @@ pub fn text_bounds(text: str, at: Vec2, size: f32, options: TextOptions = .{}) -
     }
 }
 
+/// The same text with a `\n` wherever a line would be wider than `width`, at a space. A word that is too long on its own stays whole.
+///
+///     c.text(pulse.wrap_text(note, 300.0, 18.0), .{ x: 20.0, y: 20.0 }, 18.0, pulse.Color.WHITE)
+pub fn wrap_text(text: str, width: f32, size: f32, options: TextOptions = .{}) -> str {
+    let out = ""
+    let first = true
+    for line in std.text.split_views(text, "\n") {
+        if !first { out.push("\n") }
+        first = false
+        let now = ""
+        for word in std.text.split(line.to_owned(), " ") {
+            let longer = if now == "" { word.clone() } else { "$now $word" }
+            if now != "" && line_width(longer, size, options) > width {
+                out.push("$now\n")
+                now = word.clone()
+            } else { now = move longer }
+        }
+        out.push(now)
+    }
+    out
+}
+
 priv fn ascent(size: f32, o: TextOptions) -> f32 { size * (if o.font is .Some(f) { f.cap_height } else { GLYPH_ASCENT.to_f32() / DOTS_PER_SIZE }) }
 priv fn descent(size: f32, o: TextOptions) -> f32 { size * (if o.font is .Some(f) { f.descent } else { GLYPH_DESCENT.to_f32() / DOTS_PER_SIZE }) }
 

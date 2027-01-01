@@ -1,0 +1,14 @@
+{
+    "on_top": true,
+    "goes_on": true,
+    "area": { "x": 640, "y": 480 },
+    "grow": 1.5,
+    "keys": [{ "keys": ["j"], "back": true }],
+    "things": [
+        { "kind": "panel", "w": 520, "h": 450 },
+        { "kind": "text", "name": "jobs title", "text": "", "hold": "middle", "at": { "x": 0, "y": -196 }, "size": 30 },
+        { "kind": "text", "text": "A press changes how early in the day it comes.", "hold": "middle", "at": { "x": 0, "y": -164 }, "size": 17 },
+        { "kind": "list", "name": "jobs list", "w": 480, "h": 306, "at": { "x": 0, "y": 8 }, "row": 51, "size": 21, "first": true },
+        { "kind": "button", "name": "close jobs", "text": "Done", "hold": "middle", "at": { "x": 0, "y": 192 }, "w": 180, "h": 42, "size": 22, "back": true }
+    ]
+}

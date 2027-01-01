@@ -1,0 +1,4 @@
+{
+  "effect": { "tone": "noise", "rise": 0.1, "hold": 0.5, "fall": 0.7, "high_cut": 220, "wobble": 3, "wobble_speed": 9 },
+  "volume": 0.8
+}

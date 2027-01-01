@@ -52,9 +52,9 @@ pub fn AssetBundle.open_in(folder: str, assets: [Asset]) -> AssetBundle needs { 
     b
 }
 
-/// Adds the files that a `.scene`, `.sprite`, `.sound`, `.song`, `.screen`, `.look` or `.particles` file names to those that a game needs, so that its list has only the first.
+/// Adds the files that a `.scene`, `.sprite`, `.sound`, `.song`, `.screen`, `.look`, `.particles` or `.table` file names to those that a game needs, so that its list has only the first.
 priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8]) {
-    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song") || name.ends_with(".screen") || name.ends_with(".look") || name.ends_with(".particles")) { return }
+    if !(name.ends_with(".scene") || name.ends_with(".sprite") || name.ends_with(".sound") || name.ends_with(".song") || name.ends_with(".screen") || name.ends_with(".look") || name.ends_with(".particles") || name.ends_with(".table")) { return }
     let folder = std.path.parent_in(.Posix, name) ?? ""
     for file in named_files(bytes) {
         let path = if folder == "" { file.clone() } else { "$folder/$file" }
@@ -62,7 +62,7 @@ priv fn want_named(mut wanted: Vec<str>, b: AssetBundle, name: str, bytes: [u8])
     }
 }
 
-/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `choose_sound`, `press_sound`, `scene` and `font` in JSON text, of `use` and `look` if those are files, and the screens that `open` names. Without `std.json`, which would make every game's
+/// The values of the keys `sprite`, `tiles`, `image`, `file`, `sound`, `choose_sound`, `press_sound`, `scene` and `font` in JSON text, of `use`, `look` and `of` if those are files, and the screens that `open` names. Without `std.json`, which would make every game's
 /// module for a browser 120 KB larger. What is no JSON is found out later.
 priv fn named_files(bytes: [u8]) -> Vec<str> {
     let out: Vec<str> = []
@@ -89,7 +89,7 @@ priv fn named_files(bytes: [u8]) -> Vec<str> {
             out.push(if is_screen { "$text.screen" } else { text.clone() })
         }
         is_screen = text == "open"
-        ending = if text == "use" { ".wgsl" } else if text == "look" { ".look" } else { "" }
+        ending = if text == "use" { ".wgsl" } else if text == "look" { ".look" } else if text == "of" { ".table" } else { "" }
         is_file = !is_file && (is_screen || ending != "" || std.slice.any(["sprite", "tiles", "image", "file", "sound", "choose_sound", "press_sound", "scene", "font"]) { key => key == text })
     }
     out

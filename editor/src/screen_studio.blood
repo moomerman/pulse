@@ -249,6 +249,11 @@ fn Editor.screen_code(e: Editor) -> Vec<str> {
         if t.name != "" {
             if t.kind == .Text { out.push("g.screens.set_text(\"${t.name}\", \"${"$"}{g.apples}\")") }
             if t.kind == .Bar { out.push("g.screens.set_value(\"${t.name}\", 0.5)") }
+            if t.kind == .List {
+                out.push("g.screens.set_rows(\"${t.name}\", [pulse.ListRow { name: h.name.clone(), text: h.name.clone() } for h in g.huts])")
+                out.push("if g.screens.picked(\"${t.name}\") is .Some(name) {")
+                out.push("}")
+            }
             if t.kind == .Button { out.push("g.screens.edit(\"${t.name}\") { mut it => it.off = true }") }
         }
         return out

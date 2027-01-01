@@ -96,7 +96,7 @@ priv fn screen_picture(e: Editor, d: ScreenDoc, size: ui.Size, mut v: ui.View<Ms
     }
 }
 
-const SCREEN_KINDS: [pulse.ScreenThing.Kind; 6] = [.Text, .Button, .Slider, .Switch, .Bar, .Panel]
+const SCREEN_KINDS: [pulse.ScreenThing.Kind; 7] = [.Text, .Button, .Slider, .Switch, .Bar, .List, .Panel]
 
 /// Below the picture: where the chosen thing is, and what can be put on the screen.
 priv fn screen_strip(e: Editor, d: ScreenDoc, width: f32, mut v: ui.View<Msg>) {
@@ -425,7 +425,9 @@ priv fn part_settings(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: 
     }
     field_row(mut v, e, "at", "Place", [("X", .X), ("Y", .Y)])
     if !(kind is .Text | .Picture) { field_row(mut v, e, "area", "Size", [("Wide", .W), ("High", .H)]) }
-    if kind is .Text | .Button { field_row(mut v, e, "size", "Letters", [("28", .Size)]) }
+    if kind == .Text { field_row(mut v, e, "area", "Lines", [("0 is as wide as it gets", .W)]) }
+    if kind == .List { field_row(mut v, e, "row", "Each row", [("48", .Row)]) }
+    if kind is .Text | .Button | .List { field_row(mut v, e, "size", "Letters", [("28", .Size)]) }
     if kind == .Text {
         choices(mut v, "align", "Goes", ["", "left", "center", "right"], ["by itself", "from left", "centred", "to right"], d.field(.Align), .Align)
         v.row("outline", ui.Box { gap: 12.0, align: .Center }) { mut v =>
@@ -433,13 +435,13 @@ priv fn part_settings(e: Editor, d: ScreenDoc, thing: pulse.ScreenThing, mut v: 
             screen_check(mut v, d, "outline", "Dark, to read it over a picture", .Outline)
         }
     }
-    if !(kind is .Slider | .Switch) { color_row(mut v, e, "color", if kind == .Picture { "Tint" } else { "Colour" }, "as in the look", .Color) }
+    if !(kind is .Slider | .Switch | .List) { color_row(mut v, e, "color", if kind == .Picture { "Tint" } else { "Colour" }, "as in the look", .Color) }
     if kind == .Bar { color_row(mut v, e, "color to", "to", "the same", .ColorTo) }
     if kind is .Picture | .Button | .Slider | .Bar { sprite_part(e, d, thing, mut v) }
     ui.kit.divider_h(mut v, "h4", .Dark)
     choices(mut v, "only", "Only", ONLY, ["everywhere", "touch", "keyboard", "gamepad", "desktop", "browser"], thing.only, .Only)
     v.col("flags", ui.Box { gap: 7.0 }) { mut v =>
-        if kind is .Button | .Slider | .Switch {
+        if kind is .Button | .Slider | .Switch | .List {
             screen_check(mut v, d, "first", "Chosen when the screen opens", .First)
             screen_check(mut v, d, "off", "Cannot be chosen, until the game says so", .Off)
         }

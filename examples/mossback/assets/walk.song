@@ -1,0 +1,33 @@
+{
+    "tempo": 76,
+    "beat": 4,
+    "volume": 0.26,
+    "instruments": [
+        { "name": "reed", "effect": { "tone": "triangle", "rise": 0.05, "hold": 0.2, "fall": 0.5, "wobble": 0.15, "wobble_speed": 5 }, "volume": 0.6 },
+        { "name": "bell", "effect": { "tone": "sine", "fall": 1.2 }, "volume": 0.5 },
+        { "name": "bass", "effect": { "tone": "triangle", "rise": 0.02, "hold": 0.2, "fall": 0.7, "high_cut": 600 } },
+        { "name": "tread", "effect": { "tone": "sine", "note": 30, "slide": -6, "hold": 0.03, "fall": 0.25 }, "volume": 0.7, "drum": true }
+    ],
+    "tracks": [{ "instrument": "reed" }, { "instrument": "bell" }, { "instrument": "bass" }, { "instrument": "tread" }],
+    "patterns": [
+        { "name": "A", "steps": 32, "tracks": [
+            ". . . . | . . . . | . . . . | . . . . | . . . . | . . . . | . . . . | . . . .",
+            "D5 . A4 . | . . F4 . | G4 . . . | A4 . . . | D5 . A4 . | . . C5 . | G4 . . . | . . . .",
+            "D2 . . . | . . . . | A2 . . . | . . . . | D2 . . . | . . . . | G2 . . . | A2 . . .",
+            "tread . . . | . . . . | tread . . . | . . . . | tread . . . | . . . . | tread . . . | . . . ."
+        ] },
+        { "name": "B", "steps": 32, "tracks": [
+            "D4 . . . | F4 . G4 . | A4 . . . | . . . . | C5 . . A4 | G4 . . . | F4 . G4 . | D4 . . .",
+            ". . A4 . | . . . . | . . E5 . | . . C5 . | . . . . | . . D5 . | . . . . | . . A4 .",
+            "D2 . . . | . . . . | F2 . . . | . . . . | C2 . . . | . . . . | G2 . . . | A2 . . .",
+            "tread . . . | . . . . | tread . . . | . . . . | tread . . . | . . . . | tread . . . | . . . ."
+        ] },
+        { "name": "C", "steps": 32, "tracks": [
+            "A4 . . . | C5 . . D5 | . . A4 . | G4 . . . | F4 . . . | G4 . A4 . | E4 . . . | . . . .",
+            "F5 . . . | . . A4 . | D5 . . . | . . B4 . | C5 . . . | . . F4 . | . . E5 . | C#5 . . .",
+            "F2 . . . | . . . . | G2 . . . | . . . . | A#1 . . . | . . . . | A1 . . . | . . . .",
+            "tread . . . | . . . . | tread . . . | . . . . | tread . . . | . . . . | tread . . . | . . . ."
+        ] }
+    ],
+    "order": ["A", "B", "A", "C", "B", "A"]
+}

@@ -1,0 +1,22 @@
+{
+    "about": "The countries on the way.",
+    "fields": [
+        { "name": "sprite", "kind": "sprite" },
+        { "name": "color", "kind": "color", "note": "of the light" },
+        { "name": "cold", "kind": "number", "high": 3, "note": "what it takes of everybody's warmth" },
+        { "name": "growth", "kind": "number", "high": 3, "note": "how fast things grow" },
+        { "name": "barnacles", "kind": "number", "high": 10, "step": 0.5, "note": "new ones in a day" },
+        { "name": "chance", "kind": "number", "high": 3, "note": "how often it comes, against the others. Never for 0" },
+        { "name": "after", "kind": "number", "note": "after which part of the way" },
+        { "name": "weather", "kind": "choice", "choices": ["snow", "leaves", "dust", "fireflies", "pollen"], "note": "what is in the air" },
+        { "name": "about", "kind": "text" }
+    ],
+    "rows": [
+        { "name": "meadow", "sprite": "meadow.sprite", "color": "#ffffff", "cold": 0, "growth": 1, "barnacles": 1.5, "chance": 1.2, "weather": "pollen", "about": "mild, and everything grows" },
+        { "name": "forest", "sprite": "forest.sprite", "color": "#dcefe0", "cold": 0.3, "growth": 0.8, "barnacles": 2, "chance": 1, "weather": "leaves", "about": "cool, with things to catch on the way" },
+        { "name": "marsh", "sprite": "marsh.sprite", "color": "#d8e2d0", "cold": 0.4, "growth": 1.5, "barnacles": 4, "chance": 0.8, "after": 0.1, "weather": "fireflies", "about": "lush, and full of barnacles" },
+        { "name": "dunes", "sprite": "dunes.sprite", "color": "#fff0d2", "cold": 0, "growth": 0.25, "barnacles": 0.5, "chance": 1, "after": 0.2, "weather": "dust", "about": "warm, but next to nothing grows" },
+        { "name": "frost", "sprite": "frost.sprite", "color": "#d6e4ff", "cold": 1.3, "growth": 0, "barnacles": 0, "chance": 1.2, "after": 0.3, "weather": "snow", "about": "bitterly cold, and nothing grows" },
+        { "name": "sea", "sprite": "sea.sprite", "color": "#ffffff", "growth": 1, "chance": 0, "about": "the end of the way" }
+    ]
+}

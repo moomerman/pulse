@@ -49,8 +49,8 @@ enum ScreenGrip { All, Corner(u64) }
 struct Guide { down: bool, at: f32 }
 
 priv const FILE_KEYS: [str; 13] = ["scene", "view", "zoom", "shade", "on_top", "plays", "goes_on", "slides", "area", "grow", "look", "keys", "things"]
-priv const THING_KEYS: [str; 28] = [
-    "kind", "name", "hold", "at", "w", "h", "hidden", "only", "text", "size", "color", "outline", "align", "sprite", "play", "scale", "setting", "value", "low", "high", "step", "color_to"
+priv const THING_KEYS: [str; 29] = [
+    "kind", "name", "hold", "at", "w", "h", "row", "hidden", "only", "text", "size", "color", "outline", "align", "sprite", "play", "scale", "setting", "value", "low", "high", "step", "color_to"
     "open", "back", "quit", "say", "first", "off"
 ]
 
@@ -139,6 +139,7 @@ priv fn part_text(p: ScreenPart) -> str {
     if t.at != usual.at { fields.push("\"at\": ${pair(t.at)}") }
     if t.w != usual.w { fields.push("\"w\": ${short(t.w)}") }
     if t.h != usual.h { fields.push("\"h\": ${short(t.h)}") }
+    if t.row != usual.row { fields.push("\"row\": ${short(t.row)}") }
     if t.align is .Some(a) { fields.push("\"align\": ${std.json.encode(a)}") }
     if t.size != usual.size { fields.push("\"size\": ${short(t.size)}") }
     if t.outline { fields.push("\"outline\": true") }
@@ -157,7 +158,7 @@ priv fn part_text(p: ScreenPart) -> str {
 }
 
 fn kind_word(k: pulse.ScreenThing.Kind) -> str {
-    match k { .Text => "Text", .Button => "Button", .Slider => "Slider", .Switch => "Switch", .Picture => "Picture", .Panel => "Panel", .Bar => "Bar" }
+    match k { .Text => "Text", .Button => "Button", .Slider => "Slider", .Switch => "Switch", .Picture => "Picture", .Panel => "Panel", .Bar => "Bar", .List => "List" }
 }
 
 /// Its name, or what it says, or its sprite, or its kind.
@@ -405,17 +406,17 @@ fn ScreenDoc.reload(mut d: ScreenDoc, move newer: ScreenDoc) {
 /// A setting that is typed in, or one of several words. Of the chosen thing, or of the screen.
 @derive(Copy, Eq, Show)
 enum ScreenField {
-    Name, Text, X, Y, W, H, Size, Color, ColorTo, Scale, Setting, Value, Low, High, Step, Say, Open, Only, Sprite, Play, Align
+    Name, Text, X, Y, W, H, Row, Size, Color, ColorTo, Scale, Setting, Value, Low, High, Step, Say, Open, Only, Sprite, Play, Align
     Scene, ViewX, ViewY, Zoom, Shade, AreaW, AreaH, Grow, Look
 }
-const SCREEN_FIELDS: [ScreenField; 30] = [
-    .Name, .Text, .X, .Y, .W, .H, .Size, .Color, .ColorTo, .Scale, .Setting, .Value, .Low, .High, .Step, .Say, .Open, .Only, .Sprite, .Play, .Align
+const SCREEN_FIELDS: [ScreenField; 31] = [
+    .Name, .Text, .X, .Y, .W, .H, .Row, .Size, .Color, .ColorTo, .Scale, .Setting, .Value, .Low, .High, .Step, .Say, .Open, .Only, .Sprite, .Play, .Align
     .Scene, .ViewX, .ViewY, .Zoom, .Shade, .AreaW, .AreaH, .Grow, .Look
 ]
 
 /// What a script calls them, in the same order.
-const SCREEN_WORDS: [str; 30] = [
-    "name", "text", "x", "y", "w", "h", "size", "color", "color-to", "scale", "setting", "value", "low", "high", "step", "say", "open", "only", "sprite", "play", "align"
+const SCREEN_WORDS: [str; 31] = [
+    "name", "text", "x", "y", "w", "h", "row", "size", "color", "color-to", "scale", "setting", "value", "low", "high", "step", "say", "open", "only", "sprite", "play", "align"
     "scene", "view-x", "view-y", "zoom", "shade", "area-w", "area-h", "grow", "look"
 ]
 
@@ -450,7 +451,7 @@ fn ScreenDoc.field(d: ScreenDoc, f: ScreenField) -> str {
         .Name => t.name.clone()
         // It is one line where it is typed.
         .Text => t.text.replace("\n", "\\n")
-        .X => short(t.at.x), .Y => short(t.at.y), .W => short(t.w), .H => short(t.h)
+        .X => short(t.at.x), .Y => short(t.at.y), .W => short(t.w), .H => short(t.h), .Row => short(t.row)
         .Size => short(t.size), .Scale => short(t.scale)
         .Color => t.color.clone(), .ColorTo => t.color_to.clone()
         .Setting => t.setting.clone()
@@ -586,6 +587,7 @@ priv fn new_thing(kind: pulse.ScreenThing.Kind) -> pulse.ScreenThing {
         .Switch => { t.name = "switch"; t.setting = "full screen"; t.w = 56.0; t.h = 26.0 }
         .Panel => { t.w = 300.0; t.h = 200.0 }
         .Bar => { t.name = "bar"; t.value = 0.5; t.w = 170.0; t.h = 10.0 }
+        .List => { t.name = "list"; t.w = 300.0; t.h = 220.0; t.size = 24.0 }
         .Picture => {}
     }
     t
@@ -706,6 +708,7 @@ priv fn set_field(mut t: pulse.ScreenThing, f: ScreenField, text: str) -> str {
         .Y => { t.at.y = x }
         .W => { t.w = x }
         .H => { t.h = x }
+        .Row => { t.row = x }
         .Size => { t.size = x }
         .Scale => { t.scale = x }
         .Value => { t.value = x }
@@ -714,7 +717,7 @@ priv fn set_field(mut t: pulse.ScreenThing, f: ScreenField, text: str) -> str {
         .Step => { t.step = x }
         _ => {}
     }
-    if f is .W | .H | .Size | .Scale | .Step && x <= 0.0 { return "It should be more than 0." }
+    if f is .W | .H | .Row | .Size | .Scale | .Step && x <= 0.0 && !(f == .W && t.kind == .Text && x == 0.0) { return "It should be more than 0." }
     if t.kind is .Slider | .Bar && !(t.low < t.high) { return "The least should be less than the most." }
     ""
 }

@@ -92,7 +92,7 @@ priv fn draw_thing(mut c: Canvas, s: Screens, p: Placement, area: Rect, width: f
         .Text => {
             let (x, y) = corner_of(t.hold)
             let at = Vec2 { x: width * x + t.at.x, y: height * y + t.at.y }
-            write(mut c, t.text, at, t.size, p.color ?? (if t.outline { l.light } else { l.ink }), if t.outline { .Some(l.outline) } else { .None }, text_options(t, s.font))
+            write(mut c, text_of(t, s.font), at, t.size, p.color ?? (if t.outline { l.light } else { l.ink }), if t.outline { .Some(l.outline) } else { .None }, text_options(t, s.font))
         }
         .Button => {
             // One that is held goes down on its shade.
@@ -171,6 +171,43 @@ priv fn draw_thing(mut c: Canvas, s: Screens, p: Placement, area: Rect, width: f
             }
             if p.sprite is .Some(sprite) { knob(mut c, sprite, t.play, t.scale, .{ x: area.x + area.w * part, y: area.y + area.h / 2.0 }, s.time) }
         }
+        .List => draw_list(mut c, s, p, area, state, chosen)
+    }
+}
+
+priv fn draw_list(mut c: Canvas, s: Screens, p: Placement, area: Rect, state: ThingState, chosen: bool) {
+    let t = p.thing
+    let l = s.paints
+    let beside = TextOptions { vertical: .Middle, font: if s.font is .Some(f) { .Some(f) } else { .None } }
+    let rows = p.list.rows
+    let first = (p.list.scroll / t.row).to_u64()
+    // The texts are below each other, however wide the pictures are. And where a note needs the whole width, the values of all rows go up to the texts.
+    let pictures = 0.0f32
+    for r in rows { if r.sprite is .Some(sprite) { pictures = std.f32.max(pictures, sprite.width.to_f32() * r.scale + 8.0) } }
+    let up = false
+    for r in rows { if r.note != "" && r.value != "" { up = up || text_bounds(r.note, Vec2.ZERO, t.size * 0.68, beside).w + text_bounds(r.value, Vec2.ZERO, t.size, beside).w + pictures + 34.0 > area.w } }
+    c.clip(area) { mut c => for n in first..std.num.min(first + (t.h / t.row).to_u64() + 2, rows.len()) {
+        let r = rows[n]
+        let all = Rect { x: area.x, y: area.y + n.to_f32() * t.row - p.list.scroll, w: area.w, h: t.row }
+        let lit = chosen && n == p.list.chosen && !r.off
+        let held = state == .Pressed && n == p.list.chosen && !r.off
+        if lit || held { round_rect(mut c, all.inset(1.0), l.round, if held { l.chosen_shade } else { l.chosen }) } else if n % 2 == 1 { round_rect(mut c, all.inset(1.0), l.round, l.paper_shade.with_alpha(0.35)) }
+        let ink = if lit || held { l.chosen_ink } else if r.off { Color.mix(l.ink, l.paper, 0.55) } else { l.ink }
+        let left = all.x + 10.0
+        let middle = all.y + all.h / 2.0
+        if r.sprite is .Some(sprite) {
+            picture_at(mut c, sprite, r.play, r.scale, .{ x: left + (pictures - 8.0) / 2.0, y: middle }, s.time, Color.WHITE.with_alpha(if r.off { 0.5 } else { 1.0 }))
+        }
+        left += pictures
+        let high = middle - t.size * 0.42
+        c.text(r.text, .{ x: left, y: if r.note == "" { middle } else { high } }, t.size, ink, beside)
+        if r.note != "" { c.text(r.note, .{ x: left, y: middle + t.size * 0.48 }, t.size * 0.68, Color.mix(ink, if lit || held { l.chosen } else { l.paper }, 0.25), beside) }
+        if r.value != "" { c.text(r.value, .{ x: all.x + all.w - 12.0, y: if up { high } else { middle } }, t.size, ink, .{ align: .Right, ..beside }) }
+    } }
+    let most = most_scroll(p)
+    if most > 0.0 {
+        let high = std.f32.max(t.h * t.h / (t.h + most), 24.0)
+        round_rect(mut c, .{ x: area.x + area.w - 5.0, y: area.y + (t.h - high) * p.list.scroll / most, w: 4.0, h: high }, 2.0, l.ink.with_alpha(0.45))
     }
 }
 

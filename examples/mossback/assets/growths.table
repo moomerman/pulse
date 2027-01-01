@@ -1,0 +1,22 @@
+{
+    "about": "What grows on the back, or settles there. Where they are is the map \"growths\" in back.scene.",
+    "fields": [
+        { "name": "sprite", "kind": "sprite" },
+        { "name": "job", "kind": "one_of", "of": "jobs.table" },
+        { "name": "seconds", "kind": "number", "high": 20, "step": 0.5, "note": "of work" },
+        { "name": "gives", "kind": "one_of", "of": "items.table" },
+        { "name": "amount", "kind": "number", "high": 20, "step": 1 },
+        { "name": "regrows", "kind": "number", "high": 10, "step": 0.1, "note": "days until it can be taken again, or 0 for never" },
+        { "name": "solid", "kind": "switch" },
+        { "name": "asks", "kind": "switch", "note": "nobody touches it before the player has marked it" },
+        { "name": "cheers", "kind": "number", "note": "how much the creature likes it to be taken away" },
+        { "name": "itches", "kind": "number", "note": "how much it dislikes each of them in a day" },
+        { "name": "about", "kind": "text" }
+    ],
+    "rows": [
+        { "name": "tree", "sprite": "tree.sprite", "job": "chop", "seconds": 5, "gives": "wood", "amount": 5, "regrows": 4, "solid": true, "asks": true, "about": "Grows back from its stump in a few days." },
+        { "name": "rock", "sprite": "rock.sprite", "job": "dig", "seconds": 7, "gives": "stone", "amount": 5, "solid": true, "asks": true, "about": "Once broken it is gone." },
+        { "name": "bush", "sprite": "bush.sprite", "job": "gather", "seconds": 2, "gives": "berries", "amount": 2, "regrows": 1.5, "about": "Berries, again and again." },
+        { "name": "barnacle", "sprite": "barnacle.sprite", "job": "groom", "seconds": 4, "gives": "fluff", "amount": 1, "cheers": 0.025, "itches": 0.05, "about": "The creature cannot reach it, and it itches." }
+    ]
+}

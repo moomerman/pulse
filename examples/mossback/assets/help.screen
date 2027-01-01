@@ -1,0 +1,18 @@
+{
+    "area": { "x": 640, "y": 480 },
+    "grow": 1.5,
+    "slides": true,
+    "shade": "#00000050",
+    "things": [
+        { "kind": "panel", "w": 580, "h": 420 },
+        { "kind": "text", "text": "The way to the sea", "hold": "middle", "at": { "x": 0, "y": -172 }, "size": 38 },
+        { "kind": "text", "text": "They look after themselves: they eat, sleep and work as they see fit. You decide what is built, what is felled, and who does what first.", "hold": "middle", "at": { "x": -258, "y": -98 }, "size": 20, "w": 516, "align": "left" },
+        { "kind": "picture", "at": { "x": -240, "y": -14 }, "sprite": "tree.sprite", "play": "ripe", "scale": 1.5 },
+        { "kind": "text", "text": "Mark trees and rocks for wood and stone", "hold": "middle", "at": { "x": -204, "y": -14 }, "size": 20, "align": "left" },
+        { "kind": "picture", "at": { "x": -240, "y": 40 }, "sprite": "fire.sprite", "play": "lit", "scale": 2 },
+        { "kind": "text", "text": "A fire and tents before night, then a pot for stew", "hold": "middle", "at": { "x": -204, "y": 40 }, "size": 20, "align": "left" },
+        { "kind": "picture", "at": { "x": -240, "y": 92 }, "sprite": "barnacle.sprite", "scale": 2 },
+        { "kind": "text", "text": "Barnacles itch. A glad creature walks faster", "hold": "middle", "at": { "x": -204, "y": 92 }, "size": 20, "align": "left" },
+        { "kind": "button", "name": "start", "text": "Off we go", "hold": "middle", "at": { "x": 0, "y": 160 }, "w": 240, "h": 46, "first": true, "open": "play", "say": "begin" }
+    ]
+}

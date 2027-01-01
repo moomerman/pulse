@@ -30,6 +30,7 @@
 /examples/tidelight/tidelight
 /examples/letters/letters
 /examples/bloom/bloom
+/examples/mossback/mossback
 # what pulse/tools/share_game.py makes
 /examples/*/share/
 /templates/*/share/

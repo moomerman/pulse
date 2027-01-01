@@ -1,0 +1,9 @@
+{
+    "image": "store.png",
+    "width": 36,
+    "height": 38,
+    "hold": { "x": 18, "y": 21 },
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

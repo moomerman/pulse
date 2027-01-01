@@ -1,0 +1,9 @@
+{
+    "image": "leg.png",
+    "width": 64,
+    "height": 72,
+    "hold": { "x": 32, "y": 18 },
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

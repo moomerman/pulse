@@ -1,0 +1,226 @@
+/// Ways around what is in the way, for somebody who goes somewhere by themselves: a guard, a sheep, a villager. `TileMap.paths` makes a grid of a
+/// map, with the solid tiles closed, and a game closes what else stands there:
+///
+///     let paths = ground.paths()
+///     for t in g.trees { paths.close(t.at) }
+///     if paths.find(guard, thief) is .Some(way) { g.way = move way }
+///
+/// Steps go to all eight places around one, but not between two closed ones that touch at a corner, nor around the corner of one.
+namespace pulse
+
+/// A grid of places, and how hard it is to cross each.
+@derive(Eq)
+pub struct Paths {
+    /// Of its top left corner.
+    pub at: Vec2
+    /// Of one place, in points.
+    pub place: Vec2
+    priv columns: u32
+    priv rows: u32
+    /// Row after row. 0 is closed.
+    priv costs: Vec<f32>
+}
+
+/// All open, with places of this size. `TileMap.paths` is the same for a map.
+pub fn Paths.new(at: Vec2, place: Vec2, columns: u32, rows: u32) -> Paths { Paths { at, place, columns, rows, costs: Vec.filled(columns.to_u64() * rows.to_u64(), 1.0) } }
+
+/// A place for each tile, closed where one is solid. It knows nothing of what changes on the map after this.
+pub fn TileMap.paths(m: TileMap) -> Paths {
+    let p = Paths.new(m.at, tile_size(m), m.columns, m.rows)
+    for i in 0..p.costs.len() { if is_wall(m, i) { p.costs[i] = 0.0 } }
+    p
+}
+
+pub fn Paths.columns(p: Paths) -> u32 { p.columns }
+pub fn Paths.rows(p: Paths) -> u32 { p.rows }
+
+/// What the place at a point costs to cross: 1 is a place as they all begin, 3 is as far as three of those, for mud, and 0 is closed. So is everything beyond the edges.
+pub fn Paths.cost(p: Paths, at: Vec2) -> f32 { if place_at(p, at) is .Some(i) { p.costs[i] } else { 0.0 } }
+pub fn Paths.set_cost(mut p: Paths, at: Vec2, cost: f32) { if place_at(p, at) is .Some(i) { p.costs[i] = std.f32.max(cost, 0.0) } }
+pub fn Paths.close(mut p: Paths, at: Vec2) { p.set_cost(at, 0.0) }
+pub fn Paths.open(mut p: Paths, at: Vec2) { p.set_cost(at, 1.0) }
+pub fn Paths.is_open(p: Paths, at: Vec2) -> bool { p.cost(at) > 0.0 }
+
+@derive(Copy, Eq, Show)
+pub struct PathOptions {
+    /// It is enough to get beside it, to a place that touches it. That is for a tree, which is closed itself.
+    ///
+    ///     paths.find(g.at, tree, beside: true)
+    pub beside: bool = false
+}
+
+/// The shortest way: the middle of each place that it goes through after the one where it begins, with the one at `to` last. Empty if it is there already, and
+/// `.None` if nothing leads there. Where it begins may be closed.
+pub fn Paths.find(p: Paths, from: Vec2, to: Vec2, options: PathOptions = .{}) -> Option<Vec<Vec2>> {
+    let start = place_at(p, from)?
+    let goal = place_at(p, to)?
+    if !options.beside && p.costs[goal] <= 0.0 && start != goal { return .None }
+    let r = search(p, start, .Some((goal, options.beside)))
+    let end = if options.beside { nearest_beside(r, goal)? } else { goal }
+    trace_back(r, end)
+}
+
+/// How far everything is from a point, to choose between many: which of the trees is nearest, with walls in the way? It takes as long as one `find` of the
+/// farthest place.
+///
+///     let reach = paths.reach(g.at)
+///     for t in g.trees { if reach.cost_beside(t.at) is .Some(far) { ... } }
+pub fn Paths.reach(p: Paths, from: Vec2) -> Reach {
+    let .Some(start) = place_at(p, from) else { return Reach { at: p.at, place: p.place, columns: p.columns, rows: p.rows, far: Vec.filled(p.costs.len(), std.f32.INFINITY), before: Vec.filled(p.costs.len(), NOWHERE) } }
+    search(p, start, .None)
+}
+
+/// Made by `Paths.reach`.
+pub struct Reach {
+    priv at: Vec2
+    priv place: Vec2
+    priv columns: u32
+    priv rows: u32
+    priv far: Vec<f32>
+    /// The place from which the shortest way comes.
+    priv before: Vec<u32>
+}
+
+priv const NOWHERE: u32 = 0xffffffff
+
+/// What the way to a point costs, which is its length in places if they all cost 1. `.None` if nothing leads there.
+pub fn Reach.cost(r: Reach, to: Vec2) -> Option<f32> {
+    let i = place_in(r.at, r.place, r.columns, r.rows, to)?
+    if r.far[i] < std.f32.INFINITY { .Some(r.far[i]) } else { .None }
+}
+/// The same to a place that touches it, for what is closed itself.
+pub fn Reach.cost_beside(r: Reach, to: Vec2) -> Option<f32> {
+    let i = nearest_beside(r, place_in(r.at, r.place, r.columns, r.rows, to)?)?
+    .Some(r.far[i])
+}
+/// The way, as `Paths.find` has it.
+pub fn Reach.way(r: Reach, to: Vec2, options: PathOptions = .{}) -> Option<Vec<Vec2>> {
+    let i = place_in(r.at, r.place, r.columns, r.rows, to)?
+    trace_back(r, if options.beside { nearest_beside(r, i)? } else { i })
+}
+
+priv fn place_at(p: Paths, at: Vec2) -> Option<u64> { place_in(p.at, p.place, p.columns, p.rows, at) }
+priv fn place_in(corner: Vec2, place: Vec2, columns: u32, rows: u32, at: Vec2) -> Option<u64> {
+    let (x, y) = (std.f32.floor((at.x - corner.x) / place.x), std.f32.floor((at.y - corner.y) / place.y))
+    if !(x >= 0.0 && y >= 0.0 && x < columns.to_f32() && y < rows.to_f32()) { return .None }
+    .Some(y.to_u64() * columns.to_u64() + x.to_u64())
+}
+
+/// To the right, left, down and up, and then the corners between them.
+priv const AROUND: [(i64, i64); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)]
+priv const CORNER: f32 = 1.4142135
+
+/// The one from which the shortest way comes, of a place itself and those that touch it.
+priv fn nearest_beside(r: Reach, i: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least = std.f32.INFINITY
+    let (x, y) = ((i % r.columns.to_u64()).to_i64(), (i / r.columns.to_u64()).to_i64())
+    if r.far[i] < least {
+        least = r.far[i]
+        best = .Some(i)
+    }
+    // Only those with a common edge: what is at a corner looks too far away to touch.
+    for k in 0..4u64 {
+        let (nx, ny) = (x + AROUND[k].0, y + AROUND[k].1)
+        if nx < 0 || ny < 0 || nx >= r.columns.to_i64() || ny >= r.rows.to_i64() { continue }
+        let n = (ny * r.columns.to_i64() + nx).to_u64()
+        if r.far[n] < least {
+            least = r.far[n]
+            best = .Some(n)
+        }
+    }
+    best
+}
+
+priv fn trace_back(r: Reach, end: u64) -> Option<Vec<Vec2>> {
+    if !(r.far[end] < std.f32.INFINITY) { return .None }
+    let out: Vec<Vec2> = []
+    let i = end
+    while r.before[i] != NOWHERE {
+        let (x, y) = (i % r.columns.to_u64(), i / r.columns.to_u64())
+        out.push(Vec2 { x: r.at.x + (x.to_f32() + 0.5) * r.place.x, y: r.at.y + (y.to_f32() + 0.5) * r.place.y })
+        i = r.before[i].to_u64()
+    }
+    out.reverse()
+    .Some(move out)
+}
+
+/// A place that is to be looked at, with what the whole way through it costs at least. Of two that cost the same the lower number comes first, so that a game is the
+/// same in every run.
+@derive(Copy)
+priv struct Next { cost: f32, place: u32 }
+priv fn is_before(a: Next, b: Next) -> bool { a.cost < b.cost || a.cost == b.cost && a.place < b.place }
+
+priv fn push_next(mut heap: Vec<Next>, n: Next) {
+    heap.push(n)
+    let i = heap.len() - 1
+    while i > 0 && is_before(heap[i], heap[(i - 1) / 2]) {
+        let (a, b) = (heap[i], heap[(i - 1) / 2])
+        heap[i] = b
+        heap[(i - 1) / 2] = a
+        i = (i - 1) / 2
+    }
+}
+/// The first of them. There has to be one.
+priv fn take_next(mut heap: Vec<Next>) -> Next {
+    let first = heap[0]
+    let last = heap[heap.len() - 1]
+    heap.truncate(heap.len() - 1)
+    if heap.is_empty() { return first }
+    heap[0] = last
+    let i = 0u64
+    while true {
+        let least = i
+        for k in [2 * i + 1, 2 * i + 2] { if k < heap.len() && is_before(heap[k], heap[least]) { least = k } }
+        if least == i { break }
+        let (a, b) = (heap[i], heap[least])
+        heap[i] = b
+        heap[least] = a
+        i = least
+    }
+    first
+}
+
+/// Dijkstra's way from everywhere to `start`, or with a goal A* until that is found, or a place that touches it.
+priv fn search(p: Paths, start: u64, goal: Option<(u64, bool)>) -> Reach {
+    let (columns, rows) = (p.columns.to_i64(), p.rows.to_i64())
+    let r = Reach { at: p.at, place: p.place, columns: p.columns, rows: p.rows, far: Vec.filled(p.costs.len(), std.f32.INFINITY), before: Vec.filled(p.costs.len(), NOWHERE) }
+    // No place costs less than the least of them, or the first way that is found might not be the shortest.
+    let cheapest = 1.0f32
+    if goal is .Some(_) { for c in p.costs { if c > 0.0 && c < cheapest { cheapest = c } } }
+    let heap: Vec<Next> = []
+    r.far[start] = 0.0
+    push_next(mut heap, Next { cost: 0.0, place: start.to_u32() })
+    let done: Vec<bool> = Vec.filled(p.costs.len(), false)
+    while !heap.is_empty() {
+        let i = take_next(mut heap).place.to_u64()
+        if done[i] { continue }
+        done[i] = true
+        let (x, y) = (i.to_i64() % columns, i.to_i64() / columns)
+        if goal is .Some(g) {
+            let (gx, gy) = (g.0.to_i64() % columns, g.0.to_i64() / columns)
+            if g.0 == i || g.1 && std.i64.abs(gx - x) + std.i64.abs(gy - y) == 1 { break }
+        }
+        for k in 0..8u64 {
+            let (dx, dy) = AROUND[k]
+            let (nx, ny) = (x + dx, y + dy)
+            if nx < 0 || ny < 0 || nx >= columns || ny >= rows { continue }
+            let n = (ny * columns + nx).to_u64()
+            if done[n] || p.costs[n] <= 0.0 { continue }
+            if k >= 4 && (p.costs[(y * columns + nx).to_u64()] <= 0.0 || p.costs[(ny * columns + x).to_u64()] <= 0.0) { continue }
+            let far = r.far[i] + p.costs[n] * (if k >= 4 { CORNER } else { 1.0 })
+            if far >= r.far[n] { continue }
+            r.far[n] = far
+            r.before[n] = i.to_u32()
+            let left = 0.0f32
+            if goal is .Some(g) {
+                let (gx, gy) = (std.i64.abs(g.0.to_i64() % columns - nx).to_f32(), std.i64.abs(g.0.to_i64() / columns - ny).to_f32())
+                left = (std.f32.max(gx, gy) + (CORNER - 1.0) * std.f32.min(gx, gy)) * cheapest
+                // A place beside it is one step less.
+                if g.1 { left = std.f32.max(left - cheapest * CORNER, 0.0) }
+            }
+            push_next(mut heap, Next { cost: far + left, place: n.to_u32() })
+        }
+    }
+    r
+}

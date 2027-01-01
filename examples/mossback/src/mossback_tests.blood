@@ -1,0 +1,120 @@
+/// The game as a player has it: keys, the mouse, fingers and the screens.
+namespace mossback
+
+priv fn begun() -> pulse.Headless<Mossback> needs { std.sys.Fs } fails { pulse.Error } {
+    let h = pulse.Headless.new({ mut a => Mossback.new(mut a, 1)? }, .{ width: 1120.0, height: 700.0, dt: 0.03125, assets: files()? })?
+    let _ = h.step(Mossback.update)
+    for name in ["new", "start"] {
+        h.game.screens.press(name)
+        let _ = h.run(2, Mossback.update)
+    }
+    h
+}
+
+/// Where a point of the back is in the window.
+priv fn seen(h: pulse.Headless<Mossback>, at: pulse.Vec2) -> pulse.Vec2 { h.game.camera().transform(h.game.bounds, h.game.scale).transform_point(at) }
+
+priv fn drag(mut h: pulse.Headless<Mossback>, a: pulse.Vec2, b: pulse.Vec2) {
+    h.send(.MouseMove { to: a })
+    h.send(.Button { button: .Left, down: true })
+    let _ = h.step(Mossback.update)
+    h.send(.MouseMove { to: b })
+    let _ = h.step(Mossback.update)
+    h.send(.Button { button: .Left, down: false })
+    let _ = h.step(Mossback.update)
+}
+
+test "a tent from the list is built where the mouse puts it" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        assert h.game.screens.top() == "play" && h.game.colony.state.huts.len() == 1
+        h.tap(.B)
+        let _ = h.run(2, Mossback.update)
+        assert h.game.screens.top() == "build"
+        h.game.screens.pick("plans", "tent")
+        let _ = h.run(2, Mossback.update)
+        assert h.game.screens.top() == "play" && h.game.tool == .Build { kind: "tent" }
+        let .Some(at) = h.game.colony.room_for("tent") else { assert false; return }
+        let p = seen(h, at.add(.{ x: PLACE / 2.0, y: PLACE / 2.0 }))
+        drag(mut h, p, p)
+        assert h.game.tool == .Look && h.game.colony.state.huts.len() == 2 && h.game.colony.state.huts[1].at == at
+        // It can be looked at and given up.
+        drag(mut h, p, p)
+        assert h.game.chosen == .Hut(h.game.colony.state.huts[1].id)
+        h.game.screens.press("take down")
+        let _ = h.run(2, Mossback.update)
+        assert h.game.chosen == .Nothing && h.game.colony.state.huts.len() == 1
+    }
+}
+
+test "a drag marks trees, and another one on the back moves the camera" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.tap(.M)
+        let _ = h.step(Mossback.update)
+        let trees: Vec<pulse.Vec2> = [x.at for x in h.game.colony.state.growths if x.kind == "tree"]
+        let p = seen(h, trees[3])
+        drag(mut h, p.sub(.{ x: 4.0, y: 4.0 }), p.add(.{ x: 4.0, y: 4.0 }))
+        let marked = 0u32
+        for x in h.game.colony.state.growths { if x.marked { marked += 1 } }
+        assert marked > 0 && h.game.tool == .Mark
+        h.tap(.Escape)
+        let _ = h.step(Mossback.update)
+        let look = h.game.look
+        drag(mut h, .{ x: 700.0, y: 400.0 }, .{ x: 640.0, y: 400.0 })
+        assert h.game.tool == .Look && h.game.look.x > look.x && h.game.chosen == .Nothing
+    }
+}
+
+test "a portrait chooses somebody, and the list of jobs says what comes first" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let .Some(l) = h.game.screens.layout("play") else { assert false; return }
+        h.touch(portrait_area(1).center().scale(l.scale))
+        let _ = h.run(2, Mossback.update)
+        assert h.game.chosen == .Person(1)
+        h.game.screens.press("jobs")
+        let _ = h.run(2, Mossback.update)
+        assert h.game.screens.top() == "jobs"
+        let before = h.game.colony.state.people[1].levels.lookup("groom") ?? 9
+        h.game.screens.pick("jobs list", "groom")
+        let _ = h.run(2, Mossback.update)
+        assert (h.game.colony.state.people[1].levels.lookup("groom") ?? 9) == (before + 1) % 4
+    }
+}
+
+test "a journey can be left and gone on with, and an editor can carry it over" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.game.speed = 3
+        let _ = h.run(300, Mossback.update)
+        h.tap(.P)
+        let _ = h.run(2, Mossback.update)
+        h.game.screens.press("leave")
+        let _ = h.run(2, Mossback.update)
+        assert h.game.screens.top() == "title"
+        let was = h.game.colony.state.clone()
+        let again = pulse.Headless.new({ mut a => Mossback.new(mut a, 9)? }, .{ width: 1120.0, height: 700.0, assets: files()?, kept: h.kept() })?
+        let _ = again.step(Mossback.update)
+        assert again.game.colony.state != was
+        again.game.screens.press("go on")
+        let _ = again.step(Mossback.update)
+        assert again.game.screens.top() == "play" && again.game.colony.state.days >= was.days && again.game.colony.state.huts == was.huts
+        let text = again.game.save()
+        h.game.load(text)?
+        assert h.game.screens.top() == "play" && h.game.colony.state == again.game.colony.state
+    }
+}
+
+test "two fingers make it larger" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let zoom = h.game.zoom
+        h.send(.TouchDown { id: 1, at: .{ x: 500.0, y: 300.0 } })
+        h.send(.TouchDown { id: 2, at: .{ x: 600.0, y: 300.0 } })
+        let _ = h.step(Mossback.update)
+        h.send(.TouchMove { id: 2, to: .{ x: 700.0, y: 300.0 } })
+        let _ = h.run(2, Mossback.update)
+        assert h.game.zoom > zoom * 1.5
+    }
+}

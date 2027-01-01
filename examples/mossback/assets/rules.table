@@ -1,0 +1,24 @@
+{
+    "about": "The numbers that belong to nothing in the other tables.",
+    "fields": [
+        { "name": "value", "kind": "number", "high": 100 },
+        { "name": "note", "kind": "text" }
+    ],
+    "rows": [
+        { "name": "day seconds", "value": 75, "note": "how long a day is at the slowest speed" },
+        { "name": "lands", "value": 9, "note": "how many there are before the sea" },
+        { "name": "days in a land", "value": 1, "note": "if the creature is neither glad nor sad" },
+        { "name": "walking speed", "value": 3.2, "note": "places in a second" },
+        { "name": "cold of the night", "value": 0.7, "note": "on top of that of the land" },
+        { "name": "steering hurts", "value": 0.18, "note": "how much of its mood it costs to steer the creature" },
+        { "name": "mood at first", "value": 0.65, "note": "of the creature, from 0 to 1" },
+        { "name": "shakes below", "value": 0.2, "note": "with a mood below this the creature shakes itself" },
+        { "name": "tires in a day", "value": 0.1, "note": "how much of its mood every day takes from the creature" },
+        { "name": "good at it", "value": 1.7, "note": "how much faster somebody is in what they are good at" },
+        { "name": "bad at it", "value": 0.6, "note": "and in what they are bad at" },
+        { "name": "heals in a day", "value": 0.5, "note": "the part of their health that somebody gets back" },
+        { "name": "happenings in a day", "value": 0.8, "note": "more or less" },
+        { "name": "carries at once", "value": 5, "note": "how much somebody brings to a building site" },
+        { "name": "enough of each", "value": 40, "note": "nobody picks more than this, unless it is marked" }
+    ]
+}

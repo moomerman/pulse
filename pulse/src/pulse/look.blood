@@ -151,7 +151,7 @@ priv fn picture_for(p: Paints, of: LookPicture.Of) -> Option<view (LookPicture, 
 }
 
 priv fn color_in(text: str) -> Color fails { Error } {
-    let .Some(c) = tint_of(text) else { fail asset_error("a colour should look like #ff8000, not \"$text\"") }
+    let .Some(c) = Color.parse(text) else { fail asset_error("a colour should look like #ff8000, not \"$text\"") }
     c
 }
 

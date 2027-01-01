@@ -1,0 +1,18 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000080",
+    "area": { "x": 440, "y": 400 },
+    "grow": 1.4,
+    "things": [
+        { "kind": "panel", "w": 400, "h": 310 },
+        { "kind": "text", "text": "Settings", "hold": "middle", "at": { "x": 0, "y": -116 }, "size": 40 },
+        { "kind": "text", "text": "Music", "hold": "middle", "at": { "x": -174, "y": -62 }, "size": 24, "align": "left" },
+        { "kind": "slider", "name": "music", "setting": "music", "value": 0.6, "at": { "x": 76, "y": -62 }, "w": 190, "h": 34 },
+        { "kind": "text", "text": "Effects", "hold": "middle", "at": { "x": -174, "y": -14 }, "size": 24, "align": "left" },
+        { "kind": "slider", "name": "effects", "setting": "effects", "value": 0.8, "at": { "x": 76, "y": -14 }, "w": 190, "h": 34 },
+        { "kind": "text", "text": "Full screen", "hold": "middle", "at": { "x": -174, "y": 34 }, "size": 24, "align": "left" },
+        { "kind": "switch", "name": "full screen", "setting": "full screen", "at": { "x": 142, "y": 34 }, "w": 56, "h": 26 },
+        { "kind": "button", "name": "done", "text": "Done", "hold": "middle", "at": { "x": 0, "y": 104 }, "w": 210, "h": 46, "first": true, "back": true }
+    ]
+}

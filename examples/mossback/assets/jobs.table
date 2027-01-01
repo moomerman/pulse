@@ -1,0 +1,19 @@
+{
+    "about": "What there is to do. Of jobs with the same level, the one that is higher up here comes first.",
+    "fields": [
+        { "name": "doing", "kind": "text", "note": "after \"Ada is\"" },
+        { "name": "sound", "kind": "sound", "note": "of each blow" },
+        { "name": "level", "kind": "number", "low": 1, "high": 3, "step": 1, "note": "1 comes first and 3 last, until the player changes that" },
+        { "name": "about", "kind": "text" }
+    ],
+    "rows": [
+        { "name": "stoke", "sound": "chop.sound", "doing": "stoking a fire", "level": 1, "about": "Keeps the fires burning when it is cold." },
+        { "name": "cook", "sound": "stir.sound", "doing": "cooking", "level": 1, "about": "Makes stew in a pot." },
+        { "name": "gather", "sound": "pluck.sound", "doing": "picking", "level": 2, "about": "Picks berries from bushes and gardens." },
+        { "name": "build", "sound": "hammer.sound", "doing": "building", "level": 2, "about": "Fetches what it takes, and builds." },
+        { "name": "groom", "sound": "scrape.sound", "doing": "scraping off a barnacle", "level": 2, "about": "Frees the creature of barnacles, and finds fluff under them." },
+        { "name": "chop", "sound": "chop.sound", "doing": "chopping wood", "level": 2, "about": "Fells trees that are marked." },
+        { "name": "dig", "sound": "dig.sound", "doing": "breaking stone", "level": 3, "about": "Breaks rocks that are marked." },
+        { "name": "sew", "sound": "pluck.sound", "doing": "sewing a coat", "level": 2, "about": "Makes coats of fluff at a loom." }
+    ]
+}

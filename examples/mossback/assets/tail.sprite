@@ -1,0 +1,9 @@
+{
+    "image": "tail.png",
+    "width": 80,
+    "height": 40,
+    "hold": { "x": 76, "y": 20 },
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

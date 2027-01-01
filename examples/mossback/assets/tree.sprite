@@ -1,0 +1,11 @@
+{
+    "image": "tree.png",
+    "width": 28,
+    "height": 36,
+    "hold": { "x": 14, "y": 30 },
+    "animations": [
+        { "name": "ripe", "frames": [0] },
+        { "name": "bare", "frames": [1] },
+        { "name": "half", "frames": [2] }
+    ]
+}

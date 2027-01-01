@@ -1,0 +1,8 @@
+/// Mossback: five people live on the back of something large that walks to the sea. In the same layout as examples/garden.
+Package {
+    name: "mossback"
+    version: "0.1.0"
+    // The exports in src/web.blood and src/hot.blood.
+    ffi: Ffi { symbols: ["web_*", "hot_game"] }
+    deps: [Dep { name: "pulse", source: .Path { path: "../../pulse" }, allow_ffi: true }]
+}

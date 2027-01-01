@@ -1,0 +1,11 @@
+{
+    "image": "bush.png",
+    "width": 20,
+    "height": 18,
+    "hold": { "x": 10, "y": 13 },
+    "animations": [
+        { "name": "ripe", "frames": [0] },
+        { "name": "bare", "frames": [1] },
+        { "name": "half", "frames": [2] }
+    ]
+}

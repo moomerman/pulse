@@ -1,0 +1,85 @@
+/// The program: the game in a window, or pictures of a journey that goes by itself.
+namespace mossback
+
+/// Five people live on the back of something large
+@derive(cli.Command)
+@cli.Command(name: "mossback", after_help: "Everything can be done with the mouse. B builds, M marks, J sets jobs, 1 to 3 and Space set the speed, WASD and the wheel move the camera.")
+pub struct Options {
+    /// The same journey every time
+    @cli.Command(value_name: "N")
+    seed: Option<u64>
+    /// Close the window after so many frames
+    @cli.Command(value_name: "N")
+    frames: Option<u64>
+    /// Play without a window, and save pictures
+    @cli.Command(value_name: "DIR")
+    shots: Option<str>
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Desktop } {
+        cli.run<Options> { o =>
+            try {
+                let assets = pulse.AssetBundle.open(ASSETS)?
+                if o.shots is .Some(dir) { save_shots(move assets, dir, o.seed ?? 1)? } else {
+                    let seed = o.seed ?? std.rand.below(std.u64.MAX / 2)?
+                    let _ = pulse.run(.{ title: "Mossback", width: 1120.0, height: 700.0, max_frames: o.frames, keeps: "mossback", assets }, { mut a => Mossback.new(mut a, seed)? }, Mossback.update)?
+                }
+                0
+            } catch {
+                pulse.Error { message, .. } => {
+                    std.sys.Stdio.eprintln("mossback: $message")
+                    1
+                }
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("mossback: cannot write $path")
+                    1
+                }
+                std.os.Errno { .. } => {
+                    std.sys.Stdio.eprintln("mossback: no random numbers from the system; try --seed")
+                    1
+                }
+            }
+        }
+    }
+}
+
+/// Days at which there is a picture.
+const SHOTS: [f64; 7] = [0.34, 0.6, 0.95, 1.5, 3.0, 5.0, 8.0]
+
+/// The steward plays, and everything is looked at once in a while.
+fn save_shots(move assets: pulse.AssetBundle, dir: str, seed: u64) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error, std.sys.IoError } {
+    let h = pulse.Headless.new({ mut a => Mossback.new(mut a, seed)? }, .{ width: 1120.0, height: 700.0, dt: 0.05, assets })?
+    let _ = h.run(10, Mossback.update)
+    std.sys.Fs.write(std.path.join(dir, "title.png"), h.picture()?.to_png()?)?
+    h.game.screens.press("new")
+    let _ = h.run(20, Mossback.update)
+    std.sys.Fs.write(std.path.join(dir, "help.png"), h.picture()?.to_png()?)?
+    h.game.screens.press("start")
+    let _ = h.run(3, Mossback.update)
+    let steward = Steward {}
+    for i in 0..SHOTS.len() {
+        h.game.speed = 2
+        while h.game.colony.state.days < SHOTS[i] && !h.game.colony.is_over() {
+            steward.update(mut h.game.colony)
+            let _ = h.step(Mossback.update)
+        }
+        h.game.chosen = if i % 3 == 0 { .Person(i % 5) } else if i % 3 == 1 { .Hut(1) } else { .Nothing }
+        h.game.speed = 1
+        let _ = h.run(8, Mossback.update)
+        std.sys.Fs.write(std.path.join(dir, "day$i.png"), h.picture()?.to_png()?)?
+    }
+    h.game.chosen = .Person(0)
+    h.game.screens.go("build")
+    let _ = h.run(20, Mossback.update)
+    std.sys.Fs.write(std.path.join(dir, "build.png"), h.picture()?.to_png()?)?
+    h.game.screens.back()
+    h.game.screens.go("jobs")
+    let _ = h.run(20, Mossback.update)
+    std.sys.Fs.write(std.path.join(dir, "jobs.png"), h.picture()?.to_png()?)?
+    h.game.screens.back()
+    h.game.speed = 3
+    while !h.game.colony.is_over() { let _ = h.step(Mossback.update) }
+    let _ = h.run(30, Mossback.update)
+    std.sys.Fs.write(std.path.join(dir, "done.png"), h.picture()?.to_png()?)?
+}

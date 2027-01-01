@@ -1,0 +1,18 @@
+{
+    "about": "What is carried and kept.",
+    "fields": [
+        { "name": "sprite", "kind": "sprite" },
+        { "name": "food", "kind": "number", "note": "the part of an empty stomach that it fills" },
+        { "name": "warms", "kind": "number", "note": "for what is worn: the part of the cold that stays outside" },
+        { "name": "start", "kind": "number", "high": 50, "step": 1, "note": "how many a journey begins with" },
+        { "name": "about", "kind": "text" }
+    ],
+    "rows": [
+        { "name": "wood", "sprite": "wood.sprite", "start": 12, "about": "Builds most things, and burns." },
+        { "name": "stone", "sprite": "stone.sprite", "start": 4, "about": "For what should not burn." },
+        { "name": "berries", "sprite": "berries.sprite", "food": 0.2, "start": 10, "about": "A handful. Better cooked." },
+        { "name": "stew", "sprite": "stew.sprite", "food": 0.6, "about": "Hot, and as filling as three handfuls of berries." },
+        { "name": "fluff", "sprite": "fluff.sprite", "about": "From under the barnacles. Warm, and a little smelly." },
+        { "name": "coat", "sprite": "coat.sprite", "warms": 0.55, "about": "Whoever has none puts it on." }
+    ]
+}

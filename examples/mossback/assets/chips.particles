@@ -1,0 +1,21 @@
+{
+    "count": 6,
+    "life": {
+        "from": 0.25,
+        "to": 0.5
+    },
+    "speed": {
+        "from": 40,
+        "to": 90
+    },
+    "direction": 270,
+    "spread": 150,
+    "gravity": 300,
+    "size": 3,
+    "colors": [
+        "#c49358",
+        "#e2ba7c",
+        "#a7abb5"
+    ],
+    "fade": 0.4
+}

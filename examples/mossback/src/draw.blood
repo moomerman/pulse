@@ -1,0 +1,366 @@
+/// The pictures: the land that goes by, the creature, all that is on its back, the night over it, and over that what the player has to know. The menus and the
+/// buttons are in the `.screen` files.
+namespace mossback
+
+/// What the camera can show: the creature with its legs and its head, and a little of the land. In points of the scene, as everything here but the last part.
+const WORLD: pulse.Rect = pulse.Rect { x: -260.0, y: -150.0, w: 1840.0, h: 1068.0 }
+
+/// Where its legs are: from where they hang, and whether on the far side.
+const LEGS: [(f32, f32, bool); 8] = [(210.0, 776.0, false), (480.0, 796.0, false), (800.0, 796.0, false), (1060.0, 772.0, false), (210.0, -8.0, true), (480.0, -28.0, true), (800.0, -28.0, true), (1060.0, -4.0, true)]
+
+const INK: pulse.Color = pulse.Color.hex(0x3a2417)
+const PALE: pulse.Color = pulse.Color.hex(0xfff3d6)
+const DARK: pulse.Color = pulse.Color { r: 0.13, g: 0.09, b: 0.07, a: 0.78 }
+const GOOD: pulse.Color = pulse.Color.hex(0x8fdc7a)
+const BAD: pulse.Color = pulse.Color.hex(0xff7a5c)
+const AMBER: pulse.Color = pulse.Color.hex(0xff9448)
+const NIGHT: pulse.Color = pulse.Color.hex(0x5f6cab)
+const EVENING: pulse.Color = pulse.Color.hex(0xffc9a0)
+
+/// Every picture, and every colour that a table names.
+struct Art {
+    body: pulse.Sprite, head: pulse.Sprite, leg: pulse.Sprite, tail: pulse.Sprite, person: pulse.Sprite, cloth: pulse.Sprite, marks: pulse.Sprite
+    sprites: Vec<(str, pulse.Sprite)>
+    colors: Vec<(str, pulse.Color)>
+}
+
+fn Art.new(mut assets: pulse.Assets, t: Tables) -> Art fails { pulse.Error } {
+    let names: Vec<str> = []
+    for x in t.items { names.push(x.sprite.clone()) }
+    for x in t.growths { names.push(x.sprite.clone()) }
+    for x in t.plans { names.push(x.sprite.clone()) }
+    for x in t.lands { names.push(x.sprite.clone()) }
+    let sprites: Vec<(str, pulse.Sprite)> = []
+    for n in names { sprites.push((n.clone(), assets.sprite(n)?)) }
+    let colors: Vec<(str, pulse.Color)> = []
+    for x in t.people { colors.push((x.name.clone(), pulse.Color.parse(x.color) ?? PALE)) }
+    for x in t.needs { colors.push((x.name.clone(), pulse.Color.parse(x.color) ?? PALE)) }
+    for x in t.lands { colors.push((x.name.clone(), pulse.Color.parse(x.color) ?? pulse.Color.WHITE)) }
+    Art {
+        body: assets.sprite("body.sprite")?, head: assets.sprite("head.sprite")?, leg: assets.sprite("leg.sprite")?, tail: assets.sprite("tail.sprite")?
+        person: assets.sprite("person.sprite")?, cloth: assets.sprite("cloth.sprite")?, marks: assets.sprite("marks.sprite")?, sprites: move sprites, colors: move colors
+    }
+}
+
+fn Art.find(a: Art, name: str) -> Option<view pulse.Sprite> { for i in 0..a.sprites.len() { if a.sprites[i].0 == name { return .Some(a.sprites[i].1) } }; .None }
+fn Art.sprite(a: Art, name: str) -> Option<pulse.Sprite> { if a.find(name) is .Some(s) { .Some(s.to_owned()) } else { .None } }
+fn Art.color(a: Art, name: str) -> pulse.Color { for c in a.colors { if c.0 == name { return c.1 } }; PALE }
+
+impl pulse.Game for Mossback {
+    fn draw(g: Mossback, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x4b5a3c))
+        c.camera(if g.screens.is_open("play") { g.camera() } else { g.far_camera() }) { mut c =>
+            let shake = if g.shaking > 0.0 { 7.0 * g.shaking } else { 0.0 }
+            let by = pulse.Vec2 { x: shake * std.f64.sin(g.time * 57.0).to_f32(), y: shake * std.f64.cos(g.time * 43.0).to_f32() }
+            c.transform(pulse.Transform.from_translation(by)) { mut c =>
+                g.draw_land(mut c)
+                g.draw_creature(mut c)
+                g.draw_back(mut c)
+            }
+            c.particles(g.air)
+        }
+        g.draw_light(mut c)
+        if g.screens.is_open("play") {
+            c.camera(g.camera()) { mut c => g.draw_orders(mut c) }
+            if g.screens.layout("play") is .Some(l) { c.transform(pulse.Transform.IDENTITY.scaled(l.scale)) { mut c => g.draw_words(mut c, l.width, l.height) } }
+        }
+        c.screens(g.screens)
+    }
+}
+
+/// Behind the title all of it is in sight, beside the buttons.
+fn Mossback.far_camera(g: Mossback) -> pulse.Camera {
+    pulse.Camera { at: WORLD.center().add(.{ x: -WORLD.w * 0.14, y: 0.0 }), sight: .Some(.{ x: WORLD.w * 1.2, y: WORLD.h * 1.1 }), pixel: 2.0 }
+}
+
+fn Mossback.draw_land(g: Mossback, mut c: pulse.Canvas) {
+    let now = g.colony.state.land
+    if g.fade < 1.0 && g.left_land != "" { g.draw_ground(mut c, g.left_land, 1.0) }
+    g.draw_ground(mut c, now, if g.left_land == "" { 1.0 } else { g.fade })
+}
+
+/// One of its pictures again and again, far beyond the edges. It moves in whole pixels.
+fn Mossback.draw_ground(g: Mossback, mut c: pulse.Canvas, land: str, strong: f32) {
+    let .Some(l) = g.colony.tables.land(land) else { return }
+    let .Some(s) = g.art.find(l.sprite) else { return }
+    let around = WORLD.inset(-1400.0)
+    let side = s.width().to_f32()
+    let went = std.f32.floor((g.walked / 2.0) % side)
+    c.image(s.texture().with_wrap(.Repeat), around, source: .Some(.{ x: around.x / 2.0 + went, y: around.y / 2.0, w: around.w / 2.0, h: around.h / 2.0 }), tint: pulse.Color.WHITE.with_alpha(strong))
+}
+
+fn Mossback.draw_creature(g: Mossback, mut c: pulse.Canvas) {
+    let t = g.time
+    let shadow = pulse.Color.BLACK.with_alpha(0.28)
+    c.sprite(g.art.body, .{ x: 14.0, y: 46.0 }, scale: 2.0, tint: shadow)
+    let phase = g.walked / STRIDE * std.f32.PI
+    for i in 0..LEGS.len() {
+        let (x, y, far) = LEGS[i]
+        // Those beside each other, and those across from each other, take turns.
+        let swing = 0.3 * std.f32.sin(phase + (if (i % 2 == 0) == far { std.f32.PI } else { 0.0 }))
+        c.transform(pulse.Transform.from_translation(.{ x, y }).rotated(if far { -swing } else { swing }).stretched(1.0, if far { -1.0 } else { 1.0 })) { mut c => c.sprite(g.art.leg, .{ x: 0.0, y: 0.0 }, scale: 2.0) }
+    }
+    c.transform(pulse.Transform.from_translation(.{ x: -22.0, y: 384.0 }).rotated(0.16 * std.f64.sin(t * 1.1).to_f32())) { mut c => c.sprite(g.art.tail, .{ x: 0.0, y: 0.0 }, scale: 2.0) }
+    let mood = g.colony.state.mood
+    let face = if t % 4.3 < 0.16 { "shut" } else if mood > 0.72 { "glad" } else if mood < 0.3 { "sad" } else { "open" }
+    let bob = 3.0 * std.f32.sin(phase)
+    c.transform(pulse.Transform.from_translation(.{ x: 1232.0, y: 392.0 + bob }).rotated(0.03 * std.f64.sin(t * 0.7).to_f32())) { mut c =>
+        c.sprite(g.art.head, .{ x: -6.0, y: 26.0 }, scale: 2.0, tint: shadow, play: "open")
+        c.sprite(g.art.head, .{ x: 0.0, y: 0.0 }, scale: 2.0, play: face)
+    }
+    c.sprite(g.art.body, .{ x: 0.0, y: 0.0 }, scale: 2.0)
+    c.scene(g.scene, time: g.time)
+}
+
+@derive(Copy)
+enum Standing { Growth(u64), Hut(u64), Person(u64) }
+
+/// All that stands on the back, from the far side to the near one.
+fn Mossback.draw_back(g: Mossback, mut c: pulse.Canvas) {
+    let s = g.colony.state
+    let all: Vec<(f32, Standing)> = []
+    for i in 0..s.growths.len() { if !s.growths[i].gone { all.push((s.growths[i].at.y + 6.0, .Growth(i))) } }
+    for i in 0..s.huts.len() {
+        let h = s.huts[i]
+        let half = g.colony.size_of(h.kind).to_f32() * PLACE / 2.0
+        let flat = !h.built || !(if g.colony.tables.plan(h.kind) is .Some(p) { p.solid } else { true })
+        all.push((g.colony.center_of(h).y + (if flat { -half } else { half - 8.0 }), .Hut(i)))
+    }
+    for i in 0..s.people.len() { if s.people[i].inside == 0 { all.push((s.people[i].at.y, .Person(i))) } }
+    all.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    for (_, what) in all { match what {
+        .Growth(i) => g.draw_growth(mut c, s.growths[i])
+        .Hut(i) => g.draw_hut(mut c, s.huts[i])
+        .Person(i) => g.draw_person(mut c, s.people[i], i)
+    } }
+}
+
+fn Mossback.draw_growth(g: Mossback, mut c: pulse.Canvas, x: Growing) {
+    let .Some(k) = g.colony.tables.growth(x.kind) else { return }
+    let .Some(s) = g.art.find(k.sprite) else { return }
+    // Not all at once.
+    let time = g.time + (x.at.x * 0.37 + x.at.y * 0.11).to_f64()
+    c.sprite(s, x.at, scale: 2.0, play: stage(s, x.grown), time: time)
+    if x.marked && x.grown >= 1.0 { c.sprite(g.art.marks, x.at.add(.{ x: 0.0, y: -PLACE * 1.15 + 3.0 * std.f64.sin(g.time * 4.0).to_f32() }), scale: 2.0, play: "marked") }
+}
+
+/// Which of its pictures something has that grows.
+fn stage(s: pulse.Sprite, grown: f32) -> str { if grown >= 1.0 && s.has("ripe") { "ripe" } else if grown >= 0.5 && s.has("half") { "half" } else if s.has("bare") { "bare" } else { "" } }
+
+fn Mossback.draw_hut(g: Mossback, mut c: pulse.Canvas, h: Hut) {
+    let .Some(p) = g.colony.tables.plan(h.kind) else { return }
+    let .Some(s) = g.art.find(p.sprite) else { return }
+    let at = g.colony.center_of(h)
+    if !h.built {
+        for q in places_of(h.at, p.size) { c.sprite(g.art.marks, q, scale: 2.0, play: "site") }
+        c.sprite(s, at, scale: 2.0, play: first_play(s), tint: pulse.Color.WHITE.with_alpha(0.3 + 0.5 * std.f32.min(h.done / p.seconds, 1.0)))
+        if h.done > 0.0 { bar(mut c, pulse.Rect.from_center(at.add(.{ x: 0.0, y: p.size.to_f32() * PLACE / 2.0 + 4.0 }), 44.0, 6.0), h.done / p.seconds, GOOD) }
+        return
+    }
+    let busy = false
+    for x in g.colony.state.people { if x.task is .Some(t) { busy = busy || t.deed == .Make && t.of == h.id && t.step == .Do } }
+    let play = if p.burns != "" { if h.fuel > 0.0 { "lit" } else { "out" } } else if p.gives != "" { stage(s, h.grown) } else if busy && s.has("busy") { "busy" } else { first_play(s) }
+    c.sprite(s, at, scale: 2.0, play: play, time: g.time)
+}
+fn first_play(s: pulse.Sprite) -> str { if s.has("ripe") { "ripe" } else if s.has("lit") { "lit" } else { "" } }
+
+fn bar(mut c: pulse.Canvas, r: pulse.Rect, part: f32, color: pulse.Color) {
+    c.rect(r.inset(-1.5), DARK)
+    c.rect(.{ w: r.w * std.f32.clamp(part, 0.0, 1.0), ..r }, color)
+}
+
+fn Mossback.draw_person(g: Mossback, mut c: pulse.Canvas, s: Settler, i: u64) {
+    c.transform(pulse.Transform.from_translation(s.at).stretched(1.0, 0.4)) { mut c => c.circle(.{ x: 0.0, y: 0.0 }, 11.0, pulse.Color.BLACK.with_alpha(0.25)) }
+    let works = if s.task is .Some(t) { t.step == .Do && !s.moves && !s.asleep && t.deed is .Gather | .Harvest | .Build | .Make | .Stoke } else { false }
+    let at = s.at
+    if works { at.y -= 5.0 * std.f32.abs(std.f64.sin(g.time * 8.0 + i.to_f64()).to_f32()) }
+    g.draw_figure(mut c, s, at, 2.0, if s.moves { "walk ${s.faces}" } else { "stand ${s.faces}" })
+    for (item, n) in s.carries.entries() {
+        if n == 0 { continue }
+        if g.colony.tables.item(item) is .Some(k) { if g.art.find(k.sprite) is .Some(p) { c.sprite(p, at.sub(.{ x: 0.0, y: 40.0 }), scale: 1.5) } }
+        break
+    }
+}
+
+/// Somebody in their colour. A coat is paler, and goes over it.
+fn Mossback.draw_figure(g: Mossback, mut c: pulse.Canvas, s: Settler, at: pulse.Vec2, scale: f32, play: str) {
+    let time = g.time
+    c.sprite(g.art.cloth, at, scale: scale, play: play, time: time, flip_x: s.goes_left, tint: if s.wears == "" { g.art.color(s.name) } else { pulse.Color.mix(g.art.color(s.name), PALE, 0.55) })
+    c.sprite(g.art.person, at, scale: scale, play: play, time: time, flip_x: s.goes_left)
+}
+
+/// How much of the night there is, from 0 to 1.
+fn Mossback.dark(g: Mossback) -> f32 {
+    let h = g.colony.hour()
+    std.f32.clamp(if h > 0.5 { (h - DUSK + 0.05) / 0.09 } else { (DAWN + 0.05 - h) / 0.09 }, 0.0, 1.0)
+}
+
+fn Mossback.draw_light(g: Mossback, mut c: pulse.Canvas) {
+    let dark = g.dark()
+    let h = g.colony.hour()
+    // The sun is low before it goes.
+    let low = std.f32.clamp(1.0 - std.f32.abs(h - DUSK + 0.03) / 0.1, 0.0, 1.0)
+    let day = pulse.Color.mix(g.art.color(g.colony.state.land), EVENING, low * 0.8)
+    let light = pulse.Color.mix(day, NIGHT, dark)
+    let camera = if g.screens.is_open("play") { g.camera() } else { g.far_camera() }
+    if dark <= 0.0 {
+        if light != pulse.Color.WHITE { c.blend(.Multiply) { mut c => c.rect(c.bounds(), light) } }
+    } else {
+        c.lights(light) { mut c => c.camera(camera) { mut c =>
+            for x in g.colony.state.huts {
+                let flicker = 1.0 + 0.05 * std.f64.sin(g.time * 9.0 + x.id.to_f64() * 2.0).to_f32()
+                if g.colony.is_lit(x) {
+                    let far = if g.colony.tables.plan(x.kind) is .Some(p) { p.warms } else { 3.0 }
+                    c.glow(g.colony.center_of(x), (far + 1.5) * PLACE * flicker, AMBER.with_alpha(dark))
+                    c.glow(g.colony.center_of(x), 1.8 * PLACE * flicker, AMBER.with_alpha(dark))
+                }
+            }
+            // A light in the tents where somebody sleeps.
+            for x in g.colony.state.people { if x.inside != 0 { if g.colony.find_hut(x.inside) is .Some(k) { c.glow(g.colony.center_of(g.colony.state.huts[k]).add(.{ x: 0.0, y: 12.0 }), 46.0, AMBER.with_alpha(0.5 * dark)) } } }
+        } }
+    }
+    // These shine themselves.
+    c.camera(camera) { mut c => c.blend(.Additive) { mut c => c.particles(g.shine) } }
+}
+
+// What the player has chosen and is about to do. It is as bright at night.
+
+fn Mossback.draw_orders(g: Mossback, mut c: pulse.Canvas) {
+    let s = g.colony.state
+    for x in s.people { if x.asleep {
+        let at = if x.inside != 0 { if g.colony.find_hut(x.inside) is .Some(k) { g.colony.center_of(s.huts[k]).sub(.{ x: 0.0, y: 30.0 }) } else { x.at } } else { x.at.sub(.{ x: 0.0, y: 30.0 }) }
+        for k in 0..3u32 {
+            let t = ((g.time * 0.5 + k.to_f64() / 3.0 + at.x.to_f64() * 0.01) % 1.0).to_f32()
+            c.text("z", at.add(.{ x: 6.0 + 9.0 * t, y: -34.0 * t }), 11.0 + 7.0 * t, PALE.with_alpha(0.9 * (1.0 - t)), font: .Some(g.font))
+        }
+    } }
+    match g.chosen {
+        .Person(i) => if i < s.people.len() {
+            let p = s.people[i]
+            let at = p.at
+            if p.inside != 0 { if g.colony.find_hut(p.inside) is .Some(k) { at = g.colony.center_of(s.huts[k]).add(.{ x: 0.0, y: 24.0 }) } }
+            let before = at
+            for q in p.way {
+                c.line(before, q, 2.0, PALE.with_alpha(0.35))
+                before = q
+            }
+            brackets(mut c, pulse.Rect.from_center(at.sub(.{ x: 0.0, y: 14.0 }), 34.0, 42.0), PALE)
+        }
+        .Hut(id) => if g.colony.find_hut(id) is .Some(k) {
+            let side = g.colony.size_of(s.huts[k].kind).to_f32() * PLACE
+            g.draw_warmth(mut c, s.huts[k].kind, g.colony.center_of(s.huts[k]))
+            brackets(mut c, pulse.Rect.from_center(g.colony.center_of(s.huts[k]), side + 6.0, side + 6.0), PALE)
+        }
+        .Growth(i) => if i < s.growths.len() { brackets(mut c, pulse.Rect.from_center(s.growths[i].at, PLACE + 4.0, PLACE + 4.0), PALE) }
+        .Nothing => {}
+    }
+    match g.tool {
+        .Mark => {
+            let area = marked_area(if g.pressed is .Some(p) { p.at } else { g.over }, g.over)
+            if g.pressed is .Some(_) { c.rect(area, PALE.with_alpha(0.25)) }
+            if g.pressed is .Some(_) || !g.is_touch { brackets(mut c, area, PALE) }
+        }
+        .Build { kind } => if g.pressed is .Some(_) || !g.is_touch { g.draw_ghost(mut c, kind) }
+        .Look => {}
+    }
+    for f in g.floats {
+        let t = ((g.time - f.since) / 1.6).to_f32()
+        outlined(mut c, f.text, f.at.sub(.{ x: 0.0, y: 30.0 * t }), 15.0, PALE, 1.0 - t * t, g.font)
+    }
+}
+
+fn Mossback.draw_warmth(g: Mossback, mut c: pulse.Canvas, kind: str, at: pulse.Vec2) {
+    if g.colony.tables.plan(kind) is .Some(p) { if p.warms > 0.0 { c.circle(at, (p.warms + 0.5) * PLACE, AMBER.with_alpha(0.18)) } }
+}
+
+fn Mossback.draw_ghost(g: Mossback, mut c: pulse.Canvas, kind: str) {
+    let at = g.hut_place(kind)
+    let fits = g.colony.fits(kind, at)
+    let .Some(p) = g.colony.tables.plan(kind) else { return }
+    let half = (p.size.to_f32() - 1.0) * PLACE / 2.0
+    let middle = at.add(.{ x: half, y: half })
+    g.draw_warmth(mut c, kind, middle)
+    for q in places_of(at, p.size) { c.rect(pulse.Rect.from_center(q, PLACE - 2.0, PLACE - 2.0), (if fits { GOOD } else { BAD }).with_alpha(0.45)) }
+    if g.art.find(p.sprite) is .Some(s) { c.sprite(s, middle, scale: 2.0, play: first_play(s), tint: pulse.Color.WHITE.with_alpha(if fits { 0.85 } else { 0.4 })) }
+}
+
+fn brackets(mut c: pulse.Canvas, r: pulse.Rect, color: pulse.Color) {
+    let long = std.f32.min(r.w, r.h) * 0.3
+    for x in [0.0f32, 1.0] { for y in [0.0f32, 1.0] {
+        c.rect(.{ x: r.x + x * (r.w - long), y: r.y + y * (r.h - 2.0), w: long, h: 2.0 }, color)
+        c.rect(.{ x: r.x + x * (r.w - 2.0), y: r.y + y * (r.h - long), w: 2.0, h: long }, color)
+    } }
+}
+
+fn outlined(mut c: pulse.Canvas, text: str, at: pulse.Vec2, size: f32, color: pulse.Color, strong: f32, font: pulse.Font) {
+    for d in [pulse.Vec2 { x: -1.5, y: 0.0 }, .{ x: 1.5, y: 0.0 }, .{ x: 0.0, y: -1.5 }, .{ x: 0.0, y: 1.5 }] { c.text(text, at.add(d), size, INK.with_alpha(strong * 0.8), font: .Some(font), align: .Center) }
+    c.text(text, at, size, color.with_alpha(strong), font: .Some(font), align: .Center)
+}
+
+// The words over it, in points of play.screen.
+
+/// The portraits of the people are below each other at the left.
+const CREW: pulse.Rect = pulse.Rect { x: 14.0, y: 62.0, w: 148.0, h: 44.0 }
+/// Where the panel at the right is.
+const RIGHT: f32 = 266.0
+
+fn portrait_area(i: u64) -> pulse.Rect { CREW.translated(.{ x: 0.0, y: i.to_f32() * (CREW.h + 5.0) }) }
+
+fn Mossback.portrait_at(g: Mossback, at: pulse.Vec2) -> Option<u64> {
+    let l = g.screens.layout("play")?
+    for i in 0..g.colony.state.people.len() { if portrait_area(i).contains(at.scale(1.0 / l.scale)) { return .Some(i) } }
+    .None
+}
+
+fn Mossback.draw_words(g: Mossback, mut c: pulse.Canvas, width: f32, height: f32) {
+    let s = g.colony.state
+    let n = g.colony.tables.items.len()
+    let stock = pulse.Rect { x: 14.0, y: 14.0, w: 10.0 + n.to_f32() * 58.0, h: 40.0 }
+    c.rect(stock, DARK)
+    for i in 0..n {
+        let item = g.colony.tables.items[i]
+        let x = stock.x + 20.0 + i.to_f32() * 58.0
+        let count = g.colony.stock(item.name)
+        if g.art.find(item.sprite) is .Some(p) { c.sprite(p, .{ x, y: 34.0 }, scale: 1.7, tint: pulse.Color.WHITE.with_alpha(if count == 0 { 0.4 } else { 1.0 })) }
+        c.text("$count", .{ x: x + 15.0, y: 34.0 }, 18.0, PALE.with_alpha(if count == 0 { 0.5 } else { 1.0 }), font: .Some(g.font), vertical: .Middle)
+    }
+    for i in 0..s.people.len() { g.draw_portrait(mut c, s.people[i], portrait_area(i), g.chosen == .Person(i)) }
+
+    // What was said last is the lowest.
+    let middle = (stock.x + stock.w + width - RIGHT) / 2.0
+    let room = std.f32.max(width - RIGHT - stock.x - stock.w - 40.0, 180.0)
+    let y = 16.0f32
+    for x in g.said {
+        let text = pulse.wrap_text(x.text, room, 18.0, .{ font: .Some(g.font) })
+        let strong = std.f32.clamp(((SAID_FOR - (g.time - x.since)) / 0.6).to_f32(), 0.0, 1.0)
+        let area = pulse.text_bounds(text, .{ x: middle, y: y + 7.0 }, 18.0, .{ font: .Some(g.font), align: .Center })
+        c.rect(.{ x: area.x - 12.0, y, w: area.w + 24.0, h: area.h + 14.0 }, DARK.with_alpha(DARK.a * strong))
+        c.rect(.{ x: area.x - 12.0, y, w: 4.0, h: area.h + 14.0 }, (if x.good { GOOD } else { BAD }).with_alpha(strong))
+        c.text(text, .{ x: middle, y: y + 7.0 }, 18.0, PALE.with_alpha(strong), font: .Some(g.font), align: .Center)
+        y += area.h + 20.0
+    }
+
+    let hint = g.hint()
+    if hint != "" {
+        let text = pulse.wrap_text(hint, std.f32.min(width - 360.0, 560.0), 18.0, .{ font: .Some(g.font) })
+        // Above the buttons.
+        let at = pulse.Vec2 { x: width - 24.0, y: height - 76.0 }
+        let area = pulse.text_bounds(text, at, 18.0, .{ font: .Some(g.font), align: .Right, vertical: .Bottom })
+        c.rect(area.inset(-9.0), DARK)
+        c.text(text, at, 18.0, PALE, font: .Some(g.font), align: .Right, vertical: .Bottom)
+    }
+}
+
+/// Somebody with their name, and a bar for each need. The edge is red for who will not stay much longer.
+fn Mossback.draw_portrait(g: Mossback, mut c: pulse.Canvas, s: Settler, r: pulse.Rect, chosen: bool) {
+    if chosen { c.rect(r.inset(-2.0), PALE) } else if s.health < 0.6 && g.time % 1.0 < 0.5 { c.rect(r.inset(-2.0), BAD) }
+    c.rect(r, if chosen { INK } else { DARK })
+    c.clip(.{ x: r.x, y: r.y, w: 40.0, h: r.h }) { mut c => c.sprite(g.art.cloth, .{ x: r.x + 20.0, y: r.y + 44.0 }, scale: 2.5, play: "stand down", tint: g.art.color(s.name)); c.sprite(g.art.person, .{ x: r.x + 20.0, y: r.y + 44.0 }, scale: 2.5, play: "stand down") }
+    c.text(s.name, .{ x: r.x + 44.0, y: r.y + 2.0 }, 16.0, PALE, font: .Some(g.font))
+    if s.asleep { c.text("zz", .{ x: r.x + r.w - 8.0, y: r.y + 2.0 }, 15.0, PALE.with_alpha(0.7), font: .Some(g.font), align: .Right) }
+    for i in 0..g.colony.tables.needs.len() {
+        let n = g.colony.tables.needs[i]
+        let part = s.needs.lookup(n.name) ?? 1.0
+        bar(mut c, .{ x: r.x + 44.0, y: r.y + 23.0 + i.to_f32() * 6.5, w: r.w - 52.0, h: 3.5 }, part, if part < n.low && g.time % 0.6 < 0.3 { PALE } else { g.art.color(n.name) })
+    }
+}

@@ -1,0 +1,47 @@
+namespace pulse
+
+@derive(Eq, Show, std.Json)
+priv struct Good { name: str, sprite: str = "", food: f32 = 0.0, burns: bool = false }
+@derive(Eq, Show, std.Json)
+priv struct Hut { name: str, cost: Map<str, u32> = Map.new(), makes: str = "", side: str = "left" }
+
+priv const GOODS: str = r##"{ "about": "What can be carried", "fields": [
+    { "name": "sprite", "kind": "sprite" }, { "name": "food", "kind": "number", "high": 100 }, { "name": "burns", "kind": "switch" }, { "name": "color", "kind": "color" }
+], "rows": [{ "name": "berries", "sprite": "berries.sprite", "food": 20, "color": "#ff0000" }, { "name": "wood", "burns": true }] }"##
+
+priv fn huts(row: str) -> str {
+    "{ \"fields\": [{ \"name\": \"cost\", \"kind\": \"amounts\", \"of\": \"goods.table\" }, { \"name\": \"makes\", \"kind\": \"one_of\", \"of\": \"goods.table\" }, { \"name\": \"side\", \"kind\": \"choice\", \"choices\": [\"left\", \"right\"] }], \"rows\": [$row] }"
+}
+
+priv struct Shop { goods: Vec<Good>, huts: Vec<Hut> }
+impl Game for Shop { fn draw(_s: Shop, mut _c: Canvas) {} }
+priv fn shop(goods: str, huts: str) -> Headless<Shop> fails { Error } {
+    let b = AssetBundle.new()
+    b.insert("data/goods.table", std.bytes.of_str(goods)[..].to_vec())
+    b.insert("data/huts.table", std.bytes.of_str(huts)[..].to_vec())
+    Headless.new({ mut a => Shop { goods: a.table<Good>("data/goods.table")?, huts: a.table<Hut>("data/huts.table")? } }, .{ assets: b })?
+}
+priv fn told(goods: str, huts: str) -> str { match try shop(goods, huts) { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+test "rows become structs, and what they leave out has its default" {
+    let h = shop(GOODS, huts(r#"{ "name": "hut", "cost": { "wood": 4 }, "makes": "berries" }"#))?
+    assert h.game.goods == [Good { name: "berries", sprite: "berries.sprite", food: 20.0 }, Good { name: "wood", burns: true }]
+    assert h.game.huts[0].cost.lookup("wood") == .Some(4) && h.game.huts[0].makes == "berries" && h.game.huts[0].side == "left"
+}
+
+test "a row that does not go with its table is told" {
+    assert told(GOODS, huts(r#"{ "name": "hut", "cost": { "gold": 4 } }"#)) == "data/huts.table: \"hut\": \"cost\" is \"gold\", which is not in goods.table"
+    assert told(GOODS, huts(r#"{ "name": "hut", "makes": "gold" }"#)) == "data/huts.table: \"hut\": \"makes\" is \"gold\", which is not in goods.table"
+    assert told(GOODS, huts(r#"{ "name": "hut", "side": "up" }"#)) == "data/huts.table: \"hut\": \"side\" should be one of left, right"
+    assert told(GOODS, huts(r#"{ "name": "hut", "sides": "up" }"#)) == "data/huts.table: \"hut\" has a \"sides\", which is not among the fields: cost, makes, side"
+    assert told(GOODS, huts(r#"{ "name": "hut" }, { "name": "hut" }"#)) == "data/huts.table: two rows are called \"hut\""
+    assert told(GOODS, huts(r#"{ "makes": "wood" }"#)) == "data/huts.table: row 1 has no name"
+    assert told(GOODS.replace("\"food\": 20", "\"food\": true"), huts("")) == "data/goods.table: \"berries\": \"food\" should be a number"
+    assert told(GOODS.replace("#ff0000", "red"), huts("")).contains("should be a colour")
+    assert told(GOODS, huts("")) == ""
+}
+
+test "a table brings its sprites and the tables that it is made of" {
+    assert named_files(std.bytes.of_str(GOODS)) == ["berries.sprite"]
+    assert named_files(std.bytes.of_str(huts(""))) == ["goods.table", "goods.table"]
+}

@@ -1,0 +1,8 @@
+{
+    "image": "frost.png",
+    "width": 256,
+    "height": 256,
+    "animations": [
+        { "name": "still", "frames": [] }
+    ]
+}

@@ -1,0 +1,11 @@
+/// The game in a browser: the one export that pulse's web/host.js needs from it.
+///
+///     blood build mossback.web --target wasm32-unknown-unknown --emit cdylib -o examples/mossback/web/mossback.wasm
+namespace mossback.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, mossback.ASSETS, { mut assets, seed => mossback.Mossback.new(mut assets, seed)? }, mossback.Mossback.update) catch { e => call.refuse("$e") }
+    }
+}
