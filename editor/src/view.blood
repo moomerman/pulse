@@ -11,6 +11,8 @@ enum Msg {
     Study(StudyDo)
     /// The scene: what a button asks for, the pointer on the paused game, and a setting as it is typed.
     Scene(SceneDo), ScenePoint(ui.InputEvent), Setting(SceneField, str), Slide(u64, f32), SlideDoes(u64, f32)
+    /// What is asked of Claude: a button, and the text as it is typed.
+    Claude(AskDo), Request(str)
     Ask(Ask), Input(ui.InputEvent), Dismiss, Share(ShareDo)
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
@@ -90,6 +92,7 @@ struct Editor {
     airing: Airing = Airing {}
     mapping: Mapping = Mapping {}
     sharing: Sharing = Sharing {}
+    asking: Asking = Asking {}
     /// For the loop: whether to choose a file, the path of a picture to read, and whether to make the sprite of it.
     choosing: bool = false
     wanted_picture: Option<str> = .None
@@ -285,6 +288,16 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             // A button takes the keyboard from the game, which can have it back.
             if e.shows_game() { cmds.focus(game_id()) }
         }
+        .Claude(what) => {
+            e.do_ask(what)
+            if what is .Toggle | .Send {
+                if e.asking.open {
+                    e.pad.set_focus(false, e.pad.window)
+                    cmds.focus(ask_id())
+                } else if e.shows_game() { cmds.focus(game_id()) }
+            }
+        }
+        .Request(text) => { e.asking.typed = move text }
         .Share(what) => {
             e.do_share(what)
             if e.shows_game() { cmds.focus(game_id()) }
@@ -385,13 +398,14 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let problems = e.problems()
     let window = v.vp()
-    let shares = share(ui.Size { w: window.w, h: window.h - e.top }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty(), e.shows_game())
+    let shares = share(ui.Size { w: window.w, h: window.h - e.top - e.ask_height() }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty(), e.shows_game())
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
         v.key(.F { n: 5 }, ui.Mods {}, .Ask(.Reload))
         v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
         v.key(.F { n: 6 }, ui.Mods {}, .Ask(.PlayPause))
         v.key(.F { n: 7 }, ui.Mods {}, .Ask(.Step))
         v.key(.F { n: 8 }, ui.Mods {}, .Scene(.Toggle))
+        v.key(.Char { ch: 107 }, ui.Mods { cmd: true }, .Claude(.Toggle))
         if e.front is .Some(_) { sprite_keys(mut v) }
         if e.is_arranging() { scene_keys(e, mut v) }
         if e.sound_front is .Some(_) { sound_keys(mut v) }
@@ -430,6 +444,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if e.asking.open { ask_strip(e, mut v) }
         if shares.problems > 0.0 { trouble(problems, shares.problems, mut v) }
         status_line(e, mut v)
     }
@@ -594,6 +609,7 @@ priv fn status_line(e: Editor, mut v: ui.View<Msg>) {
         status_part(mut v, "state", "State", state, state_tone)
         if e.facts.picture is .Some(p) { status_part(mut v, "update", "Update", "${p.frame}, at ${fixed(p.time, 1)} s", .Plain) }
         if e.sharing.line() is .Some((what, tone)) { status_part(mut v, "sharing", "Share", what, tone) }
+        if e.asking.current() is .Some(k) { status_part(mut v, "asking", "Claude", clipped(e.asking.talks[k].line(), 60), .Notice) }
         if e.refused != "" { words(mut v, "refused", e.refused, 11.5, ui.FACE_REGULAR, tone_color(.Bad)) }
         v.space()
         speed_corner(e, mut v)
@@ -620,6 +636,7 @@ priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "reload", "Reload  F5", quiet, .Dark, .Ask(.Reload))
         ui.kit.button(mut v, "restart", "Restart  ⇧F5", quiet, .Dark, .Ask(.Restart))
         ui.kit.button(mut v, "share", "Share", quiet, .Dark, .Share(.Begin))
+        ask_button(e, mut v)
         v.space()
         let (text, tone) = e.facts.headline()
         ui.kit.badge(mut v, "state", text, badge_tone(tone), .Dark)

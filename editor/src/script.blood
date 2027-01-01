@@ -52,6 +52,8 @@ enum Action {
     Panel(Panel)
     Study(StudyDo)
     Share
+    /// Of Claude.
+    Request(str), StopAsking, UndoAnswer
     /// Clicks the bar that is so many before the newest.
     Frame(u64)
     Scene(SceneDo)
@@ -76,6 +78,8 @@ enum Goal {
     Failed
     /// What was to be shared is made, or cannot be.
     Shared
+    /// Nothing that Claude was asked is still to be done, or it is at work.
+    Answered, Asking
     /// The game has died or hung since the last time that this was waited for.
     Died
     /// The picture is of this build or a later one.
@@ -86,8 +90,8 @@ struct BadScript { why: str }
 
 const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   wait N                         N turns, 60 a second
-  until running|paused|quit|gave-up|failed|died|shared|build N
-                                 at most a minute; "failed" is the build, "died" the game
+  until running|paused|quit|gave-up|failed|died|shared|asking|answered|build N
+                                 at most a minute, and an hour for an answer; "failed" is the build, "died" the game
   play-pause, step [N], reload, restart
   down KEY, up KEY, tap KEY      a, 1, space, enter, tab, escape, backspace, delete, left, right, up, down, f1 to f12;
                                  with cmd+, ctrl+, alt+ or shift+ before it
@@ -132,6 +136,8 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   shade SETTING VALUE            of that shader, such as "shade amount 0.5" or "shade color #ff8000"
   behave NAME, unbehave NAME     what the chosen sprite does by itself: walker, platformer
   behaves SETTING VALUE          of that, such as "behaves speed 200" or "behaves keys off"
+  ask TEXT                       of Claude, about what is arranged or shown; "until answered" waits for it
+  stop-asking, undo-answer       the one that it works on, and what the last one has changed
   new-shader, copy-shader        a new file, or one like the shader of Pulse's that is there now
   shaders on|off                 below the game, or what can be placed or painted with
   screen see window|phone|side   of the screen in front, such as after "open title.screen"; choose works there too, and
@@ -403,6 +409,9 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "panel" if n == 2 => out.push(.Panel(PANELS[one_of(["speed", "calls", "layers", "output", "share"], words[1])?]))
             "call" if n == 2 => out.push(.Study(.Choose(if words[1] == "none" { .None } else { .Some(std.num.max(count(words[1])?, 1).to_u32() - 1) })))
             "up-to" if n == 2 => out.push(.Study(.UpTo(is_on(words[1])?)))
+            "ask" if n >= 2 => out.push(.Request(raw.trim()["ask".len()..raw.trim().len()].trim()))
+            "stop-asking" if n == 1 => out.push(.StopAsking)
+            "undo-answer" if n == 1 => out.push(.UndoAnswer)
             "share" if n == 1 => out.push(.Share)
             "frame" if n == 2 => out.push(.Frame(count(words[1])?))
             "print" if n == 1 => out.push(.Print)
@@ -438,6 +447,8 @@ priv fn goal(words: [str]) -> Goal fails { BadScript } {
             "failed" => return .Failed
             "died" => return .Died
             "shared" => return .Shared
+            "answered" => return .Answered
+            "asking" => return .Asking
             _ => {}
         }
     }
@@ -491,7 +502,7 @@ fn Goal.is_reached(g: Goal, f: Facts, failures: u64) -> bool {
         .Failed => f.build is .Failed { .. } || f.player is .Failed { .. }
         .Died => f.failures > failures
         // The session knows nothing of it: see `Desk.act`.
-        .Shared => false
+        .Shared | .Answered | .Asking => false
         .Build(n) => f.picture is .Some(p) && p.build >= n
     }
 }

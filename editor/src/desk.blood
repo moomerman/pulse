@@ -111,8 +111,8 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
     match action {
         .Wait(n) => if d.turns - d.since < n { return true }
         .Until(goal) => {
-            if !(goal.is_reached(e.facts, d.failures) || goal == .Shared && e.sharing.is_over()) {
-                if std.perf.now_ns() - d.since_ns < UNTIL_NS { return true }
+            if !(goal.is_reached(e.facts, d.failures) || goal == .Shared && e.sharing.is_over() || goal == .Asking && e.asking.current() is .Some(_) || goal == .Answered && e.asking.current() is .None && e.asking.next() is .None) {
+                if std.perf.now_ns() - d.since_ns < (if goal == .Answered { 60 * UNTIL_NS } else { UNTIL_NS }) { return true }
                 d.trouble = "it did not come to \"$goal\" within a minute: ${e.words()}"
                 return false
             }
@@ -246,6 +246,12 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
         .Panel(panel) => e.show_panel(panel)
         .Study(what) => e.do_study(what.clone())
         .Share => e.do_share(.Begin)
+        .Request(text) => {
+            e.asking.typed = text.clone()
+            e.do_ask(.Send)
+        }
+        .StopAsking => { if e.asking.current() is .Some(k) { e.do_ask(.Stop(k)) } }
+        .UndoAnswer => e.do_ask(.Undo)
         .Frame(back) => {
             if d.scene.rect_of(graph_id()) is .Some(r) {
                 let (x, y) = (r.x + r.w - (back.to_f32() + 0.5) * bar_width(e.scale), r.y + r.h / 2.0)

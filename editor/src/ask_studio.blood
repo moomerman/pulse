@@ -1,0 +1,312 @@
+/// Asking Claude: what somebody types about the scene that they look at becomes a request to Claude Code, which is installed on this computer and signed in
+/// there. Here is what is asked, how far it is, and what may not be changed meanwhile. Nothing here draws, starts a program or touches a file.
+namespace editor
+
+/// What a button asks for.
+@derive(Copy, Eq, Show)
+enum AskDo {
+    /// Shows the field, or puts it away. What is being done goes on.
+    Toggle
+    Send
+    /// Ends the request of this number, or takes it back if its turn has not come.
+    Stop(u64)
+    /// Puts the files back that the last one has changed.
+    Undo
+    /// The next request about this scene knows nothing of those before.
+    Forget
+}
+
+@derive(Copy, Eq, Show)
+enum TalkState { Waiting, Working, Stopping, Done, Failed, Stopped, Undone }
+
+/// A file that is different after a request, in the project's folder. `.None` is no file.
+@derive(Eq)
+struct Change { path: str, before: Option<Vec<u8>> = .None, after: Option<Vec<u8>> = .None }
+
+/// A request, and what came of it.
+struct Talk {
+    /// The `.scene` file among the assets that it is about, which nobody else changes meanwhile, or `""`.
+    scene: str = ""
+    /// What was chosen in it.
+    about: str = ""
+    text: str
+    /// What Claude is told.
+    prompt: str = ""
+    state: TalkState = .Waiting
+    /// What it does now, in a few words.
+    doing: str = ""
+    /// What it has said last: in the end, what it did, or why it could not.
+    answer: str = ""
+    changes: Vec<Change> = []
+    /// What undoing could not put back.
+    note: str = ""
+    /// For the next one about the same scene.
+    session: str = ""
+    /// The program has told how it ended.
+    told: bool = false
+}
+
+struct Asking {
+    open: bool = false
+    typed: str = ""
+    /// The oldest first.
+    talks: Vec<Talk> = []
+    /// The conversation about each scene.
+    sessions: Vec<(str, str)> = []
+    /// For the workshop.
+    undoing: bool = false
+    /// Nobody has read them yet, or has written them since.
+    sessions_rev: u64 = 0
+}
+
+/// As many are kept.
+priv const MOST_TALKS: u64 = 20
+
+fn Talk.is_going_on(t: Talk) -> bool { t.state is .Working | .Stopping }
+fn Talk.is_over(t: Talk) -> bool { !t.is_going_on() && t.state != .Waiting }
+
+/// The one that Claude works on. There is one at a time: scenes are files of their own, but they share the game's code.
+fn Asking.current(a: Asking) -> Option<u64> {
+    for i in 0..a.talks.len() { if a.talks[i].is_going_on() { return .Some(i) } }
+    .None
+}
+
+fn Asking.next(a: Asking) -> Option<u64> {
+    for i in 0..a.talks.len() { if a.talks[i].state == .Waiting { return .Some(i) } }
+    .None
+}
+
+/// Of those that have changed something, only the last can be undone: what came after may need what it did.
+fn Asking.undoable(a: Asking) -> Option<u64> {
+    if a.current() is .Some(_) { return .None }
+    let i = a.talks.len()
+    while i > 0 {
+        i -= 1
+        if a.talks[i].is_over() && a.talks[i].state != .Undone && !a.talks[i].changes.is_empty() { return .Some(i) }
+    }
+    .None
+}
+
+fn Asking.session_of(a: Asking, scene: str) -> str {
+    for (name, session) in a.sessions { if name == scene { return session.clone() } }
+    ""
+}
+
+fn Asking.keep_session(mut a: Asking, scene: str, session: str) {
+    if a.session_of(scene) == session { return }
+    a.sessions = [(n.clone(), s.clone()) for (n, s) in a.sessions if n != scene]
+    if session != "" { a.sessions.push((scene.clone(), session.clone())) }
+    a.sessions_rev += 1
+}
+
+/// The scene that somebody looks at: the one that is arranged, or else the first that the game shows.
+fn Editor.asked_scene(e: Editor) -> str {
+    if e.is_arranging() { if e.scene() is .Some(d) { return d.name.clone() } }
+    if e.arranging.views.is_empty() { "" } else { e.arranging.views[0].file.clone() }
+}
+
+/// What is chosen in it, by the name that the list has for it.
+fn Editor.asked_about(e: Editor) -> str {
+    if e.is_arranging() { if e.scene() is .Some(d) { if d.chosen() is .Some(t) { return t.called() } } }
+    ""
+}
+
+fn Editor.do_ask(mut e: Editor, what: AskDo) {
+    match what {
+        .Toggle => { e.asking.open = !e.asking.open }
+        .Send => {
+            let text = e.asking.typed.trim().clone()
+            if text == "" { return }
+            // What is asked is about what is there now.
+            e.apply_typed(true)
+            e.let_scene_go()
+            e.asking.talks.push(Talk { scene: e.asked_scene(), about: e.asked_about(), prompt: e.prompt_for(text), text })
+            if e.asking.talks.len() > MOST_TALKS && e.asking.talks[0].is_over() { let _ = try e.asking.talks.remove(0) }
+            e.asking.typed = ""
+            e.asking.open = true
+        }
+        .Stop(k) => {
+            if k >= e.asking.talks.len() { return }
+            e.asking.talks[k].state = match e.asking.talks[k].state { .Waiting => .Stopped, .Working => .Stopping, other => other }
+        }
+        .Undo => { e.asking.undoing = e.asking.undoable() is .Some(_) }
+        .Forget => {
+            let scene = e.asked_scene()
+            e.asking.keep_session(scene, "")
+        }
+    }
+}
+
+/// What Claude has to know that it cannot see, and then the request as it was typed.
+fn Editor.prompt_for(e: Editor, text: str) -> str {
+    let out: Vec<str> = ["This comes from the editor of Pulse, where somebody has the game \"${e.name}\" open and looks at it. AGENTS.md says how such a game is made."]
+    let scene = e.asked_scene()
+    if scene != "" {
+        out.push("They look at the scene assets/$scene${if e.is_arranging() { ", which they arrange while the game stands still" } else { " in the running game" }}.")
+        if e.is_arranging() { if e.scene() is .Some(d) { if d.chosen() is .Some(t) {
+            let kind = match t.entry { .Sprite { .. } => "sprite", .Map { .. } => "map", .Sound { .. } => "sound" }
+            out.push("The $kind \"${t.called()}\" is chosen in it (${t.file()}, at ${short(t.at().x)}, ${short(t.at().y)}), so \"it\" or \"this\" is probably that.")
+        } } }
+        out.push("Nobody else changes that scene until you are done. They may be arranging others meanwhile, so leave every other .scene file alone, unless the request is about one.")
+    }
+    let open = if e.doc() is .Some(d) { d.name.clone() } else if e.sound() is .Some(d) { d.name.clone() } else if e.song() is .Some(d) { d.name.clone() } else if e.screen() is .Some(d) { d.name.clone() } else { "" }
+    if open != "" { out.push("In front of them is assets/$open.") }
+    let names = std.text.join([k.name.clone() for k in pulse.behaviours()], ", ")
+    out.push("If one of Pulse's behaviours ($names) does what they want, give it to the sprite with \"does\" in the .scene file instead of writing code for it; they can move its settings then. The same goes for shaders, particles and screens.")
+    out.push("The editor builds and shows every file that you save, and the game goes on from where it is. Run blood check at the end, and only the tests of what you changed. Open no window.")
+    out.push("There is nobody to answer a question: take what is most likely, and say so. End with at most three short sentences for somebody who may not read code: what is different in the game now, and how to try it.")
+    "${std.text.join(out, " ")}\n\nThe request:\n$text"
+}
+
+/// The arguments for Claude Code. `tools` are commands that it may run without asking, and files in the project it may change.
+fn claude_args(t: Talk, session: str, tools: [str]) -> Vec<str> {
+    let out: Vec<str> = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--allowedTools", std.text.join(tools.to_vec(), ",")]
+    if session != "" { 
+        out.push("--resume")
+        out.push(session.clone())
+    }
+    // After this nothing is an option, whatever it begins with.
+    out.push("--")
+    out.push(t.prompt.clone())
+    out
+}
+
+/// A line of what Claude Code writes, each of which is an object. What makes no sense is passed over, since newer versions say more.
+fn Talk.hear(mut t: Talk, line: str) {
+    if !line.trim().starts_with("{") {
+        // It is not an answer, but if there is no other, it says what is wrong.
+        if line.trim() != "" && t.answer == "" { t.answer = line.trim().clone() }
+        return
+    }
+    let _ = try t.hear_object(std.json.Cursor.new(std.bytes.of_str(line)))
+}
+
+priv fn Talk.hear_object(mut t: Talk, c: std.json.Cursor) fails { std.json.Bad } {
+    let kind = c.opt_str("type")? ?? ""
+    // Some of them are of a helper that it has started.
+    if kind != "result" && c.opt_str("parent_tool_use_id")? is .Some(_) { return }
+    if c.opt_str("session_id")? is .Some(s) { t.session = move s }
+    if kind == "assistant" {
+        let list = c.field("message")?.field("content")?
+        while list.next_elem()? is .Some(part) {
+            match part.opt_str("type")? ?? "" {
+                "text" => {
+                    t.answer = (part.opt_str("text")? ?? "").trim().clone()
+                    t.doing = "thinking"
+                }
+                "tool_use" => {
+                    let input = part.field("input")?
+                    t.doing = doing_of(part.opt_str("name")? ?? "", input.opt_str("file_path")? ?? "", input.opt_str("command")? ?? "")
+                }
+                _ => {}
+            }
+        }
+    }
+    if kind == "result" {
+        t.told = true
+        let text = c.opt_str("result")? ?? ""
+        if text.trim() != "" { t.answer = text.trim().clone() }
+        if c.bool_or("is_error", false)? {
+            t.state = .Failed
+            if text.trim() == "" { t.answer = "It ended early: ${(c.opt_str("subtype")? ?? "nobody knows why").replace("_", " ")}." }
+        }
+    }
+}
+
+priv fn doing_of(tool: str, path: str, command: str) -> str {
+    match tool {
+        "Read" => "reading ${base_name(path)}"
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "changing ${base_name(path)}"
+        "Bash" => {
+            let first = ""
+            for l in command.lines() { if first == "" { first = l.trim().clone() } }
+            "running ${clipped(first, 48)}"
+        }
+        "Grep" | "Glob" => "looking through the project"
+        _ => "working"
+    }
+}
+
+/// So many letters at most.
+fn clipped(text: str, most: u64) -> str {
+    let out = ""
+    let n = 0u64
+    for c in std.text.chars(text) {
+        if n == most { return "$out…" }
+        out.push(std.text.from_scalar(c))
+        n += 1
+    }
+    out
+}
+
+/// The program has ended.
+fn Talk.end(mut t: Talk, ok: bool) {
+    t.doing = ""
+    if t.state == .Stopping {
+        t.state = .Stopped
+        return
+    }
+    if t.state != .Failed { t.state = if ok && t.told { .Done } else { .Failed } }
+    if t.answer == "" { t.answer = "It ended without a word." }
+    if t.state != .Failed { return }
+    let low = t.answer.lower()
+    if low.contains("/login") || low.contains("signed in") || low.contains("log in") || low.contains("authenticat") || low.contains("api key") {
+        t.answer = "${t.answer}\nOpen a terminal, run claude there, and sign in. Then ask again."
+    }
+}
+
+/// What is different in `now`. `mine` are files that the editor itself has written meanwhile: those are somebody's own changes.
+fn changes_of(before: [(str, Vec<u8>)], now: [(str, Vec<u8>)], mine: Vec<str>) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for (path, bytes) in before {
+        if mine.contains(path) { continue }
+        let there = false
+        for (p, b) in now { if p == path {
+            there = true
+            if b != bytes { out.push(Change { path: path.clone(), before: .Some(bytes.clone()), after: .Some(b.clone()) }) }
+        } }
+        if !there { out.push(Change { path: path.clone(), before: .Some(bytes.clone()) }) }
+    }
+    for (path, bytes) in now { if !mine.contains(path) && !(std.slice.any(before) { b => b.0 == path }) { out.push(Change { path: path.clone(), after: .Some(bytes.clone()) }) } }
+    out
+}
+
+/// Nobody changes the scene that Claude works on, or one of the two would lose something.
+fn Editor.lock_scenes(mut e: Editor) {
+    let scene = if e.asking.current() is .Some(k) { e.asking.talks[k].scene.clone() } else { "" }
+    for d in mut e.arranging.scenes {
+        let locked = d.name == scene
+        if locked == d.locked { continue }
+        if locked { d.release() }
+        d.locked = locked
+    }
+    if scene == "" && e.arranging.trouble == LOCKED { e.arranging.trouble = "" }
+}
+
+const LOCKED: str = "Claude is working on this scene. Another one can be arranged meanwhile, or stop it under Ask."
+
+fn Editor.is_locked(e: Editor) -> bool { e.scene() is .Some(d) && d.locked }
+
+/// Those that change the scene, or what is drawn in it.
+fn SceneDo.changes(what: SceneDo) -> bool {
+    what is .Change(_) | .Undo | .Redo | .Place(_) | .NewMap(_) | .Grow(_) | .Wear(_) | .MoveVeil(_) | .Unveil | .ShaderFile(_) | .Behave(_) | .Unbehave(_) | .Turn(_)
+}
+
+/// How it stands, in a few words.
+fn Talk.line(t: Talk) -> str {
+    match t.state {
+        .Waiting => "waits for its turn"
+        .Working => if t.doing == "" { "starting" } else { t.doing.clone() }
+        .Stopping => "stopping"
+        .Done => if t.changes.is_empty() { "done, nothing changed" } else { "done, changed ${std.text.join([base_name(c.path) for c in t.changes], ", ")}" }
+        .Failed => "did not work${if t.changes.is_empty() { "" } else { ", changed ${std.text.join([base_name(c.path) for c in t.changes], ", ")}" }}"
+        .Stopped => if t.changes.is_empty() { "stopped" } else { "stopped, had changed ${std.text.join([base_name(c.path) for c in t.changes], ", ")}" }
+        .Undone => "undone"
+    }
+}
+
+/// For whoever does not see the window.
+fn Asking.report(a: Asking) -> str {
+    let out: Vec<str> = ["asked${if t.scene == "" { "" } else { " about ${t.scene}${if t.about == "" { "" } else { ", ${t.about}" }}" }}: \"${t.text}\": ${t.line()}${if t.is_over() && t.answer != "" { "; ${t.answer}" } else { "" }}${if t.note == "" { "" } else { "; ${t.note}" }}" for t in a.talks]
+    std.text.join(out, "\n")
+}

@@ -153,6 +153,7 @@ fn Editor.dye(mut e: Editor, y: Dye) {
 /// The text of the shader for what is chosen. `setting` is the one that is another now, and `now` is as for `SceneDoc.turn_shader`.
 priv fn Editor.put_on(mut e: Editor, text: str, setting: str, now: u64) -> str {
     let .Some(i) = e.arranging.front else { return "Nothing is chosen." }
+    if e.is_locked() { return LOCKED.clone() }
     if e.dyed_tile() is .Some((k, n)) {
         let y = Dye { sprite: e.items[k].name.clone(), tile: e.items[k].plays[n].clone(), text: text.clone() }
         let before = e.items[k].dyes[n].clone()

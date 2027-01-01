@@ -96,6 +96,7 @@ fn Editor.unbehave(mut e: Editor, name: str) {
 /// Another value for a row. While a slider is dragged, `now` makes one step to undo of it.
 fn Editor.set_does(mut e: Editor, k: u64, value: pulse.BehaviourValue, now: u64) -> str {
     let .Some(i) = e.arranging.front else { return "Nothing is chosen." }
+    if e.is_locked() { return LOCKED.clone() }
     let rows = e.does_rows()
     if k >= rows.len() { return "" }
     let name = rows[k].setting.name.clone()

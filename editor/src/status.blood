@@ -149,6 +149,7 @@ fn Editor.words(e: Editor) -> str {
         out.push("; played ${e.ears.played} times")
     }
     if e.new_sound is .Some(n) && n.trouble != "" { out.push("\ncannot make \"${n.name}\": ${n.trouble}") }
+    if !e.asking.talks.is_empty() { out.push("\n${e.asking.report()}") }
     if e.sharing.report() != "" { out.push("\n${e.sharing.report()}") }
     if e.refused != "" { out.push("\ncannot open ${e.refused}") }
     if e.new_sprite is .Some(n) && n.trouble != "" { out.push("\ncannot make \"${n.name}\": ${n.trouble}") }

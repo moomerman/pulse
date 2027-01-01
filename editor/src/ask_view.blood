@@ -1,0 +1,57 @@
+/// Below everything else: what is asked of Claude, and how far that is.
+namespace editor
+
+priv const ASK_LINE: f32 = 48.0
+priv const ASK_TALKS: f32 = 104.0
+
+/// How much room it takes.
+fn Editor.ask_height(e: Editor) -> f32 { if !e.asking.open { 0.0 } else if e.asking.talks.is_empty() { ASK_LINE } else { ASK_LINE + ASK_TALKS } }
+
+fn ask_id() -> ui.Id { ui.key("root").child("ask").child("line").child("field") }
+
+fn ask_button(e: Editor, mut v: ui.View<Msg>) {
+    let busy = e.asking.current() is .Some(_)
+    ui.kit.button(mut v, "ask", if busy { "Claude is working  ⌘K" } else { "Ask Claude  ⌘K" }, ui.kit.ButtonStyle { size: .Sm, kind: if e.asking.open { .Primary } else { .Secondary } }, .Dark, .Claude(.Toggle))
+}
+
+fn ask_strip(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("ask", ui.Box { h: fixed_pt(e.ask_height()), style: v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), clip_children: true }) }) { mut v =>
+        if !e.asking.talks.is_empty() { v.scroll("talks", ui.Box { h: fixed_pt(ASK_TALKS), gap: 8.0, pad: ui.Insets.xy(PAD, 8.0) }) { mut v =>
+            // The newest is what somebody waits for.
+            for i in 0..e.asking.talks.len() { talk(e, e.asking.talks.len() - 1 - i, mut v) }
+        } }
+        v.row("line", ui.Box { h: fixed_pt(ASK_LINE), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+            let scene = e.asked_scene()
+            if scene != "" { ask_chip(mut v, "scene", without_ending(base_name(scene))) }
+            if e.asked_about() != "" { ask_chip(mut v, "about", e.asked_about()) }
+            v.field("field", if e.asking.current() is .Some(_) { "Ask for more: it is done after this" } else { "What should happen? Such as: make this walk where the player says" }, e.asking.typed, field_spec(mut v, .Fill)) { move s => .Request(move s) }
+            v.on_key(.Enter, ui.Mods {}, .Claude(.Send))
+            v.on_key(.Escape, ui.Mods {}, .Claude(.Toggle))
+            ui.kit.button(mut v, "send", "Ask  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Claude(.Send))
+            if e.asking.session_of(scene) != "" && e.asking.current() is .None { ui.kit.button(mut v, "forget", "Start afresh", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Claude(.Forget)) }
+        }
+    }
+}
+
+priv fn ask_chip(mut v: ui.View<Msg>, key: str, text: str) {
+    let t = ui.Theme.dark()
+    v.row(key, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.border), radius: 11.0 }) }) { mut v => words(mut v, "name", text, 11.5, ui.FACE_MEDIUM, t.text) }
+}
+
+priv fn talk(e: Editor, k: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let a = e.asking.talks[k]
+    v.col_ix(k, ui.Box { gap: 3.0 }) { mut v =>
+        v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if a.scene != "" { ask_chip(mut v, "scene", "${without_ending(base_name(a.scene))}${if a.about == "" { "" } else { ", ${a.about}" }}") }
+            v.text_box("text", clipped(a.text, 120), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(t.text) }))
+            let tone: Tone = match a.state { .Done => .Good, .Failed => .Bad, .Working | .Stopping => .Notice, _ => .Plain }
+            words(mut v, "state", clipped(a.line(), 70), 11.5, ui.FACE_REGULAR, if tone == .Plain { t.muted } else { tone_color(tone) })
+            if a.state is .Waiting | .Working { ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Claude(.Stop(k))) }
+            if e.asking.undoable() == .Some(k) { ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Claude(.Undo)) }
+        }
+        let said = if a.note != "" { a.note.clone() } else { a.answer.clone() }
+        if said != "" { v.text_box("said", said, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })) }
+    }
+}
