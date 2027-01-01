@@ -215,37 +215,6 @@ test "the browser's export and the player's show the same picture" {
     }
 }
 
-/// A player that knows the way: how many steps each tile is from `to`, around everything solid.
-priv fn steps_to(ground: pulse.TileMap, to: pulse.Vec2) -> Vec<u32> {
-    let (columns, rows) = (ground.columns(), ground.rows())
-    let steps: Vec<u32> = [9999 for _ in 0..columns * rows]
-    let start = tile_at(ground, to)
-    steps[start.to_u64()] = 0
-    let queue: Vec<u32> = [start]
-    let k = 0u64
-    while k < queue.len() {
-        let i = queue[k]
-        k += 1
-        let (x, y) = (i % columns, i / columns)
-        let next: Vec<u32> = []
-        if x > 0 { next.push(i - 1) }
-        if x + 1 < columns { next.push(i + 1) }
-        if y > 0 { next.push(i - columns) }
-        if y + 1 < rows { next.push(i + columns) }
-        for n in next {
-            if steps[n.to_u64()] != 9999 || ground.is_solid(middle_of(ground, n)) { continue }
-            steps[n.to_u64()] = steps[i.to_u64()] + 1
-            queue.push(n)
-        }
-    }
-    steps
-}
-priv const TILE: f32 = 48.0
-priv fn tile_at(ground: pulse.TileMap, at: pulse.Vec2) -> u32 { (at.y / TILE).to_u32() * ground.columns() + (at.x / TILE).to_u32() }
-priv fn middle_of(ground: pulse.TileMap, i: u32) -> pulse.Vec2 {
-    pulse.Vec2 { x: ((i % ground.columns()).to_f32() + 0.5) * TILE, y: ((i / ground.columns()).to_f32() + 0.5) * TILE }
-}
-
 /// Lives through a day, with at most `most` apples in the basket at once.
 priv fn play_day(village: pulse.Scene, luck: u64, most: u64) -> Day {
     let d = Day.new(village, luck)

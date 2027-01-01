@@ -1,0 +1,92 @@
+/// Games that are played by a program, for pictures of them and to see how fast they are. `tools/bench.py` does that for every pull request.
+namespace pulse.debug
+
+/// A game that a program plays, which takes pictures on the way:
+///
+///     let t = pulse.debug.Tour.open(bat.Bat.new, bat.ASSETS, .{ folder: "examples/bat/assets" })?
+///     t.step(Bat.update)
+///     t.take("title")?
+///     t.hold(.Right, 60, Bat.update)
+///     t.take("at the wall")?
+///     t.finish()?
+///
+/// Every update is 1/60 second, so the pictures are the same in every run. The program's argument is the folder that the pictures go
+/// to, `NN NAME.png`. With `--times FILE` instead, it takes none and writes what each frame took, a line for each: nanoseconds in `update` and in
+/// `draw`, draw calls, triangles, and blocks of memory asked for.
+pub struct Tour<G> {
+    pub h: pulse.Headless<G>
+    priv to: str
+    priv measures: bool
+    priv taken: Vec<str>
+    priv times: std.bytes.Bytes
+}
+
+pub struct TourConfig {
+    /// Where the files are, from the folder of the workspace.
+    pub folder: str
+    pub width: f32 = 960.0
+    pub height: f32 = 600.0
+    pub kept: pulse.Kept = pulse.Kept.new()
+}
+
+pub fn Tour.open<G: pulse.Game>(new: |mut pulse.Assets| -> G fails E, files: [pulse.Asset], config: TourConfig) -> Tour<G> needs { std.sys.Fs, std.sys.Env } fails { pulse.Error, E } {
+    let args = std.os.args()
+    let measures = args.len() == 2 && args[0] == "--times"
+    if args.len() != (if measures { 2 } else { 1 }) { fail tour_error("a tour needs a folder for its pictures, or --times and a file") }
+    let assets = pulse.AssetBundle.open_in(config.folder, files)?
+    let h = pulse.Headless.new(new, .{ width: config.width, height: config.height, assets, kept: config.kept.clone() })?
+    Tour { h: move h, to: args[args.len() - 1].clone(), measures, taken: [], times: std.bytes.Bytes.new() }
+}
+
+priv fn tour_error(move message: str) -> pulse.Error { pulse.Error { kind: .Asset, message: move message } }
+
+/// One update, and the picture after it, as a window does both.
+pub fn Tour.step<G: pulse.Game>(mut t: Tour<G>, update: |mut G, mut pulse.Window, f32| -> () fails E) fails E {
+    if !t.measures {
+        let _ = t.h.step(update)?
+        return
+    }
+    let allocs = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    let _ = t.h.step(update)?
+    let updated = std.perf.now_ns()
+    let c = t.h.draw()
+    let drawn = std.perf.now_ns()
+    let asked = std.perf.heap_allocs() - allocs
+    for n in [updated - start, drawn - updated, c.draws.len(), c.triangles.len(), asked] {
+        t.times.push_u64(n)
+        t.times.push_byte(' ')
+    }
+    t.times.push_byte('\n')
+}
+
+pub fn Tour.run<G: pulse.Game>(mut t: Tour<G>, n: u64, update: |mut G, mut pulse.Window, f32| -> () fails E) fails E { for _ in 0..n { t.step(update)? } }
+
+/// Holds a key for `n` updates.
+pub fn Tour.hold<G: pulse.Game>(mut t: Tour<G>, key: pulse.Key, n: u64, update: |mut G, mut pulse.Window, f32| -> () fails E) fails E {
+    t.h.send(.Key { key, down: true })
+    t.run(n, update)?
+    t.h.send(.Key { key, down: false })
+}
+
+/// Saves the picture as it is now. Two cannot have one name, since the name is how it is found again in another version of the game.
+pub fn Tour.take<G: pulse.Game>(mut t: Tour<G>, name: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    if t.taken.contains(name) { fail tour_error("two pictures are called \"$name\"") }
+    t.taken.push(name.clone())
+    if t.measures { return }
+    let n = t.taken.len()
+    let path = "${t.to}/${if n < 10 { "0" } else { "" }}$n $name.png"
+    let png = t.h.picture()?.to_png()?
+    try { std.sys.Fs.write(path, png)? } catch { e => fail tour_error("$path: $e") }
+}
+
+/// Ends the tour with an error unless `is_so`: the game is not where the tour should have got it.
+pub fn Tour.need<G>(t: Tour<G>, is_so: bool, what: str) fails { pulse.Error } {
+    if !is_so { fail tour_error("after ${t.h.frame()} updates: $what") }
+}
+
+/// Writes the times, if that is what it was for.
+pub fn Tour.finish<G>(t: Tour<G>) needs { std.sys.Fs } fails { pulse.Error } {
+    if !t.measures { return }
+    try { std.sys.Fs.write(t.to, t.times.view_of().to_vec())? } catch { e => fail tour_error("${t.to}: $e") }
+}

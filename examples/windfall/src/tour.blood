@@ -1,0 +1,116 @@
+/// Plays Windfall by its keys, for pictures of it: a whole day in every place. See `pulse.debug.Tour`.
+namespace windfall.tour
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        try {
+            play()?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("windfall: $e")
+            1
+        } }
+    }
+}
+
+fn press(mut t: pulse.debug.Tour<windfall.Windfall>, button: str) {
+    t.h.game.screens.press(button)
+    t.run(2, windfall.Windfall.update)
+}
+/// Until a screen has slid in.
+fn rest(mut t: pulse.debug.Tour<windfall.Windfall>) { t.run(30, windfall.Windfall.update) }
+
+fn play() needs { std.sys.Fs, std.sys.Env, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let t = pulse.debug.Tour.open(windfall.Windfall.new, windfall.ASSETS, .{ folder: "examples/windfall/assets" })?
+    t.run(2, windfall.Windfall.update)
+    t.take("title")?
+    press(mut t, "play")
+    rest(mut t)
+    t.take("places")?
+    for i in 0..windfall.PLACES.len() {
+        let place = windfall.PLACES[i].clone()
+        press(mut t, place)
+        t.need(t.h.game.screens.top() == "play" && t.h.game.state.place == i, "$place has not begun")?
+        t.take("$place, morning")?
+        day(mut t, place)?
+        t.need(t.h.game.state.day.stars() == 3, "a day in $place brought ${t.h.game.state.day.home()} apples home, and not all")?
+        t.run(120, windfall.Windfall.update)
+        t.take("$place, done")?
+        if i + 1 < windfall.PLACES.len() {
+            press(mut t, "places")
+            rest(mut t)
+            if i == 1 { t.take("places, all open")? }
+        }
+    }
+    press(mut t, "again")
+    t.h.tap(.P)
+    rest(mut t)
+    t.take("pause")?
+    press(mut t, "settings")
+    rest(mut t)
+    t.take("settings")?
+    t.h.tap(.Escape)
+    t.run(2, windfall.Windfall.update)
+    t.h.tap(.Escape)
+    t.h.resize(390.0, 700.0)
+    rest(mut t)
+    t.take("on a phone")?
+    t.finish()?
+}
+
+const KEYS: [pulse.Key; 4] = [.Left, .Right, .Up, .Down]
+
+/// Brings all apples home, with a player that knows the way.
+fn day(mut t: pulse.debug.Tour<windfall.Windfall>, place: str) needs { std.sys.Fs, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let held: Vec<bool> = [false, false, false, false]
+    let (was_full, was_dusk) = (false, false)
+    while !t.h.game.state.day.is_over() {
+        let goal = next_goal(t.h.game)
+        for _ in 0..8u64 {
+            let off = goal.sub(windfall.feet(t.h.game.gardener()).center())
+            let wanted = [off.x < -3.0, off.x > 3.0, off.y < -3.0, off.y > 3.0]
+            for k in 0..4u64 { if wanted[k] != held[k] {
+                t.h.send(.Key { key: KEYS[k], down: wanted[k] })
+                held[k] = wanted[k]
+            } }
+            t.step(windfall.Windfall.update)
+        }
+        if !was_full && t.h.game.state.day.carried() == windfall.BASKET {
+            was_full = true
+            t.take("$place, a full basket")?
+        }
+        if !was_dusk && t.h.game.state.day.left < windfall.DAY * 0.4 {
+            was_dusk = true
+            t.take("$place, evening")?
+        }
+    }
+    for k in 0..4u64 { if held[k] { t.h.send(.Key { key: KEYS[k], down: false }) } }
+}
+
+/// Where to walk next: towards the nearest apple, or home with a full basket or when nothing lies around.
+fn next_goal(g: windfall.Windfall) -> pulse.Vec2 {
+    let scene = g.scene()
+    let .Some(ground) = scene.map("ground") else { return pulse.Vec2.ZERO }
+    let here = windfall.tile_at(ground, windfall.feet(g.gardener()).center())
+    let target = windfall.place_of(scene, "crate")
+    let steps = windfall.steps_to(ground, target)
+    if g.state.day.carried() < windfall.BASKET {
+        let nearest = 9998u32
+        for a in g.state.day.apples {
+            if a.is_at != .Lies { continue }
+            let lies = windfall.feet(windfall.place_of(scene, a.name).add(a.went)).center()
+            let all = windfall.steps_to(ground, lies)
+            if all[here.to_u64()] < nearest {
+                nearest = all[here.to_u64()]
+                target = lies
+                steps = all.clone()
+            }
+        }
+    }
+    let mine = steps[here.to_u64()]
+    if mine == 0 { return target }
+    for n in [here - 1, here + 1, here - ground.columns(), here + ground.columns()] {
+        if n.to_u64() < steps.len() && steps[n.to_u64()] < mine { return windfall.middle_of(ground, n) }
+    }
+    target
+}

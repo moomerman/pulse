@@ -1,0 +1,31 @@
+/// A walk through the village, for pictures of it: see `pulse.debug.Tour`.
+namespace village.tour
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        try {
+            walk()?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("village: $e")
+            1
+        } }
+    }
+}
+
+fn walk() needs { std.sys.Fs, std.sys.Env, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let t = pulse.debug.Tour.open(village.World.new, village.ASSETS, .{ folder: "examples/village/assets" })?
+    t.run(2, village.World.update)
+    t.take("at the door")?
+    t.hold(.Down, 70, village.World.update)
+    t.hold(.Right, 120, village.World.update)
+    t.take("to the east")?
+    t.hold(.Left, 300, village.World.update)
+    t.take("to the west")?
+    t.hold(.Up, 200, village.World.update)
+    t.take("to the north")?
+    t.h.resize(390.0, 700.0)
+    t.run(2, village.World.update)
+    t.take("on a phone")?
+    t.finish()?
+}
