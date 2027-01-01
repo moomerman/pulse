@@ -1,0 +1,62 @@
+/// Plays all rooms of In Bloom by its keys, for pictures of it. See `pulse.debug.Tour`.
+namespace bloom.tour
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        try {
+            play()?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("bloom: $e")
+            1
+        } }
+    }
+}
+
+fn press(mut t: pulse.debug.Tour<bloom.Bloom>, button: str) {
+    t.h.game.screens.press(button)
+    t.run(2, bloom.Bloom.update)
+}
+
+fn play() needs { std.sys.Fs, std.sys.Env, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let t = pulse.debug.Tour.open(bloom.Bloom.new, bloom.ASSETS, .{ folder: "examples/bloom/assets" })?
+    t.run(2, bloom.Bloom.update)
+    t.take("title")?
+    press(mut t, "play")
+    t.run(30, bloom.Bloom.update)
+    t.take("levels")?
+    press(mut t, "level 1")
+    for i in 0..bloom.LEVELS.len() {
+        let name = bloom.LEVELS[i].name.clone()
+        t.need(t.h.game.screens.is_playing() && t.h.game.state.level == i, "room ${i + 1} has not begun")?
+        t.run(40, bloom.Bloom.update)
+        t.take("room ${i + 1}")?
+        for letter in std.bytes.of_str(bloom.LEVELS[i].solution) {
+            let .Some(way) = bloom.way_of(letter) else { continue }
+            t.h.tap(match way { .Left => .Left, .Right => .Right, .Up => .Up, .Down => .Down })
+            // As long as a step takes.
+            t.run(8, bloom.Bloom.update)
+        }
+        t.need(t.h.game.room.is_done(), "room ${i + 1}, $name, is not solved by its solution")?
+        if i % bloom.IN_A_PLACE == 0 {
+            t.run(20, bloom.Bloom.update)
+            t.take("room ${i + 1}, in bloom")?
+        }
+        t.run(110, bloom.Bloom.update)
+        t.need(t.h.game.screens.top() == "done", "room ${i + 1} is solved, and nothing says so")?
+        if i == 0 { t.take("done")? }
+        if i + 1 < bloom.LEVELS.len() { press(mut t, "next") }
+    }
+    press(mut t, "levels")
+    t.run(30, bloom.Bloom.update)
+    t.take("levels, all golden")?
+    press(mut t, "level 12")
+    t.h.tap(.P)
+    t.run(30, bloom.Bloom.update)
+    t.take("pause")?
+    t.h.tap(.P)
+    t.h.resize(390.0, 700.0)
+    t.run(40, bloom.Bloom.update)
+    t.take("on a phone")?
+    t.finish()?
+}

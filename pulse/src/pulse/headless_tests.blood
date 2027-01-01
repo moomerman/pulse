@@ -139,3 +139,18 @@ test "a picture has scale times as many pixels" {
         assert p.at(20, 19) == [0x33, 0x66, 0x99, 0xff]
     }
 }
+
+test "another size counts from the next update on" {
+    let h = Headless.new({ _ => Sized {} }, .{ width: 800.0, height: 600.0 })
+    let _ = h.step(Sized.update)
+    h.resize(390.0, 700.0)
+    assert h.game.w == 800.0
+    let _ = h.step(Sized.update)
+    assert h.game.w == 390.0 && h.game.h == 700.0
+}
+priv struct Sized { w: f32 = 0.0, h: f32 = 0.0 }
+priv fn Sized.update(mut g: Sized, mut w: Window, _dt: f32) {
+    g.w = w.bounds().w
+    g.h = w.bounds().h
+}
+impl Game for Sized { fn draw(_g: Sized, mut c: Canvas) { c.clear(Color.BLACK) } }

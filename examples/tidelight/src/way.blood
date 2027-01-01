@@ -1,0 +1,113 @@
+/// Finds the way for a player that is a program, in the tests and on the tour: it tries keys until the creature is where it should be, in the game's own rules. The
+/// game itself has no use for it.
+namespace tidelight
+
+/// What the player does, one after the other.
+enum Do {
+    /// Gets to a tile of a room, such as `"b3"`, counted from its top left corner. It stands there, or hangs in the air if `air`.
+    Go { room: str, x: f32, y: f32 }
+    /// Only passes through it.
+    Pass { room: str, x: f32, y: f32 }
+    Light
+    Horn
+    Wait { seconds: f32 }
+}
+
+/// Keys are held for so many steps.
+const HOLD: u32 = 5
+const KEYS: [(f32, bool, bool); 7] = [(1.0, false, false), (-1.0, false, false), (1.0, true, false), (-1.0, true, false), (0.0, true, false), (0.0, false, false), (0.0, false, true)]
+
+struct Node { world: World, jumped: bool, cost: f32, from: u32 = 0, press: Press = Press {} }
+
+/// Which of KEYS are held, and for how many steps.
+@derive(Copy)
+struct Press { key: u64 = 0, steps: u32 = 0 }
+/// Where a way leads, and how to go there.
+struct Found { world: World, presses: Vec<Press> }
+
+fn corner_of(room: str) -> pulse.Vec2 {
+    let b = std.bytes.of_str(room)
+    pulse.Vec2 { x: (b[0] - 'a').to_f32() * ROOM.x, y: (b[1] - '0').to_f32() * ROOM.y }
+}
+fn target(room: str, x: f32, y: f32) -> pulse.Vec2 { corner_of(room).add(.{ x: (x + 0.5) * TILE, y: (y + 1.0) * TILE }) }
+
+/// Looks for keys that lead there, those first that seem nearest. `.None` if it finds none in `most` tries.
+fn find_way(from: World, p: Plan, mut s: pulse.Scene, to: pulse.Vec2, stands: bool, most: u64) -> Option<Found> {
+    let nodes: Vec<Node> = [Node { world: from.clone(), jumped: false, cost: 0.0 }]
+    // By how near they seem, in tenths of a tile.
+    let heap: Vec<(u32, u32)> = [(0, 0)]
+    let seen: Map<u64, bool> = Map.new()
+    let tries = 0u64
+    while !heap.is_empty() && tries < most {
+        let (_, n) = pop_least(mut heap)
+        tries += 1
+        for k in 0..KEYS.len() {
+            let (way, jump, down) = KEYS[k]
+            let w = nodes[n.to_u64()].world.clone()
+            let jumped = nodes[n.to_u64()].jumped
+            let cost = nodes[n.to_u64()].cost
+            let there = false
+            for i in 0..HOLD {
+                let _ = w.step(p, mut s, Wish { way, jump: jump && !jumped && i == 0, holds_jump: jump, down })
+                if w.dying > 0.0 { break }
+                if w.at.distance(to) < 5.0 && (!stands || w.on_ground || w.in_water) {
+                    // Back to the start, and that the other way round.
+                    let back: Vec<Press> = [Press { key: k, steps: i + 1 }]
+                    let at = n
+                    while at != 0 {
+                        back.push(nodes[at.to_u64()].press)
+                        at = nodes[at.to_u64()].from
+                    }
+                    return .Some(Found { world: move w, presses: [back[back.len() - 1 - i] for i in 0..back.len()] })
+                }
+            }
+            if w.dying > 0.0 { continue }
+            let key = place_key(w, jump)
+            if seen.contains(key) { continue }
+            let _ = seen.insert(key, true)
+            let next = cost + 0.25
+            push_least(mut heap, ((next * 10.0 + w.at.distance(to) / TILE * 10.0).to_u32(), nodes.len().to_u32()))
+            nodes.push(Node { world: move w, jumped: jump, cost: next, from: n, press: Press { key: k, steps: HOLD } })
+        }
+    }
+    .None
+}
+
+/// The same for what is nearly the same.
+fn place_key(w: World, jump: bool) -> u64 {
+    let x = (w.at.x / 3.0).to_u64()
+    let y = (std.f32.max(w.at.y, 0.0) / 3.0).to_u64()
+    let sx = ((w.speed.x + 100.0) / 50.0).to_u64()
+    let sy = ((w.speed.y + 250.0) / 45.0).to_u64()
+    (((x * 1024 + y) * 8 + sx) * 16 + sy) * 2 + (if jump { 1 } else { 0 })
+}
+
+fn push_least(mut h: Vec<(u32, u32)>, x: (u32, u32)) {
+    h.push(x)
+    let i = h.len() - 1
+    while i > 0 && h[i].0 < h[(i - 1) / 2].0 {
+        let up = (i - 1) / 2
+        let t = h[i]
+        h[i] = h[up]
+        h[up] = t
+        i = up
+    }
+}
+fn pop_least(mut h: Vec<(u32, u32)>) -> (u32, u32) {
+    let first = h[0]
+    let last = h.pop() ?? first
+    if h.is_empty() { return first }
+    h[0] = last
+    let i = 0u64
+    loop {
+        let k = 2 * i + 1
+        if k >= h.len() { break }
+        if k + 1 < h.len() && h[k + 1].0 < h[k].0 { k += 1 }
+        if h[i].0 <= h[k].0 { break }
+        let t = h[i]
+        h[i] = h[k]
+        h[k] = t
+        i = k
+    }
+    first
+}
