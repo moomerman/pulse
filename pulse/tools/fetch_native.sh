@@ -94,8 +94,12 @@ case "$OS" in
 esac
 if [ "$OS" = linux ]; then
     # X11 and Wayland are both on by default; GLFW loads their client libraries when it starts.
+    # GLFW gives every table of Wayland's protocols a name of its own but this one, which Blood's ui has too since 0.0.29,
+    # so the editor would not link.
+    fractional=wp_fractional_scale_manager_v1_interface
     cmake -S "$TMP/glfw/glfw-3.5.1" -B "$TMP/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DGLFW_BUILD_X11=ON -DGLFW_BUILD_WAYLAND=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_C_FLAGS="-D$fractional=_glfw_$fractional" \
         -DGLFW_BUILD_EXAMPLES=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_DOCS=OFF
     cmake --build "$TMP/build"
     cp "$TMP/build/src/libglfw3.a" "$LIB/"
