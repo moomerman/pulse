@@ -128,6 +128,38 @@ pub fn TileMap.slide(m: TileMap, box: Rect, by: Vec2) -> Vec2 {
     Vec2 { x, y: down(m, box.translated(.{ x, y: 0.0 }), by.y) }
 }
 
+/// Whether nothing solid is between two points. A solid tile that one of them is in counts.
+///
+///     if cave.sees(g.owl, g.mouse) { g.owl_awake = true }
+pub fn TileMap.sees(m: TileMap, from: Vec2, to: Vec2) -> bool { reach(m, from, to.sub(from)) >= 1.0 }
+
+/// How much of the way `by` from a point is free until something solid begins: 1 for all of it, and 0 from within something solid.
+priv fn reach(m: TileMap, from: Vec2, by: Vec2) -> f32 {
+    let size = tile_size(m)
+    let start = Vec2 { x: (from.x - m.at.x) / size.x, y: (from.y - m.at.y) / size.y }
+    let way = Vec2 { x: by.x / size.x, y: by.y / size.y }
+    let (x, y) = (std.f32.floor(start.x), std.f32.floor(start.y))
+    // How much of the way is done when it gets into the next column and row, and how much one of them takes.
+    let (dx, dy) = (1.0 / std.f32.abs(way.x), 1.0 / std.f32.abs(way.y))
+    let to_x = if way.x > 0.0 { (x + 1.0 - start.x) * dx } else if way.x < 0.0 { (start.x - x) * dx } else { std.f32.INFINITY }
+    let to_y = if way.y > 0.0 { (y + 1.0 - start.y) * dy } else if way.y < 0.0 { (start.y - y) * dy } else { std.f32.INFINITY }
+    let done = 0.0f32
+    while done < 1.0 {
+        let inside = x >= 0.0 && y >= 0.0 && x < m.columns.to_f32() && y < m.rows.to_f32()
+        if inside && is_wall(m, cell(m, x.to_u32(), y.to_u32())) { return done }
+        if to_x < to_y {
+            done = to_x
+            to_x += dx
+            x += if way.x > 0.0 { 1.0 } else { -1.0 }
+        } else if to_y < std.f32.INFINITY {
+            done = to_y
+            to_y += dy
+            y += if way.y > 0.0 { 1.0 } else { -1.0 }
+        } else { break }
+    }
+    1.0
+}
+
 /// In tiles: how deep a box may be in one that it only touches. Points far from 0, 0 are not exact.
 priv const SLACK: f32 = 0.002
 

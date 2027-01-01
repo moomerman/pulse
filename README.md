@@ -615,10 +615,11 @@ A pattern that is made of `thing.place`, as that of `water` is, runs on from til
 | `s.start()` | Of a placed sprite: where the file has it, however far the game has moved it |
 | `add(sprite)`, `remove(name)` | Another `pulse.PlacedSprite` on top, or one less |
 | `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps. It slides along walls, and nothing is too fast for it |
+| `sees(from, to)`, `seen_from(at, radius, into)` | Whether nothing solid is between two points, and what is in sight around one, for [light](#blending-and-clipping) |
 | `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
 | `sound(name)`, `sounds()`, `edit_sound(name) { mut s => ... }`, `add_sound(sound)` | The same for each `pulse.PlacedSound` |
 
-A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)`, `bounds`, `columns`, `rows` and `slide`, and `set(at, tile)` changes one. Only the tiles in view are drawn, all in one draw call, so a large map costs no more than a small one.
+A map has `tile(at)`, the name of the tile at a point, `is_solid(at)`, `area(at)`, `bounds`, `columns`, `rows`, `slide`, `sees` and `seen_from`, and `set(at, tile)` changes one. Only the tiles in view are drawn, all in one draw call, so a large map costs no more than a small one.
 
 `c.scene(g.farm, below: "hen")` draws only what is below the hen, and `above: "hen"` what is above it: with both, a game can draw something of its own in between.
 
@@ -771,6 +772,25 @@ fn draw_lamp(mut c: pulse.Canvas, room: pulse.Rect, glow: pulse.Texture, lamp: p
 | `.Multiply` | Darkens, for shadows. White changes nothing |
 
 Both work on everything a canvas draws, and end with their block. In blocks in blocks, the inner blend mode counts, and a clip leaves only what the outer one does too. A clip is an upright area on whole pixels: the transform around it moves it, and if that turns, it is the smallest upright area around the turned one.
+
+**Light in the dark.** A `lights` block makes all that is there already as dark as its colour, but for the light that is drawn in it:
+
+```blood
+const NIGHT: pulse.Color = pulse.Color.hex(0x0a1030)
+const AMBER: pulse.Color = pulse.Color.hex(0xffb35c)
+
+pub struct Mine { mine: pulse.Scene, miner: pulse.Vec2 }
+
+impl pulse.Game for Mine {
+    fn draw(m: Mine, mut c: pulse.Canvas) {
+        c.scene(m.mine)
+        c.lights(NIGHT) { mut c => c.glow(m.miner, 140.0, AMBER, m.mine.seen_from(m.miner, 140.0, 8.0)) }
+        c.text("coal 3", .{ x: 16.0, y: 16.0 }, 20.0, pulse.Color.WHITE)
+    }
+}
+```
+
+`glow` is round light that fades to nothing at its radius. With `seen_from` walls throw shadows: it looks around from a point until something solid is in the way, and the last number is how many points deep the light still goes into the wall. Without it the light goes through walls. Everything else drawn in the block is light as well, and adds up, such as a pale quad for a ray of the sun. `m.mine.sees(owl, mouse)` tells `update` whether nothing solid is between two points. What comes after the block is as bright as ever.
 
 **What is fast.** What follows on each other with the same texture, filter, wrap, blend mode, clip and shader is one draw call, whatever its transforms and colours. All shapes and text share one texture. So a game with its sprites in one sheet needs few draw calls, and one that goes back and forth between textures many. `pulse.debug.draw_calls(h.draw())` counts them in a test.
 
@@ -1601,6 +1621,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |
 | `pulse/src/pulse/screen_file.blood`, `look.blood`, `screens.blood`, `screens_draw.blood` | The `.screen` and `.look` files, what is open and what the player does there, and how it looks |
 | `pulse/src/pulse/kept.blood`, `internal/keeper.blood` | What a game remembers, and the file for it |
+| `pulse/src/pulse/light.blood` | `Canvas.lights` and `glow`, and what walls hide from a light |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
 | `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
 | `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |

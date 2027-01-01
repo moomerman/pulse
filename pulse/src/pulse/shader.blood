@@ -350,8 +350,10 @@ pub fn Canvas.shade(mut c: Canvas, s: Shader, options: ShadeOptions = .{}, body:
 ///     c.text("apples 3", ...)
 ///
 /// Several after each other are on top of each other. It is always all of the canvas, whatever blocks are around the call, and `pixel`, `thing.size` and
-/// `thing.place` are in points. Each costs the graphics device about as much as covering the canvas once more, and a little.
+/// `thing.place` are in points. Each costs the graphics device about as much as covering the canvas once more, and a little. In a `lights` block
+/// it does nothing.
 pub fn Canvas.shade_picture(mut c: Canvas, s: Shader, options: ShadeOptions = .{}) {
+    if c.scope.lit { return }
     let before = c.scope
     enter(mut c, Scope {})
     defer {
@@ -364,10 +366,10 @@ pub fn Canvas.shade_picture(mut c: Canvas, s: Shader, options: ShadeOptions = .{
         return
     }
     let .Some(shading) = shading_of(mut c, s, options.time) else { return }
-    let clip = internal.PixelRect { x: 0, y: 0, width: c.screen.pixel_width, height: c.screen.pixel_height }
+    let clip = all_pixels(c)
     c.draws.push(internal.Draw {
         first_index: internal.index_count(c), index_count: 0, texture: WHITE_SLOT, sampler: internal.sampler_index(.Linear, .Clamp)
-        blend: internal.blend_index(.Alpha, false), clip, shader: shading.slot, settings: shading.settings, whole: 1
+        blend: internal.blend_index(.Alpha, false), clip, shader: shading.slot, settings: shading.settings, whole: internal.Draw.PICTURE
     })
     let first = 0u32
     let corners = all.corners()
