@@ -147,6 +147,25 @@ test "a ledge holds only what comes down on it" {
     assert !map_of(y, "ground")?.is_solid(.{ x: 38.0, y: 40.0 }) && y.sees(.{ x: 38.0, y: 30.0 }, .{ x: 38.0, y: 43.0 })
 }
 
+test "a sprite can be solid or a ledge, where the game has moved it" {
+    let y = yard_of(YARD)?.game.yard
+    // It fills 28 to 32 and 36 to 40, above the wall in the middle.
+    y.edit("hen") { mut hen => hen.at = Vec2 { x: 30.0, y: 36.0 } }
+    let .Some(hen) = y.get("hen") else { return }
+    let r = hen.bounds()
+    assert r == Rect { x: 28.0, y: 32.0, w: 4.0, h: 4.0 }
+    let (left, above) = (Rect { x: 20.0, y: 31.0, w: 4.0, h: 4.0 }, Rect { x: 29.0, y: 28.0, w: 4.0, h: 3.0 })
+    let (right, down) = (Vec2 { x: 20.0, y: 0.0 }, Vec2 { x: 0.0, y: 5.0 })
+    assert y.slide(left, right) == right && y.slide(above, down) == down
+    y.edit("hen") { mut hen => hen.ledge = true }
+    assert y.slide(left, right) == right && y.slide(above, down).y == 1.0 && y.slide(above, down, through: true) == down
+    assert y.slide(above.translated(.{ x: 0.0, y: 7.0 }), down.scale(-1.0)).y == -5.0
+    y.edit("hen") { mut hen => hen.solid = true }
+    assert y.slide(left, right).x == 4.0 && y.slide(above, down, through: true).y == 1.0
+    // Itself is not in its way.
+    assert y.slide(r, .{ x: 3.0, y: 0.0 }) == Vec2 { x: 3.0, y: 0.0 }
+}
+
 test "many small steps get through no wall" {
     // With the gap at the right closed.
     let y = yard_of(YARD.replace("#..~\"", "#..~.#\"").replace("\"x\": 10, \"y\": 20", "\"x\": 9000.3, \"y\": -7000.7").replace("\"scale\": 2, \"base\"", "\"scale\": 2.7, \"base\""))?.game.yard

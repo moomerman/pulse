@@ -70,7 +70,7 @@ fn SceneDoc.open(name: str, text: str) -> SceneDoc fails { pulse.Error } {
         let others: Vec<str> = []
         if i < parts.len() {
             match file.things[i] {
-                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "tags", "shader"])
+                .Sprite { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sprite", "at", "scale", "turn", "flip_x", "flip_y", "play", "tint", "hidden", "solid", "ledge", "tags", "shader"])
                 .Map { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "tiles", "at", "scale", "base", "key", "rows"])
                 .Sound { .. } => add_others(mut others, .Some(parts[i].clone()), ["kind", "name", "sound", "at", "near", "far", "volume", "off", "tags"])
             }
@@ -101,6 +101,8 @@ priv fn thing_text(t: Thing) -> str {
             if s.play != "" { fields.push("\"play\": ${std.json.encode(s.play)}") }
             if s.tint != "#ffffff" { fields.push("\"tint\": ${std.json.encode(s.tint)}") }
             if s.hidden { fields.push("\"hidden\": true") }
+            if s.solid { fields.push("\"solid\": true") }
+            if s.ledge { fields.push("\"ledge\": true") }
             if !s.tags.is_empty() { fields.push("\"tags\": [${std.text.join([std.json.encode(x) for x in s.tags], ", ")}]") }
             if s.shader != "" { fields.push("\"shader\": ${s.shader}") }
             for o in t.others { fields.push(o.clone()) }
@@ -431,7 +433,7 @@ fn SceneDoc.turn_dye(mut d: SceneDoc, to: Dye, before: str, setting: str, now: u
 /// What can be done to the chosen thing.
 enum Arrange {
     Nudge(f32, f32), PlaceAt(pulse.Vec2)
-    Rename(str), Scale(f32), Turn(f32), FlipX, FlipY, Play(str), Tint(str), Hide, Tags(Vec<str>)
+    Rename(str), Scale(f32), Turn(f32), FlipX, FlipY, Play(str), Tint(str), Hide, Block, Hold, Tags(Vec<str>)
     /// As `pulse.SceneSprite.shader` has it.
     Shader(str)
     /// Of a sound: up to where it is loud, from where it is silent, and how loud.
@@ -523,6 +525,14 @@ fn SceneDoc.arrange(mut d: SceneDoc, what: Arrange) -> str {
                 .Play(play) => { s.play = play.clone() }
                 .Tint(tint) => { s.tint = tint.clone() }
                 .Hide => { s.hidden = !s.hidden }
+                .Block => {
+                    s.solid = !s.solid
+                    s.ledge = false
+                }
+                .Hold => {
+                    s.ledge = !s.ledge
+                    s.solid = false
+                }
                 .Tags(tags) => { s.tags = tags.clone() }
                 .Shader(shader) => { s.shader = shader.clone() }
                 .Reach(_, _) | .Volume(_) => return "Only a sound has that."

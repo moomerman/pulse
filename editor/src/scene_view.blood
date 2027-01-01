@@ -399,6 +399,11 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
             label(mut v, "Hide")
             scene_check(mut v, "hidden", "Until the game shows it", s.hidden, .Hide)
         }
+        v.row("hold", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            label(mut v, "For others")
+            scene_check(mut v, "solid", "Solid", s.solid, .Block)
+            scene_check(mut v, "ledge", "Ledge", s.ledge, .Hold)
+        }
         v.row("tags", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             label(mut v, "Tags")
             setting(mut v, e, "tags", "fruit, slow", .Tags)

@@ -593,6 +593,7 @@ The `.scene` file brings along the `.sprite` and `.sound` files that it names, a
 | `turn` | Degrees, clockwise |
 | `play`, `tint`, `flip_x`, `flip_y` | As for `sprite`, and `tint` is like `"#ff8000"` |
 | `hidden`, `tags` | Not drawn. Words of your own |
+| `solid`, `ledge` | Keeps out whatever moves with `slide`, as a tile does: a door, a crate. Or only holds what comes down on it: a raft |
 | `shader` | [A shader](#shaders) and its settings: `{ "use": "outline", "width": 2, "color": "#ffd34d" }`. A `.wgsl` file comes with the scene |
 
 Beside `things` a `.scene` file may have `shaders`, [for the whole picture](#shaders), in the order in which it goes through them. They come after the last thing of the scene, and with `below` after the part above. `g.farm.edit_shader("dusk") { mut s => s.set("amount", 0.5) }` changes one, by what its `use` says:
@@ -633,7 +634,7 @@ A pattern that is made of `thing.place`, as that of `water` is, runs on from til
 | `edit(name) { mut s => ... }` | Moves or changes a sprite, if there is one of this name |
 | `s.start()` | Of a placed sprite: where the file has it, however far the game has moved it |
 | `add(sprite)`, `remove(name)` | Another `pulse.PlacedSprite` on top, or one less |
-| `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps. It slides along walls, and nothing is too fast for it |
+| `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps, or a sprite that is `solid`. It slides along walls, and nothing is too fast for it |
 | `sees(from, to)`, `seen_from(at, radius, into)` | Whether nothing solid is between two points, and what is in sight around one, for [light](#blending-and-clipping) |
 | `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
 | `sound(name)`, `sounds()`, `edit_sound(name) { mut s => ... }`, `add_sound(sound)` | The same for each `pulse.PlacedSound` |
