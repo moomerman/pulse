@@ -56,6 +56,8 @@ pub struct Animation {
     pub loops: bool = true
     /// For a tile of a `TileMap`: nothing gets into it that `slide` moves.
     pub solid: bool = false
+    /// For a tile that only holds what comes down on it, and lets everything else through: a plank to jump up to from below.
+    pub ledge: bool = false
     /// For a tile too: its frames are not played, but every place on the map has one of them for good. So grass does not look
     /// stamped. A frame that is in the list twice is there twice as often.
     pub mix: bool = false

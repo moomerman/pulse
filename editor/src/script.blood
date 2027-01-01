@@ -120,6 +120,7 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   colour RRGGBB, size W H        of the brush, and of the frames of the sprite in front
   animation NAME|all             of the sprite in front; then, for a tile of a map:
   solid, mix, round              nothing gets in, each place has one frame, and it is round where it ends
+  ledge                          only what comes down on it is held
   arrange                        stops the game to arrange its scene, or lets it go on
   choose NAME, place NAME        a thing of the scene; a sprite or a sound to put in it
   set name|x|y|scale|turn|tint|tags|columns|rows|near|far|volume TEXT
@@ -265,6 +266,7 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
             "add" if n == 1 => out.push(.AddImport)
             "animation" if n >= 2 => out.push(.Animation(rest(raw, words[0])))
             "solid" if n == 1 => out.push(.Do(.Solid))
+            "ledge" if n == 1 => out.push(.Do(.Ledge))
             "mix" if n == 1 => out.push(.Do(.Mix))
             "round" if n == 1 => out.push(.Do(.Edges))
             "size" if n == 3 => {

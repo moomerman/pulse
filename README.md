@@ -513,7 +513,7 @@ The picture comes with the `.sprite` file, so only that goes in the list. `play`
 | `image` | The PNG file, seen from the folder that this file is in |
 | `width`, `height` | Of a frame, in pixels. Without them, all of the picture is one frame. Frames count from 0, row after row from the top left |
 | `hold` | The point of a frame that `sprite` puts where it is told, and turns it round when it is flipped: between the feet of someone who walks, for instance. Without it, the middle |
-| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame. `solid`, `mix` and `edges` are for [maps](#scenes-and-maps) |
+| `animations` | Each has a `name`. `frames` are all of them, `fps` is 10 and `loops` is true unless it says otherwise. One that does not loop stays on its last frame. `solid`, `ledge`, `mix` and `edges` are for [maps](#scenes-and-maps) |
 
 Other keys are skipped, so a tool may keep its own there. [The editor](#drawing-sprites) writes such files, and `pulse.SpriteFile` is for other tools that do. A mistake is a `pulse.Error` when the game is made: `bee.sprite: "fly" shows frame 7, but the last one in bee.png is 3`.
 
@@ -593,6 +593,7 @@ The `.scene` file brings along the `.sprite` and `.sound` files that it names, a
 | `turn` | Degrees, clockwise |
 | `play`, `tint`, `flip_x`, `flip_y` | As for `sprite`, and `tint` is like `"#ff8000"` |
 | `hidden`, `tags` | Not drawn. Words of your own |
+| `solid`, `ledge` | Keeps out whatever moves with `slide`, as a tile does: a door, a crate. Or only holds what comes down on it: a raft |
 | `shader` | [A shader](#shaders) and its settings: `{ "use": "outline", "width": 2, "color": "#ffd34d" }`. A `.wgsl` file comes with the scene |
 
 Beside `things` a `.scene` file may have `shaders`, [for the whole picture](#shaders), in the order in which it goes through them. They come after the last thing of the scene, and with `below` after the part above. `g.farm.edit_shader("dusk") { mut s => s.set("amount", 0.5) }` changes one, by what its `use` says:
@@ -608,7 +609,7 @@ Beside `things` a `.scene` file may have `shaders`, [for the whole picture](#sha
 | `name`, `at`, `volume` | `volume` multiplies that of the sound: 1 |
 | `off`, `tags` | Silent until the game changes that. Words of your own |
 
-Four settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
+Five settings of an animation in a `.sprite` file are for tiles. `"solid": true` keeps out whatever moves with `slide`. `"ledge": true` holds only what comes down on it, like a plank that one jumps up to from below; `g.farm.slide(box, by, through: true)` falls through. `"mix": true` gives every place one of the frames for good, instead of playing them, so that grass does not look stamped.
 
 `edges` makes a tile round where it ends, like the shore of a lake. It has four more frames for each of `frames`, which [the editor](#drawing-sprites) draws for you. The first has an edge all around, the second at the left and right, the third at the top and bottom, and the fourth only in the corners:
 
@@ -633,7 +634,7 @@ A pattern that is made of `thing.place`, as that of `water` is, runs on from til
 | `edit(name) { mut s => ... }` | Moves or changes a sprite, if there is one of this name |
 | `s.start()` | Of a placed sprite: where the file has it, however far the game has moved it |
 | `add(sprite)`, `remove(name)` | Another `pulse.PlacedSprite` on top, or one less |
-| `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps. It slides along walls, and nothing is too fast for it |
+| `slide(box, by)` | How far a box gets if it wants to move `by`: until it touches something solid in one of the maps, or a sprite that is `solid`. It slides along walls, and nothing is too fast for it |
 | `sees(from, to)`, `seen_from(at, radius, into)` | Whether nothing solid is between two points, and what is in sight around one, for [light](#blending-and-clipping) |
 | `map(name)`, `edit_map(name) { mut m => ... }` | A `pulse.TileMap` |
 | `sound(name)`, `sounds()`, `edit_sound(name) { mut s => ... }`, `add_sound(sound)` | The same for each `pulse.PlacedSound` |
@@ -1379,7 +1380,7 @@ The arrows move the selection or the whole frame by a pixel, and by eight with S
 
 Below the canvas are the frames of an animation, or all that the picture has. In an animation, the bin takes a frame only out of the animation, and the round arrow shows it once more, without a copy. In "All frames" the bin takes it out of the picture, and the animations are numbered anew. On the right are the colours, the animation's name and speed, the size of a frame, and the lines of code that show the sprite in a game: a new one has to be in `ASSETS`, like every asset.
 
-An animation can be a tile of a [map](#scenes-and-maps). "Solid" keeps things out, and "Mix" gives every place one of its frames. "Round edges" draws the frames with its shore, adds them to the picture, and takes them away again. They follow when you draw on the tile. "Touch up" goes to the first of them: one that you have drawn on yourself stays as you left it.
+An animation can be a tile of a [map](#scenes-and-maps). "Solid" keeps things out, "Ledge" only holds what comes from above, and "Mix" gives every place one of its frames. "Round edges" draws the frames with its shore, adds them to the picture, and takes them away again. They follow when you draw on the tile. "Touch up" goes to the first of them: one that you have drawn on yourself stays as you left it.
 
 A picture without a `.sprite` file can be drawn on too, and becomes a sprite when you give the size of its frames. A frame can have 256 pixels on a side. Adding, removing or resizing frames puts them all in one row; the editor refuses that if a second `.sprite` file uses the same picture. It writes `.sprite` files with one animation on each line, and leaves keys that it does not know as they are.
 

@@ -87,6 +87,13 @@ test "frames that come, go and change places keep their edges" {
     d.move_frame(true)
     let b = d.art.file.animations[0].clone()
     assert b.frames[0] == 1 && b.edges[0] == 3
+    // It is a wall or a ledge, and not both.
+    d.show_animation(.Some(0))
+    d.change_ledge()
+    assert d.art.file.animations[0].ledge && !d.art.file.animations[0].solid
+    d.change_solid()
+    assert !d.art.file.animations[0].ledge
+    d.show_animation(.None)
     // Without one of its edges it is square.
     d.go_to(3)
     d.remove_frame()

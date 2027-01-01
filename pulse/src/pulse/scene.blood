@@ -68,6 +68,9 @@ pub struct SceneSprite {
     /// `#rrggbb`, or `#rrggbbaa`.
     pub tint: str = "#ffffff"
     pub hidden: bool = false
+    /// Nothing gets into the area that it fills: a door, or a crate. Or it only holds what comes down on it, like a tile that is a ledge: a raft.
+    pub solid: bool = false
+    pub ledge: bool = false
     pub tags: Vec<str> = []
     /// The text of an object, for `ShaderChoice.parse`, or "" for none. Its `use` is the shader, and all else in it are settings of that, numbers or colours
     /// like the tint: `{ "use": "outline", "color": "#ffd34d", "width": 2 }`.
@@ -152,6 +155,12 @@ pub struct PlacedSprite {
     pub tint: Color = Color.WHITE
     /// It is not drawn, and stays where it is.
     pub hidden: bool = false
+    /// `Scene.slide` stops at its `bounds`, also where the game has moved it and if it is hidden.
+    ///
+    ///     g.keep.edit("gate") { mut gate => gate.solid = !g.is_open }
+    pub solid: bool = false
+    /// The same only for what comes down on it, to ride on.
+    pub ledge: bool = false
     /// Words of the game's own, to find those that have something in common.
     pub tags: Vec<str> = []
     /// What it is drawn with. `set` changes its settings.
@@ -353,7 +362,7 @@ priv fn place(mut s: Scene, thing: u32, e: SceneEntry, sprite: Sprite, move shad
             let .Some(tint) = tint_of(f.tint) else { fail asset_error("the tint should look like #ff8000, not \"${f.tint}\"") }
             s.add(PlacedSprite {
                 name: f.name.clone(), sprite: sprite.clone(), at: f.at, scale: f.scale, turn: f.turn * std.f32.PI / 180.0
-                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, tags: f.tags.clone(), shader: move shader, placed: .Some(Placed { thing, at: f.at })
+                flip_x: f.flip_x, flip_y: f.flip_y, play: f.play.clone(), tint, hidden: f.hidden, solid: f.solid, ledge: f.ledge, tags: f.tags.clone(), shader: move shader, placed: .Some(Placed { thing, at: f.at })
             })
         }
         .Map { map: f } => {
@@ -531,14 +540,35 @@ pub fn Scene.remove(mut s: Scene, name: str) -> bool {
     true
 }
 
-/// `TileMap.slide` with all of its maps: how far `box` gets if it wants to move `by`.
-pub fn Scene.slide(s: Scene, box: Rect, by: Vec2) -> Vec2 {
+/// `TileMap.slide` with all of its maps, and with the sprites that are `solid` or a `ledge`: how far `box` gets if it wants to move `by`. Like a tile, a
+/// sprite does not hold what is in it already, and so not itself: a crate can be moved with this too. What stands on a ledge that moves, the game
+/// has to take along.
+pub fn Scene.slide(s: Scene, box: Rect, by: Vec2, options: SlideOptions = .{}) -> Vec2 {
     let x = by.x
     for m in s.maps { x = across(m, box, x) }
+    for p in s.sprites { if p.solid { x = across_thing(p.bounds(), box, x) } }
     let beside = box.translated(.{ x, y: 0.0 })
     let y = by.y
-    for m in s.maps { y = down(m, beside, y) }
+    for m in s.maps { y = down(m, beside, y, options.through) }
+    for p in s.sprites { if p.solid || p.ledge && y > 0.0 && !options.through { y = down_thing(p.bounds(), beside, y) } }
     Vec2 { x, y }
+}
+
+/// In points: how deep a box may be in a thing that it only touches.
+priv const TOUCH: f32 = 0.02
+
+/// As `across` in map.blood, for one thing.
+priv fn across_thing(thing: Rect, box: Rect, by: f32) -> f32 {
+    if box.y + box.h <= thing.y + TOUCH || box.y >= thing.y + thing.h - TOUCH { return by }
+    way_to(thing.x, thing.x + thing.w, box.x, box.x + box.w, by)
+}
+priv fn down_thing(thing: Rect, box: Rect, by: f32) -> f32 {
+    if box.x + box.w <= thing.x + TOUCH || box.x >= thing.x + thing.w - TOUCH { return by }
+    way_to(thing.y, thing.y + thing.h, box.y, box.y + box.h, by)
+}
+/// How much of `by` is left for what goes from `low` to `high`, if something is from `start` to `end`.
+priv fn way_to(start: f32, end: f32, low: f32, high: f32, by: f32) -> f32 {
+    if by > 0.0 && high <= start + TOUCH { std.f32.min(by, std.f32.max(start - high, 0.0)) } else if by < 0.0 && low >= end - TOUCH { std.f32.max(by, std.f32.min(end - low, 0.0)) } else { by }
 }
 
 /// Whether nothing solid is between two points, in any of its maps. A solid tile that one of them is in counts.

@@ -90,16 +90,16 @@ test "a drag is one step, on whole points, and can be given up" {
 test "what can be done to a sprite" {
     let d = pond()?
     d.choose(.Some(1))
-    for what in [Arrange.Turn(-90.0), Arrange.FlipX, Arrange.FlipY, Arrange.Play("swim"), Arrange.Tint("#00ff00"), Arrange.Hide, Arrange.Scale(3.0), Arrange.Rename(" drake "), Arrange.Tags([]), Arrange.PlaceAt(pt(1.0, 2.0))] {
+    for what in [Arrange.Turn(-90.0), Arrange.FlipX, Arrange.FlipY, Arrange.Play("swim"), Arrange.Tint("#00ff00"), Arrange.Hide, Arrange.Hold, Arrange.Block, Arrange.Scale(3.0), Arrange.Rename(" drake "), Arrange.Tags([]), Arrange.PlaceAt(pt(1.0, 2.0))] {
         assert d.arrange(what) == ""
     }
-    assert d.undo.len() == 10
-    assert d.text().contains("{ \"kind\": \"sprite\", \"name\": \"drake\", \"sprite\": \"duck.sprite\", \"at\": { \"x\": 1, \"y\": 2 }, \"scale\": 3, \"turn\": 270, \"flip_x\": true, \"flip_y\": true, \"play\": \"swim\", \"tint\": \"#00ff00\", \"hidden\": true, \"shader\": { \"use\": \"outline\", \"width\": 2 }, \"note\": {\"by\":\"me\"} }")
+    assert d.undo.len() == 12
+    assert d.text().contains("{ \"kind\": \"sprite\", \"name\": \"drake\", \"sprite\": \"duck.sprite\", \"at\": { \"x\": 1, \"y\": 2 }, \"scale\": 3, \"turn\": 270, \"flip_x\": true, \"flip_y\": true, \"play\": \"swim\", \"tint\": \"#00ff00\", \"hidden\": true, \"solid\": true, \"shader\": { \"use\": \"outline\", \"width\": 2 }, \"note\": {\"by\":\"me\"} }")
     assert d.arrange(.Rename("ground")) == "Another thing in this scene is called ground." && d.arrange(.Scale(0.0)) != ""
     d.choose(.Some(0))
     assert d.arrange(.FlipX) == "A map does not have that." && d.arrange(.Scale(3.0)) == ""
     d.choose(.None)
-    assert d.arrange(.Remove) == "Nothing is chosen." && d.undo.len() == 11
+    assert d.arrange(.Remove) == "Nothing is chosen." && d.undo.len() == 13
 }
 
 test "things are added, copied, put in another order and taken away" {

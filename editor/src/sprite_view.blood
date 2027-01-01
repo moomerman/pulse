@@ -387,6 +387,7 @@ priv fn animation_part(e: Editor, d: Doc, a: pulse.Animation, mut v: ui.View<Msg
     v.row("tile", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         label(mut v, "As a tile")
         ui.kit.checkbox(mut v, "solid", "Solid", if a.solid { .Checked } else { .Unchecked }, .Do(.Solid), .Dark)
+        ui.kit.checkbox(mut v, "ledge", "Ledge", if a.ledge { .Checked } else { .Unchecked }, .Do(.Ledge), .Dark)
         ui.kit.checkbox(mut v, "mix", "Mix", if a.mix { .Checked } else { .Unchecked }, .Do(.Mix), .Dark)
     }
     v.row("edges", ui.Box { gap: 12.0, align: .Center }) { mut v =>

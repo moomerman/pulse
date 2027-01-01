@@ -93,7 +93,7 @@ pub fn TileMap.find(m: TileMap, tile: str) -> Vec<Vec2> {
     [area_of(m, i % m.columns, i / m.columns).center() for i in 0..m.cells.len().to_u32() if shown(m, m.cells[i.to_u64()]).to_u64() == t]
 }
 
-/// Whether the tile at a point is solid. Beyond the edges nothing is.
+/// Whether the tile at a point is solid. Beyond the edges nothing is, and a ledge is not.
 pub fn TileMap.is_solid(m: TileMap, at: Vec2) -> bool {
     let .Some(i) = cell_at(m, at) else { return false }
     is_wall(m, i)
@@ -129,11 +129,19 @@ pub fn TileMap.shade(mut m: TileMap, tile: str, shader: Option<Shader>) -> bool 
 ///
 ///     g.at = g.at.add(ground.slide(g.box(), .{ x: 90.0 * dt, y: 0.0 }))
 ///
-/// Nothing is too fast for it. What a box is already in does not hold it, so it can always get out. `Scene.slide` heeds
-/// all maps of a scene.
-pub fn TileMap.slide(m: TileMap, box: Rect, by: Vec2) -> Vec2 {
+/// Nothing is too fast for it. What a box is already in does not hold it, so it can always get out. A ledge holds only what
+/// comes down on it, unless `through` is set. `Scene.slide` heeds all maps of a scene.
+pub fn TileMap.slide(m: TileMap, box: Rect, by: Vec2, options: SlideOptions = .{}) -> Vec2 {
     let x = across(m, box, by.x)
-    Vec2 { x, y: down(m, box.translated(.{ x, y: 0.0 }), by.y) }
+    Vec2 { x, y: down(m, box.translated(.{ x, y: 0.0 }), by.y, options.through) }
+}
+
+@derive(Copy, Eq, Show)
+pub struct SlideOptions {
+    /// Falls through ledges too: for somebody who presses Down.
+    ///
+    ///     g.cave.slide(g.box(), fall, through: w.keys.is_held(.Down))
+    pub through: bool = false
 }
 
 /// Whether nothing solid is between two points. A solid tile that one of them is in counts.
@@ -192,8 +200,8 @@ priv fn across(m: TileMap, box: Rect, by: f32) -> f32 {
     by
 }
 
-/// `across`, with x and y the other way round.
-priv fn down(m: TileMap, box: Rect, by: f32) -> f32 {
+/// `across`, with x and y the other way round, and ledges: the first row here is at or below the box, so they only hold what comes from above.
+priv fn down(m: TileMap, box: Rect, by: f32, through: bool) -> f32 {
     let size = tile_size(m)
     let low = (box.y - m.at.y) / size.y
     let high = (box.y + box.h - m.at.y) / size.y
@@ -201,7 +209,7 @@ priv fn down(m: TileMap, box: Rect, by: f32) -> f32 {
     let right = up_to(std.f32.ceil((box.x + box.w - m.at.x) / size.x - SLACK), m.columns)
     if by > 0.0 {
         for y in up_to(std.f32.ceil(high - SLACK), m.rows)..up_to(std.f32.ceil(high + by / size.y), m.rows) {
-            for x in left..right { if is_wall(m, cell(m, x, y)) { return (y.to_f32() - high) * size.y } }
+            for x in left..right { if is_wall(m, cell(m, x, y)) || !through && is_ledge(m, cell(m, x, y)) { return (y.to_f32() - high) * size.y } }
         }
     } else if by < 0.0 {
         let first = up_to(std.f32.floor(low + by / size.y), m.rows)
@@ -233,6 +241,11 @@ priv fn shown(m: TileMap, tile: u32) -> u32 { if tile == NO_TILE { m.base } else
 priv fn is_wall(m: TileMap, i: u64) -> bool {
     let t = shown(m, m.cells[i])
     t != NO_TILE && m.tiles.animations[t.to_u64()].solid
+}
+
+priv fn is_ledge(m: TileMap, i: u64) -> bool {
+    let t = shown(m, m.cells[i])
+    t != NO_TILE && m.tiles.animations[t.to_u64()].ledge
 }
 
 priv fn area_of(m: TileMap, x: u32, y: u32) -> Rect {
