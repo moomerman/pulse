@@ -35,6 +35,8 @@ struct SceneDoc {
     painting: Option<MapStroke> = .None
     /// Something has happened since it was written. Also in the middle of a drag, so that the game shows that.
     unsaved: bool = false
+    /// Claude works on it, so that nobody else changes it: see `Editor.lock_scenes`.
+    locked: bool = false
     /// What the file had last, when that was, and when it was written.
     written: str = ""
     stamp: str = ""
@@ -258,6 +260,7 @@ fn SceneDoc.choose(mut d: SceneDoc, which: Option<u64>) {
 fn SceneDoc.press(mut d: SceneDoc, at: pulse.Vec2, shapes: [Shape], moved: [pulse.MovedSprite] = [], grain: f32 = 1.0) {
     d.release()
     d.choose(d.find_at(at, shapes, moved, grain))
+    if d.locked { return }
     let start = if d.chosen() is .Some(t) { if t.entry is .Map { .. } { return } else { t.at() } } else { return }
     d.held = .Some(Held { before: d.now.clone(), from: at, at: start })
 }
@@ -273,6 +276,7 @@ fn SceneDoc.circle_at(d: SceneDoc, at: pulse.Vec2, reach: f32, by: pulse.Vec2) -
 /// Takes hold of a circle.
 fn SceneDoc.press_circle(mut d: SceneDoc, at: pulse.Vec2, grip: Grip) {
     d.release()
+    if d.locked { return }
     let .Some(t) = d.chosen() else { return }
     d.held = .Some(Held { before: d.now.clone(), from: at, at: t.at(), grip })
 }
@@ -346,8 +350,16 @@ priv fn SceneDoc.put_at(mut d: SceneDoc, at: pulse.Vec2) {
     }
 }
 
-/// Remembers how it was, if it is different now.
+/// Remembers how it was, if it is different now. What is locked is as it was again.
 fn SceneDoc.done(mut d: SceneDoc, move before: Placement) {
+    if d.locked {
+        d.now = move before
+        return
+    }
+    d.remember(move before)
+}
+
+priv fn SceneDoc.remember(mut d: SceneDoc, move before: Placement) {
     if before.things == d.now.things && before.dyes == d.now.dyes && before.veils == d.now.veils { return }
     d.turned = .None
     d.undo.push(move before)
@@ -362,7 +374,7 @@ fn SceneDoc.reload(mut d: SceneDoc, move newer: SceneDoc) {
     let SceneDoc { now, others, written, .. } = move newer
     let chosen: Option<u64> = if d.chosen() is .Some(t) { place_named(now.things, t.name(), d.now.chosen ?? 0) } else { .None }
     let now = Placement { chosen, dyes: d.now.dyes.clone(), ..now }
-    d.done(std.mem.replace(mut d.now, move now))
+    d.remember(std.mem.replace(mut d.now, move now))
     d.others = move others
     d.written = move written
     d.unsaved = false
@@ -382,6 +394,7 @@ priv fn place_named(things: [Thing], name: str, i: u64) -> Option<u64> {
 }
 
 fn SceneDoc.step_back(mut d: SceneDoc) {
+    if d.locked { return }
     d.release()
     d.turned = .None
     let .Ok(p) = try d.undo.pop() else { return }
@@ -390,6 +403,7 @@ fn SceneDoc.step_back(mut d: SceneDoc) {
 }
 
 fn SceneDoc.step_forward(mut d: SceneDoc) {
+    if d.locked { return }
     d.release()
     d.turned = .None
     let .Ok(p) = try d.redo.pop() else { return }

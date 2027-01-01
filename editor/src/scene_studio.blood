@@ -422,6 +422,10 @@ fn Editor.brush_corners(e: Editor) -> Option<[pulse.Vec2; 4]> {
 /// Begins to paint. False outside the map: that moves the view.
 priv fn Editor.start_stroke(mut e: Editor, at: pulse.Vec2, tool: MapTool) -> bool {
     let .Some(i) = e.arranging.front else { return false }
+    if e.is_locked() {
+        e.arranging.trouble = LOCKED.clone()
+        return false
+    }
     let .Some(c) = e.map_cell(at) else { return false }
     e.arranging.under = .Some(c)
     let there = if e.arranging.scenes[i].map() is .Some(m) {
@@ -476,6 +480,10 @@ priv fn Editor.new_map(mut e: Editor, name: str) {
 
 fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
     e.arranging.trouble = ""
+    if e.is_locked() && what.changes() {
+        e.arranging.trouble = LOCKED.clone()
+        return
+    }
     match move what {
         .Toggle => { if e.is_arranging() { e.asked.push(.PlayPause) } else { e.start_arranging() } }
         .Open(name) => e.open_scene(name)
@@ -645,6 +653,12 @@ fn Editor.show_settings(mut e: Editor) {
 /// Takes what is typed in the fields. `quietly` if somebody has gone on to something else: what makes no sense is dropped then.
 fn Editor.apply_typed(mut e: Editor, quietly: bool) {
     if !e.has_typed() { return }
+    if e.is_locked() {
+        e.arranging.trouble = if quietly { "" } else { LOCKED.clone() }
+        e.arranging.shown.clear()
+        e.show_settings()
+        return
+    }
     let .Some(i) = e.arranging.front else { return }
     let typed = e.arranging.typed.clone()
     let why = ""

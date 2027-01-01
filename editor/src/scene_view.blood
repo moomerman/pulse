@@ -216,6 +216,7 @@ priv fn tile_palette(e: Editor, item: Item, width: f32, mut v: ui.View<Msg>) {
 
 /// What there is to say below the game.
 fn Editor.placing_line(e: Editor) -> (str, Tone) {
+    if e.is_locked() { return (LOCKED.clone(), .Notice) }
     if e.arranging.trouble != "" { return (e.arranging.trouble.clone(), .Bad) }
     let .Some(d) = e.scene() else { return ("There is no scene to arrange yet. The panel on the right makes one.", .Plain) }
     if d.trouble != "" { return (d.trouble.clone(), .Bad) }
