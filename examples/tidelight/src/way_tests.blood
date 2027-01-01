@@ -1,0 +1,387 @@
+/// A player who finds the way: it tries keys until the creature is where it should be, in the game's own rules. So these tests say whether every
+/// room can still be passed after somebody has changed one, or how high the creature jumps.
+namespace tidelight
+
+priv fn told() -> (pulse.Scene, Plan) needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = pulse.AssetBundle.open_in("examples/tidelight/assets", ASSETS)?
+    let h = pulse.Headless.new(Tidelight.new, .{ assets })?
+    (h.game.scene.clone(), Plan.new(h.game.scene))
+}
+
+/// What the player does, one after the other.
+priv enum Do {
+    /// Gets to a tile of a room, such as `"b3"`, counted from its top left corner. It stands there, or hangs in the air if `air`.
+    Go { room: str, x: f32, y: f32 }
+    /// Only passes through it.
+    Pass { room: str, x: f32, y: f32 }
+    Light
+    Horn
+    Wait { seconds: f32 }
+}
+
+/// Keys are held for so many steps.
+priv const HOLD: u32 = 5
+priv const KEYS: [(f32, bool, bool); 7] = [(1.0, false, false), (-1.0, false, false), (1.0, true, false), (-1.0, true, false), (0.0, true, false), (0.0, false, false), (0.0, false, true)]
+
+priv struct Node { world: World, jumped: bool, cost: f32 }
+
+priv fn corner_of(room: str) -> pulse.Vec2 {
+    let b = std.bytes.of_str(room)
+    pulse.Vec2 { x: (b[0] - 'a').to_f32() * ROOM.x, y: (b[1] - '0').to_f32() * ROOM.y }
+}
+priv fn target(room: str, x: f32, y: f32) -> pulse.Vec2 { corner_of(room).add(.{ x: (x + 0.5) * TILE, y: (y + 1.0) * TILE }) }
+
+/// Looks for keys that lead there, those first that seem nearest. `.None` if it finds none in `most` tries.
+priv fn find_way(from: World, p: Plan, mut s: pulse.Scene, to: pulse.Vec2, stands: bool, most: u64) -> Option<World> {
+    let nodes: Vec<Node> = [Node { world: from.clone(), jumped: false, cost: 0.0 }]
+    // By how near they seem, in tenths of a tile.
+    let heap: Vec<(u32, u32)> = [(0, 0)]
+    let seen: Map<u64, bool> = Map.new()
+    let tries = 0u64
+    while !heap.is_empty() && tries < most {
+        let (_, n) = pop_least(mut heap)
+        tries += 1
+        for (way, jump, down) in KEYS {
+            let w = nodes[n.to_u64()].world.clone()
+            let jumped = nodes[n.to_u64()].jumped
+            let cost = nodes[n.to_u64()].cost
+            let there = false
+            for i in 0..HOLD {
+                let _ = w.step(p, mut s, Wish { way, jump: jump && !jumped && i == 0, holds_jump: jump, down })
+                if w.dying > 0.0 { break }
+                if w.at.distance(to) < 5.0 && (!stands || w.on_ground || w.in_water) { return .Some(move w) }
+            }
+            if w.dying > 0.0 { continue }
+            let key = place_key(w, jump)
+            if seen.contains(key) { continue }
+            let _ = seen.insert(key, true)
+            let next = cost + 0.25
+            push_least(mut heap, ((next * 10.0 + w.at.distance(to) / TILE * 10.0).to_u32(), nodes.len().to_u32()))
+            nodes.push(Node { world: move w, jumped: jump, cost: next })
+        }
+    }
+    .None
+}
+
+/// The same for what is nearly the same.
+priv fn place_key(w: World, jump: bool) -> u64 {
+    let x = (w.at.x / 3.0).to_u64()
+    let y = (std.f32.max(w.at.y, 0.0) / 3.0).to_u64()
+    let sx = ((w.speed.x + 100.0) / 50.0).to_u64()
+    let sy = ((w.speed.y + 250.0) / 45.0).to_u64()
+    (((x * 1024 + y) * 8 + sx) * 16 + sy) * 2 + (if jump { 1 } else { 0 })
+}
+
+priv fn push_least(mut h: Vec<(u32, u32)>, x: (u32, u32)) {
+    h.push(x)
+    let i = h.len() - 1
+    while i > 0 && h[i].0 < h[(i - 1) / 2].0 {
+        let up = (i - 1) / 2
+        let t = h[i]
+        h[i] = h[up]
+        h[up] = t
+        i = up
+    }
+}
+priv fn pop_least(mut h: Vec<(u32, u32)>) -> (u32, u32) {
+    let first = h[0]
+    let last = h.pop() ?? first
+    if h.is_empty() { return first }
+    h[0] = last
+    let i = 0u64
+    loop {
+        let k = 2 * i + 1
+        if k >= h.len() { break }
+        if k + 1 < h.len() && h[k + 1].0 < h[k].0 { k += 1 }
+        if h[i].0 <= h[k].0 { break }
+        let t = h[i]
+        h[i] = h[k]
+        h[k] = t
+        i = k
+    }
+    first
+}
+
+/// Does all of it, or says what it could not do.
+priv fn play(mut w: World, p: Plan, mut s: pulse.Scene, all: [Do]) -> str {
+    for i in 0..all.len() {
+        match all[i] {
+            .Go { room, x, y } => {
+                let .Some(next) = find_way(w, p, mut s, target(room, x, y), true, 15000) else { return "$i: no way to $room $x $y from ${w.at.x / TILE} ${w.at.y / TILE} in room ${w.room}" }
+                w = move next
+            }
+            .Pass { room, x, y } => {
+                let .Some(next) = find_way(w, p, mut s, target(room, x, y), false, 15000) else { return "$i: no way through $room $x $y" }
+                w = move next
+            }
+            .Light => { let _ = w.step(p, mut s, Wish { light: true }) }
+            .Horn => { let _ = w.step(p, mut s, Wish { horn: true }) }
+            .Wait { seconds } => { for _ in 0..(seconds / STEP).to_u64() { let _ = w.step(p, mut s, Wish {}) } }
+        }
+        if w.dying > 0.0 { return "$i: died" }
+    }
+    ""
+}
+
+/// Somebody who has come that far, and stands on a tile.
+priv fn come_to(p: Plan, room: str, x: f32, y: f32, horn: bool) -> World {
+    let w = World.new(p)
+    w.at = target(room, x, y)
+    w.room = room_of(w.chest())
+    w.entry = w.at
+    w.lamp = .Held
+    w.lamp_at = w.chest()
+    w.has_horn = horn
+    w.fill_room(p)
+    w
+}
+
+test "from the shore to the light, and up to the hall" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = World.new(p)
+        let why = play(mut w, p, mut s, [.Go { room: "b4", x: 20.0, y: 16.0 }, .Go { room: "b4", x: 26.0, y: 7.0 }, .Go { room: "b4", x: 32.0, y: 4.0 }, .Go { room: "b4", x: 31.0, y: 1.0 }, .Go { room: "b3", x: 24.0, y: 17.0 }, .Go { room: "b3", x: 10.0, y: 17.0 }])
+        assert why == ""
+        assert w.lamp == .Held
+        let why = play(mut w, p, mut s, [.Go { room: "b3", x: 21.0, y: 2.0 }, .Go { room: "b2", x: 9.0, y: 17.0 }, .Wait { seconds: 0.3 }])
+        assert why == ""
+        assert has(w.burning, "brazier b2")
+    }
+}
+
+test "the first stones of light and of dark" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "a2", 38.0, 17.0, false)
+        let why = play(mut w, p, mut s, [
+            .Light,
+            .Go { room: "a2", x: 19.0, y: 17.0 },
+            .Light,
+            .Wait { seconds: 0.6 },
+            .Go { room: "a2", x: 5.0, y: 14.0 },
+            .Go { room: "a2", x: 5.0, y: 2.0 },
+            .Go { room: "a1", x: 1.0, y: 17.0 }
+        ])
+        assert why == ""
+    }
+}
+
+test "the lens among the stones" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "a1", 1.0, 17.0, false)
+        let why = play(mut w, p, mut s, [
+            .Light,
+            .Go { room: "a1", x: 20.0, y: 17.0 },
+            .Light,
+            .Wait { seconds: 0.6 },
+            .Go { room: "a1", x: 14.0, y: 8.0 },
+            .Light,
+            .Go { room: "a1", x: 29.0, y: 8.0 },
+            .Light,
+            .Wait { seconds: 0.8 },
+            .Go { room: "a1", x: 37.0, y: 8.0 },
+            .Go { room: "a2", x: 33.0, y: 17.0 }
+        ])
+        assert why == ""
+        assert w.lenses == ["lens a1"]
+    }
+}
+
+test "the tide goes with the light" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "c2", 5.0, 9.0, false)
+        let why = play(mut w, p, mut s, [
+            .Light,
+            .Wait { seconds: 6.0 },
+            .Go { room: "c2", x: 33.0, y: 9.0 },
+            .Light,
+            .Go { room: "d2", x: 4.0, y: 9.0 },
+            .Light,
+            .Wait { seconds: 6.0 },
+            .Go { room: "d2", x: 30.0, y: 9.0 },
+            .Light,
+            .Wait { seconds: 0.6 },
+            .Go { room: "d2", x: 32.0, y: 9.0 },
+            .Wait { seconds: 5.0 },
+            .Go { room: "d3", x: 24.0, y: 18.0 },
+            .Go { room: "d3", x: 34.0, y: 18.0 }
+        ])
+        assert why == ""
+        assert w.lenses == ["lens d3"]
+    }
+}
+
+test "out of the deep again" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "d3", 34.0, 18.0, false)
+        w.burning.push("brazier d2")
+        let why = play(mut w, p, mut s, [
+            .Go { room: "c3", x: 8.0, y: 18.0 },
+            .Light,
+            .Wait { seconds: 6.0 },
+            .Go { room: "c2", x: 5.0, y: 9.0 }
+        ])
+        assert why == ""
+    }
+}
+
+test "a crab for the plate, and the horn" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "a3", 34.0, 17.0, false)
+        let why = play(mut w, p, mut s, [
+            .Go { room: "a3", x: 28.0, y: 13.0 },
+            .Pass { room: "a3", x: 20.0, y: 12.0 },
+            .Light,
+            .Wait { seconds: 6.0 },
+            .Light,
+            .Go { room: "a3", x: 11.0, y: 17.0 },
+            .Light,
+            .Go { room: "a3", x: 11.0, y: 17.0 },
+            .Wait { seconds: 4.0 },
+            .Go { room: "a3", x: 3.0, y: 17.0 },
+            .Light,
+            .Wait { seconds: 0.5 },
+            .Go { room: "a3", x: 5.0, y: 17.0 },
+            .Horn,
+            .Go { room: "a4", x: 5.0, y: 17.0 }
+        ])
+        assert why == ""
+        assert w.has_horn
+    }
+}
+
+test "past the shadows, in the dark" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "a4", 1.0, 17.0, true)
+        let why = play(mut w, p, mut s, [
+            .Light,
+            .Go { room: "a4", x: 21.0, y: 17.0 },
+            .Light,
+            .Wait { seconds: 0.6 },
+            .Go { room: "a4", x: 33.0, y: 13.0 },
+            .Go { room: "a4", x: 37.0, y: 9.0 },
+            .Go { room: "b4", x: 3.0, y: 9.0 }
+        ])
+        assert why == ""
+        assert w.lenses == ["lens a4"]
+    }
+}
+
+test "up the tower to the great lamp" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "b2", 19.0, 2.0, true)
+        for l in p.lenses { w.lenses.push(l.name.clone()) }
+        let why = play(mut w, p, mut s, [
+            .Wait { seconds: 0.3 },
+            .Go { room: "b1", x: 10.0, y: 17.0 },
+            .Go { room: "b1", x: 28.0, y: 12.0 },
+            .Light,
+            .Go { room: "b1", x: 9.0, y: 12.0 },
+            .Light,
+            .Wait { seconds: 0.8 },
+            .Go { room: "b1", x: 18.0, y: 6.0 },
+            .Horn,
+            .Go { room: "b1", x: 24.0, y: 6.0 },
+            .Go { room: "b1", x: 29.0, y: 3.0 },
+            .Go { room: "b0", x: 19.0, y: 15.0 }
+        ])
+        assert why == ""
+        assert w.is_done
+    }
+}
+
+test "the hall leads to all sides" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "b2", 9.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Go { room: "a2", x: 38.0, y: 17.0 }])
+        assert why == ""
+        let w = come_to(p, "b2", 9.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Go { room: "b2", x: 28.0, y: 11.0 }, .Go { room: "c2", x: 5.0, y: 9.0 }])
+        assert why == ""
+        let w = come_to(p, "b3", 10.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Go { room: "a3", x: 34.0, y: 17.0 }])
+        assert why == ""
+        let w = come_to(p, "b4", 26.0, 16.0, true)
+        let why = play(mut w, p, mut s, [.Go { room: "c4", x: 4.0, y: 16.0 }])
+        assert why == ""
+        let w = come_to(p, "b2", 9.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Go { room: "b2", x: 14.0, y: 8.0 }, .Go { room: "b2", x: 19.0, y: 5.0 }])
+        assert why == ""
+        for l in p.lenses { w.lenses.push(l.name.clone()) }
+        let why = play(mut w, p, mut s, [.Wait { seconds: 0.3 }, .Go { room: "b2", x: 25.0, y: 3.0 }, .Go { room: "b2", x: 19.0, y: 1.0 }, .Go { room: "b1", x: 19.0, y: 20.0 }, .Go { room: "b1", x: 16.0, y: 17.0 }])
+        assert why == ""
+    }
+}
+
+test "the pearls near the hall" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "b2", 9.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "b2", x: 4.0, y: 4.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl b2"]
+        let w = come_to(p, "b3", 20.0, 2.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "b3", x: 35.0, y: 6.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl b3"]
+        let w = come_to(p, "b4", 3.0, 9.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "b4", x: 13.0, y: 5.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl b4"]
+    }
+}
+
+test "the pearls in the west" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "a2", 20.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "a2", x: 10.0, y: 11.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl a2"]
+        let w = come_to(p, "a1", 16.0, 8.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "a1", x: 23.0, y: 3.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl a1"]
+        let w = come_to(p, "a3", 34.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "a3", x: 25.0, y: 8.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl a3"]
+        let w = come_to(p, "a4", 5.0, 17.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "a4", x: 8.0, y: 8.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl a4"]
+    }
+}
+
+test "the pearls in the sea" {
+    provide { std.sys.Host } {
+        let (s, p) = told()?
+        let w = come_to(p, "c2", 5.0, 9.0, true)
+        let why = play(mut w, p, mut s, [.Light, .Wait { seconds: 6.0 }, .Go { room: "c2", x: 21.0, y: 9.0 }, .Light, .Wait { seconds: 0.8 }, .Pass { room: "c2", x: 20.0, y: 3.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl c2"]
+        let w = come_to(p, "c2", 5.0, 9.0, true)
+        let why = play(mut w, p, mut s, [.Light, .Wait { seconds: 6.0 }, .Light, .Pass { room: "c3", x: 7.0, y: 8.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl c3"]
+        let w = come_to(p, "d2", 4.0, 9.0, true)
+        let why = play(mut w, p, mut s, [.Light, .Wait { seconds: 6.0 }, .Light, .Pass { room: "d3", x: 31.0, y: 8.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl d3"]
+        let w = come_to(p, "c4", 4.0, 16.0, true)
+        let why = play(mut w, p, mut s, [.Go { room: "c4", x: 19.0, y: 16.0 }, .Horn, .Go { room: "c4", x: 31.0, y: 16.0 }])
+        assert why == ""
+        assert w.pearls == ["pearl c4 2"]
+        let w = come_to(p, "c4", 24.0, 16.0, true)
+        let why = play(mut w, p, mut s, [.Pass { room: "c4", x: 31.0, y: 9.0 }])
+        assert why == ""
+        assert has(w.pearls, "pearl c4")
+    }
+}

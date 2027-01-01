@@ -1,0 +1,10 @@
+{
+    "image": "brazier.png",
+    "width": 16,
+    "height": 16,
+    "hold": { "x": 8, "y": 16 },
+    "animations": [
+        { "name": "out", "frames": [0] },
+        { "name": "lit", "frames": [1, 2, 3, 2], "fps": 8 }
+    ]
+}

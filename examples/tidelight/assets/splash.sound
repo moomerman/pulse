@@ -1,0 +1,5 @@
+{
+  "effect": { "tone": "noise", "rise": 0.01, "hold": 0.05, "fall": 0.35, "low_cut": 300, "high_cut": 2400 },
+  "volume": 0.5,
+  "vary": 2
+}

@@ -1,0 +1,4 @@
+{
+  "effect": { "tone": "square", "note": 33, "slide": -3, "hold": 0.02, "fall": 0.09, "high_cut": 500 },
+  "volume": 0.6
+}

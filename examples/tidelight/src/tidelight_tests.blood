@@ -1,0 +1,170 @@
+namespace tidelight
+
+/// Tests run in the folder of the workspace.
+priv const FOLDER: str = "examples/tidelight/assets"
+
+priv fn opened(kept: [(str, str)]) -> pulse.Headless<Tidelight> needs { std.sys.Fs } fails { pulse.Error } {
+    let assets = pulse.AssetBundle.open_in(FOLDER, ASSETS)?
+    let k = pulse.Kept.new()
+    for (name, text) in kept { k.set(name, text) }
+    pulse.Headless.new(Tidelight.new, .{ width: 960.0, height: 540.0, assets, kept: k })?
+}
+
+priv fn begun() -> pulse.Headless<Tidelight> needs { std.sys.Fs } fails { pulse.Error } {
+    let h = opened([])?
+    h.tap(.Enter)
+    let _ = h.run(2, Tidelight.update)
+    h
+}
+
+priv fn heard(h: pulse.Headless<Tidelight>, sound: str) -> bool { std.slice.any(h.played()) { s => s == sound } }
+
+test "every file is there, and every room can be drawn" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        assert h.game.screens.is_playing()
+        for room in 0..20u32 {
+            h.game.state.world.room = room
+            let c = h.draw()
+            assert pulse.debug.draw_calls(c) > 0
+        }
+    }
+}
+
+test "arrow keys walk, and a tap of Space is a low jump" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let from = h.game.state.world.at
+        h.send(.Key { key: .Right, down: true })
+        let _ = h.run(14, Tidelight.update)
+        h.send(.Key { key: .Right, down: false })
+        assert h.game.state.world.at.x > from.x + 8.0
+        let _ = h.run(20, Tidelight.update)
+        let tapped = height_of(mut h, 1)
+        let held = height_of(mut h, 40)
+        assert tapped < 20.0 && held > 29.0
+        assert heard(h, "jump.sound")
+    }
+}
+
+/// How high it jumps if the key is held for so many frames.
+priv fn height_of(mut h: pulse.Headless<Tidelight>, frames: u64) -> f32 {
+    let from = h.game.state.world.at.y
+    let top = from
+    h.send(.Key { key: .Space, down: true })
+    for i in 0..60u64 {
+        if i == frames { h.send(.Key { key: .Space, down: false }) }
+        let _ = h.step(Tidelight.update)
+        top = std.f32.min(top, h.game.state.world.at.y)
+    }
+    from - top
+}
+
+test "a press counts once, however long a frame is" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.game.state.world.lamp = .Held
+        // Two frames for one step, and then one for three.
+        h.tap(.X)
+        let _ = h.step_by(0.004, Tidelight.update)
+        let _ = h.step_by(0.004, Tidelight.update)
+        let _ = h.step_by(0.012, Tidelight.update)
+        assert h.game.state.world.lamp == .Set
+        h.tap(.X)
+        let _ = h.step_by(0.05, Tidelight.update)
+        assert h.game.state.world.lamp == .Held
+    }
+}
+
+test "a death closes the picture, and it goes on where one came in" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let entry = h.game.state.world.entry
+        h.game.state.world.give_up()
+        let _ = h.run(20, Tidelight.update)
+        assert h.game.state.world.dying > 0.0
+        let _ = h.draw()
+        let _ = h.run(60, Tidelight.update)
+        assert h.game.state.world.dying <= 0.0 && h.game.state.world.at.distance(entry) < 2.0
+    }
+}
+
+test "how far one has come is kept, until the lamp burns" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.game.state.world.pearls.push("pearl b4")
+        h.game.state.world.entry = h.game.plan.braziers[3].at.add(.{ x: 20.0, y: 8.0 })
+        h.game.state.world.give_up()
+        let _ = h.run(2, Tidelight.update)
+        h.tap(.Escape)
+        let _ = h.run(2, Tidelight.update)
+        h.game.screens.press("leave")
+        let _ = h.run(2, Tidelight.update)
+        let .Some(way) = h.kept().get("way") else { fail pulse.Error { kind: .Asset, message: "nothing was kept" } }
+
+        let h = opened([("way", way.clone())])?
+        h.tap(.Enter)
+        let _ = h.run(2, Tidelight.update)
+        assert h.game.state.world.pearls == ["pearl b4"]
+        assert h.game.state.world.room == h.game.plan.braziers[3].room
+        h.game.state.world.lamp = .Held
+        h.game.state.world.at = h.game.plan.great_lamp.add(.{ x: 0.0, y: 32.0 })
+        h.game.state.world.lamp_at = h.game.plan.great_lamp
+        h.game.state.world.room = room_of(h.game.plan.great_lamp)
+        let _ = h.run(10, Tidelight.update)
+        assert h.game.state.world.is_done && h.kept().get("way") is .None
+        let _ = h.run(330, Tidelight.update)
+        assert h.game.screens.top() == "end"
+    }
+}
+
+test "what was kept and cannot be read begins a new game" {
+    provide { std.sys.Host } {
+        let h = opened([("way", "nonsense")])?
+        h.tap(.Enter)
+        let _ = h.run(2, Tidelight.update)
+        assert h.game.screens.is_playing() && h.game.state.world.lamp == .Lost
+    }
+}
+
+test "a game that is saved goes on as it was" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        h.send(.Key { key: .Right, down: true })
+        let _ = h.run(40, Tidelight.update)
+        let text = h.game.save()
+        let other = opened([])?
+        other.game.load(text)?
+        assert other.game.save() == text
+    }
+}
+
+test "fingers walk and jump" {
+    provide { std.sys.Host } {
+        let h = begun()?
+        let from = h.game.state.world.at
+        h.send(.TouchDown { id: 1, at: .{ x: 200.0, y: 400.0 } })
+        h.send(.TouchMove { id: 1, to: .{ x: 250.0, y: 400.0 } })
+        let _ = h.run(20, Tidelight.update)
+        assert h.game.state.world.at.x > from.x + 10.0
+        h.send(.TouchDown { id: 2, at: touch_buttons(.{ x: 0.0, y: 0.0, w: 960.0, h: 540.0 })[0] })
+        let _ = h.run(10, Tidelight.update)
+        assert !h.game.state.world.on_ground && h.game.state.world.at.y < from.y - 10.0
+    }
+}
+
+test "the browser's export and the player's show the same picture" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let h = opened([])?
+        let _ = h.step_by(0.0, Tidelight.update)
+        let assets = pulse.AssetBundle.open_in(FOLDER, ASSETS)?
+        let c = pulse.debug.web_canvas(.{ width: 960.0, height: 540.0, assets }, 0) { mut call => tidelight.web.game(mut call) }
+        assert pulse.debug.vertices(c) == pulse.debug.vertices(h.draw())
+        let painter = pulse.hot.PainterBox.open()?
+        let i = pulse.hot.Instance.open(.{ width: 960.0, height: 540.0, folder: FOLDER }, .None) { mut call => tidelight.hot.game(mut call) }?
+        let _ = i.step(0.0) { mut call => tidelight.hot.game(mut call) }?
+        assert i.picture(painter) { mut call => tidelight.hot.game(mut call) }? == h.picture()?
+        i.close() { mut call => tidelight.hot.game(mut call) }
+        painter.close()
+    }
+}

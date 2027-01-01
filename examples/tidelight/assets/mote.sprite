@@ -1,0 +1,9 @@
+{
+    "image": "mote.png",
+    "width": 7,
+    "height": 7,
+    "hold": { "x": 3.5, "y": 3.5 },
+    "animations": [
+        { "name": "glow", "frames": [0, 1], "fps": 4 }
+    ]
+}

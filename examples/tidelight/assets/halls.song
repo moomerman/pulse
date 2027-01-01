@@ -1,0 +1,29 @@
+{
+    "tempo": 66,
+    "beat": 2,
+    "volume": 0.4,
+    "fade_in": 2,
+    "fade_out": 2,
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "fall": 2.4, "punch": 0.3 }, "volume": 0.5 },
+        { "name": "pluck", "effect": { "tone": "triangle", "fall": 0.9, "high_cut": 1800, "punch": 0.2 }, "volume": 0.45 },
+        { "name": "pad", "effect": { "tone": "triangle", "rise": 1.4, "hold": 2.6, "fall": 2.6, "wobble": 0.05, "wobble_speed": 3, "high_cut": 900 }, "volume": 0.5 },
+        { "name": "low", "effect": { "tone": "sine", "rise": 0.8, "hold": 3.0, "fall": 2.6 }, "volume": 0.8 }
+    ],
+    "tracks": [{ "instrument": "bell" }, { "instrument": "pluck" }, { "instrument": "pad" }, { "instrument": "low" }],
+    "patterns": [
+        { "name": "A", "steps": 32, "tracks": [
+            "A4 . . . C5 . . . | E5 . . . . . D5 . | C5 . . . . . B4 . | A4 . . . . . . .",
+            "A3 . E4 . A4 . E4 . | A3 . E4 . C5 . E4 . | F3 . C4 . A4 . C4 . | F3 . C4 . F4 . C4 .",
+            "E4 . . . . . . . | . . . . . . . . | C4 . . . . . . . | . . . . . . . .",
+            "A2 . . . . . . . | . . . . . . . . | F2 . . . . . . . | . . . . . . . ."
+        ] },
+        { "name": "B", "steps": 32, "tracks": [
+            "G4 . . . B4 . . . | D5 . . . . . C5 . | B4 . . . . . . . | G#4 . . . . . . .",
+            "G3 . D4 . B4 . D4 . | G3 . D4 . G4 . D4 . | E3 . B3 . G#4 . B3 . | E3 . B3 . E4 . B3 .",
+            "D4 . . . . . . . | . . . . . . . . | B3 . . . . . . . | . . . . . . . .",
+            "G2 . . . . . . . | . . . . . . . . | E2 . . . . . . . | . . . . . . . ."
+        ] }
+    ],
+    "order": ["A", "A", "B", "A", "B"]
+}

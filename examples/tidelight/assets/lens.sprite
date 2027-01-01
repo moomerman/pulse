@@ -1,0 +1,9 @@
+{
+    "image": "lens.png",
+    "width": 16,
+    "height": 14,
+    "hold": { "x": 8, "y": 14 },
+    "animations": [
+        { "name": "shine", "frames": [0, 0, 0, 1], "fps": 3 }
+    ]
+}

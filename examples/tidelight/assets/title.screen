@@ -1,0 +1,12 @@
+{
+    "area": { "x": 640, "y": 440 },
+    "look": "tidelight.look",
+    "things": [
+        { "kind": "text", "text": "Tidelight", "at": { "x": 0, "y": 54 }, "size": 120, "hold": "top", "outline": true, "color": "#ffcf8f" },
+        { "kind": "text", "text": "Carry the light back to the lamp", "at": { "x": 0, "y": 166 }, "size": 28, "hold": "top", "outline": true },
+        { "kind": "button", "name": "play", "text": "Begin", "at": { "x": 0, "y": 30 }, "w": 230, "h": 44, "size": 28, "first": true, "open": "play", "say": "go on" },
+        { "kind": "button", "name": "new game", "text": "A new game", "at": { "x": 0, "y": 86 }, "w": 230, "h": 44, "size": 28, "open": "play", "say": "begin" },
+        { "kind": "button", "name": "title settings", "text": "Settings", "at": { "x": 0, "y": 142 }, "w": 230, "h": 44, "size": 28, "open": "settings" },
+        { "kind": "button", "name": "quit", "text": "Quit", "at": { "x": 0, "y": 198 }, "w": 230, "h": 44, "size": 28, "only": "desktop", "quit": true }
+    ]
+}

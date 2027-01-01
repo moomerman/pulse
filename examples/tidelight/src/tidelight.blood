@@ -1,0 +1,350 @@
+/// Tidelight: something small carries a light to the top of a drowned lighthouse. It can set the light down, and stones, crabs and the sea answer to that.
+///
+/// world.blood has the rules, draw.blood the dark and the light in it, and the `.screen` files in assets/ the title and the menus. This file is what goes
+/// on around the rules: it loads, turns keys into wishes, plays the sounds, and keeps how far one has come.
+namespace tidelight
+
+/// The files in assets/ that the game needs.
+pub const ASSETS: Vec<pulse.Asset> = [
+    .{ name: "lighthouse.scene" }, .{ name: "title.screen" }, .{ name: "end.screen" }, .{ name: "mote.sprite" }, .{ name: "horn.sprite" }
+    .{ name: "jump.sound" }, .{ name: "land.sound" }, .{ name: "splash.sound" }, .{ name: "die.sound" }, .{ name: "set.sound" }, .{ name: "call.sound" }, .{ name: "blow.sound" }
+    .{ name: "lit.sound" }, .{ name: "pearl.sound" }, .{ name: "lens.sound" }, .{ name: "gate.sound" }, .{ name: "tide.sound" }, .{ name: "plate.sound" }, .{ name: "arrive.sound" }, .{ name: "found.sound" }
+    .{ name: "deep.song" }, .{ name: "halls.song" }, .{ name: "light.song" }
+]
+
+/// Seconds for which a line of text says what was found.
+const NOTE: f64 = 4.0
+/// Seconds from the great lamp to the last page.
+const DAWN: f64 = 5.0
+
+pub struct Tidelight {
+    scene: pulse.Scene
+    plan: Plan
+    pub screens: pulse.Screens
+    sounds: Sounds
+    mote: pulse.Sprite
+    horn: pulse.Sprite
+    iris: pulse.Shader
+    vignette: pulse.Shader
+    /// Where plants glow.
+    shrooms: Vec<Spot>
+    pools: Vec<pulse.Vec2>
+    /// Whether fingers play, so that there are buttons for them.
+    touches: bool
+    /// For a touch screen.
+    stick: pulse.TouchStick
+    sparks: Vec<Spark>
+    pub state: State
+}
+
+@derive(Copy)
+struct Sounds {
+    jump: pulse.Sound, land: pulse.Sound, splash: pulse.Sound, die: pulse.Sound, set: pulse.Sound, call: pulse.Sound, blow: pulse.Sound, lit: pulse.Sound, pearl: pulse.Sound
+    lens: pulse.Sound, gate: pulse.Sound, tide: pulse.Sound, plate: pulse.Sound, arrive: pulse.Sound, found: pulse.Sound, deep: pulse.Sound, halls: pulse.Sound, light: pulse.Sound
+}
+
+/// A new field needs a default, or a state that was saved before it was there cannot be loaded.
+@derive(Eq, Show, std.Json)
+pub struct State {
+    pub screens: pulse.ScreensState = pulse.ScreensState {}
+    pub world: World = World {}
+    /// Time that is not yet a whole step.
+    pub spare: f32 = 0.0
+    /// Presses that no step has seen yet.
+    pub jump: bool = false
+    pub light: bool = false
+    pub horn: bool = false
+    /// Where the creature and its light were a step ago: a picture is somewhere between that and now.
+    pub was_at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub lamp_was_at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    /// For what moves in the picture. It stands still in a pause.
+    pub time: f64 = 0.0
+    /// By `time`: when this room was entered, and when something was found.
+    pub entered: f64 = 0.0
+    pub noted: f64 = -99.0
+    pub note: str = ""
+    /// What the player has shown to know, so that no hint says it any more.
+    pub has_set: bool = false
+    pub has_called: bool = false
+    pub has_blown: bool = false
+    /// When the great lamp began to burn.
+    pub arrived: f64 = 0.0
+}
+
+pub fn Tidelight.new(mut assets: pulse.Assets) -> Tidelight fails { pulse.Error } {
+    let scene = assets.scene("lighthouse.scene")?
+    scene.need(["rock", "stones", "growth", "creature", "light", "horn", "great lamp", "surface"])?
+    let plan = Plan.new(scene)
+    let g = Tidelight {
+        screens: assets.screens("title.screen")?, mote: assets.sprite("mote.sprite")?, horn: assets.sprite("horn.sprite")?
+        iris: assets.shader("iris")?, vignette: assets.shader("vignette")?
+        sounds: Sounds {
+            jump: assets.sound("jump.sound")?, land: assets.sound("land.sound")?, splash: assets.sound("splash.sound")?, die: assets.sound("die.sound")?, set: assets.sound("set.sound")?
+            call: assets.sound("call.sound")?, blow: assets.sound("blow.sound")?, lit: assets.sound("lit.sound")?, pearl: assets.sound("pearl.sound")?, lens: assets.sound("lens.sound")?
+            gate: assets.sound("gate.sound")?, tide: assets.sound("tide.sound")?, plate: assets.sound("plate.sound")?, arrive: assets.sound("arrive.sound")?, found: assets.sound("found.sound")?
+            deep: assets.song("deep.song")?, halls: assets.song("halls.song")?, light: assets.song("light.song")?
+        }
+        shrooms: shrooms_in(scene), pools: if scene.map("rock") is .Some(m) { m.find("pool") } else { [] }, touches: false, stick: pulse.TouchStick.new(), sparks: [], state: State {}, scene: move scene, plan: move plan
+    }
+    g.screens.need(["play", "new game", "title settings", "quit", "hint", "note", "found", "time", "pearls", "falls"])?
+    g.begin(World.new(g.plan))
+    g.show_way_on(assets.kept.get("way"))
+    g.dress()
+    g
+}
+
+priv fn shrooms_in(s: pulse.Scene) -> Vec<Spot> {
+    let .Some(m) = s.map("growth") else { return [] }
+    [Spot { name: "", at, room: room_of(at) } for at in m.find("shroom")]
+}
+
+pub fn Tidelight.save(g: Tidelight) -> str { std.json.encode(State { screens: g.screens.state(), ..g.state.clone() }) }
+pub fn Tidelight.load(mut g: Tidelight, text: str) fails { std.json.Bad } {
+    g.state = std.json.decode<State>(text)?
+    g.screens.restore(g.state.screens)
+    g.state.world.meet(g.plan)
+    g.dress()
+}
+
+fn Tidelight.begin(mut g: Tidelight, move world: World) {
+    world.meet(g.plan)
+    g.state = State { was_at: world.at, lamp_was_at: world.lamp_at, has_set: has(world.burning, "brazier b2"), has_called: has(world.burning, "brazier b2"), world: move world, time: g.state.time, entered: g.state.time }
+    g.sparks.clear()
+    // All stones, and not only those of this room: it may be another than before.
+    let stones = [(t.at, if t.glows { "glow" } else { "dark" }) for t in g.plan.stones]
+    g.scene.edit_map("stones") { mut m => for t in stones { let _ = m.set(t.0, t.1) } }
+}
+
+/// The first button of the title goes on with a game that was kept, if there is one.
+fn Tidelight.show_way_on(mut g: Tidelight, way: Option<str>) {
+    let is_there = way is .Some(_)
+    g.screens.set_text("play", if is_there { "Go on" } else { "Begin" })
+    g.screens.edit("new game") { mut b => b.hidden = !is_there }
+    // The others close the gap.
+    g.screens.edit("title settings") { mut b => b.at.y = if is_there { 142.0 } else { 86.0 } }
+    g.screens.edit("quit") { mut b => b.at.y = if is_there { 198.0 } else { 142.0 } }
+}
+
+/// The world that was kept, or a new one.
+fn Tidelight.kept_world(g: Tidelight, way: Option<str>) -> World {
+    let .Some(text) = way else { return World.new(g.plan) }
+    try { std.json.decode<World>(text)? } catch { _ => World.new(g.plan) }
+}
+
+/// Keeps how far one has come. It goes on where one would after a death.
+fn Tidelight.keep(g: Tidelight, mut w: pulse.Window) {
+    if g.state.world.is_done { w.kept.remove("way") } else { w.kept.set("way", std.json.encode(g.state.world.to_go_on(g.plan))) }
+}
+
+pub fn Tidelight.update(mut g: Tidelight, mut w: pulse.Window, dt: f32) {
+    g.screens.update(mut w)
+    g.touches = w.controls() == .Touch
+    if g.screens.said("go on") { g.begin(g.kept_world(w.kept.get("way"))) }
+    if g.screens.said("begin") { g.begin(World.new(g.plan)) }
+    if g.screens.said("again") { g.state.world.give_up() }
+    if g.screens.said("leave") {
+        if !g.state.world.is_done { g.keep(mut w) }
+        g.begin(World.new(g.plan))
+        g.show_way_on(w.kept.get("way"))
+    }
+    let waits = g.screens.is_open("play") && !g.screens.is_playing() && g.screens.top() != "end"
+    if !waits {
+        g.state.time += dt.to_f64()
+        g.move_sparks(dt)
+    }
+    if g.screens.is_playing() { g.play(mut w, dt) } else { g.stick = pulse.TouchStick.new() }
+    g.dress()
+    g.write_down(w)
+    w.sounds.scene(g.scene, g.state.world.at)
+    let in_tower = g.state.world.room < 8 && g.state.world.room % 4 == 1
+    w.sounds.music(if g.state.world.is_done { g.sounds.light } else if g.screens.is_open("play") && in_tower { g.sounds.halls } else { g.sounds.deep })
+}
+
+/// The buttons on a touch screen: to jump, to set the light down, and to blow the horn.
+fn touch_buttons(size: pulse.Rect) -> [pulse.Vec2; 3] {
+    [pulse.Vec2 { x: size.w - 62.0, y: size.h - 66.0 }, pulse.Vec2 { x: size.w - 152.0, y: size.h - 50.0 }, pulse.Vec2 { x: size.w - 72.0, y: size.h - 158.0 }]
+}
+const TOUCH_BUTTON: f32 = 38.0
+
+/// What keys, a gamepad or fingers want.
+fn Tidelight.wish(mut g: Tidelight, w: pulse.Window) -> Wish {
+    let wish = Wish {
+        jump: w.keys.any_pressed([.Space, .Up, .W, .Z]) || w.pads.pressed(.South), holds_jump: w.keys.any_held([.Space, .Up, .W, .Z]) || w.pads.is_held(.South)
+        down: w.keys.any_held([.Down, .S]), light: w.keys.any_pressed([.X, .J]) || w.pads.any_pressed([.West, .East]), horn: w.keys.any_pressed([.C, .K]) || w.pads.any_pressed([.North, .RightShoulder])
+    }
+    if w.keys.any_held([.Left, .A]) { wish.way -= 1.0 }
+    if w.keys.any_held([.Right, .D]) { wish.way += 1.0 }
+    let all = w.bounds()
+    g.stick.update(w.touches, .{ w: all.w * 0.5, ..all })
+    for push in [w.pads.direction(), g.stick.direction()] {
+        if std.f32.abs(push.x) > 0.25 { wish.way = if push.x < 0.0 { -1.0 } else { 1.0 } }
+        if push.y > 0.7 { wish.down = true }
+    }
+    let areas = [pulse.Rect.from_center(at, TOUCH_BUTTON * 2.2, TOUCH_BUTTON * 2.2) for at in touch_buttons(all)]
+    wish.jump = wish.jump || w.touches.pressed_in(areas[0])
+    wish.holds_jump = wish.holds_jump || w.touches.held_in(areas[0])
+    wish.light = wish.light || w.touches.pressed_in(areas[1])
+    wish.horn = wish.horn || g.state.world.has_horn && w.touches.pressed_in(areas[2])
+    wish
+}
+
+fn Tidelight.play(mut g: Tidelight, mut w: pulse.Window, dt: f32) {
+    let now = g.wish(w)
+    // A press waits for the next step, and counts in one alone.
+    let wish = Wish { jump: now.jump || g.state.jump, light: now.light || g.state.light, horn: now.horn || g.state.horn, ..now }
+    let (entry, room) = (g.state.world.entry, g.state.world.room)
+    // After a hiccup it goes on slower rather than all at once.
+    g.state.spare = std.f32.min(g.state.spare + dt, 0.1)
+    while g.state.spare >= STEP {
+        g.state.spare -= STEP
+        g.state.was_at = g.state.world.at
+        g.state.lamp_was_at = g.state.world.lamp_at
+        let news = g.state.world.step(g.plan, mut g.scene, wish)
+        for what in news { g.tell(mut w, what) }
+        wish.jump = false
+        wish.light = false
+        wish.horn = false
+    }
+    g.state.jump = wish.jump
+    g.state.light = wish.light
+    g.state.horn = wish.horn
+    if g.state.world.room != room { g.state.entered = g.state.time }
+    // Whoever begins again has not walked there.
+    if g.state.world.at.distance(g.state.was_at) > 12.0 {
+        g.state.was_at = g.state.world.at
+        g.state.lamp_was_at = g.state.world.lamp_at
+        g.state.entered = g.state.time
+    }
+    if g.state.world.entry != entry { g.keep(mut w) }
+    if g.state.world.is_done && g.state.time - g.state.arrived > DAWN { g.screens.go("end") }
+}
+
+/// A sound, a line of text and a few sparks for something that has happened.
+fn Tidelight.tell(mut g: Tidelight, mut w: pulse.Window, what: News) {
+    let sounds = g.sounds
+    let (at, lamp) = (g.state.world.at, g.state.world.lamp_at)
+    match what {
+        .Jumped => w.sounds.play(sounds.jump)
+        .Landed { speed } => w.sounds.play(sounds.land, volume: std.f32.clamp(speed / 230.0, 0.2, 1.0))
+        .Splashed => {
+            w.sounds.play(sounds.splash)
+            g.spray(at, 10, 60.0, SEA_LIGHT)
+        }
+        .Died => w.sounds.play(sounds.die)
+        .GotLight => {
+            w.sounds.play(sounds.found)
+            g.spray(lamp, 24, 70.0, AMBER)
+        }
+        .SetDown => {
+            w.sounds.play(sounds.set)
+            g.state.has_set = true
+        }
+        .Called => {
+            w.sounds.play(sounds.call)
+            g.state.has_called = true
+        }
+        .GotHorn => {
+            w.sounds.play(sounds.found)
+            g.say("A horn. Something may be listening.")
+        }
+        .Blew => {
+            w.sounds.play(sounds.blow)
+            g.state.has_blown = true
+        }
+        .Lit { at } => {
+            w.sounds.play(sounds.lit)
+            g.spray(at.sub(.{ x: 0.0, y: 4.0 }), 20, 60.0, AMBER)
+            g.keep(mut w)
+        }
+        .GotPearl => {
+            w.sounds.play(sounds.pearl)
+            g.spray(at.sub(.{ x: 0.0, y: 8.0 }), 14, 50.0, PEARL)
+            g.say("A pearl. ${g.state.world.pearls.len()} of ${g.plan.pearls.len()}.")
+            g.keep(mut w)
+        }
+        .GotLens => {
+            w.sounds.play(sounds.lens)
+            g.spray(at.sub(.{ x: 0.0, y: 8.0 }), 24, 70.0, SEA_LIGHT)
+            let (n, all) = (g.state.world.lenses.len(), g.plan.lenses.len())
+            g.say(if n == all { "The last lens. Far away, something heavy moves." } else { "A lens of the great lamp. $n of $all." })
+            g.keep(mut w)
+        }
+        .GateMoved { at } => {
+            w.sounds.play(sounds.gate)
+            g.spray(at, 6, 24.0, DUST)
+        }
+        .TideTurned => w.sounds.play(sounds.tide)
+        .PlatePressed => w.sounds.play(sounds.plate)
+        .Arrived => {
+            w.sounds.play(sounds.arrive)
+            g.state.arrived = g.state.time
+            g.keep(mut w)
+        }
+    }
+}
+
+fn Tidelight.say(mut g: Tidelight, move text: str) {
+    g.state.note = move text
+    g.state.noted = g.state.time
+}
+
+/// What the player might not know yet, where it is of use.
+fn Tidelight.hint(g: Tidelight, w: pulse.Window) -> str {
+    let (s, touch, pad) = (g.state.world.clone(), w.controls() == .Touch, w.controls() == .Pad)
+    if s.is_done || s.dying > 0.0 { return "" }
+    if s.lamp == .Lost { return if s.room != room_of(g.plan.start) { "" } else if touch { "Slide a thumb to walk, and press the arrow to jump" } else if pad { "The stick walks, A jumps" } else { "Arrow keys walk, Space jumps" } }
+    if !g.state.has_set { return if touch { "The flame sets the light down" } else if pad { "X sets the light down" } else { "X sets the light down" } }
+    if !g.state.has_called && s.lamp == .Set { return if touch { "The flame calls it back" } else { "X again calls it back" } }
+    if s.has_horn && !g.state.has_blown && g.state.time - g.state.noted > NOTE { return if touch { "Press the horn" } else if pad { "Y blows the horn" } else { "C blows the horn" } }
+    ""
+}
+
+/// Puts the texts on the screens.
+fn Tidelight.write_down(mut g: Tidelight, w: pulse.Window) {
+    let s = g.state.world.clone()
+    let note = if g.state.time - g.state.noted < NOTE { g.state.note.clone() } else { "" }
+    g.screens.set_text("hint", if note == "" { g.hint(w) } else { "" })
+    g.screens.set_text("note", note)
+    g.screens.set_text("found", "Lenses ${s.lenses.len()} of ${g.plan.lenses.len()}     Pearls ${s.pearls.len()} of ${g.plan.pearls.len()}")
+    let seconds = s.time.to_u64()
+    g.screens.set_text("time", "${seconds / 60}:${if seconds % 60 < 10 { "0" } else { "" }}${seconds % 60}")
+    g.screens.set_text("pearls", "${s.pearls.len()} of ${g.plan.pearls.len()}")
+    g.screens.set_text("falls", "${s.deaths}")
+}
+
+/// Puts the world into the scene, as it looks now.
+fn Tidelight.dress(mut g: Tidelight) {
+    let s = g.state.world.clone()
+    s.arrange(g.plan, mut g.scene)
+    let between = g.state.spare / STEP
+    let at = g.state.was_at.lerp(s.at, between)
+    let wades = s.in_water && !s.on_ground
+    let play = if s.since_horn < 0.4 { "blow" } else if wades { "swim" } else if !s.on_ground { if s.speed.y < 20.0 { "jump" } else { "fall" } } else if std.f32.abs(s.speed.x) > 8.0 { "run" } else { "stand" }
+    g.scene.edit("creature") { mut t => {
+        t.at = at
+        t.play = play.clone()
+        t.flip_x = s.goes_left
+        t.hidden = s.dying > 0.0 && s.dying < FADE * 0.6
+    } }
+    // The light is drawn over the dark, by draw.blood.
+    g.scene.edit("light") { mut t => t.hidden = true }
+    g.scene.edit("horn") { mut t => t.hidden = s.has_horn }
+    g.scene.edit("great lamp") { mut t => t.play = if s.is_done { "lit" } else { "out" } }
+    for b in g.plan.braziers { g.scene.edit(b.name) { mut t => t.play = if has(s.burning, b.name) { "lit" } else { "out" } } }
+    for m in g.plan.moons { g.scene.edit(m.name) { mut t => t.play = if s.lamp == .Set && m.at.distance(s.lamp_at) < MOON_REACH { "bright" } else { "dark" } } }
+    for l in g.plan.lenses { g.scene.edit(l.name) { mut t => t.hidden = has(s.lenses, l.name) } }
+    for l in g.plan.pearls { g.scene.edit(l.name) { mut t => t.hidden = has(s.pearls, l.name) } }
+    for i in 0..g.plan.plates.len() { g.scene.edit(g.plan.plates[i].name) { mut t => t.play = if s.pressed[i] { "down" } else { "up" } } }
+    for i in 0..g.plan.gates.len() { g.scene.edit(g.plan.gates[i].name) { mut t => t.play = if s.open[i] > 0.0 { "open" } else { "shut" } } }
+    let heard = s.horn_room == s.room
+    for m in s.movers {
+        let gloam = g.plan.movers[m.i].is_gloam
+        let play = if gloam { if m.walks { "hunt" } else { "sleep" } } else if heard && s.since_horn < CRAB_HIDES { "hide" } else if m.walks { "walk" } else { "stand" }
+        let sway = if gloam { std.f32.sin((g.state.time * 2.0).to_f32() + m.i.to_f32()) * 2.0 } else { 0.0 }
+        g.scene.edit(g.plan.movers[m.i].name) { mut t => {
+            t.at = m.at.add(.{ x: 0.0, y: sway })
+            t.play = play.clone()
+            t.flip_x = m.goes_left
+        } }
+    }
+}

@@ -1,0 +1,10 @@
+{
+    "image": "ear.png",
+    "width": 8,
+    "height": 24,
+    "hold": { "x": 4, "y": 24 },
+    "animations": [
+        { "name": "shut", "frames": [0] },
+        { "name": "open", "frames": [1] }
+    ]
+}

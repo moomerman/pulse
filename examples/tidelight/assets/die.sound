@@ -1,0 +1,4 @@
+{
+  "effect": { "tone": "triangle", "note": 55, "slide": -19, "hold": 0.05, "fall": 0.55, "wobble": 0.4, "wobble_speed": 9, "high_cut": 1800 },
+  "volume": 0.5
+}

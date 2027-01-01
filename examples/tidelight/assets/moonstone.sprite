@@ -1,0 +1,10 @@
+{
+    "image": "moonstone.png",
+    "width": 20,
+    "height": 24,
+    "hold": { "x": 10, "y": 24 },
+    "animations": [
+        { "name": "dark", "frames": [0] },
+        { "name": "bright", "frames": [1] }
+    ]
+}

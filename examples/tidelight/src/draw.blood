@@ -1,0 +1,236 @@
+/// The pictures: one room, as large as it fits with whole pixels, then the dark with all the lights in it, and the screens over that.
+namespace tidelight
+
+const AMBER: pulse.Color = pulse.Color.hex(0xffb45e)
+const EMBER: pulse.Color = pulse.Color.hex(0xff8a3c)
+const MOON: pulse.Color = pulse.Color.hex(0x6fa8ff)
+const SEA: pulse.Color = pulse.Color.hex(0x1f5f78)
+const SEA_LIGHT: pulse.Color = pulse.Color.hex(0x8fe6ee)
+const PEARL: pulse.Color = pulse.Color.hex(0xf4dcf0)
+const SHROOM: pulse.Color = pulse.Color.hex(0x54d6a0)
+const DUST: pulse.Color = pulse.Color.hex(0x8b8fa6)
+/// What one sees of a light that is carried.
+const GLOW: f32 = 96.0
+
+/// How dark it is where no light falls: blue-black by the shore, green in the west, and a little lighter high up.
+fn night(room: u32) -> pulse.Color {
+    let (column, row) = (room % 4, room / 4)
+    if row == 0 { pulse.Color.hex(0x848dcb) } else if row == 4 { pulse.Color.hex(0x576699) } else if column == 0 { pulse.Color.hex(0x4c7480) } else if column == 1 { pulse.Color.hex(0x63629d) } else { pulse.Color.hex(0x4473a0) }
+}
+
+/// A speck that flies and fades.
+@derive(Copy)
+struct Spark { at: pulse.Vec2, speed: pulse.Vec2, left: f32, all: f32, color: pulse.Color }
+
+/// From 0 to 1, and always the same for a number.
+fn chance(n: u64) -> f32 {
+    let x = std.u64.wrapping_mul(n + 17, 0x9e3779b97f4a7c15u64)
+    let x = std.u64.wrapping_mul(x ^ (x >> 29), 0xbf58476d1ce4e5b9u64)
+    ((x ^ (x >> 32)) >> 40 & 0xffffff).to_f32() / 16777216.0
+}
+
+fn Tidelight.spray(mut g: Tidelight, at: pulse.Vec2, count: u64, speed: f32, color: pulse.Color) {
+    let luck = (g.state.time * 997.0).to_u64()
+    for i in 0..count {
+        let way = pulse.Vec2.from_angle(chance(luck + i * 3) * std.f32.TAU).scale(speed * (0.3 + 0.7 * chance(luck + i * 3 + 1)))
+        let all = 0.4 + 0.7 * chance(luck + i * 3 + 2)
+        g.sparks.push(Spark { at, speed: way.sub(.{ x: 0.0, y: speed * 0.4 }), left: all, all, color })
+    }
+}
+
+fn Tidelight.move_sparks(mut g: Tidelight, dt: f32) {
+    for s in mut g.sparks {
+        s.left -= dt
+        s.at = s.at.add(s.speed.scale(dt))
+        s.speed.y += 90.0 * dt
+        s.speed = s.speed.scale(1.0 - std.f32.min(1.6 * dt, 1.0))
+    }
+    g.sparks.retain { s => s.left > 0.0 }
+}
+
+/// Where the room is in the window. Its pixels are as large as they can be and still whole ones.
+fn stage(c: pulse.Canvas) -> pulse.Rect {
+    let most = std.f32.min(c.width() / ROOM.x, c.height() / ROOM.y) * c.scale()
+    let zoom = (if most >= 1.0 { std.f32.floor(most) } else { most }) / c.scale()
+    pulse.Rect { x: whole((c.width() - ROOM.x * zoom) / 2.0, c.scale()), y: whole((c.height() - ROOM.y * zoom) / 2.0, c.scale()), w: ROOM.x * zoom, h: ROOM.y * zoom }
+}
+
+priv fn whole(x: f32, scale: f32) -> f32 { std.f32.round(x * scale) / scale }
+
+impl pulse.Game for Tidelight {
+    fn draw(g: Tidelight, mut c: pulse.Canvas) {
+        c.clear(pulse.Color.hex(0x04050a))
+        let area = stage(c)
+        let room = area_of(g.state.world.room)
+        let zoom = area.w / ROOM.x
+        let camera = pulse.Transform.from_translation(.{ x: area.x - room.x * zoom, y: area.y - room.y * zoom }).scaled(zoom)
+        c.clip(area) { mut c => c.transform(camera) { mut c => {
+            c.scene(g.scene, time: g.state.time, below: "surface")
+            g.draw_water(mut c, room)
+            c.scene(g.scene, time: g.state.time, above: "surface")
+            g.draw_dust(mut c, room)
+            c.lights(g.darkness()) { mut c => g.draw_lights(mut c, room) }
+            c.blend(.Additive) { mut c => g.draw_shimmer(mut c, room) }
+            g.draw_lamp(mut c)
+            // A room comes out of the dark when one enters it.
+            let since = (g.state.time - g.state.entered).to_f32()
+            if since < 0.25 { c.rect(room, pulse.Color.BLACK.with_alpha(1.0 - since / 0.25)) }
+        } } }
+        c.shade_picture(g.vignette.with("amount", 0.45))
+        g.close_eye(mut c, camera)
+        c.screens(g.screens)
+        if g.screens.is_playing() { g.draw_touch(mut c) }
+    }
+}
+
+/// Where the lamp is in this picture, between two steps.
+fn Tidelight.lamp(g: Tidelight) -> pulse.Vec2 {
+    let at = g.state.lamp_was_at.lerp(g.state.world.lamp_at, g.state.spare / STEP)
+    at.add(.{ x: 0.0, y: std.f32.sin((g.state.time * 2.3).to_f32()) * 1.2 })
+}
+
+/// A flame is never quite still.
+fn Tidelight.flicker(g: Tidelight, n: u64) -> f32 {
+    let t = g.state.time.to_f32() + n.to_f32() * 1.7
+    1.0 + 0.03 * std.f32.sin(t * 9.0) + 0.025 * std.f32.sin(t * 15.3)
+}
+
+fn Tidelight.darkness(g: Tidelight) -> pulse.Color {
+    let dark = night(g.state.world.room)
+    if !g.state.world.is_done { return dark }
+    let day = std.f32.clamp((g.state.time - g.state.arrived).to_f32() / 3.0, 0.0, 1.0)
+    pulse.Color.mix(dark, pulse.Color.hex(0xffe9c0), day)
+}
+
+fn Tidelight.draw_lights(g: Tidelight, mut c: pulse.Canvas, room: pulse.Rect) {
+    let w = g.state.world.clone()
+    let .Some(rock) = g.scene.map("rock") else { return }
+    for s in g.plan.stones { if s.room == w.room && s.glows { c.glow(s.at, 11.0, SHROOM.with_alpha(0.22)) } }
+    for s in g.shrooms { if s.room == w.room { c.glow(s.at, 26.0, SHROOM.with_alpha(0.55)) } }
+    for m in g.plan.moons { if m.room == w.room {
+        let shines = w.lamp == .Set && m.at.distance(w.lamp_at) < MOON_REACH
+        c.glow(m.at.sub(.{ x: 0.0, y: 4.0 }), if shines { 110.0 } else { 34.0 }, MOON.with_alpha(if shines { 0.9 } else { 0.6 }))
+    } }
+    for l in g.plan.lenses { if l.room == w.room && !has(w.lenses, l.name) { c.glow(l.at, 44.0, SEA_LIGHT.with_alpha(0.8)) } }
+    for l in g.plan.pearls { if l.room == w.room && !has(w.pearls, l.name) { c.glow(l.at, 20.0, PEARL.with_alpha(0.7)) } }
+    for i in 0..g.plan.braziers.len() {
+        let b = g.plan.braziers[i].clone()
+        if b.room != w.room { continue }
+        let at = b.at.sub(.{ x: 0.0, y: 4.0 })
+        if has(w.burning, b.name) { c.glow(at, 92.0 * g.flicker(i + 3), EMBER, rock.seen_from(at, 92.0 * g.flicker(i + 3), 5.0)) } else { c.glow(at, 18.0, EMBER.with_alpha(0.35)) }
+    }
+    for t in g.scene.sprites() { if t.has_tag("window") && room.contains(t.at) {
+        c.glow(t.at, 46.0, MOON.with_alpha(0.55))
+        // The moon falls in from the right.
+        c.gradient_quad(t.at.add(.{ x: -12.0, y: -10.0 }), t.at.add(.{ x: 12.0, y: -10.0 }), t.at.add(.{ x: -34.0, y: 84.0 }), t.at.add(.{ x: -74.0, y: 84.0 }), MOON.with_alpha(0.3), MOON.with_alpha(0.0))
+    } }
+    if !w.has_horn && room_of(g.plan.horn) == w.room { c.glow(g.plan.horn, 30.0, AMBER.with_alpha(0.7)) }
+    for m in w.movers { if g.plan.movers[m.i].is_gloam { c.glow(m.at, if m.walks { 20.0 } else { 13.0 }, pulse.Color.hex(0xe05a7a).with_alpha(if m.walks { 0.9 } else { 0.5 })) } }
+    // Whoever has no light is still to be seen.
+    let chest = g.state.was_at.lerp(w.at, g.state.spare / STEP).sub(.{ x: 0.0, y: 6.0 })
+    if w.dying <= 0.0 { c.glow(chest, 34.0, pulse.Color.hex(0x9fb4d8).with_alpha(0.42)) }
+    let lamp = g.lamp()
+    if room.contains(lamp) {
+        let far = GLOW * g.flicker(0)
+        c.glow(lamp, far, AMBER, rock.seen_from(lamp, far, 5.0))
+        c.glow(lamp, far * 0.7, AMBER.with_alpha(0.6), rock.seen_from(lamp, far * 0.7, 5.0))
+    }
+    if w.since_horn < 0.8 && w.horn_room == w.room { c.glow(chest, 190.0 * w.since_horn / 0.8 + 20.0, SEA_LIGHT.with_alpha(0.5 * (1.0 - w.since_horn / 0.8))) }
+    if w.is_done { c.glow(g.plan.great_lamp.sub(.{ x: 0.0, y: 10.0 }), 60.0 + 160.0 * std.f32.min((g.state.time - g.state.arrived).to_f32(), 2.0), pulse.Color.WHITE) }
+}
+
+/// What shines so that it is brighter than the things themselves.
+fn Tidelight.draw_shimmer(g: Tidelight, mut c: pulse.Canvas, room: pulse.Rect) {
+    let w = g.state.world.clone()
+    let lamp = g.lamp()
+    if room.contains(lamp) { c.glow(lamp, 30.0 * g.flicker(0), AMBER.with_alpha(0.4)) }
+    for i in 0..g.plan.braziers.len() { if g.plan.braziers[i].room == w.room && has(w.burning, g.plan.braziers[i].name) { c.glow(g.plan.braziers[i].at.sub(.{ x: 0.0, y: 4.0 }), 34.0 * g.flicker(i + 3), EMBER.with_alpha(0.28)) } }
+    for s in g.sparks { if room.contains(s.at) { c.rect(pulse.Rect.from_center(s.at, 1.0, 1.0), s.color.with_alpha(s.left / s.all)) } }
+    if w.since_horn < 0.9 && w.horn_room == w.room {
+        let done = w.since_horn / 0.9
+        for r in 0..3u32 { ring(mut c, w.chest(), 130.0 * std.f32.max(done - r.to_f32() * 0.12, 0.0), SEA_LIGHT.with_alpha(0.4 * (1.0 - done))) }
+    }
+    if w.is_done {
+        let t = (g.state.time - g.state.arrived).to_f32()
+        let at = g.plan.great_lamp.sub(.{ x: 0.0, y: 10.0 })
+        c.glow(at, 40.0 * std.f32.min(t, 2.5), AMBER.with_alpha(0.6))
+        // It turns.
+        let way = std.f32.sin(t * 0.7) * 200.0
+        let strong = std.f32.clamp(t - 1.0, 0.0, 1.0) * 0.45
+        for side in [-1.0f32, 1.0] { c.gradient_quad(at.add(.{ x: 0.0, y: -5.0 }), at.add(.{ x: 0.0, y: 5.0 }), at.add(.{ x: side * way, y: 26.0 }), at.add(.{ x: side * way, y: -34.0 }), pulse.Color.hex(0xffe2a0).with_alpha(strong), AMBER.with_alpha(0.0)) }
+    }
+}
+
+priv fn ring(mut c: pulse.Canvas, at: pulse.Vec2, radius: f32, color: pulse.Color) {
+    if radius <= 0.0 { return }
+    let parts = 40u32
+    for i in 0..parts {
+        let (a, b) = (i.to_f32() / parts.to_f32() * std.f32.TAU, (i + 1).to_f32() / parts.to_f32() * std.f32.TAU)
+        c.line(at.add(pulse.Vec2.from_angle(a).scale(radius)), at.add(pulse.Vec2.from_angle(b).scale(radius)), 1.0, color)
+    }
+}
+
+fn Tidelight.draw_lamp(g: Tidelight, mut c: pulse.Canvas) { c.sprite(g.mote, g.lamp(), time: g.state.time) }
+
+/// Water lies over what is in it, and under the rock.
+fn Tidelight.draw_water(g: Tidelight, mut c: pulse.Canvas, room: pulse.Rect) {
+    let .Some(rock) = g.scene.map("rock") else { return }
+    let w = g.state.world.clone()
+    if TIDAL.intersects(room) {
+        let bottom = room.y + room.h
+        if w.tide < bottom {
+            let top = std.f32.max(w.tide, room.y)
+            c.rect(.{ x: room.x, y: top, w: room.w, h: bottom - top }, SEA.with_alpha(0.55))
+            if w.tide >= room.y { g.draw_surface(mut c, room.x, w.tide, room.w) }
+        }
+    }
+    for at in g.pools { if room.contains(at) {
+        let area = pulse.Rect.from_center(at, TILE, TILE)
+        let is_top = rock.tile(at.sub(.{ x: 0.0, y: TILE })) != "pool"
+        if is_top { g.draw_surface(mut c, area.x, area.y + 2.0, TILE) }
+    } }
+}
+
+/// Small waves, a point wide each.
+fn Tidelight.draw_surface(g: Tidelight, mut c: pulse.Canvas, x: f32, y: f32, wide: f32) {
+    let t = g.state.time.to_f32()
+    for i in 0..wide.to_u64() {
+        let at = x + i.to_f32()
+        let high = std.f32.round(std.f32.sin(at * 0.16 + t * 1.8) * 0.8 + std.f32.sin(at * 0.07 - t * 1.1) * 0.8)
+        c.rect(.{ x: at, y: y + high - 1.0, w: 1.0, h: 1.0 }, SEA_LIGHT.with_alpha(0.75))
+        c.rect(.{ x: at, y: y + high, w: 1.0, h: 2.0 }, SEA_LIGHT.with_alpha(0.22))
+    }
+}
+
+/// Dust in the air, which only shows where light falls on it.
+fn Tidelight.draw_dust(g: Tidelight, mut c: pulse.Canvas, room: pulse.Rect) {
+    let t = g.state.time.to_f32()
+    for i in 0..46u64 {
+        let n = i * 5 + g.state.world.room.to_u64() * 1000
+        let x = chance(n) * room.w + std.f32.sin(t * (0.2 + chance(n + 2) * 0.3) + chance(n + 3) * 6.0) * 14.0
+        let y = chance(n + 1) * room.h + t * (2.0 + 4.0 * chance(n + 4))
+        c.rect(.{ x: room.x + std.f32.rem_euclid(x, room.w), y: room.y + std.f32.rem_euclid(y, room.h), w: 1.0, h: 1.0 }, pulse.Color.hex(0xdfe6ff).with_alpha(0.4))
+    }
+}
+
+/// The picture closes around the creature when it dies.
+fn Tidelight.close_eye(g: Tidelight, mut c: pulse.Canvas, camera: pulse.Transform) {
+    let w = g.state.world.clone()
+    if w.dying <= 0.0 { return }
+    let at = camera.transform_point(w.chest())
+    c.shade_picture(g.iris.with("closed", std.f32.clamp(1.15 - w.dying / FADE, 0.0, 1.0)).with("x", at.x / c.width()).with("y", at.y / c.height()))
+}
+
+fn Tidelight.draw_touch(g: Tidelight, mut c: pulse.Canvas) {
+    if !g.touches { return }
+    let at = touch_buttons(c.bounds())
+    let light = pulse.Color.hex(0xdfe6ff)
+    for i in 0..3u64 {
+        if i == 2 && !g.state.world.has_horn || i == 1 && g.state.world.lamp == .Lost { continue }
+        c.circle(at[i], TOUCH_BUTTON, pulse.Color.hex(0x1a2440).with_alpha(0.5))
+    }
+    c.triangle(at[0].add(.{ x: -14.0, y: 9.0 }), at[0].add(.{ x: 0.0, y: -13.0 }), at[0].add(.{ x: 14.0, y: 9.0 }), light.with_alpha(0.8))
+    if g.state.world.lamp != .Lost { c.sprite(g.mote, at[1], scale: 4.0) }
+    if g.state.world.has_horn { c.sprite(g.horn, at[2].add(.{ x: 0.0, y: 14.0 }), scale: 3.0) }
+    g.stick.draw(mut c)
+}

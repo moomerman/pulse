@@ -1,0 +1,14 @@
+{
+    "image": "creature.png",
+    "width": 16,
+    "height": 14,
+    "hold": { "x": 8, "y": 14 },
+    "animations": [
+        { "name": "stand", "frames": [0, 0, 0, 0, 1, 1, 0, 0, 2, 0, 0, 0, 1, 1], "fps": 3 },
+        { "name": "run", "frames": [3, 4, 5, 6], "fps": 11 },
+        { "name": "jump", "frames": [7] },
+        { "name": "fall", "frames": [8] },
+        { "name": "swim", "frames": [7, 8], "fps": 3 },
+        { "name": "blow", "frames": [9] }
+    ]
+}

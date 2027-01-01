@@ -1,0 +1,534 @@
+/// The rules of Tidelight: the creature, its light, and all that answers to either. Nothing here draws, plays or knows about keys, so a test can play
+/// the whole game as fast as it likes.
+///
+/// Everything goes in steps of STEP seconds, whatever the screen does. Where things are says assets/lighthouse.scene, and their tags what they are:
+///
+/// - `brazier`: burns for good once the light has been carried to it, and is where one begins again.
+/// - `moon`: while the light is set down beside it, the tide is high.
+/// - `gate`: shut until what its other tag says: the name of a plate that is pressed or of a brazier that burns, `hears` for the horn, or `lenses`.
+/// - `crab`: walks to the light where that is set down. One can stand on it, and it is heavy enough for a plate.
+/// - `gloam`: comes for whoever is in the dark. Light and the horn keep it away.
+///
+/// The map `stones` has tiles that the light changes: `glow` holds somebody only in light, and `dark` only without.
+namespace tidelight
+
+const STEP: f32 = 0.016666667
+
+/// A room fills the screen, and the next one begins where it ends.
+const ROOM: pulse.Vec2 = pulse.Vec2 { x: 320.0, y: 176.0 }
+const TILE: f32 = 8.0
+
+/// As far as the light changes stones, wakes crabs and keeps gloams away. What one sees of it reaches a little further.
+const LIGHT: f32 = 52.0
+
+const WALK: f32 = 78.0
+const WALK_GAIN: f32 = 620.0
+const GRAVITY: f32 = 620.0
+/// A jump that is held is 34 points high: a little more than four tiles.
+const JUMP: f32 = 206.0
+/// What is left of it if the key is let go on the way up.
+const JUMP_CUT: f32 = 0.45
+const FASTEST_FALL: f32 = 230.0
+/// Seconds in which one can still jump after an edge, and in which a jump that came too early waits for the ground.
+const AFTER_EDGE: f32 = 0.09
+const BEFORE_GROUND: f32 = 0.12
+/// The creature is light, and cannot dive: it lies so deep in the water.
+const DRAUGHT: f32 = 7.0
+const SWIM: f32 = 58.0
+const LEAP: f32 = 190.0
+
+const LIGHT_SPEED: f32 = 330.0
+/// From the light to the moon in a stone.
+const MOON_REACH: f32 = 26.0
+/// The surface at high and at low tide, and where the sea gets in: the four rooms in the east.
+const HIGH_TIDE: f32 = 448.0
+const LOW_TIDE: f32 = 686.0
+const TIDE_SPEED: f32 = 44.0
+const TIDAL: pulse.Rect = pulse.Rect { x: 640.0, y: 352.0, w: 640.0, h: 352.0 }
+
+const CRAB_SPEED: f32 = 27.0
+const CRAB_SIGHT: pulse.Vec2 = pulse.Vec2 { x: 130.0, y: 56.0 }
+const GLOAM_SPEED: f32 = 38.0
+/// Seconds for which each hears the horn.
+const CRAB_HIDES: f32 = 3.0
+const GLOAM_FLEES: f32 = 2.6
+const GATE_HEARS: f32 = 4.5
+/// From one blow to the next.
+const BREATH: f32 = 0.8
+
+/// Seconds from a death to the next try.
+const FADE: f32 = 0.9
+
+/// What the player wants in one step. `jump`, `light` and `horn` are for the step in which the key goes down.
+@derive(Copy, Eq, Show)
+pub struct Wish { way: f32 = 0.0, jump: bool = false, holds_jump: bool = false, down: bool = false, light: bool = false, horn: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum News { Jumped, Landed { speed: f32 }, Splashed, Died, GotLight, SetDown, Called, GotHorn, Blew, Lit { at: pulse.Vec2 }, GotPearl, GotLens, GateMoved { at: pulse.Vec2 }, TideTurned, PlatePressed, Arrived }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Lamp {
+    /// Nobody has found it yet.
+    Lost
+    /// It hovers beside the creature, or is on its way back to it.
+    Held
+    Set
+}
+
+/// A crab or a gloam, while the creature is in its room. Each time it begins where the scene has it.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Mover {
+    /// A place in `Plan.movers`.
+    pub i: u64
+    pub at: pulse.Vec2
+    pub fall: f32 = 0.0
+    pub goes_left: bool = true
+    pub walks: bool = false
+}
+
+/// Everything that can change. A new field needs a default, or a game that was saved before cannot go on.
+@derive(Eq, Show, std.Json)
+pub struct World {
+    /// Between the feet.
+    pub at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub speed: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub goes_left: bool = false
+    pub on_ground: bool = false
+    pub in_water: bool = false
+    /// Seconds since it stood somewhere, and since a jump was wanted.
+    pub since_ground: f32 = 9.0
+    pub since_wish: f32 = 9.0
+    /// A jump that can still be cut short.
+    pub rises: bool = false
+
+    pub lamp: Lamp = .Lost
+    pub lamp_at: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    pub has_horn: bool = false
+    /// Seconds since it was blown, and in which room.
+    pub since_horn: f32 = 99.0
+    pub horn_room: u32 = 0
+
+    /// By name: braziers that burn, and lenses and pearls that are found.
+    pub burning: Vec<str> = []
+    pub lenses: Vec<str> = []
+    pub pearls: Vec<str> = []
+    pub tide: f32 = LOW_TIDE
+    pub tide_is_high: bool = false
+    pub movers: Vec<Mover> = []
+    /// For each of `Plan.gates` the seconds for which it stays open, and for each of `Plan.plates` whether something is on it.
+    pub open: Vec<f32> = []
+    pub pressed: Vec<bool> = []
+
+    pub room: u32 = 0
+    /// Where it goes on after a death.
+    pub entry: pulse.Vec2 = pulse.Vec2 { x: 0.0, y: 0.0 }
+    /// It has not stood anywhere in this room yet.
+    pub is_new_here: bool = false
+    pub dying: f32 = 0.0
+    /// The great lamp burns.
+    pub is_done: bool = false
+    pub time: f64 = 0.0
+    pub deaths: u64 = 0
+}
+
+/// What the scene says, once: so that no step has to look for it.
+pub struct Plan {
+    start: pulse.Vec2
+    light: pulse.Vec2
+    horn: pulse.Vec2
+    great_lamp: pulse.Vec2
+    braziers: Vec<Spot>
+    moons: Vec<Spot>
+    lenses: Vec<Spot>
+    pearls: Vec<Spot>
+    plates: Vec<Spot>
+    gates: Vec<Gate>
+    movers: Vec<Being>
+    stones: Vec<Stone>
+}
+struct Spot { name: str, at: pulse.Vec2, room: u32 }
+@derive(Copy, Eq)
+enum Key { Plate(u64), Brazier(u64), Hears, Lenses }
+struct Gate { name: str, room: u32, key: Key, area: pulse.Rect }
+struct Being { name: str, at: pulse.Vec2, room: u32, is_gloam: bool }
+@derive(Copy)
+struct Stone { at: pulse.Vec2, room: u32, glows: bool }
+
+/// The number of the room that a point is in: four in a row.
+fn room_of(at: pulse.Vec2) -> u32 { std.f32.max(at.y / ROOM.y, 0.0).to_u32() * 4 + std.f32.clamp(at.x / ROOM.x, 0.0, 3.0).to_u32() }
+fn area_of(room: u32) -> pulse.Rect { pulse.Rect { x: (room % 4).to_f32() * ROOM.x, y: (room / 4).to_f32() * ROOM.y, w: ROOM.x, h: ROOM.y } }
+
+fn Plan.new(s: pulse.Scene) -> Plan {
+    let p = Plan {
+        start: place_of(s, "creature"), light: place_of(s, "light"), horn: middle_of(s, "horn"), great_lamp: middle_of(s, "great lamp"), braziers: spots(s, "brazier"), moons: spots(s, "moon")
+        lenses: spots(s, "lens"), pearls: spots(s, "pearl"), plates: spots(s, "plate"), gates: [], movers: [], stones: []
+    }
+    for t in s.sprites() {
+        if t.has_tag("crab") || t.has_tag("gloam") { p.movers.push(Being { name: t.name.clone(), at: t.at, room: room_of(t.at.sub(.{ x: 0.0, y: 1.0 })), is_gloam: t.has_tag("gloam") }) }
+        if !t.has_tag("gate") { continue }
+        let key: Key = if t.has_tag("lenses") { .Lenses } else { .Hears }
+        for i in 0..p.plates.len() { if t.has_tag(p.plates[i].name) { key = .Plate(i) } }
+        for i in 0..p.braziers.len() { if t.has_tag(p.braziers[i].name) { key = .Brazier(i) } }
+        p.gates.push(Gate { name: t.name.clone(), room: room_of(t.bounds().center()), key, area: t.bounds() })
+    }
+    if s.map("stones") is .Some(m) {
+        for y in 0..m.rows() { for x in 0..m.columns() {
+            let at = pulse.Vec2 { x: (x.to_f32() + 0.5) * TILE, y: (y.to_f32() + 0.5) * TILE }
+            let tile = m.tile(at)
+            if tile != "" { p.stones.push(Stone { at, room: room_of(at), glows: tile == "glow" }) }
+        } }
+    }
+    p
+}
+
+fn place_of(s: pulse.Scene, name: str) -> pulse.Vec2 { if s.get(name) is .Some(t) { t.start() } else { pulse.Vec2.ZERO } }
+priv fn middle_of(s: pulse.Scene, name: str) -> pulse.Vec2 { if s.get(name) is .Some(t) { t.bounds().center() } else { pulse.Vec2.ZERO } }
+priv fn spots(s: pulse.Scene, tag: str) -> Vec<Spot> {
+    [Spot { name: t.name.clone(), at: t.bounds().center(), room: room_of(t.bounds().center()) } for t in s.sprites() if t.has_tag(tag)]
+}
+
+pub fn World.new(p: Plan) -> World {
+    let w = World { at: p.start, entry: p.start, room: room_of(p.start.sub(.{ x: 0.0, y: 4.0 })), lamp_at: p.light }
+    w.meet(p)
+    w
+}
+
+/// Fits it to a scene that may have changed since it was saved.
+fn World.meet(mut w: World, p: Plan) {
+    while w.open.len() < p.gates.len() { w.open.push(0.0) }
+    while w.pressed.len() < p.plates.len() { w.pressed.push(false) }
+    w.movers.retain { m => m.i < p.movers.len() }
+    if w.movers.is_empty() { w.fill_room(p) }
+}
+
+fn World.fill_room(mut w: World, p: Plan) {
+    w.movers.clear()
+    for i in 0..p.movers.len() { if p.movers[i].room == w.room { w.movers.push(Mover { i, at: p.movers[i].at }) } }
+}
+
+pub fn World.box(w: World) -> pulse.Rect { pulse.Rect { x: w.at.x - 3.0, y: w.at.y - 10.0, w: 6.0, h: 10.0 } }
+fn World.chest(w: World) -> pulse.Vec2 { pulse.Vec2 { x: w.at.x, y: w.at.y - 6.0 } }
+fn has(list: [str], name: str) -> bool { std.slice.any(list) { x => x == name } }
+
+/// Every light that changes something, in the room that the creature is in.
+fn World.lights(w: World, p: Plan) -> Vec<pulse.Vec2> {
+    let out: Vec<pulse.Vec2> = []
+    if w.lamp != .Lost { out.push(w.lamp_at) }
+    for b in p.braziers { if b.room == w.room && has(w.burning, b.name) { out.push(b.at) } }
+    out
+}
+
+/// Whether light falls on a point that is not in a wall.
+fn is_lit(rock: pulse.TileMap, lights: [pulse.Vec2], at: pulse.Vec2) -> bool {
+    std.slice.any(lights) { l => l.distance(at) < LIGHT && rock.sees(l, at) }
+}
+
+/// A stone is lit if light falls on one of its sides.
+priv fn is_stone_lit(rock: pulse.TileMap, lights: [pulse.Vec2], at: pulse.Vec2) -> bool {
+    for l in lights {
+        if l.distance(at) >= LIGHT { continue }
+        for side in [pulse.Vec2 { x: 0.0, y: -4.5 }, pulse.Vec2 { x: -4.5, y: 0.0 }, pulse.Vec2 { x: 4.5, y: 0.0 }, pulse.Vec2 { x: 0.0, y: 4.5 }] {
+            // Only those that look to the light.
+            if l.sub(at).dot(side) > 0.0 && rock.sees(l, at.add(side)) { return true }
+        }
+    }
+    false
+}
+
+/// Puts what the rules need into the scene: stones, gates and crabs, as far as they are in this room.
+fn World.arrange(w: World, p: Plan, mut s: pulse.Scene) {
+    let lights = w.lights(p)
+    let changed: Vec<(pulse.Vec2, str)> = []
+    if s.map("rock") is .Some(rock) && s.map("stones") is .Some(stones) {
+        for t in p.stones {
+            if t.room != w.room { continue }
+            let lit = is_stone_lit(rock, lights, t.at)
+            let tile = if t.glows { if lit { "glow lit" } else { "glow" } } else if lit { "dark gone" } else { "dark" }
+            if stones.tile(t.at) != tile { changed.push((t.at, tile.clone())) }
+        }
+    }
+    if !changed.is_empty() { s.edit_map("stones") { mut m => for (at, tile) in changed { let _ = m.set(at, tile) } } }
+    for i in 0..p.gates.len() {
+        if p.gates[i].room != w.room { continue }
+        let shut = w.open[i] <= 0.0
+        s.edit(p.gates[i].name) { mut t => t.solid = shut }
+    }
+    for m in w.movers { if !p.movers[m.i].is_gloam { s.edit(p.movers[m.i].name) { mut t => t.at = m.at } } }
+}
+
+/// Goes on by STEP seconds.
+pub fn World.step(mut w: World, p: Plan, mut s: pulse.Scene, wish: Wish) -> Vec<News> {
+    let news: Vec<News> = []
+    w.time += STEP.to_f64()
+    w.since_horn += STEP
+    w.turn_tide(p, mut news)
+    if w.dying > 0.0 {
+        w.dying -= STEP
+        if w.dying <= 0.0 { w.begin_again(p) }
+        return news
+    }
+    if w.is_done { return news }
+    w.use_things(p, wish, mut news)
+    w.move_lamp(s)
+    w.arrange(p, mut s)
+    w.move_others(p, s, mut news)
+    // Where the crabs are now.
+    w.arrange(p, mut s)
+    w.walk(p, s, wish, mut news)
+    w.change_room(p, s)
+    w.open_gates(p, mut news)
+    w.touch(p, s, mut news)
+    news
+}
+
+priv fn World.begin_again(mut w: World, p: Plan) {
+    w.at = w.entry
+    w.speed = pulse.Vec2.ZERO
+    w.dying = 0.0
+    if w.lamp != .Lost {
+        w.lamp = .Held
+        w.lamp_at = w.chest()
+    }
+    w.room = room_of(w.chest())
+    w.is_new_here = false
+    w.fill_room(p)
+}
+
+/// As it is after a death, for a game that is kept.
+fn World.to_go_on(w: World, p: Plan) -> World {
+    let next = w.clone()
+    next.begin_again(p)
+    next
+}
+
+/// Goes back to where one came in, for whoever is stuck.
+fn World.give_up(mut w: World) { if !w.is_done && w.dying <= 0.0 { w.dying = FADE } }
+
+priv fn World.use_things(mut w: World, p: Plan, wish: Wish, mut news: Vec<News>) {
+    if wish.light {
+        match w.lamp {
+            .Lost => {}
+            .Held => {
+                w.lamp = .Set
+                w.lamp_at = w.chest()
+                news.push(.SetDown)
+            }
+            .Set => {
+                w.lamp = .Held
+                news.push(.Called)
+            }
+        }
+    }
+    if wish.horn && w.has_horn && w.since_horn > BREATH {
+        w.since_horn = 0.0
+        w.horn_room = w.room
+        news.push(.Blew)
+    }
+}
+
+/// It comes back in a straight line, through walls too.
+priv fn World.move_lamp(mut w: World, s: pulse.Scene) {
+    if w.lamp != .Held { return }
+    let beside = w.at.add(.{ x: if w.goes_left { 6.0 } else { -6.0 }, y: -15.0 })
+    let to = if s.map("rock") is .Some(rock) && rock.sees(w.chest(), beside) { beside } else { w.chest() }
+    let way = to.sub(w.lamp_at)
+    let far = way.length()
+    // Close by it follows softly.
+    let step = std.f32.min(LIGHT_SPEED, far * 14.0) * STEP
+    w.lamp_at = if far < 0.2 { to } else { w.lamp_at.add(way.scale(std.f32.min(step / far, 1.0))) }
+}
+
+priv fn World.turn_tide(mut w: World, p: Plan, mut news: Vec<News>) {
+    let high = w.lamp == .Set && std.slice.any(p.moons) { m => m.at.distance(w.lamp_at) < MOON_REACH }
+    if high != w.tide_is_high {
+        w.tide_is_high = high
+        news.push(.TideTurned)
+    }
+    let to = if high { HIGH_TIDE } else { LOW_TIDE }
+    w.tide = std.f32.clamp(to, w.tide - TIDE_SPEED * STEP, w.tide + TIDE_SPEED * STEP)
+}
+
+/// Where the surface of the water is that a point is in. `.None` if it is dry.
+fn surface_over(rock: pulse.TileMap, tide: f32, at: pulse.Vec2) -> Option<f32> {
+    if TIDAL.contains(at) { return if at.y > tide && !rock.is_solid(at) { .Some(tide) } else { .None } }
+    if rock.tile(at) != "pool" { return .None }
+    let y = std.f32.floor(at.y / TILE) * TILE
+    while rock.tile(.{ x: at.x, y: y - 1.0 }) == "pool" { y -= TILE }
+    // A little below the bank.
+    .Some(y + 2.0)
+}
+
+priv fn World.walk(mut w: World, p: Plan, s: pulse.Scene, wish: Wish, mut news: Vec<News>) {
+    let .Some(rock) = s.map("rock") else { return }
+    let before = w.on_ground
+    w.since_wish = if wish.jump { 0.0 } else { w.since_wish + STEP }
+    let water = surface_over(rock, w.tide, w.at.sub(.{ x: 0.0, y: 2.0 }))
+    if water is .Some(_) && !w.in_water && w.speed.y > 60.0 { news.push(.Splashed) }
+    w.in_water = water is .Some(_)
+
+    let most = if w.in_water { SWIM } else { WALK }
+    let gain = (if w.on_ground { WALK_GAIN } else { WALK_GAIN * 0.75 }) * STEP
+    w.speed.x = std.f32.clamp(wish.way * most, w.speed.x - gain, w.speed.x + gain)
+    if wish.way != 0.0 { w.goes_left = wish.way < 0.0 }
+
+    let can_leap = false
+    if water is .Some(top) {
+        // It floats up, and then lies on the water.
+        let deeper = w.at.y - (top + DRAUGHT)
+        let to = std.f32.clamp(-deeper * 7.0, -78.0, 60.0)
+        w.speed.y += std.f32.clamp(to - w.speed.y, -700.0 * STEP, 700.0 * STEP)
+        can_leap = deeper < 4.0
+        w.rises = false
+    } else { w.speed.y = std.f32.min(w.speed.y + GRAVITY * STEP, FASTEST_FALL) }
+    if w.since_wish < BEFORE_GROUND && (w.on_ground || w.since_ground < AFTER_EDGE || can_leap) {
+        w.speed.y = if w.on_ground || !can_leap { -JUMP } else { -LEAP }
+        w.rises = true
+        w.since_wish = 9.0
+        w.since_ground = 9.0
+        w.on_ground = false
+        news.push(.Jumped)
+    }
+    if w.rises && !wish.holds_jump && w.speed.y < 0.0 {
+        w.speed.y *= JUMP_CUT
+        w.rises = false
+    }
+    if w.speed.y >= 0.0 { w.rises = false }
+
+    let want = w.speed.scale(STEP)
+    let got = s.slide(w.box(), want, through: wish.down)
+    w.at = w.at.add(got)
+    if got.x != want.x { w.speed.x = 0.0 }
+    w.on_ground = w.speed.y >= 0.0 && got.y < want.y
+    if w.on_ground {
+        if !before && w.speed.y > 90.0 { news.push(.Landed { speed: w.speed.y }) }
+        w.speed.y = 0.0
+        w.since_ground = 0.0
+    } else {
+        w.since_ground += STEP
+        if got.y != want.y { w.speed.y = 0.0 }
+    }
+}
+
+priv fn World.move_others(mut w: World, p: Plan, s: pulse.Scene, mut news: Vec<News>) {
+    let .Some(rock) = s.map("rock") else { return }
+    let heard = w.horn_room == w.room
+    let lights = w.lights(p)
+    let chest = w.chest()
+    let caught = false
+    let ride = pulse.Vec2.ZERO
+    let (at, on_ground, room, set) = (w.at, w.on_ground, area_of(w.room), w.lamp == .Set)
+    for m in mut w.movers {
+        m.walks = false
+        if p.movers[m.i].is_gloam {
+            // It sleeps while the creature is in light.
+            let way = chest.sub(m.at)
+            if heard && w.since_horn < GLOAM_FLEES { m.at = m.at.sub(way.normalize_or_zero().scale(GLOAM_SPEED * 1.6 * STEP)) } else if !is_lit(rock, lights, chest) {
+                let next = m.at.add(way.normalize_or_zero().scale(GLOAM_SPEED * STEP))
+                m.goes_left = way.x < 0.0
+                m.walks = true
+                // No light falls on it, if it can help it.
+                if !is_lit(rock, lights, next) { m.at = next }
+                if way.length() < 10.0 { caught = true }
+            }
+            m.at = pulse.Vec2 { x: std.f32.clamp(m.at.x, room.x + 10.0, room.x + room.w - 10.0), y: std.f32.clamp(m.at.y, room.y + 10.0, room.y + room.h - 10.0) }
+            continue
+        }
+        let box = pulse.Rect { x: m.at.x - 6.0, y: m.at.y - 8.0, w: 12.0, h: 8.0 }
+        m.fall = std.f32.min(m.fall + GRAVITY * STEP, FASTEST_FALL)
+        let way = w.lamp_at.sub(m.at)
+        let by = pulse.Vec2 { x: 0.0, y: m.fall * STEP }
+        let sees = set && std.f32.abs(way.x) < CRAB_SIGHT.x && std.f32.abs(way.y) < CRAB_SIGHT.y && rock.sees(w.lamp_at, m.at.sub(.{ x: 0.0, y: 7.0 }))
+        if sees && std.f32.abs(way.x) > 1.5 && !(heard && w.since_horn < CRAB_HIDES) {
+            m.goes_left = way.x < 0.0
+            by.x = if m.goes_left { -CRAB_SPEED * STEP } else { CRAB_SPEED * STEP }
+            m.walks = true
+        }
+        let got = s.slide(box, by)
+        if got.y < by.y { m.fall = 0.0 }
+        if got.x == 0.0 { m.walks = false }
+        // Whoever stands on it comes along.
+        let top = m.at.y - 10.0
+        if on_ground && std.f32.abs(at.y - top) < 1.0 && std.f32.abs(at.x - m.at.x) < 11.0 { ride = got }
+        m.at = m.at.add(got)
+    }
+    if ride != pulse.Vec2.ZERO { w.at = w.at.add(s.slide(w.box(), ride)) }
+    if caught { w.die(mut news) }
+}
+
+priv fn World.change_room(mut w: World, p: Plan, s: pulse.Scene) {
+    let room = room_of(w.chest())
+    if room != w.room {
+        w.room = room
+        w.is_new_here = true
+        w.fill_room(p)
+    }
+    // Stones are no place to begin again.
+    if w.is_new_here && w.on_ground && s.map("stones") is .Some(stones) && stones.tile(w.at.add(.{ x: 0.0, y: 2.0 })) == "" {
+        w.is_new_here = false
+        w.entry = w.at
+    }
+}
+
+priv fn World.open_gates(mut w: World, p: Plan, mut news: Vec<News>) {
+    for i in 0..p.plates.len() {
+        if p.plates[i].room != w.room { continue }
+        let at = p.plates[i].at
+        let is_pressed = w.on_ground && is_on(at, w.at) || std.slice.any(w.movers) { m => !p.movers[m.i].is_gloam && is_on(at, m.at) }
+        if is_pressed && !w.pressed[i] { news.push(.PlatePressed) }
+        w.pressed[i] = is_pressed
+    }
+    for i in 0..p.gates.len() {
+        if p.gates[i].room != w.room { continue }
+        let wants = match p.gates[i].key {
+            .Plate(k) => w.pressed[k]
+            .Brazier(k) => has(w.burning, p.braziers[k].name)
+            .Hears => w.horn_room == w.room && w.since_horn < GATE_HEARS
+            .Lenses => w.lenses.len() == p.lenses.len()
+        }
+        let was_open = w.open[i] > 0.0
+        // It never shuts on somebody.
+        w.open[i] = if wants || was_open && p.gates[i].area.intersects(w.box()) { 0.25 } else { std.f32.max(w.open[i] - STEP, 0.0) }
+        if was_open != (w.open[i] > 0.0) { news.push(.GateMoved { at: p.gates[i].area.center() }) }
+    }
+}
+priv fn is_on(plate: pulse.Vec2, feet: pulse.Vec2) -> bool { std.f32.abs(feet.x - plate.x) < 9.0 && std.f32.abs(feet.y - plate.y) < 6.0 }
+
+priv fn World.touch(mut w: World, p: Plan, s: pulse.Scene, mut news: Vec<News>) {
+    let chest = w.chest()
+    if w.lamp == .Lost && chest.distance(p.light) < 12.0 {
+        w.lamp = .Held
+        news.push(.GotLight)
+    }
+    if !w.has_horn && chest.distance(p.horn) < 12.0 {
+        w.has_horn = true
+        news.push(.GotHorn)
+    }
+    for l in p.lenses { if l.room == w.room && chest.distance(l.at) < 12.0 && !has(w.lenses, l.name) {
+        w.lenses.push(l.name.clone())
+        news.push(.GotLens)
+    } }
+    for l in p.pearls { if l.room == w.room && chest.distance(l.at) < 11.0 && !has(w.pearls, l.name) {
+        w.pearls.push(l.name.clone())
+        news.push(.GotPearl)
+    } }
+    for b in p.braziers { if b.room == w.room && w.lamp == .Held && w.lamp_at.distance(b.at) < 22.0 && w.on_ground {
+        if !has(w.burning, b.name) {
+            w.burning.push(b.name.clone())
+            news.push(.Lit { at: b.at })
+        }
+        w.entry = w.at
+    } }
+    if w.lamp != .Lost && w.lamp_at.distance(p.great_lamp) < 26.0 && w.room == room_of(p.great_lamp) {
+        w.is_done = true
+        news.push(.Arrived)
+    }
+    let .Some(rock) = s.map("rock") else { return }
+    for x in [-2.0f32, 2.0] { if rock.tile(w.at.add(.{ x, y: -2.0 })) == "urchin" { w.die(mut news) } }
+}
+
+priv fn World.die(mut w: World, mut news: Vec<News>) {
+    if w.dying > 0.0 { return }
+    w.dying = FADE
+    w.deaths += 1
+    news.push(.Died)
+}

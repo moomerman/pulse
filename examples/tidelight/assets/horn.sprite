@@ -1,0 +1,9 @@
+{
+    "image": "horn.png",
+    "width": 12,
+    "height": 10,
+    "hold": { "x": 6, "y": 10 },
+    "animations": [
+        { "name": "lie", "frames": [0] }
+    ]
+}
