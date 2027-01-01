@@ -43,6 +43,25 @@ test "a scene that the game does not show is arranged on a picture of its own" {
     assert !e.is_apart() && e.view_of("yard.scene") is .Some(v) && v.transform == pulse.Transform.IDENTITY
 }
 
+test "a scene of which the game shows a part can be arranged by itself, too" {
+    let e = elsewhere()?
+    // The game is at one room, far to the left.
+    let in_game = pulse.Transform.from_translation(pulse.Vec2 { x: -5000.0, y: 0.0 })
+    e.arranging.views.push(pulse.SceneView { file: "yard.scene", transform: in_game })
+    e.open_scene("yard.scene")
+    e.do_in_scene(.Zoom(2.0))
+    assert !e.is_apart() && !e.is_alone("yard.scene")
+    e.do_in_scene(.Alone)
+    assert e.is_alone("yard.scene") && e.arranging.look == pulse.Transform.IDENTITY
+    e.arranging.apart = .Some(pulse.SceneView { file: "yard.scene", transform: e.fit_of(e.arranging.scenes[1]) })
+    assert e.is_apart() && e.placing_line().0.contains("All of yard.scene")
+    assert e.view_of("yard.scene") is .Some(v) && v.transform != in_game
+    // The game has loaded it, so the lines for that are not needed.
+    assert !std.text.join(e.scene_code(), "\n").contains("// in ASSETS")
+    e.do_in_scene(.Alone)
+    assert !e.is_apart() && e.view_of("yard.scene") is .Some(v) && v.transform == in_game
+}
+
 test "all of it is in that picture, in its middle" {
     let e = elsewhere()?
     let d = e.arranging.scenes[1]
