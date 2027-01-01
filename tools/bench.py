@@ -273,16 +273,14 @@ PLAY_PAGE = r'''<!doctype html>
   img { width: 4rem; height: 4rem; border-radius: .8rem }
 </style>
 <h1>Games to try</h1>
-<p>As they are with this change. The browser's Back button leads here again.</p>
+<p>As they are with this change. The browser's Back button leads here again. After ten minutes it may lead to an error: then open the link on the pull request once more.</p>
 <script type="application/json" id="games">@GAMES@</script>
 <script>
   const games = JSON.parse(document.getElementById('games').textContent)
   const bytesOf = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
   const urlOf = (file) => `data:${file.type};base64,${file.data}`
-  const reload = () => location.reload()
-  addEventListener('hashchange', reload)
-  const game = games[decodeURIComponent(location.hash.slice(1))]
-  if (game) {
+  const wanted = () => games[decodeURIComponent(location.hash.slice(1))]
+  function start(game) {
     const ask = window.fetch.bind(window)
     window.fetch = async (url, ...rest) => {
       const name = String(url).replace(/^\.\//, '')
@@ -293,22 +291,22 @@ PLAY_PAGE = r'''<!doctype html>
     const host = URL.createObjectURL(new Blob([bytesOf(game.files['host.js'].data)], { type: 'text/javascript' }))
     let page = new TextDecoder().decode(bytesOf(game.files['index.html'].data)).replaceAll('./host.js', host)
     if (game.files['icon.png']) page = page.replaceAll('href="icon.png"', `href="${urlOf(game.files['icon.png'])}"`)
-    // While this page is still being read, `write` would only add to it.
-    addEventListener('load', () => {
-      document.open()
-      document.write(page)
-      document.close()
-      // `open` has taken all listeners away.
-      addEventListener('hashchange', reload)
-    })
-  } else {
-    for (const [name, { title, files }] of Object.entries(games)) {
-      const link = document.body.appendChild(document.createElement('a'))
-      link.href = `#${name}`
-      if (files['icon.png']) link.appendChild(new Image()).src = urlOf(files['icon.png'])
-      link.append(title)
-    }
+    // `open` takes all listeners away.
+    document.open()
+    document.write(page)
+    document.close()
+    addEventListener('hashchange', () => location.reload())
   }
+  for (const [name, { title, files }] of Object.entries(games)) {
+    const link = document.body.appendChild(document.createElement('a'))
+    link.href = `#${name}`
+    if (files['icon.png']) link.appendChild(new Image()).src = urlOf(files['icon.png'])
+    link.append(title)
+  }
+  // A game begins without loading the page again, since GitHub's address of it is good for ten minutes only.
+  addEventListener('hashchange', () => wanted() && start(wanted()))
+  // While this page is still being read, `write` would only add to it.
+  addEventListener('load', () => wanted() && start(wanted()))
 </script>
 '''
 
