@@ -1,0 +1,97 @@
+/// Plays Tidelight by its keys from the shore to the great lamp, for pictures of it. It looks for the way by itself, so that it still gets there when
+/// a room has changed, or how high the creature jumps. See `pulse.debug.Tour`.
+namespace tidelight.tour
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        try {
+            play()?
+            0
+        } catch { e => {
+            std.sys.Stdio.eprintln("tidelight: $e")
+            1
+        } }
+    }
+}
+
+const WAY: Vec<tidelight.Do> = [
+    // From the shore to the light, and up to the hall.
+    .Go { room: "b4", x: 20.0, y: 16.0 }, .Go { room: "b4", x: 26.0, y: 7.0 }, .Go { room: "b4", x: 32.0, y: 4.0 }, .Go { room: "b4", x: 31.0, y: 1.0 }
+    .Go { room: "b3", x: 24.0, y: 17.0 }, .Go { room: "b3", x: 10.0, y: 17.0 }, .Go { room: "b3", x: 21.0, y: 2.0 }, .Go { room: "b2", x: 9.0, y: 17.0 }, .Wait { seconds: 0.3 }
+    // The stones, and the lens among them.
+    .Go { room: "a2", x: 38.0, y: 17.0 }, .Light, .Go { room: "a2", x: 19.0, y: 17.0 }, .Light, .Wait { seconds: 0.6 }, .Go { room: "a2", x: 5.0, y: 14.0 }, .Go { room: "a2", x: 5.0, y: 2.0 }
+    .Go { room: "a1", x: 1.0, y: 17.0 }, .Light, .Go { room: "a1", x: 20.0, y: 17.0 }, .Light, .Wait { seconds: 0.6 }, .Go { room: "a1", x: 14.0, y: 8.0 }, .Light
+    .Go { room: "a1", x: 29.0, y: 8.0 }, .Light, .Wait { seconds: 0.8 }, .Go { room: "a1", x: 37.0, y: 8.0 }, .Go { room: "a2", x: 33.0, y: 17.0 }
+    // The tide, and the lens in the deep.
+    .Go { room: "b2", x: 9.0, y: 17.0 }, .Go { room: "b2", x: 28.0, y: 11.0 }, .Go { room: "c2", x: 5.0, y: 9.0 }, .Light, .Wait { seconds: 6.0 }, .Go { room: "c2", x: 33.0, y: 9.0 }, .Light
+    .Go { room: "d2", x: 4.0, y: 9.0 }, .Light, .Wait { seconds: 6.0 }, .Go { room: "d2", x: 30.0, y: 9.0 }, .Light, .Wait { seconds: 0.6 }, .Go { room: "d2", x: 32.0, y: 9.0 }, .Wait { seconds: 5.0 }
+    .Go { room: "d3", x: 24.0, y: 18.0 }, .Go { room: "d3", x: 34.0, y: 18.0 }, .Go { room: "c3", x: 8.0, y: 18.0 }, .Light, .Wait { seconds: 6.0 }, .Go { room: "c2", x: 5.0, y: 9.0 }, .Light, .Wait { seconds: 0.8 }
+    // The crab, the horn, and the lens in the dark.
+    .Go { room: "b2", x: 28.0, y: 11.0 }, .Go { room: "b2", x: 9.0, y: 17.0 }, .Go { room: "b3", x: 21.0, y: 2.0 }, .Go { room: "b3", x: 10.0, y: 17.0 }, .Go { room: "a3", x: 34.0, y: 17.0 }
+    .Go { room: "a3", x: 28.0, y: 13.0 }, .Pass { room: "a3", x: 20.0, y: 12.0 }, .Light, .Wait { seconds: 6.0 }, .Light, .Go { room: "a3", x: 11.0, y: 17.0 }, .Light, .Go { room: "a3", x: 11.0, y: 17.0 }
+    .Wait { seconds: 4.0 }, .Go { room: "a3", x: 3.0, y: 17.0 }, .Light, .Wait { seconds: 0.5 }, .Go { room: "a3", x: 5.0, y: 17.0 }, .Horn, .Go { room: "a4", x: 5.0, y: 17.0 }
+    .Go { room: "a4", x: 1.0, y: 17.0 }, .Light, .Go { room: "a4", x: 21.0, y: 17.0 }, .Light, .Wait { seconds: 0.6 }, .Go { room: "a4", x: 33.0, y: 13.0 }, .Go { room: "a4", x: 37.0, y: 9.0 }, .Go { room: "b4", x: 3.0, y: 9.0 }
+    // Up the tower to the great lamp.
+    .Go { room: "b4", x: 20.0, y: 16.0 }, .Go { room: "b4", x: 26.0, y: 7.0 }, .Go { room: "b4", x: 32.0, y: 4.0 }, .Go { room: "b4", x: 31.0, y: 1.0 }, .Go { room: "b3", x: 24.0, y: 17.0 }
+    .Go { room: "b3", x: 21.0, y: 2.0 }, .Go { room: "b2", x: 9.0, y: 17.0 }, .Go { room: "b2", x: 14.0, y: 8.0 }, .Go { room: "b2", x: 19.0, y: 5.0 }, .Wait { seconds: 0.3 }
+    .Go { room: "b2", x: 25.0, y: 3.0 }, .Go { room: "b2", x: 19.0, y: 1.0 }, .Go { room: "b1", x: 19.0, y: 20.0 }, .Go { room: "b1", x: 16.0, y: 17.0 }, .Go { room: "b1", x: 10.0, y: 17.0 }, .Go { room: "b1", x: 28.0, y: 12.0 }
+    .Light, .Go { room: "b1", x: 9.0, y: 12.0 }, .Light, .Wait { seconds: 0.8 }, .Go { room: "b1", x: 18.0, y: 6.0 }, .Horn, .Go { room: "b1", x: 24.0, y: 6.0 }, .Go { room: "b1", x: 29.0, y: 3.0 }, .Go { room: "b0", x: 19.0, y: 15.0 }
+]
+
+fn play() needs { std.sys.Fs, std.sys.Env, std.Unsafe, pulse.Offscreen } fails { pulse.Error } {
+    let t = pulse.debug.Tour.open(tidelight.Tidelight.new, tidelight.ASSETS, .{ folder: "examples/tidelight/assets", height: 540.0 })?
+    t.run(2, tidelight.Tidelight.update)
+    t.take("title")?
+    t.h.tap(.Enter)
+    t.run(2, tidelight.Tidelight.update)
+    let seen: Vec<u32> = []
+    for i in 0..WAY.len() {
+        match WAY[i] {
+            .Go { room, x, y } => go(mut t, tidelight.target(room, x, y), true, "$i: $room $x $y")?
+            .Pass { room, x, y } => go(mut t, tidelight.target(room, x, y), false, "$i: $room $x $y")?
+            .Light => {
+                t.h.tap(.X)
+                t.step(tidelight.Tidelight.update)
+            }
+            .Horn => {
+                t.h.tap(.C)
+                t.step(tidelight.Tidelight.update)
+            }
+            .Wait { seconds } => t.run((seconds * 60.0).to_u64(), tidelight.Tidelight.update)
+        }
+        // Each room as it is at the first place to go to in it.
+        let room = t.h.game.state.world.room
+        if !seen.contains(room) && !t.h.game.state.world.is_done {
+            seen.push(room)
+            t.run(30, tidelight.Tidelight.update)
+            t.take("room ${["a", "b", "c", "d"][(room % 4).to_u64()]}${room / 4}")?
+        }
+    }
+    t.need(t.h.game.state.world.is_done, "the great lamp does not burn")?
+    t.run(60, tidelight.Tidelight.update)
+    t.take("the great lamp")?
+    t.run(330, tidelight.Tidelight.update)
+    t.need(t.h.game.screens.top() == "end", "the last page does not come")?
+    t.take("end")?
+    t.finish()?
+}
+
+/// Finds the way there and goes it, with the keys.
+fn go(mut t: pulse.debug.Tour<tidelight.Tidelight>, to: pulse.Vec2, stands: bool, what: str) fails { pulse.Error } {
+    let scene = t.h.game.scene.clone()
+    let .Some(found) = tidelight.find_way(t.h.game.state.world, t.h.game.plan, mut scene, to, stands, 15000) else { return t.need(false, "no way to $what")? }
+    let held: (f32, bool, bool) = (0.0, false, false)
+    for p in found.presses {
+        hold(mut t, held, tidelight.KEYS[p.key])
+        held = tidelight.KEYS[p.key]
+        t.run(p.steps.to_u64(), tidelight.Tidelight.update)
+    }
+    hold(mut t, held, (0.0, false, false))
+    t.need(t.h.game.state.world.at.distance(to) < 6.0, "the keys have not led to $what")?
+}
+
+fn hold(mut t: pulse.debug.Tour<tidelight.Tidelight>, was: (f32, bool, bool), now: (f32, bool, bool)) {
+    for (key, before, after) in [(pulse.Key.Left, was.0 < 0.0, now.0 < 0.0), (.Right, was.0 > 0.0, now.0 > 0.0), (.Space, was.1, now.1), (.Down, was.2, now.2)] {
+        if before != after { t.h.send(.Key { key, down: after }) }
+    }
+}

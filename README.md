@@ -1281,6 +1281,8 @@ fn film(mut h: pulse.Headless<Bat>, n: u64, dt: f64) -> Vec<pulse.Pixels> needs 
 
 `step_by` is `step` with a `dt` of its own, for a program with a real clock. It is passed on as it is, so it should be 0 in the first update and never more than `pulse.MAX_DT`, as in a window. One painter can take turns between games, and sizes may change. It uploads a texture when its pixels have changed, then all of it.
 
+**A tour** is a program that plays a game by its keys and takes pictures on the way, made with `pulse.debug.Tour`. `examples/village/src/tour.blood` is a short one, and `examples/tidelight/src/tour.blood` plays a game from its beginning to its end. `python3 tools/bench.py BEFORE AFTER OUT` runs the tours in two versions of this repository and compares pictures, speed and download size. The checks do that for every pull request, and write the result in a comment, with a page to play that version on.
+
 ### In a package of its own
 
 `tools/new_game.sh` makes all of this and more, for [the editor](#a-project). By hand, a game is a package, in one workspace with `pulse`:
@@ -1798,6 +1800,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/headless.blood` | `Headless`: games without a window |
 | `pulse/src/pulse/painter.blood` | `Painter`: many pictures of them, with one graphics device |
 | `pulse/src/pulse/debug.blood` | `pulse.debug`: `run` with counters, a canvas's vertices, and the canvas of a game's export, for tests |
+| `pulse/src/pulse/tour.blood` | `pulse.debug.Tour`: a program that plays a game, for pictures and times |
 | `pulse/src/pulse/texture.blood`, `image.blood` | `Texture` and `Textures`, which hands out slots and queues commands. `Canvas.image` |
 | `pulse/src/pulse/shader.blood` | `Shader`: what the comments of a `.wgsl` file say, and `Canvas.shade` |
 | `pulse/src/pulse/sprite.blood` | `Sprite`: `.sprite` files, and `Canvas.sprite` |

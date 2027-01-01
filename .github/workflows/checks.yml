@@ -81,6 +81,94 @@ jobs:
       - name: Build everything, for a browser and other systems too
         run: sh tools/build_all.sh "$RUNNER_TEMP/build"
 
+  # Plays all games with the pull request and without it, and compares. That something is different does not fail; a game that cannot be played does.
+  games:
+    name: Games
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      play: ${{ steps.play.outputs.artifact-url }}
+    steps:
+      # The pull request merged into main, and main, which is the first parent of that.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Install compilers and a GPU in software
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-20 lld-20 mesa-vulkan-drivers python3-pil >/dev/null
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+
+      - *blood
+      - *native
+
+      - name: The same for the version before
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^1
+          cd "$RUNNER_TEMP/before"
+          sh pulse/tools/fetch_native.sh pulse
+          version=$(grep -ohm1 'refs/tags/v[0-9.]*' package.lock | sed 's|.*/v||')
+          if [ "$version" != "$(grep -ohm1 'refs/tags/v[0-9.]*' "$GITHUB_WORKSPACE/package.lock" | sed 's|.*/v||')" ]; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" \
+              "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+            mkdir "$RUNNER_TEMP/blood-before"
+            HOME="$RUNNER_TEMP/blood-before" sh "$RUNNER_TEMP/install.sh" --version "$version"
+            echo "BLOOD_BEFORE=$RUNNER_TEMP/blood-before/.blood/bin" >> "$GITHUB_ENV"
+          fi
+
+      - name: Play the games
+        run: /usr/bin/python3 tools/bench.py "$RUNNER_TEMP/before" . "$RUNNER_TEMP/games"
+
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: games
+          path: |
+            ${{ runner.temp }}/games/report.md
+            ${{ runner.temp }}/games/pictures
+          retention-days: 30
+
+      # One file that is not packed, which GitHub shows as a page.
+      - name: Keep the page to play on
+        id: play
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/games/play.html
+          archive: false
+          retention-days: 30
+
+  # By itself, since only this may write to the repository. A pull request from a fork may not, and has the report among the run's artifacts.
+  show-games:
+    name: Show the games
+    needs: games
+    if: ${{ !cancelled() && needs.games.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: games
+          path: ${{ runner.temp }}/games
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PLAY_URL: ${{ needs.games.outputs.play }}
+        run: python3 tools/bench_comment.py "$RUNNER_TEMP/games"
+
   macos:
     name: macOS
     runs-on: macos-26
