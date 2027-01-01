@@ -1,0 +1,10 @@
+{
+    "image": "ear_hatch.png",
+    "width": 24,
+    "height": 8,
+    "hold": { "x": 12, "y": 8 },
+    "animations": [
+        { "name": "shut", "frames": [0] },
+        { "name": "open", "frames": [1] }
+    ]
+}

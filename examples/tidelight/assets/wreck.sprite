@@ -1,0 +1,9 @@
+{
+    "image": "wreck.png",
+    "width": 72,
+    "height": 40,
+    "hold": { "x": 36, "y": 40 },
+    "animations": [
+        { "name": "lie", "frames": [0] }
+    ]
+}

@@ -1,0 +1,25 @@
+{
+    "image": "cave.png",
+    "width": 8,
+    "height": 8,
+    "hold": { "x": 0, "y": 0 },
+    "animations": [
+        { "name": "rock", "frames": [0, 1, 2, 3], "solid": true, "mix": true, "edges": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] },
+        { "name": "brick", "frames": [20, 21, 22, 23], "solid": true, "mix": true, "edges": [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39] },
+        { "name": "ledge", "frames": [40, 41], "ledge": true, "mix": true },
+        { "name": "glow", "frames": [42] },
+        { "name": "glow lit", "frames": [43, 44], "fps": 3, "ledge": true },
+        { "name": "dark", "frames": [45, 46], "solid": true, "mix": true },
+        { "name": "dark gone", "frames": [47] },
+        { "name": "urchin", "frames": [48, 49], "fps": 2 },
+        { "name": "pool", "frames": [68] },
+        { "name": "back", "frames": [50, 51, 52, 53], "mix": true },
+        { "name": "back brick", "frames": [54, 55, 56, 57], "mix": true },
+        { "name": "tuft", "frames": [58, 59], "mix": true },
+        { "name": "vine", "frames": [60, 61], "mix": true },
+        { "name": "vine end", "frames": [62, 63], "mix": true },
+        { "name": "shroom", "frames": [64] },
+        { "name": "kelp", "frames": [65, 66], "fps": 1.5 },
+        { "name": "chain", "frames": [67] }
+    ]
+}

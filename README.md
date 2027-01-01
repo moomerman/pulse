@@ -104,6 +104,13 @@ blood build bloom.main -o examples/bloom/bloom
 examples/bloom/bloom
 ```
 
+**Tidelight**, in `examples/tidelight`, is a puzzle platformer in the dark. Something small carries a light up through a drowned lighthouse, to a lamp at the top that needs three lenses. X sets the light down and calls it back, and the place answers to that: some stones hold only what stands on them in the light and others only in the dark, crabs walk to it, and beside a moonstone it makes the tide rise. C blows a horn, which other things listen for. Arrow keys or WASD walk, Space jumps, Down drops through a ledge, and a gamepad or fingers do the same. There are fourteen rooms, twelve pearls that nobody has to find, and no numbers on the screen. The dark is a [`lights` block](#blending-and-clipping), with walls that throw shadows, and the gates, crabs and planks are [sprites and tiles that `slide` heeds](#scenes-and-maps). It goes on where one left. The rules are in `src/world.blood`, and a test looks for the keys that lead through every room. `python3 -I tools/draw_tidelight.py examples/tidelight/assets` draws its pictures and makes the sea and the wind.
+
+```sh
+blood build tidelight.main -o examples/tidelight/tidelight
+examples/tidelight/tidelight
+```
+
 **Letters**, in `examples/letters`, is a page of [text](#text) in two fonts from files: in many languages, small and large, turning and zooming, and a menu that knows where the mouse is.
 
 ```sh
@@ -123,11 +130,12 @@ blood build garden.web --target wasm32-unknown-unknown --emit cdylib -o examples
 blood build village.web --target wasm32-unknown-unknown --emit cdylib -o examples/village/web/village.wasm
 blood build windfall.web --target wasm32-unknown-unknown --emit cdylib -o examples/windfall/web/windfall.wasm
 blood build bloom.web --target wasm32-unknown-unknown --emit cdylib -o examples/bloom/web/bloom.wasm
+blood build tidelight.web --target wasm32-unknown-unknown --emit cdylib -o examples/tidelight/web/tidelight.wasm
 blood build letters.web --target wasm32-unknown-unknown --emit cdylib -o examples/letters/web/letters.wasm
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall`, `bloom` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
+Then open <http://127.0.0.1:8000/examples/demo/web/>, or the same with `thirst`, `sprites`, `garden`, `village`, `windfall`, `bloom`, `tidelight` or `letters`. The page of `sprites` with `?embedded` after it runs the module that has the files inside. The whole repository is served because the pages share `pulse/web/host.js`.
 
 ## Writing a game
 
@@ -1680,6 +1688,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `examples/letters/` | The page of fonts, which are in `assets/` with their licences |
 | `examples/village/` | A scene with maps, and a game that finds in it what it needs |
 | `examples/windfall/` | A whole game: the rules of a day apart from pictures and keys, so that a test can play it |
+| `examples/tidelight/` | A game in the dark: its rules go in fixed steps, and a test finds its way through them |
 | `pulse/src/hot/` | `pulse.hot`: a `pulse` game as a library that is loaded again after each build. `hot.blood` is the game's side, `instance.blood` the player's |
 | `wire/` | The messages between an editor and a player, and the shared memory for pictures |
 | `player/` | The program that runs a game for an editor |

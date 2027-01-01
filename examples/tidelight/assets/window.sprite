@@ -1,0 +1,9 @@
+{
+    "image": "window.png",
+    "width": 32,
+    "height": 40,
+    "hold": { "x": 16, "y": 20 },
+    "animations": [
+        { "name": "night", "frames": [0] }
+    ]
+}

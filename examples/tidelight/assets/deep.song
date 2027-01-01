@@ -1,0 +1,35 @@
+{
+    "tempo": 56,
+    "beat": 2,
+    "volume": 0.42,
+    "fade_in": 2,
+    "fade_out": 2,
+    "instruments": [
+        { "name": "bell", "effect": { "tone": "sine", "fall": 2.4, "punch": 0.3 }, "volume": 0.5 },
+        { "name": "pad", "effect": { "tone": "triangle", "rise": 1.4, "hold": 2.6, "fall": 2.6, "wobble": 0.05, "wobble_speed": 3, "high_cut": 900 }, "volume": 0.5 },
+        { "name": "low", "effect": { "tone": "sine", "rise": 0.8, "hold": 3.0, "fall": 2.6 }, "volume": 0.8 },
+        { "name": "drip", "effect": { "tone": "sine", "note": 84, "slide": 9, "fall": 0.08 }, "volume": 0.22 }
+    ],
+    "tracks": [{ "instrument": "bell" }, { "instrument": "pad" }, { "instrument": "low" }, { "instrument": "drip" }],
+    "patterns": [
+        { "name": "A", "steps": 32, "tracks": [
+            "D5 . . . . . A4 . | . . . . F4 . . . | E4 . . . . . . . | . . . . . . . .",
+            "D4 . . . . . . . | F4 . . . . . . . | C4 . . . . . . . | E4 . . . . . . .",
+            "D2 . . . . . . . | . . . . . . . . | A2 . . . . . . . | . . . . . . . .",
+            ". . . . . D6 . . | . . . . . . . . | . . A6/60 . . . . . | . . . . . . . ."
+        ] },
+        { "name": "B", "steps": 32, "tracks": [
+            ". . A4 . . . C5 . | . . . . . . . . | A#4 . . . A4 . . . | . . . . . . . .",
+            "F4 . . . . . . . | A4 . . . . . . . | A#3 . . . . . . . | D4 . . . . . . .",
+            "F2 . . . . . . . | . . . . . . . . | A#1 . . . . . . . | . . . . . . . .",
+            ". . . . . . . . | . F6/70 . . . . . . | . . . . . . . . | . . . . . D6/50 . ."
+        ] },
+        { "name": "C", "steps": 32, "tracks": [
+            "G4 . . . . . D5 . | . . . . C5 . . . | A4 . . . . . . . | . . . . . . E5/60 .",
+            "G3 . . . . . . . | A#3 . . . . . . . | A3 . . . . . . . | C#4 . . . . . . .",
+            "G2 . . . . . . . | . . . . . . . . | A1 . . . . . . . | . . . . . . . .",
+            ". . . D6/60 . . . . | . . . . . . . . | . . . . . . . . | . . . . . . . ."
+        ] }
+    ],
+    "order": ["A", "B", "A", "C"]
+}

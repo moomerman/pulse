@@ -1,0 +1,10 @@
+{
+    "image": "hatch.png",
+    "width": 32,
+    "height": 8,
+    "hold": { "x": 16, "y": 8 },
+    "animations": [
+        { "name": "shut", "frames": [0] },
+        { "name": "open", "frames": [1] }
+    ]
+}

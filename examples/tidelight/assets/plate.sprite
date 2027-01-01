@@ -1,0 +1,10 @@
+{
+    "image": "plate.png",
+    "width": 16,
+    "height": 4,
+    "hold": { "x": 8, "y": 4 },
+    "animations": [
+        { "name": "up", "frames": [0] },
+        { "name": "down", "frames": [1] }
+    ]
+}

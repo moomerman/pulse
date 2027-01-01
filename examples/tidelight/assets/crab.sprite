@@ -1,0 +1,11 @@
+{
+    "image": "crab.png",
+    "width": 16,
+    "height": 10,
+    "hold": { "x": 8, "y": 10 },
+    "animations": [
+        { "name": "stand", "frames": [0] },
+        { "name": "walk", "frames": [0, 1, 0, 2], "fps": 8 },
+        { "name": "hide", "frames": [3] }
+    ]
+}

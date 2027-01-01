@@ -1,0 +1,21 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000090",
+    "area": { "x": 460, "y": 500 },
+    "grow": 1.3,
+    "keys": [{ "keys": ["p"], "pads": ["start"], "back": true }],
+    "things": [
+        { "kind": "panel", "w": 420, "h": 470 },
+        { "kind": "text", "text": "Paused", "at": { "x": 0, "y": -192 }, "size": 52 },
+        { "kind": "text", "text": "Lenses 0 of 3     Pearls 0 of 12", "at": { "x": 0, "y": -144 }, "size": 26, "color": "#ffcf8f", "name": "found" },
+        { "kind": "button", "name": "go on", "text": "Go on", "at": { "x": 0, "y": -94 }, "w": 230, "h": 44, "size": 28, "first": true, "back": true },
+        { "kind": "button", "name": "again", "text": "Try this room again", "at": { "x": 0, "y": -42 }, "w": 230, "h": 44, "size": 28, "say": "again", "back": true },
+        { "kind": "button", "name": "settings", "text": "Settings", "at": { "x": 0, "y": 10 }, "w": 230, "h": 44, "size": 28, "open": "settings" },
+        { "kind": "button", "name": "leave", "text": "Leave", "at": { "x": 0, "y": 62 }, "w": 230, "h": 44, "size": 28, "open": "title", "say": "leave" },
+        { "kind": "text", "text": "Arrows walk     Space jumps     Down drops from a ledge", "at": { "x": 0, "y": 118 }, "size": 20, "only": "keyboard" },
+        { "kind": "text", "text": "X sets the light down and calls it     C blows the horn", "at": { "x": 0, "y": 146 }, "size": 20, "only": "keyboard" },
+        { "kind": "text", "text": "A jumps     X sets the light down and calls it     Y blows the horn", "at": { "x": 0, "y": 118 }, "size": 20, "only": "pad" },
+        { "kind": "text", "text": "The game is kept whenever you enter a room", "at": { "x": 0, "y": 196 }, "size": 20, "color": "#8f9bc4" }
+    ]
+}

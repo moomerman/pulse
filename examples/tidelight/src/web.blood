@@ -1,0 +1,11 @@
+/// The game in a browser: the one export that pulse's web/host.js needs from it.
+///
+///     blood build tidelight.web --target wasm32-unknown-unknown --emit cdylib -o examples/tidelight/web/tidelight.wasm
+namespace tidelight.web
+
+@export("web_game")
+pub fn game(mut call: pulse.web.Call) -> bool {
+    provide { pulse.web.Browser } {
+        pulse.web.handle(mut call, tidelight.ASSETS, { mut assets, _seed => tidelight.Tidelight.new(mut assets)? }, tidelight.Tidelight.update) catch { e => call.refuse("$e") }
+    }
+}

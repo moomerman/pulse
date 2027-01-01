@@ -1,0 +1,10 @@
+{
+    "plays": true,
+    "area": { "x": 480, "y": 300 },
+    "keys": [{ "keys": ["escape", "p"], "pads": ["start"], "left": true, "open": "pause" }],
+    "things": [
+        { "kind": "text", "at": { "x": 0, "y": -10 }, "size": 26, "hold": "bottom", "outline": true, "name": "hint" },
+        { "kind": "text", "at": { "x": 0, "y": -10 }, "size": 26, "hold": "bottom", "outline": true, "color": "#ffcf8f", "name": "note" },
+        { "kind": "button", "name": "pause", "text": "II", "hold": "top_right", "at": { "x": -14, "y": 14 }, "w": 44, "h": 40, "size": 24, "only": "touch", "open": "pause" }
+    ]
+}

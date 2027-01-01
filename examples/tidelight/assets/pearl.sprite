@@ -1,0 +1,9 @@
+{
+    "image": "pearl.png",
+    "width": 8,
+    "height": 7,
+    "hold": { "x": 4, "y": 3 },
+    "animations": [
+        { "name": "shine", "frames": [0, 0, 0, 0, 1], "fps": 3 }
+    ]
+}

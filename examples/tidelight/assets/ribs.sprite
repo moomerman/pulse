@@ -1,0 +1,9 @@
+{
+    "image": "ribs.png",
+    "width": 96,
+    "height": 32,
+    "hold": { "x": 48, "y": 32 },
+    "animations": [
+        { "name": "lie", "frames": [0] }
+    ]
+}

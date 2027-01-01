@@ -1,0 +1,20 @@
+{
+    "on_top": true,
+    "slides": true,
+    "shade": "#00000090",
+    "area": { "x": 440, "y": 400 },
+    "grow": 1.4,
+    "things": [
+        { "kind": "panel", "w": 400, "h": 360 },
+        { "kind": "text", "text": "Settings", "at": { "x": 0, "y": -142 }, "size": 48 },
+        { "kind": "text", "text": "Music", "at": { "x": -174, "y": -84 }, "size": 26, "align": "left" },
+        { "at": { "x": 76, "y": -84 }, "kind": "slider", "name": "music", "setting": "music", "value": 0.7, "w": 190, "h": 30 },
+        { "kind": "text", "text": "Effects", "at": { "x": -174, "y": -38 }, "size": 26, "align": "left" },
+        { "at": { "x": 76, "y": -38 }, "kind": "slider", "name": "effects", "setting": "effects", "value": 0.9, "w": 190, "h": 30 },
+        { "kind": "text", "text": "Sea and wind", "at": { "x": -174, "y": 8 }, "size": 26, "align": "left" },
+        { "at": { "x": 76, "y": 8 }, "kind": "slider", "name": "sea", "setting": "ambience", "value": 0.8, "w": 190, "h": 30 },
+        { "kind": "text", "text": "Full screen", "at": { "x": -174, "y": 54 }, "size": 26, "align": "left" },
+        { "at": { "x": 142, "y": 54 }, "kind": "switch", "name": "full screen", "setting": "full screen", "w": 56, "h": 26 },
+        { "kind": "button", "name": "done", "text": "Done", "at": { "x": 0, "y": 124 }, "w": 210, "h": 44, "size": 28, "first": true, "back": true }
+    ]
+}

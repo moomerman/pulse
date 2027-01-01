@@ -1,0 +1,10 @@
+{
+    "image": "gloam.png",
+    "width": 20,
+    "height": 20,
+    "hold": { "x": 10, "y": 10 },
+    "animations": [
+        { "name": "hunt", "frames": [0, 1], "fps": 3 },
+        { "name": "sleep", "frames": [2] }
+    ]
+}
