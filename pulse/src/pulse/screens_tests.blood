@@ -236,7 +236,7 @@ test "a button has a picture, alone in the middle or before its text" {
         let alone: Vec<u32> = [x for x in 0..200u32 if p.at(x, 50) == [255, 0, 0, 255]]
         let before: Vec<u32> = [x for x in 0..200u32 if p.at(x, 150) == [255, 0, 0, 255]]
         assert alone.len() == 16 && alone[0] == 92
-        assert before.len() >= 15 && before[0] > 50 && before[15] < 92
+        assert before.len() >= 15 && before[0] > 50 && before[before.len() - 1] < 92
     }
 }
 
