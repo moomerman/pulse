@@ -159,6 +159,26 @@ priv fn fill_and_leave(mut p: Probe, mut w: pulse.Window, dt: f32) {
     if p.updates == 20 && !w.is_full_screen() { w.quit() }
 }
 
+/// Hides the pointer in its second update, and shows it again in the fourth.
+priv fn hide_and_show(mut p: Probe, mut w: pulse.Window, dt: f32) {
+    p.update(mut w, dt)
+    if p.updates == 2 || p.updates == 4 { w.show_pointer(p.updates == 4) }
+}
+
+test "a game hides the mouse's pointer, and shows it again" {
+    provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
+        let (game, textures, sounds, kept) = make(pulse.AssetBundle.new(), pulse.Kept.new()) { _ => Probe {} }
+        let s = open_session(pulse.Config { width: 320.0, height: 240.0 }, move game, move textures, move sounds, move kept)?
+        for shown in [true, false, false, true] {
+            // As in `turn_seen`: another window can be in front.
+            s.hidden = false
+            assert turn<Probe>(mut s, hide_and_show)
+            assert s.link.window.is_pointer_shown() == shown
+        }
+        let _ = close_session<Probe>(move s)?
+    }
+}
+
 test "a window fills the screen, and is as large as before after that" {
     provide { std.Unsafe, pulse.Desktop, std.sys.SystemFs, std.sys.SystemEnv } {
         // On a Mac the whole display would change under whoever is working there.

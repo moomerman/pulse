@@ -127,6 +127,7 @@ priv fn turn<G: pulse.Game + std.Storable>(mut s: Session, update: |mut G, mut p
         // Not in the update, because this makes GLFW call back.
         if s.window.wanted_size is .Some(size) { link.window.resize(size.0.to_u32(), size.1.to_u32()) }
         if s.window.wanted_full_screen is .Some(on) { fill_screen(mut s, on) }
+        if s.window.pointer_shown != link.window.is_pointer_shown() { link.window.show_pointer(s.window.pointer_shown) }
         if Access.take_kept<Granted>(mut s.window) is .Some(text) { s.keeper.take(text, glfw.Glfw.get_time()) }
     }
     s.keeper.save(glfw.Glfw.get_time())

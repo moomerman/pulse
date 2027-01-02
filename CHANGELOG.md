@@ -2,6 +2,10 @@
 
 Each version is a tag, which a game names to have just that one: see [A game of its own](README.md#in-a-package-of-its-own). While they begin with 0, a new second number may ask for changes in a game, and a new third one does not. What to change is said here.
 
+## The next one
+
+- `w.show_pointer(false)` hides the mouse's pointer over the game.
+
 ## 0.1.0
 
 The first version with a number. It has all that README.md tells of.

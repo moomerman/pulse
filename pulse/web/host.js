@@ -28,7 +28,7 @@ const PICTURE = 1, BACK = 3, OVER = 4, PICTURES = 3
 /// `SoundCommand.op` in audio.blood. `CREATE` is 0 there, too.
 const REMOVE = 1, PLAY = 2, STOP = 3, CHANGE = 4, GROUP = 5
 /// Of `Call`, `Setup`, `FrameInfo` in web.blood, `Draw` and `TextureCommand` in frame.blood, and `SoundCommand` in audio.blood.
-const CALL_BYTES = 112, SETUP_BYTES = 92, INFO_FIELDS = 15, DRAW_FIELDS = 12, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
+const CALL_BYTES = 120, SETUP_BYTES = 92, INFO_FIELDS = 16, DRAW_FIELDS = 12, COMMAND_FIELDS = 7, SOUND_FIELDS = 16
 /// Of `PadReading` in pad_reader.blood, and the most that are passed on.
 const PAD_FIELDS = 8, PADS = 16
 /// `phase` of `web_touch` in web.blood.
@@ -260,7 +260,7 @@ class GameModule {
     this.call(DRAW, 0, area)
     // `Call.picture`, a `FrameInfo` in web.blood.
     const info = this.callPtr + 52
-    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit, settingFloats, keptBytes, fullScreen] =
+    const [vertexFloats, triangleCount, drawCount, commandCount, textureBytes, soundCount, soundBytes, , , , , quit, settingFloats, keptBytes, fullScreen, pointerHidden] =
       new Uint32Array(this.exports.memory.buffer, info, INFO_FIELDS)
     const [r, g, b, a] = new Float32Array(this.exports.memory.buffer, info + 28, 4)
     if (commandCount > 0) this.textures(commandCount, textureBytes, runCommands)
@@ -276,6 +276,7 @@ class GameModule {
     return {
       quit: quit !== 0,
       fullScreen,
+      pointerHidden: pointerHidden !== 0,
       clear: { r, g, b, a },
       vertices: this.bytes(this.vertices.ptr, vertexFloats * 4),
       indices: this.bytes(this.triangles.ptr, triangleCount * 12),
@@ -947,11 +948,17 @@ async function start(canvas, wasmUrl, assets, onQuit, onError) {
     document.addEventListener('visibilitychange', () => speaker?.hide(document.hidden), { signal: input.signal })
     let requested = false
     let updated = false
+    let pointerHidden = false
+    input.signal.addEventListener('abort', () => { canvas.style.cursor = '' })
     /// Draws the game as it is. Returns whether it has quit.
     const draw = () => {
       const picture = game.draw(area, (commands, bytes) => renderer.runCommands(commands, bytes), (view, bytes) => speaker?.runCommands(view, bytes))
       renderer.render(picture)
       if (picture.fullScreen !== 0) fillScreen(canvas, picture.fullScreen === 1)
+      if (picture.pointerHidden !== pointerHidden) {
+        pointerHidden = picture.pointerHidden
+        canvas.style.cursor = pointerHidden ? 'none' : ''
+      }
       return picture.quit
     }
     const frame = (now) => {
