@@ -138,6 +138,8 @@ fn Editor.words(e: Editor) -> str {
     if e.mapping.front { out.push("\n${e.map_line()}") }
     if e.look_doc() is .Some(_) { out.push("\n${e.look_line()}") }
     if e.particles() is .Some(_) { out.push("\n${e.particles_line()}") }
+    if e.table() is .Some(_) { out.push("\n${e.table_line()}") }
+    if e.tabling.refused != "" { out.push("\ncannot make \"${e.tabling.naming ?? ""}\": ${e.tabling.refused}") }
     if e.airing.refused != "" { out.push("\ncannot make \"${e.airing.naming ?? ""}\": ${e.airing.refused}") }
     if e.song() is .Some(d) {
         out.push("\n${d.line()}, played ${e.hall.played} times")

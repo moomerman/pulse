@@ -25,6 +25,7 @@ enum Msg {
     /// A screen: what a button asks for, the pointer on its picture, and a setting as it is typed.
     Screen(ScreenDo), ScreenHand(ui.InputEvent), ScreenType(ScreenField, str), ToScreen(u64), CloseScreen(u64)
     Look(LookDo), LookHand(ui.InputEvent), LookType(u64, str), ToLook, CloseLook
+    Table(TableDo), ToTable(u64), CloseTable(u64)
     Particles(ParticleDo), ParticlesHand(ui.InputEvent), ToParticles(u64), CloseParticles(u64)
     Map(MapDo), MapHand(ui.InputEvent), CloseMap
     /// A sprite from a picture: which one, how, and the end of it.
@@ -89,6 +90,7 @@ struct Editor {
     dyes: Vec<Dye> = []
     screening: Screening = Screening {}
     looking: Looking = Looking {}
+    tabling: Tabling = Tabling {}
     airing: Airing = Airing {}
     mapping: Mapping = Mapping {}
     sharing: Sharing = Sharing {}
@@ -258,6 +260,24 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.focus(new_particles_id())
             } else if e.shows_game() { cmds.focus(game_id()) } }
         }
+        .Table(what) => {
+            let typed = what is .Apply
+            let named = what is .Plus
+            e.do_on_table(move what, std.perf.now_ns())
+            if typed { cmds.focus(table_id()) }
+            if named { if e.tabling.naming is .Some(_) {
+                e.pad.set_focus(false, e.pad.window)
+                cmds.focus(new_table_id())
+            } else if e.shows_game() { cmds.focus(game_id()) } }
+        }
+        .ToTable(i) => {
+            e.go_to_table(i)
+            cmds.focus(table_id())
+        }
+        .CloseTable(i) => {
+            e.close_table(i)
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
         .ParticlesHand(event) => e.point_at_particles(event)
         .ToParticles(i) => {
             e.go_to_particles(i)
@@ -389,7 +409,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ChooseSound => { e.choosing_sound = true }
         .SoundPath(path) => { if e.new_sound.take() is .Some(n) { e.new_sound = .Some(NewSound { path, trouble: "", ..n }) } }
         .TakeSoundPath => { if e.new_sound is .Some(n) { if n.path.trim() != "" { e.wanted_picture = .Some(n.path.clone()) } } }
-        .CopyCode => { if e.particles() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.screen() is .Some(_) { e.to_clipboard = .Some(std.text.join(e.screen_code(), "\n")) } else if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.song() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
+        .CopyCode => { if e.table() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.particles() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.screen() is .Some(_) { e.to_clipboard = .Some(std.text.join(e.screen_code(), "\n")) } else if e.is_arranging() { e.to_clipboard = .Some(std.text.join(e.scene_code(), "\n")) } else if e.song() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.sound() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } else if e.doc() is .Some(d) { e.to_clipboard = .Some(std.text.join(d.code(), "\n")) } }
     }
     move cmds
 }
@@ -413,12 +433,13 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         if e.screen() is .Some(_) { screen_keys(mut v) }
         if e.look_doc() is .Some(_) { look_keys(mut v) }
         if e.particles() is .Some(_) { particle_keys(mut v) }
+        if e.table() is .Some(_) { table_keys(e, mut v) }
         if e.top > 0.0 { v.row("title", ui.Box { h: .Fixed { pt: e.top }, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut _v => } }
         toolbar(e, mut v)
         tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
-            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else if e.particles() is .Some(d) { particle_view(e, d, shares, mut v) } else {
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else if e.particles() is .Some(d) { particle_view(e, d, shares, mut v) } else if e.table() is .Some(d) { table_view(e, d, shares, mut v) } else {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
@@ -480,6 +501,7 @@ priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
         for i in 0..e.songs.len() { tab(e, mut v, FIRST_SONG_TAB + i, .Notes, e.songs[i].name, e.song_front == .Some(i), .ToSong(i), .Some(.CloseSong(i))) }
         for i in 0..e.screening.docs.len() { tab(e, mut v, FIRST_SCREEN_TAB + i, .Select, e.screening.docs[i].name, e.screening.front == .Some(i), .ToScreen(i), .Some(.CloseScreen(i))) }
         for i in 0..e.airing.docs.len() { tab(e, mut v, FIRST_PARTICLES_TAB + i, .Spark, e.airing.docs[i].name, e.airing.front == .Some(i), .ToParticles(i), .Some(.CloseParticles(i))) }
+        for i in 0..e.tabling.docs.len() { tab(e, mut v, FIRST_TABLE_TAB + i, .Grid, e.tabling.docs[i].name, e.tabling.front == .Some(i), .ToTable(i), .Some(.CloseTable(i))) }
         if e.mapping.open { tab(e, mut v, LOOK_TAB + 1, .Grid, "Map of screens", e.mapping.front, .Map(.Show), .Some(.CloseMap)) }
         if e.looking.doc is .Some(d) { tab(e, mut v, LOOK_TAB, .Fill, d.name, e.looking.front, .ToLook, .Some(.CloseLook)) }
     }
@@ -491,6 +513,7 @@ const FIRST_SONG_TAB: u64 = 2000
 const FIRST_SCREEN_TAB: u64 = 3000
 const LOOK_TAB: u64 = 4000
 const FIRST_PARTICLES_TAB: u64 = 5000
+const FIRST_TABLE_TAB: u64 = 6000
 fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
 
 priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool, move open: Msg, move close: Option<Msg>) {
@@ -513,7 +536,7 @@ priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit
 /// What the list on the left calls a file: without its folder, and without the ending if the part of the list says that already.
 fn listed_name(name: str) -> str {
     let short = base_name(name)
-    if (std.slice.any([".sprite", ".scene", ".sound", ".song", ".screen", ".particles"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
+    if (std.slice.any([".sprite", ".scene", ".sound", ".song", ".screen", ".particles", ".table"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
 }
 
 priv fn list(e: Editor, mut v: ui.View<Msg>) {
@@ -550,6 +573,7 @@ priv fn list(e: Editor, mut v: ui.View<Msg>) {
             if e.screen() is .None { screens_part(e, mut v) }
             scenes_part(e, mut v)
             particle_list(e, mut v)
+            table_list(e, mut v)
             shader_list(e, mut v)
             sound_list(e, mut v)
         }

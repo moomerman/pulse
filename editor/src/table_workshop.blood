@@ -1,0 +1,108 @@
+/// The part of a turn that tables need: their files.
+namespace editor
+
+fn open_table(l: Library, name: str) -> TableDoc needs { std.sys.Fs } fails { NoDoc } {
+    let stamp = stamp_of(l.path(name))
+    let text = std.text.from_utf8_lossy(l.read(name)?)
+    let d = TableDoc.open(name, text) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    d.stamp = move stamp
+    d
+}
+
+fn save_table(l: Library, mut d: TableDoc) needs { std.sys.Fs } {
+    if !d.unsaved { return }
+    d.unsaved = false
+    let text = d.text()
+    if text == d.written { return }
+    if !l.write(d.name, std.bytes.of_str(text)) {
+        d.trouble = "cannot write ${d.name}"
+        return
+    }
+    d.trouble = ""
+    d.written = move text
+    d.stamp = stamp_of(l.path(d.name))
+    d.saves += 1
+}
+
+/// Takes in what another program has done to the file.
+fn follow_table(l: Library, mut d: TableDoc) needs { std.sys.Fs } {
+    if d.unsaved { return }
+    let stamp = stamp_of(l.path(d.name))
+    if stamp == d.stamp { return }
+    d.stamp = move stamp
+    try {
+        let newer = open_table(l, d.name)?
+        if newer.written != d.written || d.trouble != "" { d.reload(move newer) }
+    } catch { NoDoc { why } => {
+        d.trouble = why
+        d.rev += 1
+    } }
+}
+
+/// Reads those that are new or different. True if the list is another one. One that cannot be read is there without rows.
+fn look_at_tables(mut l: Library, names: [str]) -> bool needs { std.sys.Fs } {
+    let now: Vec<TableItem> = []
+    for name in names {
+        if !is_table(name) { continue }
+        let stamp = stamp_of(l.path(name))
+        let had: Option<u64> = .None
+        for i in 0..l.tables.len() { if l.tables[i].name == name && l.tables[i].stamp == stamp { had = .Some(i) } }
+        if had is .Some(i) {
+            now.push(l.tables[i].clone())
+            continue
+        }
+        let nothing: Vec<u8> = []
+        let text = std.text.from_utf8_lossy(l.read(name) catch { _ => nothing })
+        now.push(read_table(name, stamp, text) catch { _ => TableItem { name: name.clone(), stamp: move stamp } })
+    }
+    let other = now != l.tables
+    l.tables = move now
+    other
+}
+
+/// A slider that is dragged changes the file many times in a second, and the game makes itself again for each.
+priv const TABLE_SETTLED_NS: u64 = 300_000_000
+
+fn Workshop.show_table_doc(mut w: Workshop, mut e: Editor, move d: TableDoc) {
+    e.refused = ""
+    e.tabling.docs.push(move d)
+    e.go_to_table(e.tabling.docs.len() - 1)
+}
+
+/// With one row, and one field to begin with.
+fn create_table(l: Library, typed: str) -> TableDoc needs { std.sys.Fs } fails { NoDoc } {
+    let plain = typed.trim().clone()
+    let name = "${plain_path(if is_table(plain) { without_ending(plain) } else { move plain })?}.table"
+    if std.sys.Fs.exists(l.path(name)) ?? false { fail NoDoc { why: "There is a $name already." } }
+    let d = TableDoc.open(name, r#"{ "fields": [{ "name": "about", "kind": "text" }], "rows": [{ "name": "new" }] }"#) catch { pulse.Error { message, .. } => fail NoDoc { why: message } }
+    d.unsaved = true
+    save_table(l, mut d)
+    if d.trouble != "" { fail NoDoc { why: d.trouble } }
+    d
+}
+
+/// Makes, saves and follows. True if the window has to be drawn again. `looked` if it is time to look at files.
+fn Workshop.turn_tables(mut w: Workshop, mut e: Editor, looked: bool, now: u64) -> bool needs { std.sys.Fs } {
+    let new = false
+    if looked && e.tabling.files != w.library.tables {
+        e.tabling.files = w.library.tables.clone()
+        new = true
+    }
+    if std.mem.replace(mut e.tabling.creating, false) {
+        new = true
+        try {
+            let d = create_table(w.library, e.tabling.naming ?? "")?
+            e.tabling.naming = .None
+            w.show_table_doc(mut e, move d)
+        } catch { NoDoc { why } => { e.tabling.refused = why } }
+    }
+    for i in 0..e.tabling.docs.len() {
+        let before = (e.tabling.docs[i].saves, e.tabling.docs[i].trouble.clone(), e.tabling.docs[i].rev)
+        // What is on its way out of sight is written at once.
+        if e.tabling.front != .Some(i) || now - std.num.min(e.tabling.docs[i].changed_ns, now) >= TABLE_SETTLED_NS { save_table(w.library, mut e.tabling.docs[i]) }
+        if looked { follow_table(w.library, mut e.tabling.docs[i]) }
+        if before != (e.tabling.docs[i].saves, e.tabling.docs[i].trouble.clone(), e.tabling.docs[i].rev) { new = true }
+    }
+    if new { e.show_table() }
+    new
+}
