@@ -1980,3 +1980,7 @@ The second needs `clang`, and also checks that every size and offset is the same
 - In a browser the scene needs WebGPU, on `localhost` or over HTTPS, and has no fallback. After a lost device or any other error it stops and says so; reload to start again.
 - The browser build has only been run in headless Chrome on macOS.
 - `blood lint` advises against `Copy` for eight large structs of the generated `sys.blood`.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). A game for a desktop also has wgpu-native, GLFW and miniaudio in it, whose licences ask to be passed on with it. They are in [`pulse/native/LICENCES.txt`](pulse/native/LICENCES.txt), which `python3 tools/native_licences.py` writes.
