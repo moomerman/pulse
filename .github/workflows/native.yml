@@ -1,10 +1,17 @@
-# Makes the native libraries that Blood downloads when somebody builds a game, and puts them in a release of their own, for a
-# tag such as "native-2". pulse/package.blood names its files with their checksums, so a release is never changed.
+# Makes the native libraries that Blood downloads when somebody builds a game, and puts them in a release of their own, such as
+# "native-2". pulse/package.blood names its files with their checksums, so a release is never changed: this does nothing if there
+# is one with the number NATIVE in tools/make_native.sh.
 name: Native libraries
 
 on:
   push:
-    tags: ["native-*"]
+    branches: [main]
+    paths: [tools/make_native.sh]
+  workflow_dispatch:
+
+concurrency:
+  group: native
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -14,9 +21,33 @@ defaults:
     shell: bash
 
 jobs:
+  look:
+    name: Look whether there is one
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=native-$(sed -n 's/^NATIVE=//p' tools/make_native.sh)
+          if [ -n "$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id")" ]; then
+            echo "$tag is there already"
+          else
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
   # GLFW is built from source for Linux, on an old one, so that it needs no newer C library than that has.
   make:
     name: Make (${{ matrix.targets }})
+    needs: look
+    if: needs.look.outputs.tag != ''
     strategy:
       matrix:
         include:
@@ -46,7 +77,7 @@ jobs:
 
   release:
     name: Release
-    needs: make
+    needs: [look, make]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -60,7 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.look.outputs.tag }}
         run: |
           cd native
           {
@@ -71,4 +102,4 @@ jobs:
             echo '```'
           } > ../notes.md
           cat ../notes.md
-          gh release create "$TAG" --verify-tag --latest=false --title "Native libraries ${TAG#native-}" --notes-file ../notes.md -- *
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "Native libraries ${TAG#native-}" --notes-file ../notes.md -- *

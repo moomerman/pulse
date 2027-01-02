@@ -9,9 +9,10 @@
 # In it are lib/, with wgpu-native and GLFW as static libraries, include/, with the headers of wgpu-native and miniaudio, and
 # LICENCES.txt. For a browser there are only the headers: Blood wants an archive for each system, and there is nothing to link.
 #
-# After changing a version here run tools/native_licences.py, push a tag "native-N" with the next number, and put what the
-# workflow says into pulse/package.blood.
+# After changing anything here count NATIVE up, and after a version also run tools/native_licences.py. Once that is merged, the
+# workflow makes the release, and its notes have the checksums for pulse/package.blood.
 set -eu
+NATIVE=1
 WGPU_VERSION=29.0.1.1
 GLFW_VERSION=3.5.1
 MINIAUDIO_VERSION=0.11.25
