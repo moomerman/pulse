@@ -106,28 +106,41 @@ priv fn sound_marks(e: Editor, marks: [SoundMark], size: ui.Size, mut v: ui.View
 fn placing_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.col("placing", ui.Box { h: fixed_pt(GRAPH_PART), gap: 5.0, pad: ui.Insets.xy(PAD, 6.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(28.0), gap: 6.0, align: .Center }) { mut v =>
-            let (what, tone) = e.placing_line()
-            v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { t.muted } else { tone_color(tone) }) }))
+        v.row("head", ui.Box { h: fixed_pt(28.0), gap: 4.0, align: .Center }) { mut v =>
+            let on = e.shaders_on()
+            for (key, name, which) in [("place", "Place", Rack.Place), ("paint", "Paint", .Paint), ("shaders", if on == "" { "Shaders" } else { "Shaders on ${clipped(on, 20)}" }, .Shaders)] {
+                let lit = e.arranging.rack == which
+                v.row(key, ui.Box { w: .Hug, h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 6.0 }) }) { mut v =>
+                    words(mut v, "name", name, 12.5, ui.FACE_MEDIUM, if lit { t.text } else { t.muted })
+                }
+                v.on_click(.Scene(.Rack(which)))
+                v.describe_click_label(name)
+            }
+            v.space()
+            if e.tiles_item() is .Some(_) { ui.kit.button(mut v, "done", "Done  Esc", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Scene(.Choose(.None))) }
             small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Scene(.Undo))
             small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Scene(.Redo))
-            if e.scene() is .Some(d) && e.is_in_game(d.name) {
-                ui.kit.button(mut v, "alone", if e.arranging.alone { "In the game" } else { "All of it" }, ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.Alone))
-            }
             small_button(e, mut v, "farther", .Minus, "Farther away", .Scene(.Zoom(0.8)))
             ui.kit.button(mut v, "whole", "${std.f32.round(e.arranging.look.x_axis.x * 100.0).to_i32()}%", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Scene(.WholeView))
             small_button(e, mut v, "closer", .Plus, "Closer", .Scene(.Zoom(1.25)))
         }
-        if e.tiles_item() is .Some(i) {
-            if e.dyed_tile() is .Some(_) { strip_title(e, mut v, "Click a tile to paint with it") }
-            if e.shows_shaders() { shader_strip(e, width, mut v) } else { tile_palette(e, e.items[i], width, mut v) }
-        } else if e.scene() is .Some(d) {
-            let placing = if e.placeable_sounds(d).is_empty() { "Click a sprite to place it in the middle" } else { "Click a sprite or a sound to place it in the middle" }
-            if e.has_sprite_chosen() || e.is_veiling() { strip_title(e, mut v, placing) } else { words(mut v, "title", placing, 11.5, ui.FACE_REGULAR, t.subtle) }
-            if e.shows_shaders() {
-                shader_strip(e, width, mut v)
-                return
+        v.row("line", ui.Box { h: fixed_pt(24.0), gap: 6.0, align: .Center }) { mut v =>
+            let (what, tone) = e.rack_line()
+            v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { t.muted } else { tone_color(tone) }) }))
+            if e.scene() is .Some(d) && e.is_in_game(d.name) {
+                for (key, name, is_alone) in [("all", "Whole scene", true), ("seen", "What the player sees", false)] {
+                    let lit = e.arranging.alone == is_alone
+                    v.row(key, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0 }) }) { mut v =>
+                        words(mut v, "name", name, 11.5, ui.FACE_REGULAR, if lit { t.text } else { t.muted })
+                    }
+                    if !lit { v.on_click(.Scene(.Alone)) }
+                    v.describe_click_label(name)
+                }
             }
+        }
+        if e.shows_shaders() { shader_strip(e, width, mut v) } else if e.arranging.rack == .Paint {
+            if e.tiles_item() is .Some(i) { tile_palette(e, e.items[i], width, mut v) }
+        } else if e.arranging.rack == .Place && e.scene() is .Some(d) {
             v.row("palette", ui.Box { gap: 6.0 }) { mut v =>
                 let whole = std.f32.max((width - 2.0 * PAD) / (PLACE_SIDE + 10.0), 1.0).to_u64()
                 // Neither kind takes all the room from the other.
@@ -211,6 +224,22 @@ priv fn tile_palette(e: Editor, item: Item, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
+    }
+}
+
+/// What there is to say above what the tab has.
+fn Editor.rack_line(e: Editor) -> (str, Tone) {
+    let (what, tone) = e.placing_line()
+    let .Some(d) = e.scene() else { return (what, tone) }
+    if tone != .Plain { return (what, tone) }
+    match e.arranging.rack {
+        .Shaders => {
+            if e.worn() is .Some(w) && e.shader_named(w.name) is .Some(s) && s.file.about != "" { return ("${s.file.about} Another click takes it off.", .Plain) }
+            if e.shaders_on() == "" { return ("Only sprites, tiles and the whole picture can have shaders. Choose a sprite, or nothing.", .Plain) }
+            (if e.is_veiling() { "A click puts one over the whole picture." } else { "A click puts one on ${e.shaders_on()}. Another click takes it off." }, .Plain)
+        }
+        .Paint => if e.tiles_item() is .None { ("${listed_name(d.name)} has no ground to paint yet. The panel on the right makes one.", .Plain) } else { (what, tone) }
+        .Place => if d.chosen() is .None && !e.is_apart() { ("Click something below to place it. In the picture, a click chooses a thing and a drag moves it.", .Plain) } else { (what, tone) }
     }
 }
 

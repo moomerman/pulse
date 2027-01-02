@@ -8,6 +8,7 @@ linear struct Asked {
     said: std.bytes.Bytes
     /// The project as it was.
     before: Vec<(str, Vec<u8>)>
+    began: u64
     /// When it was told to stop, or 0.
     stopped: u64 = 0
 }
@@ -87,7 +88,7 @@ priv fn Workshop.start_asked(w: Workshop, e: Editor, t: Talk) -> Option<Asked> n
     let _ = try std.sys.Fs.remove(w.library.wrote_path())
     let before = project_files(w.folder)
     let child = std.sys.spawn_io(c, options) catch { _ => return .None }
-    .Some(Asked { child: move child, said: std.bytes.Bytes.new(), before })
+    .Some(Asked { child: move child, said: std.bytes.Bytes.new(), before, began: std.perf.now_ns() })
 }
 
 fn Asked.close(move a: Asked) needs { std.sys.Process } {
@@ -162,6 +163,7 @@ fn Workshop.turn_ask(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs,
         let waits = std.slice.any(e.arranging.scenes) { d => d.unsaved || d.is_busy() }
         if !waits {
             new = true
+            e.asking.talks[k].resumes = e.asking.session_of(e.asking.talks[k].scene) != ""
             let started = w.start_asked(e, e.asking.talks[k])
             if started is .None {
                 e.asking.talks[k].state = .Failed
@@ -175,6 +177,11 @@ fn Workshop.turn_ask(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs,
             if e.asking.current() is .Some(k) {
                 let doing = e.asking.talks[k].line()
                 let now = std.perf.now_ns()
+                let seconds = (now - a.began) / 1_000_000_000
+                if seconds != e.asking.talks[k].seconds {
+                    e.asking.talks[k].seconds = seconds
+                    new = true
+                }
                 if e.asking.talks[k].state == .Stopping && a.stopped == 0 {
                     a.stopped = now
                     tell_to_end(a.child.pid())
@@ -190,6 +197,7 @@ fn Workshop.turn_ask(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs,
                     let wrote = std.sys.Fs.read_text(w.library.wrote_path()) catch { _ => "" }
                     let mine: Vec<str> = [l.clone() for l in wrote.lines()]
                     e.asking.talks[k].changes = changes_of(a.before, project_files(w.folder), mine)
+                    if !e.asking.open { e.asking.has_news = true }
                     new = true
                     a.close()
                     .None

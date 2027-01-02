@@ -14,6 +14,8 @@ enum AskDo {
     Undo
     /// The next request about this scene knows nothing of those before.
     Forget
+    /// Shows all that it did for one, or hides it again.
+    Unfold(u64)
 }
 
 @derive(Copy, Eq, Show)
@@ -42,12 +44,22 @@ struct Talk {
     note: str = ""
     /// For the next one about the same scene.
     session: str = ""
+    /// All that it did, in the order of it, and whether it is still at the last.
+    steps: Vec<str> = []
+    in_step: bool = false
+    unfolded: bool = false
+    /// It knows what was said before.
+    resumes: bool = false
+    /// How long it has worked.
+    seconds: u64 = 0
     /// The program has told how it ended.
     told: bool = false
 }
 
 struct Asking {
     open: bool = false
+    /// One has ended while nobody could see it.
+    has_news: bool = false
     typed: str = ""
     /// The oldest first.
     talks: Vec<Talk> = []
@@ -113,7 +125,11 @@ fn Editor.asked_about(e: Editor) -> str {
 
 fn Editor.do_ask(mut e: Editor, what: AskDo) {
     match what {
-        .Toggle => { e.asking.open = !e.asking.open }
+        .Toggle => {
+            e.asking.open = !e.asking.open
+            e.asking.has_news = false
+        }
+        .Unfold(k) => { if k < e.asking.talks.len() { e.asking.talks[k].unfolded = !e.asking.talks[k].unfolded } }
         .Send => {
             let text = e.asking.typed.trim().clone()
             if text == "" { return }
@@ -193,10 +209,15 @@ priv fn Talk.hear_object(mut t: Talk, c: std.json.Cursor) fails { std.json.Bad }
                 "text" => {
                     t.answer = (part.opt_str("text")? ?? "").trim().clone()
                     t.doing = "thinking"
+                    t.in_step = false
                 }
                 "tool_use" => {
                     let input = part.field("input")?
-                    t.doing = doing_of(part.opt_str("name")? ?? "", input.opt_str("file_path")? ?? "", input.opt_str("command")? ?? "")
+                    let (doing, done) = doing_of(part.opt_str("name")? ?? "", input.opt_str("file_path")? ?? "", input.opt_str("command")? ?? "")
+                    t.doing = move doing
+                    t.in_step = done != ""
+                    // It often reads or changes one file several times in a row.
+                    if done != "" && (t.steps.is_empty() || t.steps[t.steps.len() - 1] != done) { t.steps.push(move done) }
                 }
                 _ => {}
             }
@@ -213,17 +234,18 @@ priv fn Talk.hear_object(mut t: Talk, c: std.json.Cursor) fails { std.json.Bad }
     }
 }
 
-priv fn doing_of(tool: str, path: str, command: str) -> str {
+/// What it does, and what it will have done. The latter is `""` if that says nothing.
+priv fn doing_of(tool: str, path: str, command: str) -> (str, str) {
     match tool {
-        "Read" => "reading ${base_name(path)}"
-        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "changing ${base_name(path)}"
+        "Read" => ("reading ${base_name(path)}", "Read ${base_name(path)}")
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ("changing ${base_name(path)}", "Changed ${base_name(path)}")
         "Bash" => {
             let first = ""
             for l in command.lines() { if first == "" { first = l.trim().clone() } }
-            "running ${clipped(first, 48)}"
+            ("running ${clipped(first, 48)}", "Ran ${clipped(first, 48)}")
         }
-        "Grep" | "Glob" => "looking through the project"
-        _ => "working"
+        "Grep" | "Glob" => ("looking through the project", "Looked through the project")
+        _ => ("working", "")
     }
 }
 
@@ -242,6 +264,7 @@ fn clipped(text: str, most: u64) -> str {
 /// The program has ended.
 fn Talk.end(mut t: Talk, ok: bool) {
     t.doing = ""
+    t.in_step = false
     if t.state == .Stopping {
         t.state = .Stopped
         return
@@ -283,20 +306,27 @@ fn Editor.lock_scenes(mut e: Editor) {
     if scene == "" && e.arranging.trouble == LOCKED { e.arranging.trouble = "" }
 }
 
-const LOCKED: str = "Claude is working on this scene. Another one can be arranged meanwhile, or stop it under Ask."
+const LOCKED: str = "Claude is working on this scene. Another one can be arranged meanwhile, or stop it in Claude's column."
 
 fn Editor.is_locked(e: Editor) -> bool { e.scene() is .Some(d) && d.locked }
 
 /// Those that change the scene, or what is drawn in it.
 fn SceneDo.changes(what: SceneDo) -> bool {
-    what is .Change(_) | .Undo | .Redo | .Place(_) | .NewMap(_) | .Grow(_) | .Wear(_) | .MoveVeil(_) | .Unveil | .ShaderFile(_) | .Behave(_) | .Unbehave(_) | .Turn(_)
+    what is .Change(_) | .Undo | .Redo | .Place(_) | .NewMap(_) | .Grow(_) | .Wear(_) | .TakeOff(_) | .MoveVeil(_) | .Unveil | .ShaderFile(_) | .Behave(_) | .Unbehave(_) | .Turn(_)
 }
+
+/// Files are half changed while Claude works, so a build that fails then says nothing yet.
+fn Editor.holds_back(e: Editor) -> bool { e.facts.build is .Failed { .. } && e.asking.current() is .Some(_) }
+
+fn sentence(text: str) -> str { if text == "" { "" } else { "${text[0..1].upper()}${text[1..text.len()]}" } }
+fn clock_time(seconds: u64) -> str { "${seconds / 60}:${if seconds % 60 < 10 { "0" } else { "" }}${seconds % 60}" }
+fn spoken_time(seconds: u64) -> str { if seconds < 60 { "$seconds s" } else { "${seconds / 60} min ${seconds % 60} s" } }
 
 /// How it stands, in a few words.
 fn Talk.line(t: Talk) -> str {
     match t.state {
         .Waiting => "waits for its turn"
-        .Working => if t.doing == "" { "starting" } else { t.doing.clone() }
+        .Working => if t.doing == "" { if t.resumes { "continuing your conversation" } else { "starting" } } else { t.doing.clone() }
         .Stopping => "stopping"
         .Done => if t.changes.is_empty() { "done, nothing changed" } else { "done, changed ${std.text.join([base_name(c.path) for c in t.changes], ", ")}" }
         .Failed => "did not work${if t.changes.is_empty() { "" } else { ", changed ${std.text.join([base_name(c.path) for c in t.changes], ", ")}" }}"

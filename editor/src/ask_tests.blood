@@ -223,17 +223,60 @@ test "without Claude Code it says where to get it" {
     }
 }
 
-test "the field is below the game, and a button sends what is in it" {
+test "Claude has a column beside everything else, which says that it works, for how long and at what" {
     let e = fields()?
-    assert e.ask_height() == 0.0
-    let scene = ui.Scene.open<Msg>(512, 1344.0, 900.0)
+    let scene = ui.Scene.open<Msg>(1024, 1344.0, 900.0)
     let shell = ui.FakeShell {}
+    let before = e.shares(.{ w: 1344.0, h: 900.0 }, false)
     e.do_ask(.Toggle)
+    assert e.shares(.{ w: 1344.0, h: 900.0 }, false).middle.w == before.middle.w - 300.0
     e.asking.typed = "make it walk"
+    scene.invalidate()
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(ask_id()) is .Some(_) && scene.rect_of(ui.key("root").child("ask").child("talks")) is .None
-    scene.input_with(mut e, .Activate { id: ui.key("root").child("ask").child("line").child("send") }, draw, on)
+    let .Some(column) = scene.rect_of(claude_id()) else { assert false }
+    let .Some(game) = scene.rect_of(game_id()) else { assert false }
+    assert column.x + column.w == 1344.0 && game.x + game.w < column.x && scene.rect_of(ask_id()) is .Some(_)
+    scene.input_with(mut e, .Activate { id: claude_id().child("ask").child("buttons").child("send") }, draw, on)
     assert e.asking.talks.len() == 1
+    e.asking.talks[0].state = .Working
+    e.asking.talks[0].seconds = 72
+    scene.invalidate()
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(ui.key("root").child("ask").child("talks")) is .Some(_)
+    let work = talks_id().index(0).child("work")
+    assert scene.rect_of(work) is .Some(_) && clock_time(72) == "1:12" && spoken_time(72) == "1 min 12 s" && clock_time(5) == "0:05"
+    scene.input_with(mut e, .Activate { id: work.child("head").child("stop") }, draw, on)
+    assert e.asking.talks[0].state == .Stopping
+    // What it did is folded up afterwards.
+    e.asking.talks[0].state = .Done
+    e.asking.talks[0].steps = ["Read game.blood"]
+    scene.invalidate()
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(talks_id().index(0).child("done")) is .None
+    scene.input_with(mut e, .Activate { id: talks_id().index(0).child("steps") }, draw, on)
+    scene.invalidate()
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(talks_id().index(0).child("done")) is .Some(_)
+}
+
+test "its steps are kept in order, and one that is repeated is there once" {
+    let t = Talk { text: "walk", state: .Working, resumes: true }
+    assert t.line() == "continuing your conversation"
+    for (tool, input) in [("Read", r#""file_path":"a/game.blood""#), ("Edit", r#""file_path":"a/game.blood""#), ("Edit", r#""file_path":"a/game.blood""#), ("Odd", ""), ("Bash", r#""command":"blood check""#)] {
+        t.hear("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"$tool\",\"input\":{$input}}]}}")
+    }
+    assert t.steps == ["Read game.blood", "Changed game.blood", "Ran blood check"] && t.in_step && t.line() == "running blood check"
+    t.end(true)
+    assert !t.in_step
+}
+
+test "a build that fails while Claude works is no problem until it is done" {
+    let e = fields()?
+    e.facts = Facts { build: .Failed { text: "error: half" }, ..running() }
+    assert e.problems().len() == 1
+    ask(mut e, "make it walk")
+    assert e.problems().len() == 1
+    e.asking.talks[0].state = .Working
+    assert e.problems().is_empty() && e.holds_back()
+    e.asking.talks[0].state = .Done
+    assert e.problems().len() == 1 && !e.holds_back()
 }

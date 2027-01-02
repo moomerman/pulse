@@ -1704,19 +1704,19 @@ editor/editor examples/mossback --offscreen --do "open plans.table; table row 2;
 
 If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.
 
-Click any other scene under Scenes to arrange that one, such as the tenth level while the game is at the first. If the game does not show it now, the editor shows it by itself, and all of it. "All of it" below the picture does that with a scene that the game does show, for a game that has only a room of it on the screen, or has it in the dark; "In the game" goes back.
+Click any other scene under Scenes to arrange that one, such as the tenth level while the game is at the first. If the game does not show it now, the editor shows it by itself, and all of it. "Whole scene" below the picture does that with a scene that the game does show, for a game that has only a room of it on the screen, or has it in the dark; "What the player sees" goes back.
 
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
-- Below the game are the project's sprites and sounds. A click places one in the middle of what you see. For a chosen sprite there are [shaders](#shaders) instead; "Place" above them goes back.
+- Below the game are three tabs, always the same. **Place** has the project's sprites and sounds, and a click puts one in the middle of what you see. **Paint** has the tiles of the ground, and "Done" or Esc ends it. **Shaders** says what it is for, such as "Shaders on frog": the chosen sprite, the tile on the brush, or the whole picture if nothing is chosen.
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things, the highest at the top.
 
 **A sound has a mark**, a small loudspeaker, since there is nothing else to see of it. Around the chosen one are two circles: inside the small one it is as loud as it gets, and outside the large one it is silent. Drag the mark, or a circle. "Listen" in the panel plays it as it is heard where the pointer is, while the game stands still.
 
-**A sprite gets a shader** with a click on one of the pictures below the game. They move, and show how this sprite looks with each: those of the project first, and then those that come with Pulse. The panel on the right has the settings of the one that it has, a slider for each number, and "None" takes it off. What a slider does is one step to undo.
+**A sprite gets a shader** with a click on one of the pictures under "Shaders" below the game, and another click takes it off. They move, and show how this sprite looks with each: those of the project first, and then those that come with Pulse. The panel on the right has the settings of the one that it has, a slider for each number, and "None" takes it off. What a slider does is one step to undo.
 
-- A tile gets one in the same way, such as `water`: choose the map, click the tile, and then "Shaders" above the tiles. All places that have this tile are drawn with it, on every map, since it is in the `.sprite` file. ⌘Z here undoes that too.
+- A tile gets one in the same way, such as `water`: choose the map, click the tile, and then "Shaders". All places that have this tile are drawn with it, on every map, since it is in the `.sprite` file. ⌘Z here undoes that too.
 - With nothing chosen (Esc), the shaders are those of the whole picture, such as `dusk` and `crt`. A click adds one on top of those that are there, and the panel on the right has all of them: a click there chooses the one to set, and the arrows move it before or after the next. They are in the `.scene` file.
 - "Make it mine" copies one of Pulse's into the project, as `my_shine.wgsl`, and "new" makes a small one to begin with. The sprite or tile has it at once. Whoever writes in the file then, in another program, sees every version in the pictures and in the game as soon as it is saved, also while the game runs.
 - A version with a mistake is told below the game, with its line. The pictures and the game go on with the last one that was right.
@@ -1724,10 +1724,10 @@ Click any other scene under Scenes to arrange that one, such as the tenth level 
 
 **A sprite gets a behaviour** under "Behaviour" in the panel: "Walker" or "Platformer" makes it one that [the player moves](#behaviours), with a slider for each number and a tick for each way to play. What is changed while the game runs is there at once. At the end of the panel are the lines that the game needs for it, once.
 
-**A map is painted.** Choose it, and its tiles are below the game: the animations of its sprite. A click on one takes it on the brush.
+**A map is painted.** Choose it, or "Paint" below the game, and its tiles are there: the animations of its sprite. A click on one takes it on the brush.
 
 - The brush (B), the eraser (E), fill (G), a rectangle (R) and picking a tile from the map (I) are beside the tiles. The right button erases and Alt picks, whatever the tool. Esc puts the brush down, so that a drag moves the view again; with a brush the middle button does that, and a drag that begins outside the map.
-- "Shaders" above the tiles has those for the tile on the brush, and the panel on the right its settings: see below.
+- "Shaders" beside "Paint" has those for the tile on the brush, and the panel on the right its settings: see below.
 - The panel on the right has how many tiles the map is across and down, adds a row or column at each edge, and says which tile shows where there is none (`base`).
 - With nothing chosen, the panel makes a new map from a sprite. It is as large as the game's picture, empty, and above the other maps.
 - In the file a tile is a letter, and a new tile gets one that is free, of its own name if possible.
@@ -1746,13 +1746,14 @@ editor/editor examples/village --offscreen --do "until running; arrange; until p
 
 ### Asking Claude
 
-**"Ask Claude" (⌘K) opens a field below the game.** Type, or dictate with the Mac's own dictation, what should happen: "make this walk across the screen with the keys or a gamepad". The editor starts [Claude Code](https://claude.com/claude-code) in the project's folder, and tells it which scene you look at and what is chosen, so "this" and "it" are enough. What it changes is in the game as soon as it is saved.
+**"Ask Claude" (⌘K) opens a column of its own at the right, and closes it again.** Type, or dictate with the Mac's own dictation, what should happen: "make this walk across the screen with the keys or a gamepad". The editor starts [Claude Code](https://claude.com/claude-code) in the project's folder, and tells it which scene you look at and what is chosen, so "this" and "it" are enough. What it changes is in the game as soon as it is saved. While it works, the column says so, for how long, and what it has done so far; the button says it too while the column is closed, and when it is done.
 
 - Claude Code has to be installed, and signed in: run `claude` once in a terminal. The editor runs that program as it is and never sees your account. What you ask counts as any other use of Claude Code; if `ANTHROPIC_API_KEY` is set where the editor was started, it is paid for with that key instead.
 - **The scene that it works on is locked**, and can be looked at but not changed. Any other scene can be arranged meanwhile, and the sprites and sounds drawn.
+- While files are half changed the game may not build. The game goes on with the build before, and the line at the bottom says that it waits for Claude; only what is still wrong at the end is shown as a mistake.
 - One request is done at a time, since all scenes share the game's code. Others wait for their turn.
 - "Stop" ends one. "Undo" puts the files back as they were before the last one. What you changed in other files meanwhile stays, and so does a file that somebody has changed after it was done; the editor says which.
-- Each scene has a conversation of its own, which goes on after the editor was closed: "a bit faster" is understood. "Start afresh" forgets it.
+- Each scene has a conversation of its own, which goes on after the editor was closed: "a bit faster" is understood. "New conversation" forgets it.
 - It may change files in the project, and run `blood`, this editor without a window and the game's own snapshot. It is not asked about anything else, and so cannot do that. What `blood` builds and runs is your game, which can do whatever a program can.
 - It knows [`AGENTS.md`](#a-project), where a game can say what should hold for every request.
 

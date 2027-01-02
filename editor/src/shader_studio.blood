@@ -188,9 +188,28 @@ fn SceneDoc.worn_by(d: SceneDoc, t: Thing) -> Option<Worn> {
 fn Editor.has_sprite_chosen(e: Editor) -> bool { e.scene() is .Some(d) && d.chosen() is .Some(t) && t.entry is .Sprite { .. } }
 
 /// Whether the shaders are below the game now, and not what can be placed.
-fn Editor.shows_shaders(e: Editor) -> bool { e.is_arranging() && if e.dyed_tile() is .Some(_) { e.arranging.dyeing } else if e.is_veiling() { e.arranging.veiling } else { e.arranging.dressing && e.has_sprite_chosen() } }
+fn Editor.shows_shaders(e: Editor) -> bool { e.is_arranging() && e.arranging.rack == .Shaders && (e.dyed_tile() is .Some(_) || e.is_veiling() || e.has_sprite_chosen()) }
 
-fn Editor.show_shaders(mut e: Editor, on: bool) { if e.dyed_tile() is .Some(_) { e.arranging.dyeing = on } else if e.is_veiling() { e.arranging.veiling = on } else { e.arranging.dressing = on } }
+fn Editor.show_shaders(mut e: Editor, on: bool) { e.arranging.rack = if on { .Shaders } else if e.tiles_item() is .Some(_) { .Paint } else { .Place } }
+
+/// What a click on a shader gives it to, for the tab. `""` if that can have none.
+fn Editor.shaders_on(e: Editor) -> str {
+    if e.dyed_tile() is .Some(_) { return e.tile() }
+    if e.is_veiling() { return "the whole picture" }
+    if e.has_sprite_chosen() && e.scene() is .Some(d) && d.chosen() is .Some(t) { t.called() } else { "" }
+}
+
+/// Takes one off what is chosen, or off the whole picture.
+fn Editor.take_off(mut e: Editor, name: str) {
+    if e.is_veiling() {
+        let all = e.veils()
+        for k in 0..all.len() { if all[k] == name {
+            e.arranging.veil = k
+            e.wear("")
+            return
+        } }
+    } else if e.worn() is .Some(w) && w.name == name { e.wear("") }
+}
 
 fn Editor.shader_named(e: Editor, name: str) -> Option<view ShaderItem> {
     for i in 0..e.shaders.len() { if e.shaders[i].name == name { return .Some(e.shaders[i]) } }
@@ -340,6 +359,10 @@ fn Editor.wear_new(mut e: Editor, name: str, asked: NewShader) {
 fn Editor.problems(e: Editor) -> Vec<Problem> {
     let out = e.facts.problems(e.seen)
     if !(e.facts.player is .Ready) { return out }
+    if e.asking.current() is .Some(_) {
+        if e.holds_back() { out = Facts { build: .Building, ..e.facts.clone() }.problems(e.seen) }
+        return out
+    }
     for s in e.shaders {
         // The player may have found it as well.
         if s.trouble == "" || (std.slice.any(out) { p => p.text.contains(s.trouble) }) { continue }

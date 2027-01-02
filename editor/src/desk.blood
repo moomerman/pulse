@@ -26,6 +26,8 @@ struct Desk {
     shot: Option<str> = .None
     /// How far the log could be scrolled when it was drawn last.
     log_end: f32 = 0.0
+    /// The same for what has been asked of Claude.
+    talks_end: f32 = 0.0
     /// The draw call that the list was last made to show.
     shown_call: Option<u32> = .None
     /// When the last turn without a window was due; with one, when it began.
@@ -309,7 +311,11 @@ fn Desk.upload(mut d: Desk, width: u32, height: u32, pixels: [u8]) needs { ui.Wi
 fn Desk.show(mut d: Desk, e: Editor, new: bool, busy: bool) needs { ui.WindowHost } {
     if new || d.shot is .Some(_) { d.scene.invalidate() }
     d.draw(e, busy)
-    if d.follow_log() || d.follow_call(e) { d.draw(e, busy) }
+    let logged = d.follow_end(log_id(), d.log_end)
+    d.log_end = logged.1
+    let talked = d.follow_end(talks_id(), d.talks_end)
+    d.talks_end = talked.1
+    if logged.0 || talked.0 || d.follow_call(e) { d.draw(e, busy) }
     if move std.mem.replace(mut d.shot, .None) is .Some(path) {
         if !d.window.screenshot(path) { d.trouble = "cannot write $path" }
     }
@@ -344,18 +350,13 @@ priv fn Desk.follow_call(mut d: Desk, e: Editor) -> bool {
     true
 }
 
-/// Keeps the end of the log in sight, unless somebody has scrolled away from it. True if it has moved.
-priv fn Desk.follow_log(mut d: Desk) -> bool {
-    let .Some(range) = d.scene.scroll_range_of(log_id()) else {
-        // It is not shown. It will be from its end on.
-        d.log_end = 0.0
-        return false
-    }
-    let at = d.scene.scroll_of(log_id())
-    let was_at_end = at >= d.log_end - 2.0
-    d.log_end = range.most
-    if !was_at_end || range.most <= at { return false }
-    if !d.scene.eph.scroll_by(log_id(), range.most - at, range.most, d.scene.now_ns) { return false }
+/// Keeps the end of a list in sight, unless somebody has scrolled away from it. `end` is how far it went before. True if it has moved,
+/// and how far it goes now.
+priv fn Desk.follow_end(mut d: Desk, id: ui.Id, end: f32) -> (bool, f32) {
+    // If it is not shown, it will be from its end on.
+    let .Some(range) = d.scene.scroll_range_of(id) else { return (false, 0.0) }
+    let at = d.scene.scroll_of(id)
+    if at < end - 2.0 || range.most <= at || !d.scene.eph.scroll_by(id, range.most - at, range.most, d.scene.now_ns) { return (false, range.most) }
     d.scene.invalidate()
-    true
+    (true, range.most)
 }
