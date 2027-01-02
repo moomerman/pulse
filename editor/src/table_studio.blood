@@ -11,6 +11,9 @@ struct Tabling {
     typed: Vec<str> = []
     shown: Vec<str> = []
     trouble: str = ""
+    /// The first column beside the names, and what is left over of the wheel.
+    first: u64 = 0
+    wheel: f32 = 0.0
     /// The form for a new field, if it is open.
     field: Option<NewField> = .None
     /// The name of a new file as it is typed, why it cannot be, and for the loop whether to make it.
@@ -30,6 +33,8 @@ enum TableDo {
     /// A line as it is typed, 0 for the name, and what is typed taken.
     Type(u64, str), Apply
     Undo, Redo
+    /// So many columns further to the right, and the last that can be the first.
+    Columns(f32, u64)
     /// A file that the chosen row names, in a tab.
     Edit(str)
     /// The form for a field, and what is typed there.
@@ -47,6 +52,8 @@ fn Editor.go_to_table(mut e: Editor, i: u64) {
     e.go_to_tab(.None)
     e.pad.set_focus(false, e.pad.window)
     e.tabling.front = .Some(i)
+    e.tabling.first = 0
+    e.tabling.wheel = 0.0
     e.tabling.shown.clear()
     e.show_table()
 }
@@ -91,6 +98,15 @@ fn Editor.do_on_table(mut e: Editor, move what: TableDo, now: u64) {
         }
         .Type(k, text) => {
             if k < e.tabling.typed.len() { e.tabling.typed[k] = move text }
+            return
+        }
+        .Columns(by, most) => {
+            e.tabling.wheel += by
+            let whole = std.f32.trunc(e.tabling.wheel)
+            e.tabling.wheel -= whole
+            // The window or the table may have changed since the last time.
+            let from = std.num.min(e.tabling.first, most).to_f32()
+            e.tabling.first = std.f32.clamp(from + whole, 0.0, most.to_f32()).to_u64()
             return
         }
         .PlusField => { e.tabling.field = if e.tabling.field is .Some(_) { .None } else { .Some(NewField {}) } }

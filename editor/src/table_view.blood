@@ -1,7 +1,13 @@
-/// The window while a table is in front: its rows below each other, and beside them all that the chosen one has.
+/// The window while a table is in front: its rows and columns, and beside them all that the chosen one has.
 namespace editor
 
-fn table_id() -> ui.Id { ui.key("root").child("body").child("table").child("rows") }
+priv const ROW: f32 = 32.0
+/// Between what is in a column and its sides.
+priv const CELL: f32 = 8.0
+/// A text is cut off after this, if there is no more room.
+priv const WIDEST: f32 = 200.0
+
+fn table_id() -> ui.Id { ui.key("root").child("body").child("table").child("sheet").child("rows") }
 fn new_table_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("tables").child("new").child("name") }
 
 fn table_keys(e: Editor, mut v: ui.View<Msg>) {
@@ -21,27 +27,65 @@ priv fn table_note(mut v: ui.View<Msg>, key: str, text: str, bad: bool) {
 
 fn table_view(e: Editor, d: TableDoc, shares: Shares, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
+    let names = name_width(d, mut v)
+    let room = std.f32.max(shares.middle.w - 2.0 * PAD - names, 0.0)
+    let natural = [natural_width(e, d, f, mut v) for f in d.fields]
+    let widths = [std.f32.min(w, WIDEST) for w in natural]
+    let most = most_first(widths, room)
+    let first = std.num.min(e.tabling.first, most)
+    // What is left over goes to the texts that are cut off.
+    let left = room
+    for i in first..widths.len() { left -= widths[i] }
+    for i in first..widths.len() { if left > 0.0 && natural[i] > widths[i] {
+        let more = std.f32.min(natural[i] - widths[i], left)
+        widths[i] += more
+        left -= more
+    } }
     v.col("table", ui.Box { h: .Fill }) { mut v =>
         v.row("bar", ui.Box { h: fixed_pt(SCREEN_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
             let wrong = if e.tabling.trouble != "" { e.tabling.trouble.clone() } else if d.trouble != "" { d.trouble.clone() } else { wrong_with(d.name, d.now, e.tabling.files) }
             table_note(mut v, "what", if wrong != "" { wrong } else { "Click a row to change it." }, wrong != "")
+            if most > 0 {
+                let last = first + std.num.max(whole_columns(widths, first, room), 1)
+                words(mut v, "columns", "Columns ${first + 1} to $last of ${widths.len()}", 11.5, ui.FACE_REGULAR, t.muted)
+                small_button(e, mut v, "left", .Left, "Columns further left", .Table(.Columns(-1.0, most)))
+                small_button(e, mut v, "right", .Right, "Columns further right", .Table(.Columns(1.0, most)))
+            }
             small_button(e, mut v, "add", .Plus, "New row", .Table(.Change(.Add)))
             small_button(e, mut v, "copy", .Copy, "The same row again", .Table(.Change(.Copy)))
             small_button(e, mut v, "remove", .Bin, "Without this row", .Table(.Change(.Remove)))
             small_button(e, mut v, "undo", .Undo, "Undo, ⌘Z", .Table(.Undo))
             small_button(e, mut v, "redo", .Redo, "Redo, ⇧⌘Z", .Table(.Redo))
         }
-        let pictures = std.slice.any(d.fields) { f => f.kind == .Sprite }
-        v.scroll("rows", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(PAD, 4.0) }) { mut v => for i in 0..d.now.rows.len() {
-            let r = d.now.rows[i]
-            v.row_ix(i, ui.Box { h: fixed_pt(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row_back(i == d.row, mut v) }) { mut v =>
-                if pictures { v.image("picture", ui.Size { w: 24.0, h: 24.0 }, e.picture_of(d, r)) }
-                v.text_box("name", r.text("name"), fixed_pt(110.0), .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(t.text) }))
-                words(mut v, "what", d.summary(r), 12.0, ui.FACE_REGULAR, t.muted)
+        v.col("sheet", ui.Box { h: .Fill, pad: ui.Insets { left: PAD, right: PAD, bottom: 4.0 } }) { mut v =>
+            v.row("headings", ui.Box { h: fixed_pt(ROW), align: .Center, style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+                cell(mut v, "name", "name", heading_font(), names, t.muted, false)
+                v.row("cells", ui.Box { align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => for i in first..widths.len() { cell(mut v, "$i", d.fields[i].name, heading_font(), widths[i], t.muted, d.fields[i].kind == .Number) } }
             }
-            v.on_click(.Table(.Choose(i)))
-            v.describe_click_label("Row ${r.text("name")}")
+            ui.kit.divider_h(mut v, "below", .Dark)
+            v.scroll("rows", ui.Box { h: .Fill }) { mut v => for i in 0..d.now.rows.len() {
+                let r = d.now.rows[i]
+                v.row_ix(i, ui.Box { h: fixed_pt(ROW), align: .Center, style: row_back(i == d.row, mut v) }) { mut v =>
+                    cell(mut v, "name", r.text("name"), cell_font(ui.FACE_MEDIUM), names, t.text, false)
+                    v.row("cells", ui.Box { align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => for k in first..widths.len() { field_cell(e, d, r, k, widths[k], mut v) } }
+                }
+                v.on_click(.Table(.Choose(i)))
+                v.describe_click_label("Row ${r.text("name")}")
+                v.rect("line$i", ui.Box { h: fixed_pt(1.0), style: v.style(ui.Style { bg: .Some(t.surface) }) })
+            } }
+        }
+        v.on_input { move ev => match ev.kind {
+            .Wheel { dx, dy, precise } => {
+                // A wheel with steps goes sideways with shift, and a step of it is about ten points.
+                let by = if dx == 0.0 && ev.mods.shift { dy } else { dx }
+                if most == 0 || std.f32.abs(by) < std.f32.abs(dy) { .Pass } else { .Send(.Table(.Columns(if precise { by / 60.0 } else { by / 10.0 }, most))) }
+            }
+            _ => .Pass
         } }
+    }
+    if most > 0 {
+        v.key(.Left, ui.Mods {}, .Table(.Columns(-1.0, most)))
+        v.key(.Right, ui.Mods {}, .Table(.Columns(1.0, most)))
     }
     if shares.side > 0.0 {
         ui.kit.divider_v(mut v, "edge9", .Dark)
@@ -49,12 +93,68 @@ fn table_view(e: Editor, d: TableDoc, shares: Shares, mut v: ui.View<Msg>) {
     }
 }
 
-/// Of the first sprite that a row has.
-priv fn Editor.picture_of(e: Editor, d: TableDoc, r: TableRow) -> ui.ImageId {
-    for f in d.fields { if f.kind == .Sprite {
-        let name = "${folder_of(d.name)}${r.text(f.name)}"
-        for i in 0..e.items.len() { if e.items[i].name == name && i < e.pictures.items.len() { return e.pictures.items[i] } }
+priv fn heading_font() -> ui.Font { ui.Font.sized(11.5, ui.FACE_SEMIBOLD) }
+priv fn cell_font(face: u8) -> ui.Font { ui.Font.sized(12.0, face) }
+
+priv fn name_width(d: TableDoc, mut v: ui.View<Msg>) -> f32 {
+    let w = v.measure_text("name", heading_font())
+    for r in d.now.rows { w = std.f32.max(w, v.measure_text(r.text("name"), cell_font(ui.FACE_MEDIUM))) }
+    std.f32.min(std.f32.ceil(w) + 2.0 * CELL, WIDEST)
+}
+
+/// So wide that nothing in it is cut off.
+priv fn natural_width(e: Editor, d: TableDoc, f: pulse.TableField, mut v: ui.View<Msg>) -> f32 {
+    let w = v.measure_text(f.name, heading_font())
+    for r in d.now.rows {
+        let text = r.cell(f)
+        let beside = if f.kind == .Color && text != "" { 20.0 } else { 0.0 }
+        w = std.f32.max(w, if f.kind == .Sprite && e.picture_of(d, r, f) != ui.ImageId.none() { 24.0 } else { v.measure_text(text, cell_font(ui.FACE_REGULAR)) + beside })
+    }
+    std.f32.ceil(w) + 2.0 * CELL
+}
+
+/// Cut off with three dots if it is wider than `w`.
+priv fn cut_off(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> str {
+    if v.measure_text(text, font) <= w { return text.clone() }
+    let (fits, not) = (0u64, text.len())
+    while fits + 1 < not {
+        let half = (fits + not) / 2
+        if v.measure_text("${text[0..text.floor_char_boundary(half)]}…", font) <= w { fits = half } else { not = half }
+    }
+    "${text[0..text.floor_char_boundary(fits)].trim()}…"
+}
+
+priv fn cell(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, w: f32, color: ui.Color, right: bool) {
+    let shown = cut_off(mut v, text, font, w - 2.0 * CELL + 1.0)
+    v.row(key, ui.Box { w: fixed_pt(w), align: .Center, justify: if right { .End } else { .Start }, pad: ui.Insets.xy(CELL, 0.0) }) { mut v => v.text("text", shown, v.style(ui.Style { font, color: .Some(color) })) }
+}
+
+/// What a row has under one heading. Numbers are at the right, below each other.
+priv fn field_cell(e: Editor, d: TableDoc, r: TableRow, k: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let f = d.fields[k]
+    if f.kind == .Sprite {
+        let picture = e.picture_of(d, r, f)
+        if picture != ui.ImageId.none() {
+            v.row("$k", ui.Box { w: fixed_pt(w), align: .Center, pad: ui.Insets.xy(CELL, 0.0) }) { mut v => v.image("picture", ui.Size { w: 24.0, h: 24.0 }, picture) }
+            return
+        }
+    }
+    if f.kind == .Color { if Ink.from_hex(r.text(f.name)) is .Some(ink) {
+        v.row("$k", ui.Box { w: fixed_pt(w), gap: 6.0, align: .Center, pad: ui.Insets.xy(CELL, 0.0) }) { mut v =>
+            v.rect("ink", ui.Box { w: fixed_pt(14.0), h: fixed_pt(14.0), style: v.style(ui.Style { bg: .Some(color_of(ink)), radius: 3.0, border_w: 1.0, border: .Some(t.subtle) }) })
+            words(mut v, "hex", r.text(f.name), 12.0, ui.FACE_REGULAR, t.text)
+        }
+        return
     } }
+    cell(mut v, "$k", r.cell(f), cell_font(ui.FACE_REGULAR), w, t.text, f.kind == .Number)
+}
+
+/// Of the sprite that a row has in a field.
+priv fn Editor.picture_of(e: Editor, d: TableDoc, r: TableRow, f: pulse.TableField) -> ui.ImageId {
+    if r.text(f.name) == "" { return ui.ImageId.none() }
+    let name = "${folder_of(d.name)}${r.text(f.name)}"
+    for i in 0..e.items.len() { if e.items[i].name == name && i < e.pictures.items.len() { return e.pictures.items[i] } }
     ui.ImageId.none()
 }
 

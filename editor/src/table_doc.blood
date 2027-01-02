@@ -334,23 +334,37 @@ fn TableDoc.reload(mut d: TableDoc, move newer: TableDoc) {
     d.rev += 1
 }
 
-/// What a row has, in a line.
-fn TableDoc.summary(d: TableDoc, r: TableRow) -> str {
-    let parts: Vec<str> = []
-    for f in d.fields {
-        let .Some(json) = r.get(f.name) else { continue }
-        let text = match f.kind {
-            .Switch => if json == "true" { f.name.clone() } else { "" }
-            .Amounts => "${f.name} ${std.text.join(["${short(n)} $item" for (item, n) in r.amounts(f.name)], " + ")}"
-            .Number => "${f.name} $json"
-            // It is beside the name already.
-            .Sprite => ""
-            .Text => r.text(f.name)
-            _ => "${f.name} ${r.text(f.name)}"
-        }
-        if text != "" { parts.push(move text) }
+/// What is in a row under the heading of a field. A number is as the file has it.
+fn TableRow.cell(r: TableRow, f: pulse.TableField) -> str {
+    match f.kind {
+        .Switch => if (r.get(f.name) ?? "") == "true" { "yes" } else { "" }
+        .Amounts => std.text.join(["${short(n)} $item" for (item, n) in r.amounts(f.name)], ", ")
+        .Number => r.get(f.name) ?? ""
+        .Sprite | .Sound => if r.text(f.name) == "" { "" } else { without_ending(r.text(f.name)) }
+        _ => r.text(f.name)
     }
-    std.text.join(parts, "  ·  ")
+}
+
+/// The last column that the table can begin with and still fill the room. 0 if all of them fit.
+fn most_first(widths: [f32], room: f32) -> u64 {
+    let sum = 0.0f32
+    for i in 0..widths.len() {
+        sum += widths[widths.len() - 1 - i]
+        // At least one is always there.
+        if sum > room { return if i == 0 { widths.len() - 1 } else { widths.len() - i } }
+    }
+    0
+}
+
+/// How many columns are whole, from `first` on.
+fn whole_columns(widths: [f32], first: u64, room: f32) -> u64 {
+    let (sum, n) = (0.0f32, 0u64)
+    for i in first..widths.len() {
+        sum += widths[i]
+        if sum > room + 0.5 { break }
+        n += 1
+    }
+    n
 }
 
 fn number_place(f: pulse.TableField, x: f32) -> f32 { std.f32.clamp((x - f.low) / (f.high - f.low), 0.0, 1.0) }
