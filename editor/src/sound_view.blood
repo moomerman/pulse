@@ -262,7 +262,6 @@ priv fn sound_side(e: Editor, d: SoundDoc, mut v: ui.View<Msg>) {
     let inside = SIDE - 24.0
     v.col(side_key(d), ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
         v.scroll("panel", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
-            words(mut v, "title", without_ending(base_name(d.name)), 14.0, ui.FACE_SEMIBOLD, t.text)
             if d.is_effect() { likes(e, d, mut v) } else { v.text_box("about", d.about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) })) }
             ui.kit.divider_h(mut v, "h1", .Dark)
             head(mut v, "game", "In the game")

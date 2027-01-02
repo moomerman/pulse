@@ -28,6 +28,8 @@ struct NewField { name: str = "", kind: u64 = 0, more: str = "" }
 enum TableDo {
     Change(TableChange)
     Choose(u64)
+    /// A click on a cell: its row, and 0 for the name or the place of its field after that.
+    Cell(u64, u64)
     /// A slider, by the place of its field.
     Turn(u64, f32)
     /// A line as it is typed, 0 for the name, and what is typed taken.
@@ -130,6 +132,17 @@ fn Editor.do_on_table(mut e: Editor, move what: TableDo, now: u64) {
             match what {
                 .Change(change) => e.change_table(change, now)
                 .Choose(k) => { if k < e.tabling.docs[i].now.rows.len() { e.tabling.docs[i].row = k } }
+                .Cell(row, k) => if row < e.tabling.docs[i].now.rows.len() {
+                    e.tabling.docs[i].row = row
+                    if k > 0 && k <= e.tabling.docs[i].fields.len() {
+                        let f = e.tabling.docs[i].fields[k - 1].clone()
+                        // There is nothing else to do with it than to turn it.
+                        if f.kind == .Switch {
+                            let on = e.tabling.docs[i].now.rows[row].get(f.name) == .Some("true")
+                            e.change_table(.Set(f.name.clone(), if on { "false" } else { "true" }), now)
+                        }
+                    }
+                }
                 .Turn(k, place) => if k < e.tabling.docs[i].fields.len() {
                     let f = e.tabling.docs[i].fields[k].clone()
                     e.change_table(.Set(f.name.clone(), short(number_at(f, place))), now)

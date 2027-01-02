@@ -64,7 +64,7 @@ fn Workshop.turn_scenes(mut w: Workshop, mut e: Editor, looked: bool) -> bool ne
         } catch { NoDoc { why } => { if e.arranging.naming is .Some(_) { e.arranging.refused = why } else { e.arranging.trouble = why } } }
     }
     // Those that the game shows, since the list has what is in them, and one in any case to arrange.
-    let wanted: Vec<str> = [v.file.clone() for v in e.arranging.views]
+    let wanted: Vec<str> = [v.file.clone() for v in e.arranging.views if w.library.scenes.contains(v.file)]
     if !wanted.is_empty() || e.arranging.on {
         if wanted.is_empty() && e.arranging.scenes.is_empty() && !e.arranging.files.is_empty() { wanted.push(e.arranging.files[0].clone()) }
         for name in wanted { if !(std.slice.any(e.arranging.scenes) { d => d.name == name }) { if w.add_scene(mut e, name, false) { new = true } } }

@@ -22,6 +22,8 @@ enum Msg {
     Open(str)
     /// Closes a part of the list or opens it, and shows all of a long one or less again.
     Fold(str), Whole(str)
+    /// Lets the file that was only looked at keep its tab.
+    Keep
     Plus, NewName(str), NewSide(u32), Create
     /// The pointer, or a key, on the graph.
     Graph(ui.InputEvent)
@@ -33,6 +35,7 @@ enum Msg {
     Look(LookDo), LookHand(ui.InputEvent), LookType(u64, str), ToLook, CloseLook
     Table(TableDo), ToTable(u64), CloseTable(u64)
     Particles(ParticleDo), ParticlesHand(ui.InputEvent), ToParticles(u64), CloseParticles(u64)
+    Rename(NameDo)
     Code(CodeDo), ToCode(u64), CloseCode(u64)
     Map(MapDo), MapHand(ui.InputEvent), CloseMap
     /// A sprite from a picture: which one, how, and the end of it.
@@ -104,6 +107,11 @@ struct Editor {
     airing: Airing = Airing {}
     reading: Reading = Reading {}
     listing: Listing = Listing {}
+    renaming: Renaming = Renaming {}
+    /// The file that was opened only to look at it. The next one takes its tab.
+    loose: str = ""
+    /// For the loop: one that has lost its tab to another.
+    passed: Vec<str> = []
     mapping: Mapping = Mapping {}
     sharing: Sharing = Sharing {}
     asking: Asking = Asking {}
@@ -288,6 +296,11 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             e.do_on_map(move what)
             if e.shows_game() { cmds.focus(game_id()) }
         }
+        .Rename(what) => {
+            let typed = what is .Take | .Drop
+            e.do_rename(move what)
+            if typed && e.is_arranging() { cmds.focus(game_id()) }
+        }
         .Code(what) => {
             let asks = what is .Ask
             e.do_in_code(what)
@@ -318,7 +331,9 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Table(what) => {
             let typed = what is .Apply
             let named = what is .Plus
+            let cell: Option<(u64, u64)> = if what is .Cell(i, k) { .Some((i, k)) } else { .None }
             e.do_on_table(move what, std.perf.now_ns())
+            if cell is .Some((i, k)) { if e.cell_menu(k) is .Some(m) { e.menu = .Some(Menu { button: cell_id(i, k), ..m }) } else if e.is_typed_cell(k) { cmds.focus(cell_id(i, k).child("typed")) } }
             if typed { cmds.focus(table_id()) }
             if named { if e.tabling.naming is .Some(_) {
                 e.pad.set_focus(false, e.pad.window)
@@ -387,6 +402,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if e.shows_game() { cmds.focus(game_id()) }
         }
         .Open(name) => e.open_whole(name)
+        .Keep => { e.loose = "" }
         .Fold(part) => flip_part(mut e.listing.folded, part)
         .Whole(part) => flip_part(mut e.listing.whole, part)
         .Plus => {
@@ -552,6 +568,10 @@ fn beside_file(e: Editor, shares: Shares, mut v: ui.View<Msg>, settings: |mut ui
             }
             ui.kit.divider_h(mut v, "line", .Dark)
         }
+        if e.front_file() != "" {
+            v.col("called", ui.Box { h: .Hug, pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 10.0 } }) { mut v => file_name(e, mut v, if e.screen() is .Some(_) { "Screen" } else if e.look_doc() is .Some(_) { "Theme" } else { "Asset" }) }
+            ui.kit.divider_h(mut v, "below name", .Dark)
+        }
         settings(mut v)
     }
 }
@@ -605,17 +625,19 @@ fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
 
 priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool, move open: Msg, move close: Option<Msg>) {
     let t = ui.Theme.dark()
+    // The next file that is opened takes this tab.
+    let is_loose = e.loose == name && name != ""
     let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 6.0 })
     v.row_ix(ix, ui.Box { w: .Hug, h: fixed_pt(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: back }) { mut v =>
         icon(e, mut v, "icon", which, if lit { 0.9 } else { 0.5 })
-        words(mut v, "name", name, 12.0, ui.FACE_MEDIUM, if lit { t.text } else { t.muted })
+        words(mut v, "name", name, 12.0, if is_loose { ui.FACE_LIGHT } else { ui.FACE_MEDIUM }, if lit { t.text } else { t.muted })
         if move close is .Some(msg) {
             v.row("close", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { hover_bg: .Some(t.subtle.with_alpha(0.4)), radius: 4.0 }) }) { mut v => icon(e, mut v, "x", .Close, 0.6) }
             v.on_click(move msg)
             v.describe_click_label("Close $name")
         }
     }
-    v.on_click(move open)
+    if is_loose && lit { v.on_click(.Keep) } else { v.on_click(move open) }
     v.describe_click_label(name)
 }
 

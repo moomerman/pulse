@@ -48,7 +48,6 @@ fn particle_way_place(w: ParticleWay) -> u64 {
 }
 
 priv fn particle_side(e: Editor, d: ParticleDoc, mut v: ui.View<Msg>) {
-    head(mut v, "title", base_name(d.name))
     particle_sliders(d, mut v, if d.way == .Burst { "count" } else { "rate" }, 1)
     particle_sliders(d, mut v, "life-from", 2)
     ui.kit.divider_h(mut v, "h1", .Dark)
@@ -64,7 +63,7 @@ priv fn particle_side(e: Editor, d: ParticleDoc, mut v: ui.View<Msg>) {
     if plays.len() > 1 { word_row(mut v, "play", "Plays", plays, plays, if d.now.play == "" { plays[0] } else { d.now.play }) { x => .Particles(.Change(.Play(x.clone()))) } }
     if d.now.sprite != "" { ui.kit.button(mut v, "edit", "Edit pixels", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Particles(.Edit)) }
     particle_sliders(d, mut v, "size", 3)
-    word_row(mut v, "glows", "Light", ["0", "1"], ["covers", "glows"], if d.now.glows { "1" } else { "0" }) { x => .Particles(.Change(.Number("glows", if x == "1" { 1.0 } else { 0.0 }))) }
+    word_row(mut v, "glows", "Where they overlap", ["0", "1"], ["cover each other", "get brighter"], if d.now.glows { "1" } else { "0" }) { x => .Particles(.Change(.Number("glows", if x == "1" { 1.0 } else { 0.0 }))) }
     for k in 0..e.airing.typed.len() { particle_color(e, mut v, k) }
     if e.airing.typed != e.airing.shown { ui.kit.button(mut v, "apply", "Apply  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Particles(.Apply)) }
     ui.kit.divider_h(mut v, "h3", .Dark)

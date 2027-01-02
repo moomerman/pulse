@@ -1547,6 +1547,8 @@ Everything that a game has is in one list, which stays the same whatever is open
 - Below the scene that the game shows is all that is in it, the highest at the top, also while the game runs. A click on a thing stops the game to [arrange](#arranging-a-scene) it, and a click on the scene itself has the settings of the whole. In the same way the screen in front has its texts and buttons below it.
 - The row that is red is what the panel on the right is about.
 - The plus makes another one. A new scene is empty, and its panel has the lines with which the game shows it.
+- A file opens in a tab with thin letters, which the next one takes over, so looking around leaves no tabs behind. A second click on it keeps the tab, and so does any change.
+- **The name at the top of the panel on the right can be changed.** Enter takes it, and everything that names the file is changed with it: the scenes, screens and tables, and the code. Beside it is what sort of thing it is: an "Asset" is shared by all that use it, and what is "In this scene" is there once.
 - A click on a heading closes that part. Of a long one only the first eight are there at first, and the last row has the others.
 
 ### Reading the code
@@ -1709,9 +1711,9 @@ editor/editor examples/tidelight --offscreen --do "open splash.particles; partic
 
 ### Tables in the editor
 
-The [tables](#tables) of a project are in the list on the left, and the plus there makes one. In the middle it is shown with a heading for each field and a row for each thing. If not all columns fit, the names stay where they are, and the arrows above, the left and right keys or two fingers go through the others. Beside the table is all that the chosen row has: a slider and a number, a choice, a colour, one of the sprites from a list with their pictures, or how many of each row of another table. An empty number is left to the game. The buttons above add a row, copy it and take it away, and Up and Down move it. A row that another table names can be neither renamed nor taken away before that lets go of it, and nothing is taken that the game would refuse.
+The [tables](#tables) of a project are in the list on the left, and the plus there makes one. In the middle it is shown with a heading for each field and a row for each thing. If not all columns fit, the names stay where they are, and the arrows above, the left and right keys or two fingers go through the others. **A click on a cell changes it where it stands**: one writes a name, a number, a text or a colour, a switch turns, and a sprite, a sound or a choice opens a list. Beside the table is all that the chosen row has: a slider and a number, a choice, a colour, one of the sprites from a list with their pictures, or how many of each row of another table. An empty number is left to the game. The buttons above add a row, copy it and take it away, and Up and Down move it. A row that another table names can be neither renamed nor taken away before that lets go of it, and nothing is taken that the game would refuse.
 
-"What rows have" are the fields, for all rows. The plus there adds one, and the cross takes it out of every row. The game needs it in its struct before it can do anything with it: "In the game" has the lines for that. A running game goes on with the changed numbers as soon as you let go of a slider, but what it keeps in its own state stays as it was.
+"Columns" are the fields, for all rows. The plus there adds one, with its type from a list, and the cross takes it out of every row. The game needs it in its struct before it can do anything with it: "In the game" has the lines for that. A running game goes on with the changed numbers as soon as you let go of a slider, but what it keeps in its own state stays as it was.
 
 ```sh
 editor/editor examples/mossback --offscreen --do "open plans.table; table row 2; table set warms 6; table amount cost stone 3; wait 40; print"
@@ -1726,7 +1728,7 @@ Click any other scene in the list to arrange that one, such as the tenth level w
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
 - Below the game are three tabs, always the same. **Place** has the project's sprites and sounds, and a click puts one in the middle of what you see. **Paint** has the tiles of the ground, and "Done" or Esc ends it. **Shaders** says what it is for, such as "Shaders on frog": the chosen sprite, the tile on the brush, or the whole picture if nothing is chosen.
-- The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
+- The panel on the right has the settings of the chosen thing: its name, where it starts, scale, turn, animation, tint, tags. If the game has moved it since, "Now at" says where it is, and "Start it here" makes that its beginning. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
 - The list on the left has all things below the name of the scene, the highest at the top.
 
 **A sound has a mark**, a small loudspeaker, since there is nothing else to see of it. Around the chosen one are two circles: inside the small one it is as loud as it gets, and outside the large one it is silent. Drag the mark, or a circle. "Listen" in the panel plays it as it is heard where the pointer is, while the game stands still.
