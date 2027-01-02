@@ -59,15 +59,10 @@ priv fn particle_side(e: Editor, d: ParticleDoc, mut v: ui.View<Msg>) {
     ui.kit.divider_h(mut v, "h2", .Dark)
     head(mut v, "looks", "How they look")
     let folder = folder_of(d.name)
-    let values: Vec<str> = [""]
-    let shown: Vec<str> = ["squares"]
+    let sprites = [k for k in 0..e.items.len() if e.items[k].shape is .Some(_) && folder_of(e.items[k].name) == folder]
     let plays: Vec<str> = []
-    for item in e.items { if item.shape is .Some(_) && folder_of(item.name) == folder {
-        values.push(base_name(item.name))
-        shown.push(without_ending(base_name(item.name)))
-        if base_name(item.name) == d.now.sprite { plays = item.plays.clone() }
-    } }
-    word_row(mut v, "sprite", "Sprite", values, shown, d.now.sprite) { x => .Particles(.Change(.Sprite(x.clone()))) }
+    for k in sprites { if base_name(e.items[k].name) == d.now.sprite { plays = e.items[k].plays.clone() } }
+    sprite_menu(e, mut v, "Sprite", "squares", d.now.sprite, d.name, sprites) { x => .Particles(.Change(.Sprite(x.clone()))) }
     if plays.len() > 1 { word_row(mut v, "play", "Plays", plays, plays, if d.now.play == "" { plays[0] } else { d.now.play }) { x => .Particles(.Change(.Play(x.clone()))) } }
     if d.now.sprite != "" { ui.kit.button(mut v, "edit", "Edit pixels", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Particles(.Edit)) }
     particle_sliders(d, mut v, "size", 3)

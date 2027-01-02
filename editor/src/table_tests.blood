@@ -107,3 +107,29 @@ test "a script changes tables" {
     assert parse_script("table new foes; table field damage number 20; table row 1; table set damage 4; table amount cost wood 2; table set damage; table undo")?.len() == 8
     assert (try parse_script("table burn")) is .Err(_) && (try parse_script("table set a {")) is .Err(_)
 }
+
+test "cells say what a row has, and columns that do not fit can be reached" {
+    let d = TableDoc.open("a/plans.table", PLANS)?
+    assert [d.now.rows[0].cell(f) for f in d.fields] == ["2 wood", "stew", ""]
+    let widths = [50.0f32, 60.0, 70.0, 80.0]
+    assert most_first(widths, 260.0) == 0 && most_first(widths, 259.0) == 1 && most_first(widths, 155.0) == 2 && most_first(widths, 10.0) == 3
+    assert most_first([], 10.0) == 0 && whole_columns(widths, 0, 130.0) == 2 && whole_columns(widths, 2, 150.0) == 2
+}
+
+test "the arrow keys go through the columns of a wide table, and stop at the last" {
+    let fields = std.text.join(["{ \"name\": \"a long heading $i\", \"kind\": \"text\" }" for i in 0..20u64], ", ")
+    let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+    e.tabling.docs.push(TableDoc.open("wide.table", "{ \"fields\": [$fields], \"rows\": [{ \"name\": \"bat\" }, { \"name\": \"owl\" }] }")?)
+    e.go_to_table(0)
+    let scene = ui.Scene.open<Msg>(256, 1304.0, 608.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    for (key, want) in [(ui.KeyIn.Left, 0u64), (.Right, 1), (.Right, 2), (.Left, 1)] {
+        scene.input_with(mut e, .Key { key, mods: ui.Mods {} }, draw, on)
+        assert e.tabling.first == want
+    }
+    for _i in 0..30 { scene.input_with(mut e, .Key { key: .Right, mods: ui.Mods {} }, draw, on) }
+    assert e.tabling.first > 10 && e.tabling.first < 20
+    scene.input_with(mut e, .Activate { id: table_id().index(1) }, draw, on)
+    assert e.table() is .Some(d) && d.row == 1
+}

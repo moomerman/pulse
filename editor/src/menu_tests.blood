@@ -1,0 +1,37 @@
+namespace editor
+
+test "a list is below its button, or above it where there is more room" {
+    let window = ui.Size { w: 1000.0, h: 600.0 }
+    let low = menu_place(ui.Rect { x: 700.0, y: 100.0, w: 200.0, h: 30.0 }, 40, window)
+    assert low.y == 134.0 && low.h < 300.0 && low.x == 700.0 && low.w == 200.0
+    let high = menu_place(ui.Rect { x: 700.0, y: 550.0, w: 200.0, h: 30.0 }, 3, window)
+    assert high.y + high.h == 546.0 && high.h == 98.0
+    for y in [0.0f32, 40.0, 80.0] {
+        let r = menu_place(ui.Rect { x: 0.0, y, w: 200.0, h: 30.0 }, 40, ui.Size { w: 200.0, h: 120.0 })
+        assert r.y >= 0.0 && r.y + r.h <= 120.0
+    }
+    assert menu_scroll(0, 293.0, 900.0) == 0.0 && menu_scroll(39, 293.0, 900.0) == 900.0
+}
+
+test "a sprite is chosen from the list, and a click beside it closes the list" {
+    let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+    for name in ["bat", "owl"] { e.items.push(Item { name: "$name.sprite", stamp: "", shape: .Some(Shape { name: "$name.sprite", width: 8.0, height: 8.0, hold: pulse.Vec2 { x: 4.0, y: 4.0 } }) }) }
+    e.tabling.docs.push(TableDoc.open("foes.table", r#"{ "fields": [{ "name": "looks", "kind": "sprite" }], "rows": [{ "name": "a", "looks": "bat.sprite" }] }"#)?)
+    e.go_to_table(0)
+    let scene = ui.Scene.open<Msg>(256, 1304.0, 608.0)
+    let shell = ui.FakeShell {}
+    let button = ui.key("root").child("body").child("table settings").index(0).child("sprite").child("button")
+    for (click, want) in [(menu_id().index(2), "owl.sprite"), (ui.key("root").child("menu").child("over").child("away"), "owl.sprite"), (menu_id().index(0), "")] {
+        scene.invalidate()
+        let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+        scene.input_with(mut e, .Activate { id: button }, draw, on)
+        let .Some(m) = e.menu.take() else { assert false }
+        let words = [r.word.clone() for r in m.rows]
+        assert words == ["none", "bat", "owl"]
+        e.menu = .Some(Menu { at: scene.rect_of(button), ..m })
+        scene.invalidate()
+        let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+        scene.input_with(mut e, .Activate { id: click }, draw, on)
+        assert e.menu is .None && e.table() is .Some(d) && d.now.rows[0].text("looks") == want
+    }
+}

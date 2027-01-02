@@ -88,7 +88,29 @@ fn Desk.heard(mut d: Desk, mut e: Editor, events: [ui.engine.HostEvent]) -> bool
     }
     // From the start, without a click.
     if d.turns == 2 { d.scene.input_with(mut e, .Focus { id: game_id() }, draw, on) }
-    d.act(mut e)
+    let goes_on = d.act(mut e)
+    d.place_menu(mut e)
+    goes_on
+}
+
+/// An open list has to know where its button is.
+priv fn Desk.place_menu(mut d: Desk, mut e: Editor) {
+    let .Some(had) = e.menu.take() else { return }
+    let m = move had
+    let at = d.scene.rect_of(m.button)
+    // What it belonged to is gone.
+    if at is .None {
+        d.scene.invalidate()
+        return
+    }
+    if at != m.at { d.scene.invalidate() }
+    m.at = at
+    if !m.shown { if d.scene.scroll_range_of(menu_id()) is .Some(range) { if d.scene.rect_of(menu_id()) is .Some(r) {
+        m.shown = true
+        let to = if m.chosen is .Some(k) { menu_scroll(k, r.h, range.most) } else { 0.0 }
+        if to > 0.0 && d.scene.eph.scroll_by(menu_id(), to - d.scene.scroll_of(menu_id()), range.most, d.scene.now_ns) { d.scene.invalidate() }
+    } } }
+    e.menu = .Some(move m)
 }
 
 /// One event of the window. False if the window is to close.
@@ -189,6 +211,7 @@ priv fn Desk.act(mut d: Desk, mut e: Editor) -> bool needs { std.sys.Stdio, ui.W
             d.window.set_logical_size(w, h)
             d.route(mut e, host_event(ui.engine.EV_RESIZE, w.to_i32() * 16, h.to_i32() * 16))
         }
+        .ClickWindow(x, y) => for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { d.route(mut e, point_event(kind, x, y)) }
         .Screenshot(path) => { d.shot = .Some(path) }
         .Scene(what) => e.do_in_scene(what.clone())
         .Screen(what) => e.do_on_screen(what.clone())

@@ -133,14 +133,9 @@ priv fn picture_part(e: Editor, d: LookDoc, of: pulse.LookPicture.Of, k: u64, mu
     ui.kit.divider_h(mut v, "h", .Dark)
     head(mut v, "title", if of == .Knob { "A picture for the knob" } else { "A picture instead" })
     let folder = folder_of(d.name)
-    let values: Vec<str> = [""]
-    let shown: Vec<str> = ["none"]
-    for item in e.items { if item.shape is .Some(_) && folder_of(item.name) == folder {
-        values.push(base_name(item.name))
-        shown.push(without_ending(base_name(item.name)))
-    } }
+    let sprites = [k for k in 0..e.items.len() if e.items[k].shape is .Some(_) && folder_of(e.items[k].name) == folder]
     let now = if d.picture(of) is .Some(p) { p.sprite.clone() } else { "" }
-    word_row(mut v, "sprite", "Sprite", values, shown, now) { x => .Look(.Change(.Picture(of, x.clone()))) }
+    sprite_menu(e, mut v, "Sprite", "none", now, d.name, sprites) { x => .Look(.Change(.Picture(of, x.clone()))) }
     if now == "" {
         ui.kit.button(mut v, "draw", "Draw one, from how it looks now", ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, .Look(.Draw(of)))
         return

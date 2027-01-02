@@ -110,6 +110,8 @@ A new key of `Look` needs a place in `Look.named` for all four of Pulse's looks,
 
 A new field of `ParticlesFile` needs a default and a place in `check`, and in the editor in `PARTICLE_KEYS` and, if it is a number, in `PARTICLE_KNOBS`, `particle_value` and `set_particle_value`: a test has every one once. The editor's picture goes on with what flies about when the file changes, through `Particles.take_file`. Chance in `particles.blood` has a fixed seed, so a game's pictures are the same in every run.
 
+A list that opens over the window, such as the sprites with their pictures, is `menu_button` or `sprite_menu` in `menu.blood`. There is one at a time, and any other message closes it. `Desk.place_menu` tells it where its button is, since `draw` cannot know that.
+
 In the editor a table is `table_doc.blood`, `table_studio.blood`, `table_view.blood` and `table_workshop.blood`. It keeps each value as the JSON that the file has, so that what nobody touched is written as it was. A new `TableField.Kind` needs a place in `TABLE_KINDS` and `TABLE_KIND_WORDS`, and a control in `table_value`. Changes go through `TableDoc.change` alone, which asks `TableFile.check` what the game would say.
 
 `.table` files are read by `table.blood`, and `Assets.table` decodes their rows into the game's own struct. Sprites, sounds and other tables that they name are found by `want_named` in `assets.blood`. A new kind of field is a variant of `TableField.Kind`, with what `TableFile.check` asks of its values.
