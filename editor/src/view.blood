@@ -16,6 +16,8 @@ enum Msg {
     Ask(Ask), Input(ui.InputEvent), Dismiss, Share(ShareDo)
     /// `.None` is the game's.
     Tab(Option<u64>), Close(u64)
+    /// The other size for the game beside a file.
+    Widen
     /// One of the list, by its name.
     Open(str)
     Plus, NewName(str), NewSide(u32), Create
@@ -85,6 +87,8 @@ struct Editor {
     choosing_sound: bool = false
     creating_sound: bool = false
     import_front: bool = false
+    /// The game beside what is in front is the larger of its two sizes.
+    is_wide: bool = false
     arranging: Arranging = Arranging {}
     /// The project's shaders and then Pulse's own, and one that the loop is to make.
     shaders: Vec<ShaderItem> = []
@@ -126,6 +130,11 @@ priv const STATUS: f32 = 24.0
 /// The list on the left.
 priv const LIST: f32 = 200.0
 const SIDE: f32 = 320.0
+/// What is beside a file with the game large in it, and what it leaves for the file.
+priv const WIDE: f32 = 600.0
+priv const LEAST_MIDDLE: f32 = 460.0
+/// Below the game beside a file, with what one can do with it.
+const BESIDE_BAR: f32 = 34.0
 const PAD: f32 = 12.0
 priv const GAME: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
 /// Lines of the log in the window.
@@ -144,19 +153,35 @@ struct Shares {
     problems: f32
     /// Of the graph under the game, 0 without one.
     strip: f32 = 0.0
+    /// The game beside a file that is in front, at the top of the panel. Nothing without one, or without room.
+    small: ui.Size = ui.Size { w: 0.0, h: 0.0 }
 }
 
 /// The game keeps its shape, and is never smaller than a point: its node has to stay, or the keyboard would be lost.
-/// `has_strip` if there is to be a graph under it, where there is room for both.
-fn share(window: ui.Size, game: ui.Size, has_problems: bool, has_strip: bool = false) -> Shares {
-    let side = if window.w >= 2.0 * SIDE { SIDE } else { 0.0 }
+/// `has_strip` if there is to be a graph under it, where there is room for both. `beside` if a file has the middle, and the game is small.
+fn share(window: ui.Size, game: ui.Size, has_problems: bool, has_strip: bool = false, beside: Option<Beside> = .None) -> Shares {
     let list = if window.w >= 2.0 * SIDE + LIST { LIST } else { 0.0 }
+    let wide = if beside == .Some(.Large) { std.f32.clamp(window.w - list - LEAST_MIDDLE, SIDE, WIDE) } else { SIDE }
+    let side = if window.w >= 2.0 * SIDE { wide } else { 0.0 }
     let below = std.f32.max(window.h - TOOLBAR - TABS - STATUS, 0.0)
     let problems = if has_problems { std.f32.min(std.f32.max(below * 0.45, 180.0), below) } else { 0.0 }
     let strip = if has_strip && below - problems >= 2.0 * GRAPH_PART { GRAPH_PART } else { 0.0 }
     let middle = ui.Size { w: std.f32.max(window.w - side - list, 0.0), h: below - problems - strip }
     let scale = std.f32.max(std.f32.min((middle.w - 2.0 * PAD) / game.w, (middle.h - 2.0 * PAD) / game.h), 0.0)
-    Shares { side, list, middle, problems, strip, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
+    // The settings below it keep about half of the height.
+    let most = std.f32.max((below - problems) * (if beside == .Some(.Large) { 0.6 } else { 0.45 }) - BESIDE_BAR, 0.0)
+    let k = if beside is .Some(_) { std.f32.min(side / game.w, most / game.h) } else { 0.0 }
+    Shares { side, list, middle, problems, strip, small: ui.Size { w: game.w * k, h: game.h * k }, game: ui.Size { w: std.f32.max(game.w * scale, 1.0), h: std.f32.max(game.h * scale, 1.0) } }
+}
+
+/// How large the game is beside a file.
+@derive(Copy, Eq, Show)
+enum Beside { Small, Large }
+
+/// For a window of this size.
+fn Editor.shares(e: Editor, window: ui.Size, is_wide: bool) -> Shares {
+    let beside: Option<Beside> = if e.shows_game() { .None } else if is_wide { .Some(.Large) } else { .Some(.Small) }
+    share(ui.Size { w: window.w, h: window.h - e.top - e.ask_height() }, ui.Size { w: e.pad.width, h: e.pad.height }, !e.problems().is_empty(), e.shows_game(), beside)
 }
 
 /// What the system's title bar covers of the editor, at the top.
@@ -168,6 +193,9 @@ fn window_size(game: ui.Size, top: f32) -> ui.Size {
 }
 
 fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("stage").child("game") }
+/// The same picture beside a file, and what is around it.
+fn beside_id() -> ui.Id { ui.key("root").child("body").child("beside") }
+fn small_game_id() -> ui.Id { beside_id().child("stage").child("game") }
 fn graph_id() -> ui.Id { ui.key("root").child("body").child("view").child("strip").child("graph") }
 fn log_id() -> ui.Id { ui.key("root").child("body").child("side").child("log") }
 
@@ -333,6 +361,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             e.go_to_tab(tab)
             if e.shows_game() { cmds.focus(game_id()) }
         }
+        .Widen => { e.is_wide = !e.is_wide }
         .Close(tab) => {
             e.close_tab(tab)
             if e.shows_game() { cmds.focus(game_id()) }
@@ -425,7 +454,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let problems = e.problems()
     let window = v.vp()
-    let shares = share(ui.Size { w: window.w, h: window.h - e.top - e.ask_height() }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty(), e.shows_game())
+    let shares = e.shares(ui.Size { w: window.w, h: window.h }, e.is_wide)
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
         menu_view(e, mut v)
         v.key(.F { n: 5 }, ui.Mods {}, .Ask(.Reload))
@@ -459,9 +488,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
                             studied_game(e, shares.game, mut v)
                             return
                         }
-                        let faint = v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })
-                        v.image_styled("game", shares.game, e.image, faint)
-                        v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+                        played_game(e, shares.game, mut v)
                     }
                     if shares.strip > 0.0 { if e.is_arranging() { placing_strip(e, shares.middle.w, mut v) } else { speed_strip(e, shares.middle.w, mut v) } }
                 }
@@ -476,6 +503,34 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         if e.asking.open { ask_strip(e, mut v) }
         if shares.problems > 0.0 { trouble(problems, shares.problems, mut v) }
         status_line(e, mut v)
+    }
+}
+
+/// The game's picture, which hears the pointer, and the keys after a click.
+priv fn played_game(e: Editor, size: ui.Size, mut v: ui.View<Msg>) {
+    v.image_styled("game", size, e.image, v.style(ui.Style { opacity: if e.facts.is_live() { 1.0 } else { 0.4 } }))
+    v.on_input { move event => if is_for_editor(event) { .Pass } else { .Send(.Input(event)) } }
+}
+
+/// Beside a file in front: the game, which goes on, and below it `settings`, if there is room for them.
+fn beside_file(e: Editor, shares: Shares, mut v: ui.View<Msg>, settings: |mut ui.View<Msg>| -> ()) {
+    if shares.side == 0.0 { return }
+    let t = ui.Theme.dark()
+    ui.kit.divider_v(mut v, "edge beside", .Dark)
+    v.col("beside", ui.Box { w: fixed_pt(shares.side), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        if shares.small.w >= 1.0 && e.facts.picture is .Some(_) {
+            v.row("stage", ui.Box { h: fixed_pt(shares.small.h), justify: .Center, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v => played_game(e, shares.small, mut v) }
+            v.row("under", ui.Box { h: fixed_pt(BESIDE_BAR), gap: 6.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+                let says = if e.facts.past is .Some(_) { "An earlier frame" } else if e.facts.status is .Paused { "Paused" } else if e.pad.picture { "You are playing" } else { "Click it to play" }
+                v.text_box("says", says, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) }))
+                let window = v.vp()
+                // A narrow window has no room for more.
+                if e.shares(ui.Size { w: window.w, h: window.h }, !e.is_wide).small != shares.small { ui.kit.button(mut v, "widen", if e.is_wide { "Smaller" } else { "Larger" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Widen) }
+                ui.kit.button(mut v, "back", "Back to the middle", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Tab(.None))
+            }
+            ui.kit.divider_h(mut v, "line", .Dark)
+        }
+        settings(mut v)
     }
 }
 

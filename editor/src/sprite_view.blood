@@ -62,10 +62,7 @@ fn sprite_view(e: Editor, d: Doc, shares: Shares, mut v: ui.View<Msg>) {
         ui.kit.divider_h(mut v, "line", .Dark)
         if d.plain { plain_strip(d, mut v) } else { strip(e, d, shares.middle.w, mut v) }
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge2", .Dark)
-        sprite_side(e, d, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => sprite_side(e, d, mut v) }
 }
 
 /// What is said about a tool or a switch, by its name.
@@ -301,12 +298,7 @@ priv fn small_text_button(mut v: ui.View<Msg>, key: str, text: str, what: Do) { 
 
 priv fn sprite_side(e: Editor, d: Doc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    v.scroll("panel", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
-        let inside = SIDE - 24.0
-        if e.facts.picture is .Some(_) {
-            let w = std.f32.min(inside, 160.0 * e.pad.width / e.pad.height)
-            v.row("live", ui.Box { justify: .Center }) { mut v => v.image_styled("game", ui.Size { w, h: w * e.pad.height / e.pad.width }, e.image, v.style(ui.Style { radius: 4.0, opacity: if e.facts.is_live() { 1.0 } else { 0.4 } })) }
-        }
+    v.scroll("panel", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
         v.row("ink", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             label(mut v, "Colour")
             swatch(mut v, 0, e.studio.ink, 28.0, true)

@@ -48,10 +48,7 @@ fn map_view(e: Editor, shares: Shares, mut v: ui.View<Msg>) {
             _ => .Pass
         }
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge8", .Dark)
-        map_side(e, m, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => map_side(e, m, mut v) }
 }
 
 priv fn map_words(mut v: ui.View<Msg>, key: str, text: str, tone: Tone) {
@@ -60,7 +57,7 @@ priv fn map_words(mut v: ui.View<Msg>, key: str, text: str, tone: Tone) {
 
 priv fn map_side(e: Editor, m: ScreenMap, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+    v.scroll("settings", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
         if e.mapping.trouble != "" { map_words(mut v, "trouble", e.mapping.trouble, .Bad) }
         let .Some(n) = m.find(e.mapping.chosen) else {
             head(mut v, "title", "Map of screens")

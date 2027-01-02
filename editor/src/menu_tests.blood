@@ -20,7 +20,7 @@ test "a sprite is chosen from the list, and a click beside it closes the list" {
     e.go_to_table(0)
     let scene = ui.Scene.open<Msg>(256, 1304.0, 608.0)
     let shell = ui.FakeShell {}
-    let button = ui.key("root").child("body").child("table settings").index(0).child("sprite").child("button")
+    let button = beside_id().child("table settings").index(0).child("sprite").child("button")
     for (click, want) in [(menu_id().index(2), "owl.sprite"), (ui.key("root").child("menu").child("over").child("away"), "owl.sprite"), (menu_id().index(0), "")] {
         scene.invalidate()
         let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)

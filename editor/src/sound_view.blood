@@ -17,7 +17,7 @@ fn sound_id() -> ui.Id { ui.key("root").child("body").child("sound") }
 fn wave_id() -> ui.Id { sound_id().child("wave").child("picture") }
 /// Another one for each sound, or the switches of one would slide to where those of the next are.
 priv fn side_key(d: SoundDoc) -> str { "hearing ${d.name}" }
-fn side_panel_id(d: SoundDoc) -> ui.Id { ui.key("root").child("body").child(side_key(d)).child("panel") }
+fn side_panel_id(d: SoundDoc) -> ui.Id { beside_id().child(side_key(d)).child("panel") }
 fn like_id(d: SoundDoc, k: u64) -> ui.Id { side_panel_id(d).child("likes").index(k / 2).index(k % 2) }
 
 /// Without room for three cards side by side they are below each other.
@@ -53,10 +53,7 @@ fn sound_view(e: Editor, d: SoundDoc, shares: Shares, mut v: ui.View<Msg>) {
     v.scroll("sound", ui.Box { h: .Fill, gap: BETWEEN, style: v.style(ui.Style { pad: ui.Insets.all(EDGE) }) }) { mut v =>
         if d.is_effect() { maker(e, d, shares.middle, mut v) } else { recording(e, d, shares.middle, mut v) }
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge4", .Dark)
-        sound_side(e, d, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => sound_side(e, d, mut v) }
 }
 
 /// A button with a picture, the main one in the accent colour.
@@ -263,7 +260,7 @@ priv fn knob(d: SoundDoc, mut v: ui.View<Msg>, k: Knob, width: f32) {
 priv fn sound_side(e: Editor, d: SoundDoc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let inside = SIDE - 24.0
-    v.col(side_key(d), ui.Box { w: fixed_pt(SIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+    v.col(side_key(d), ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
         v.scroll("panel", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
             words(mut v, "title", without_ending(base_name(d.name)), 14.0, ui.FACE_SEMIBOLD, t.text)
             if d.is_effect() { likes(e, d, mut v) } else { v.text_box("about", d.about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) })) }

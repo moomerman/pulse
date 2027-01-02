@@ -118,7 +118,7 @@ test "a colour that is typed counts when it is one" {
 test "a letter in a field is no shortcut" {
     let e = with_sprites()
     let scene = drawn_at(e, 1344.0, 754.0)
-    let name = ui.key("root").child("body").child("panel").child("name").child("text")
+    let name = beside_id().child("panel").child("name").child("text")
     assert scene.rect_of(name) is .Some(_)
     scene.input_with(mut e, .Focus { id: name }, draw, on)
     scene.input_with(mut e, .Commit { text: "e", composed: false }, draw, on)

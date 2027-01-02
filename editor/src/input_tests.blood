@@ -167,3 +167,24 @@ test "a click on the graph, a drag there and the arrow keys pick frames, and the
         assert r.e.speed.picked == .Some(50)
     }
 }
+
+test "the small game beside a file is played on too, and the keys are the file's again after a click there" {
+    provide { ui.WindowHost } {
+        let r = rig()
+        r.e = with_table()?
+        r.scene.invalidate()
+        let _ = r.scene.step_with(r.e, mut r.window, ui.OutlineText {}, draw)
+        let _ = r.hear([key_event(.Down, true)])
+        assert r.e.tabling.docs[0].row == 1 && r.e.pad.events.is_empty()
+        let .Some(at) = r.scene.rect_of(small_game_id()) else { assert false }
+        let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+        let heard = r.hear([point_event(ui.engine.EV_MOVE, x, y), point_event(ui.engine.EV_DOWN, x, y), point_event(ui.engine.EV_UP, x, y)])
+        assert heard.contains(.MouseMove { to: pulse.Vec2 { x: 480.0, y: 270.0 } }) && heard.contains(.FocusGained)
+        assert r.hear([key_event(.Up, true), key_event(.Up, false)]) == [.Key { key: .Up, down: true }, .Key { key: .Up, down: false }]
+        assert r.e.tabling.docs[0].row == 1
+        let .Some(row) = r.scene.rect_of(table_id()) else { assert false }
+        assert r.hear([point_event(ui.engine.EV_MOVE, row.x + 9.0, row.y + 9.0), point_event(ui.engine.EV_DOWN, row.x + 9.0, row.y + 9.0), point_event(ui.engine.EV_UP, row.x + 9.0, row.y + 9.0)]).contains(.FocusLost)
+        let _ = r.hear([key_event(.Down, true)])
+        assert r.e.tabling.docs[0].row == 1 && !r.e.pad.picture
+    }
+}

@@ -59,10 +59,7 @@ fn import_view(e: Editor, i: Import, shares: Shares, mut v: ui.View<Msg>) {
             }
         }
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge3", .Dark)
-        import_side_panel(i, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => import_side_panel(i, mut v) }
 }
 
 priv fn square(mut v: ui.View<Msg>, side: f32) -> ui.Box {
@@ -112,7 +109,7 @@ priv fn stepper(mut v: ui.View<Msg>, key: str, name: str, n: u32, step: |i32| ->
 priv fn import_side_panel(i: Import, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let inside = SIDE - 24.0
-    v.col("importing", ui.Box { w: fixed_pt(SIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+    v.col("importing", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
         v.scroll("panel", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
             words(mut v, "title", "Sprite from a picture", 14.0, ui.FACE_SEMIBOLD, t.text)
             v.row("name", ui.Box { gap: 6.0, align: .Center }) { mut v =>

@@ -24,10 +24,7 @@ fn look_view(e: Editor, d: LookDoc, shares: Shares, mut v: ui.View<Msg>) {
             sample_picture(e, d, screen_room(ui.Size { w: shares.middle.w, h: shares.middle.h + shares.strip }, SAMPLE_W, SAMPLE_H), mut v)
         }
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge7", .Dark)
-        look_side(e, d, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => look_side(e, d, mut v) }
 }
 
 priv fn sample_picture(e: Editor, d: LookDoc, size: ui.Size, mut v: ui.View<Msg>) {
@@ -55,7 +52,7 @@ priv fn look_side(e: Editor, d: LookDoc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let whole = d.now.whole() catch { _ => pulse.Look {} }
     let base = if d.now.like == "" { pulse.LOOKS[0].clone() } else { d.now.like.clone() }
-    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+    v.scroll("settings", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
         head(mut v, "title", base_name(d.name))
         word_row(mut v, "like", "Like", pulse.LOOKS, pulse.LOOKS, base) { x => .Look(.Change(.Set("like", x.clone()))) }
         v.text_box("rest", "What is empty below is as in $base.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) }))
