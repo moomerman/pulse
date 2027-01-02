@@ -118,28 +118,3 @@ priv fn veil_list(e: Editor, mut v: ui.View<Msg>) {
 
 fn capital(name: str) -> str { if name == "" { "" } else { "${name[0..1].upper()}${name[1..name.len()]}" } }
 
-/// The project's, in the list of what it is made of.
-fn shader_list(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    if !(std.slice.any(e.shaders) { s => s.is_own() }) { return }
-    v.col("shaders", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => words(mut v, "title", "Shaders", 13.0, ui.FACE_SEMIBOLD, t.text) }
-        for i in 0..e.shaders.len() {
-            let s = e.shaders[i]
-            if !s.is_own() { continue }
-            let lit = e.is_arranging() && e.worn() is .Some(w) && w.name == s.name
-            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
-            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Spark, 0.7) }
-                v.text_box("name", without_ending(base_name(s.name)), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if s.trouble == "" { t.text } else { tone_color(.Bad) }) }))
-                let n = e.wearers(s.name).len()
-                words(mut v, "note", if s.trouble != "" { "broken" } else if n == 0 { "" } else if n == 1 { "1 thing" } else { "$n things" }, 11.0, ui.FACE_REGULAR, t.subtle)
-            }
-            // Only there one can see who has it.
-            if e.is_arranging() {
-                v.on_click(.Scene(.Wearer(s.name.clone())))
-                v.describe_click_label("Find ${s.name}")
-            }
-        }
-    }
-}

@@ -2,7 +2,6 @@
 namespace editor
 
 fn particles_id() -> ui.Id { ui.key("root").child("body").child("air").child("stage").child("picture") }
-fn new_particles_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("particles").child("new").child("name") }
 
 fn particle_keys(mut v: ui.View<Msg>) {
     let mods = ui.Mods { cmd: true }
@@ -109,34 +108,3 @@ priv fn particle_color(e: Editor, mut v: ui.View<Msg>, k: u64) {
     }
 }
 
-/// In the list on the left.
-fn particle_list(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("particles", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            words(mut v, "title", "Particles", 13.0, ui.FACE_SEMIBOLD, t.text)
-            v.space()
-            small_button(e, mut v, "plus", if e.airing.naming is .Some(_) { .Close } else { .Plus }, "New particles", .Particles(.Plus))
-        }
-        if e.airing.naming is .Some(name) {
-            v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
-                v.field("name", "Name, such as splash", name, field_spec(mut v, .Fill)) { move s => .Particles(.Name(move s)) }
-                v.on_key(.Enter, ui.Mods {}, .Particles(.Create))
-                v.on_key(.Escape, ui.Mods {}, .Particles(.Plus))
-                ui.kit.button(mut v, "create", "Create", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Particles(.Create))
-                if e.airing.refused != "" { small_text(mut v, "why", e.airing.refused, true) }
-            }
-        }
-        if e.airing.files.is_empty() { v.text_box("none", "Sparks, smoke, petals: the plus makes some.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
-        for i in 0..e.airing.files.len() {
-            let file = e.airing.files[i]
-            let lit = e.particles() is .Some(d) && d.name == file
-            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(lit, mut v) }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Spark, 0.7) }
-                v.text_box("name", listed_name(file), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
-            }
-            v.on_click(.Open(file.clone()))
-            v.describe_click_label("Open $file")
-        }
-    }
-}

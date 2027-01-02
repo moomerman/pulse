@@ -318,34 +318,8 @@ priv fn likes(e: Editor, d: SoundDoc, mut v: ui.View<Msg>) {
 
 // In the list on the left.
 
-fn new_sound_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("sounds").child("new").child("name") }
 
-fn sound_list(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("sounds", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            words(mut v, "title", "Sounds", 13.0, ui.FACE_SEMIBOLD, t.text)
-            v.space()
-            small_button(e, mut v, "plus", if e.new_sound is .Some(_) { .Close } else { .Plus }, "New sound or song", .PlusSound)
-        }
-        if e.new_sound is .Some(n) { new_sound_form(n, mut v) }
-        if e.sound_items.is_empty() { v.text_box("none", "This project has no sounds yet. The plus makes one.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
-        for i in 0..e.sound_items.len() {
-            let item = e.sound_items[i]
-            let lit = e.sound() is .Some(d) && d.name == item.name || e.song() is .Some(s) && s.name == item.name
-            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
-            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", if is_song(item.name) { .Notes } else if item.made { .Wave } else { .Speaker }, 0.7) }
-                v.text_box("name", listed_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
-                words(mut v, "note", if item.problem == "" { item.note } else { "broken" }, 11.0, ui.FACE_REGULAR, t.subtle)
-            }
-            v.on_click(.Open(item.name.clone()))
-            v.describe_click_label("Open ${item.name}")
-        }
-    }
-}
-
-priv fn new_sound_form(n: NewSound, mut v: ui.View<Msg>) {
+fn new_sound_form(n: NewSound, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let back = v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
     v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: back }) { mut v =>

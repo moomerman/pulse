@@ -101,6 +101,14 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
             let _ = w.add_scene(mut e, name, true)
             continue
         }
+        if is_code(name) {
+            try {
+                e.reading.docs.push(open_code(w.folder, name)?)
+                e.refused = ""
+                e.go_to_code(e.reading.docs.len() - 1)
+            } catch { NoDoc { why } => { e.refused = "$name: $why" } }
+            continue
+        }
         try { if is_look(name) { w.show_look_doc(mut e, open_look(w.library, name)?) } else if is_particles(name) { w.show_particle_doc(mut e, open_particles(w.library, name)?) } else if is_table(name) { w.show_table_doc(mut e, open_table(w.library, name)?) } else if is_screen(name) { w.add_screen(mut e, open_screen(w.library, name)?) } else if is_song(name) { w.add_song(mut e, open_song(w.library, name)?) } else if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
     }
     e.wanted.clear()
@@ -133,6 +141,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     if w.turn_look(mut e, looked != w.library.looked) { new = true }
     if w.turn_particles(mut e, looked != w.library.looked, std.perf.now_ns()) { new = true }
     if w.turn_tables(mut e, looked != w.library.looked, std.perf.now_ns()) { new = true }
+    if w.turn_code(mut e, looked != w.library.looked) { new = true }
     if w.turn_map(mut e, looked != w.library.looked) { new = true }
     if w.turn_share(mut e) { new = true }
     if w.turn_scenes(mut e, looked != w.library.looked) { new = true }

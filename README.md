@@ -1540,6 +1540,23 @@ editor/editor examples/garden --offscreen --do "open bee.sprite; wait 3; colour 
 
 The last one changes `bee.png`.
 
+### The list on the left
+
+Everything that a game has is in one list, which stays the same whatever is open. **"In the game"** is what a player meets: its code, the scenes and the screens. **"Made of"** is what those share: sprites, tables, particles, shaders and sounds.
+
+- Below the scene that the game shows is all that is in it, the highest at the top, also while the game runs. A click on a thing stops the game to [arrange](#arranging-a-scene) it, and a click on the scene itself has the settings of the whole. In the same way the screen in front has its texts and buttons below it.
+- The row that is red is what the panel on the right is about.
+- The plus makes another one. A new scene is empty, and its panel has the lines with which the game shows it.
+- A click on a heading closes that part. Of a long one only the first eight are there at first, and the last row has the others.
+
+### Reading the code
+
+The files of `src` are under "Code" in the list, and a click opens one. Beside it is **what each part does, in words**: the first sentence of what is written above it with `///`, or its name. A click there brings the part into sight, and a click in the code says which part that is. Those that every game has alike, such as `hot.blood`, and the tests are behind the last row.
+
+- "Uses" has the files that the part names, such as a sound or a screen. A click opens them.
+- **"Ask Claude about this part"** begins a [request](#asking-claude) with its name.
+- The editor shows the code and does not change it. Whatever Claude or another program writes is there at once.
+
 ### Sharing from the editor
 
 "Share" runs [`share_game.py`](#sharing-a-game) for the project, while the game goes on, and the panel on the right lists what is in `share/` then: a folder and a zip for the web, and on a Mac an app and its zip. "Try it in the browser" plays the web page from this machine, until the editor ends, and "Show in Finder" opens the folder. If the game does not build, the panel says why. Signing for Apple needs the command. A project from before this was there needs a new copy of `pulse` in `engine/`.
@@ -1692,7 +1709,7 @@ editor/editor examples/tidelight --offscreen --do "open splash.particles; partic
 
 ### Tables in the editor
 
-The [tables](#tables) of a project are in the list on the left, below the particles, and the plus there makes one. In the middle it is shown with a heading for each field and a row for each thing. If not all columns fit, the names stay where they are, and the arrows above, the left and right keys or two fingers go through the others. Beside the table is all that the chosen row has: a slider and a number, a choice, a colour, one of the sprites from a list with their pictures, or how many of each row of another table. An empty number is left to the game. The buttons above add a row, copy it and take it away, and Up and Down move it. A row that another table names can be neither renamed nor taken away before that lets go of it, and nothing is taken that the game would refuse.
+The [tables](#tables) of a project are in the list on the left, and the plus there makes one. In the middle it is shown with a heading for each field and a row for each thing. If not all columns fit, the names stay where they are, and the arrows above, the left and right keys or two fingers go through the others. Beside the table is all that the chosen row has: a slider and a number, a choice, a colour, one of the sprites from a list with their pictures, or how many of each row of another table. An empty number is left to the game. The buttons above add a row, copy it and take it away, and Up and Down move it. A row that another table names can be neither renamed nor taken away before that lets go of it, and nothing is taken that the game would refuse.
 
 "What rows have" are the fields, for all rows. The plus there adds one, and the cross takes it out of every row. The game needs it in its struct before it can do anything with it: "In the game" has the lines for that. A running game goes on with the changed numbers as soon as you let go of a slider, but what it keeps in its own state stays as it was.
 
@@ -1704,13 +1721,13 @@ editor/editor examples/mossback --offscreen --do "open plans.table; table row 2;
 
 If a game draws a [scene](#scenes-and-maps), Arrange (F8) stops it and lets you move what is in it. A click chooses a thing, where the game shows it now, and a drag moves it, by whole points or freely with Alt. **The file is saved while you drag, and the paused game follows.** Play goes on from there.
 
-Click any other scene under Scenes to arrange that one, such as the tenth level while the game is at the first. If the game does not show it now, the editor shows it by itself, and all of it. "Whole scene" below the picture does that with a scene that the game does show, for a game that has only a room of it on the screen, or has it in the dark; "What the player sees" goes back.
+Click any other scene in the list to arrange that one, such as the tenth level while the game is at the first. If the game does not show it now, the editor shows it by itself, and all of it. "Whole scene" below the picture does that with a scene that the game does show, for a game that has only a room of it on the screen, or has it in the dark; "What the player sees" goes back.
 
 - Dragging the ground looks at another part of the scene, also where the game's own camera would not go. The wheel goes closer or farther away, on a trackpad with ⌘; two fingers move. The percentage goes back to what the game shows.
 - The arrow keys move the chosen thing by a point, and with ⇧ by 8. ⌘D makes another, Delete removes it, ] and [ put it above or below the next, Esc lets go, and ⌘Z undoes.
 - Below the game are three tabs, always the same. **Place** has the project's sprites and sounds, and a click puts one in the middle of what you see. **Paint** has the tiles of the ground, and "Done" or Esc ends it. **Shaders** says what it is for, such as "Shaders on frog": the chosen sprite, the tile on the brush, or the whole picture if nothing is chosen.
 - The panel on the right has the settings of the chosen thing: its name, place, scale, turn, animation, tint, tags. Enter takes what is typed, and so does going on to something else. Below are the lines of Blood that go with it.
-- The list on the left has all things, the highest at the top.
+- The list on the left has all things below the name of the scene, the highest at the top.
 
 **A sound has a mark**, a small loudspeaker, since there is nothing else to see of it. Around the chosen one are two circles: inside the small one it is as loud as it gets, and outside the large one it is silent. Drag the mark, or a circle. "Listen" in the panel plays it as it is heard where the pointer is, while the game stands still.
 
@@ -1774,14 +1791,14 @@ The title, the pause and all other [screens](#screens) of a game are in the list
 
 A screen that opens on top is shown over the first one that leads to it. Texts that the game sets are as the file has them.
 
-#### Their look
+#### Their theme
 
-Below the screens in the list is their look. Without a file for it, a click makes `game.look`, like the one that the screens have so far. It opens in a tab with everything that can be on a screen, a button in each of its states among it. **Click a thing to change all of its kind.**
+"Theme", below the screens in the list, is how all of them look. Without a file for it, a click makes `game.look`, like the one that the screens have so far. It opens in a tab with everything that can be on a screen, a button in each of its states among it. **Click a thing to change all of its kind.**
 
 - "Like" is the look of Pulse's own that it begins with. A field that is empty is as in that.
 - **"Draw one, from how it looks now"** makes a sprite for the buttons, the paper or whatever is chosen, with an animation for each state, and "Edit pixels" opens it. The number for the corner says how many pixels at its edges keep their shape.
 - What is heard when a player chooses and presses is chosen from the sounds of the project.
-- One of Pulse's looks as it is needs no file. The first screen has a choice for that, "Look of all", when nothing on it is chosen.
+- One of Pulse's looks as it is needs no file. The first screen has a choice for that, "Theme", when nothing on it is chosen.
 
 #### How they lead to each other
 

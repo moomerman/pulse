@@ -1,0 +1,228 @@
+/// A file of the game's code, as somebody reads it who does not write code: which parts it has, what each of them is for, and which files it uses.
+namespace editor
+
+fn is_code(name: str) -> bool { name.ends_with(".blood") }
+
+/// Those that every game has alike, or that only try it. They come last in the list.
+fn is_side_code(name: str) -> bool {
+    let short = base_name(name)
+    short.ends_with("_tests.blood") || is_one_of(short, ["main.blood", "hot.blood", "web.blood"])
+}
+
+/// Something at the left edge of a file: a function, or what the game keeps or knows.
+@derive(Eq, Show)
+struct CodePart {
+    name: str
+    /// Its first and last line, with what is said about it, from 0 on.
+    first: u64
+    last: u64
+    /// What is said about it, without the slashes.
+    about: str = ""
+    is_fn: bool = false
+}
+
+struct CodeDoc {
+    /// In the project's folder, such as `src/game.blood`.
+    name: str
+    lines: Vec<str> = []
+    /// The colours of each line.
+    inks: Vec<Vec<(u64, u64, CodeInk)>> = []
+    parts: Vec<CodePart> = []
+    /// What is said about the whole file.
+    about: str = ""
+    chosen: Option<u64> = .None
+    stamp: str = ""
+    trouble: str = ""
+}
+
+fn CodeDoc.open(name: str, text: str) -> CodeDoc {
+    let d = CodeDoc { name: name.clone(), lines: [l.clone() for l in text.trim_end().split("\n")] }
+    d.inks = [code_inks(l) for l in d.lines]
+    d.find_parts()
+    d
+}
+
+/// The same file with other words in it. The part that was chosen still is, if there is one of that name.
+fn CodeDoc.reload(mut d: CodeDoc, text: str) {
+    let was = if d.part() is .Some(p) { p.name.clone() } else { "" }
+    let newer = CodeDoc.open(d.name, text)
+    d.lines = newer.lines
+    d.inks = newer.inks
+    d.parts = newer.parts
+    d.about = newer.about
+    d.chosen = std.slice.find_index(d.parts) { p => p.name == was }
+}
+
+fn CodeDoc.part(d: CodeDoc) -> Option<view CodePart> {
+    let i = d.chosen?
+    if i < d.parts.len() { .Some(d.parts[i]) } else { .None }
+}
+
+/// The part that has this line.
+fn CodeDoc.part_at(d: CodeDoc, line: u64) -> Option<u64> { std.slice.find_index(d.parts) { p => p.first <= line && line <= p.last } }
+
+priv fn is_one_of(s: str, all: [str]) -> bool { std.slice.any(all) { x => x == s } }
+
+/// A text of several lines begins on this line, or ends.
+priv fn has_odd_quotes(line: str) -> bool {
+    let n = 0u64
+    for _ in line.split("\"\"\"") { n += 1 }
+    n % 2 == 0
+}
+
+/// `Some(name)` if something begins on this line.
+priv fn declared(line: str) -> Option<(str, bool)> {
+    let words: Vec<str> = [w.clone() for w in line.split(" ") if w != ""]
+    let i = 0u64
+    while i < words.len() && is_one_of(words[i], ["pub", "priv", "async"]) { i += 1 }
+    if i + 1 >= words.len() { return .None }
+    let is_test = words[i] == "test"
+    if !is_test && !is_one_of(words[i], ["fn", "struct", "enum", "const", "trait", "impl", "service", "extern", "type", "error"]) { return .None }
+    if is_test {
+        let from = line.find("\"") ?? 0
+        let rest = line[std.num.min(from + 1, line.len())..line.len()]
+        return .Some((rest[0..rest.find("\"") ?? rest.len()].clone(), true))
+    }
+    let name = words[i + 1].clone()
+    for stop in ["(", "<", "{", ":", ","] { if (try name.find(stop)) is .Ok(k) { name = name[0..k].clone() } }
+    if name == "" { .None } else { .Some((name, words[i] == "fn")) }
+}
+
+priv fn CodeDoc.find_parts(mut d: CodeDoc) {
+    let said: Vec<str> = []
+    let from: Option<u64> = .None
+    let in_text = false
+    for i in 0..d.lines.len() {
+        let line = d.lines[i].clone()
+        let was_text = in_text
+        if has_odd_quotes(line) { in_text = !in_text }
+        if was_text || line.starts_with(" ") || line.starts_with("\t") || line.starts_with("}") || line.starts_with(")") || line.starts_with("]") { continue }
+        if line.starts_with("///") {
+            if from is .None { from = .Some(i) }
+            said.push(line[3..line.len()].trim().clone())
+            continue
+        }
+        if line.starts_with("@") || line.starts_with("//") {
+            if from is .None { from = .Some(i) }
+            continue
+        }
+        if line.starts_with("namespace ") { d.about = joined(said) } else if declared(line) is .Some((name, is_fn)) {
+            d.parts.push(CodePart { name, first: from ?? i, last: i, about: joined(said), is_fn })
+        } else if line == "" && !said.is_empty() && d.about == "" && d.parts.is_empty() { d.about = joined(said) }
+        said.clear()
+        from = .None
+    }
+    // Each goes as far as the next, without the empty lines between.
+    for k in 0..d.parts.len() {
+        let end = if k + 1 < d.parts.len() { d.parts[k + 1].first } else { d.lines.len() }
+        while end > d.parts[k].first + 1 && d.lines[end - 1].trim() == "" { end -= 1 }
+        d.parts[k].last = end - 1
+    }
+}
+
+priv fn joined(lines: [str]) -> str { std.text.join([l.clone() for l in lines if l != ""], " ").trim().clone() }
+
+/// What a part is for, in one sentence: what is said about it, or else its name in words.
+fn CodePart.sentence(p: CodePart) -> str {
+    if p.about == "" {
+        // Every game has these.
+        for (end, what) in [(".new", "How a new game begins"), (".update", "What happens all the time"), (".draw", "What is drawn"), (".save", "What is kept when the code changes"), (".load", "Takes back what was kept")] { if p.is_fn && p.name.ends_with(end) { return what.clone() } }
+        return words_of(p.name)
+    }
+    for end in [". ", ": "] { if (try p.about.find(end)) is .Ok(k) { if k > 12 { return p.about[0..k].clone() } } }
+    if p.about.ends_with(".") { p.about[0..p.about.len() - 1].clone() } else { p.about.clone() }
+}
+
+/// "FROG_GLOW" is "Frog glow", and "World.feed" is "World feed".
+fn words_of(name: str) -> str {
+    let plain = std.text.ascii_lower_str(name.replace("_", " ").replace(".", " "))
+    if plain == "" { return plain }
+    "${std.text.ascii_upper_str(plain[0..1].clone())}${plain[1..plain.len()]}"
+}
+
+/// Which parts are worth a line in the outline: first all that do something, and then what has something said about it.
+fn CodeDoc.outline(d: CodeDoc) -> Vec<u64> { 
+    let out: Vec<u64> = [i for i in 0..d.parts.len() if d.parts[i].is_fn]
+    for i in 0..d.parts.len() { if !d.parts[i].is_fn && d.parts[i].about != "" { out.push(i) } }
+    out
+ }
+
+/// Of the files of the project, those that this part names.
+fn CodeDoc.uses(d: CodeDoc, p: CodePart, all: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in p.first..p.last + 1 {
+        if d.lines[i].trim_start().starts_with("//") { continue }
+        for name in all { if !out.contains(name) && d.lines[i].contains("\"$name\"") { out.push(name.clone()) } }
+    }
+    out
+}
+
+/// How a piece of code is coloured.
+@derive(Copy, Eq, Show)
+enum CodeInk { Plain, Word, Text, Number, Name, Said }
+
+priv const CODE_WORDS: [str; 34] = [
+    "pub", "priv", "fn", "struct", "enum", "const", "trait", "impl", "test", "service", "extern", "namespace", "let", "mut", "move", "view", "if", "else", "for", "in", "while", "match", "return", "break", "continue", "is", "true", "false", "try", "catch", "fails", "needs", "provide", "assert"
+]
+
+priv fn is_word_byte(b: u8) -> bool { b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 95 }
+
+/// A line in pieces of one colour, each with where it begins and ends.
+fn code_inks(line: str) -> Vec<(u64, u64, CodeInk)> {
+    let out: Vec<(u64, u64, CodeInk)> = []
+    let (i, n) = (0u64, line.len())
+    while i < n {
+        let b = line.byte(i)
+        let from = i
+        if b == 47 && i + 1 < n && line.byte(i + 1) == 47 {
+            out.push((i, n, .Said))
+            return out
+        }
+        if b == 34 {
+            i += 1
+            while i < n && line.byte(i) != 34 { i += if line.byte(i) == 92 { 2 } else { 1 } }
+            i = std.num.min(i + 1, n)
+            out.push((from, i, .Text))
+            continue
+        }
+        if is_word_byte(b) {
+            while i < n && is_word_byte(line.byte(i)) { i += 1 }
+            let word = line[from..i].clone()
+            let ink: CodeInk = if is_one_of(word, CODE_WORDS) { .Word } else if b >= 48 && b <= 57 { .Number } else if b >= 65 && b <= 90 { .Name } else { .Plain }
+            add_ink(mut out, from, i, ink)
+            continue
+        }
+        i += 1
+        add_ink(mut out, from, i, .Plain)
+    }
+    out
+}
+
+/// What is of the same colour as the piece before is one with it.
+priv fn add_ink(mut out: Vec<(u64, u64, CodeInk)>, from: u64, to: u64, ink: CodeInk) {
+    let k = out.len()
+    if k > 0 { if out[k - 1].2 == ink && out[k - 1].1 == from && ink == .Plain {
+        out[k - 1].1 = to
+        return
+    } }
+    out.push((from, to, ink))
+}
+
+/// Where a line is broken if only so many letters fit: each row with its beginning and its end. After a space, if there is one.
+fn code_rows(line: str, most: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (from, n) = (0u64, line.len())
+    let room = std.num.max(most, 20)
+    while n - from > room {
+        let to = from + room
+        let k = to
+        while k > from + room / 2 && line.byte(k - 1) != 32 { k -= 1 }
+        if k == from + room / 2 { k = to }
+        // Not in the middle of a letter.
+        while k > from + 1 && line.byte(k) >= 128 && line.byte(k) < 192 { k -= 1 }
+        out.push((from, k))
+        from = k
+    }
+    out.push((from, n))
+    out
+}

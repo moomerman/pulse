@@ -157,33 +157,3 @@ fn row_back(lit: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let t = ui.Theme.dark()
     v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
 }
-
-/// Below the list of screens: the look that they have.
-fn look_part(e: Editor, mut v: ui.View<Msg>) {
-    if e.screening.files.is_empty() { return }
-    let t = ui.Theme.dark()
-    let used = e.look_in_use()
-    // One that no screen has yet can be opened, too.
-    let files = e.looking.files.clone()
-    v.col("looks", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
-        if !is_look(used) {
-            v.row("own", ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(false, mut v) }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Fill, 0.7) }
-                v.text_box("name", "The look", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
-                words(mut v, "note", used, 11.0, ui.FACE_REGULAR, t.subtle)
-            }
-            v.on_click(.Look(.Create))
-            v.describe_click_label("Change the look")
-        }
-        for i in 0..files.len() {
-            let lit = e.look_doc() is .Some(d) && d.name == files[i]
-            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(lit, mut v) }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Fill, 0.7) }
-                v.text_box("name", base_name(files[i]), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
-                words(mut v, "note", if base_name(files[i]) == used { "look" } else { "not used" }, 11.0, ui.FACE_REGULAR, t.subtle)
-            }
-            v.on_click(.Open(files[i].clone()))
-            v.describe_click_label("Open ${files[i]}")
-        }
-    }
-}

@@ -65,11 +65,19 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
     e.leave_particles()
     e.leave_table()
     e.mapping.front = false
+    e.reading.front = .None
     e.apply_typed(true)
     e.let_scene_go()
 }
 
 /// Brings its tab to the front, or asks for it to be read.
+/// A row of the list: the file, and nothing in it is chosen.
+fn Editor.open_whole(mut e: Editor, name: str) {
+    e.open_named(name)
+    if name.ends_with(".scene") && e.scene() is .Some(d) && d.name == name { e.do_in_scene(.Choose(.None)) }
+    if is_screen(name) && e.screen() is .Some(d) && d.name == name { e.do_on_screen(.Choose(.None)) }
+}
+
 fn Editor.open_named(mut e: Editor, name: str) {
     e.refused = ""
     if name.ends_with(".scene") {
@@ -80,6 +88,10 @@ fn Editor.open_named(mut e: Editor, name: str) {
         e.go_to_look()
         return
     }
+    for i in 0..e.reading.docs.len() { if e.reading.docs[i].name == name {
+        e.go_to_code(i)
+        return
+    } }
     for i in 0..e.airing.docs.len() { if e.airing.docs[i].name == name {
         e.go_to_particles(i)
         return
@@ -122,7 +134,7 @@ fn Editor.close_import(mut e: Editor) {
     if e.import_front { e.go_to_tab(.None) }
 }
 
-fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None && e.screening.front is .None && !e.looking.front && e.airing.front is .None && e.tabling.front is .None && !e.mapping.front }
+fn Editor.shows_game(e: Editor) -> bool { e.front is .None && !e.import_front && e.sound_front is .None && e.song_front is .None && e.screening.front is .None && !e.looking.front && e.airing.front is .None && e.tabling.front is .None && !e.mapping.front && e.reading.front is .None }
 
 /// A click on the picture takes that colour away.
 fn Editor.pick_paper(mut e: Editor, ev: ui.InputEvent) {

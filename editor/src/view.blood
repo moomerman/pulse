@@ -20,6 +20,8 @@ enum Msg {
     Widen
     /// One of the list, by its name.
     Open(str)
+    /// Closes a part of the list or opens it, and shows all of a long one or less again.
+    Fold(str), Whole(str)
     Plus, NewName(str), NewSide(u32), Create
     /// The pointer, or a key, on the graph.
     Graph(ui.InputEvent)
@@ -31,6 +33,7 @@ enum Msg {
     Look(LookDo), LookHand(ui.InputEvent), LookType(u64, str), ToLook, CloseLook
     Table(TableDo), ToTable(u64), CloseTable(u64)
     Particles(ParticleDo), ParticlesHand(ui.InputEvent), ToParticles(u64), CloseParticles(u64)
+    Code(CodeDo), ToCode(u64), CloseCode(u64)
     Map(MapDo), MapHand(ui.InputEvent), CloseMap
     /// A sprite from a picture: which one, how, and the end of it.
     /// A sound: what a button asks for, the pointer on its picture and on one like it, a slider, and a time as it is typed.
@@ -99,6 +102,8 @@ struct Editor {
     looking: Looking = Looking {}
     tabling: Tabling = Tabling {}
     airing: Airing = Airing {}
+    reading: Reading = Reading {}
+    listing: Listing = Listing {}
     mapping: Mapping = Mapping {}
     sharing: Sharing = Sharing {}
     asking: Asking = Asking {}
@@ -128,7 +133,7 @@ priv const TITLE_BAR: f32 = 28.0
 priv const TABS: f32 = 34.0
 priv const STATUS: f32 = 24.0
 /// The list on the left.
-priv const LIST: f32 = 200.0
+const LIST: f32 = 200.0
 const SIDE: f32 = 320.0
 /// What is beside a file with the game large in it, and what it leaves for the file.
 priv const WIDE: f32 = 600.0
@@ -237,7 +242,12 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Scene(what) => {
             let typed = what is .Apply
+            let named = what is .Plus && e.arranging.naming is .None
             e.do_in_scene(move what)
+            if named {
+                e.pad.set_focus(false, e.pad.window)
+                cmds.focus(new_scene_id())
+            }
             // Or the next arrow would move in the text.
             if typed && e.is_arranging() { cmds.focus(game_id()) }
         }
@@ -257,7 +267,7 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let typed = what is .Apply | .Create
             let named = what is .Plus && e.screening.naming is .None
             e.do_on_screen(move what)
-            if named { cmds.focus(new_screen_id(e.screen() is .Some(_))) } else if typed && e.screen() is .Some(_) { cmds.focus(screen_id()) }
+            if named { cmds.focus(new_screen_id()) } else if typed && e.screen() is .Some(_) { cmds.focus(screen_id()) }
         }
         .ScreenHand(event) => e.point_at_screen(event)
         .ScreenType(field, text) => e.type_on_screen(field, move text)
@@ -276,6 +286,16 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Map(what) => {
             e.do_on_map(move what)
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
+        .Code(what) => {
+            let asks = what is .Ask
+            e.do_in_code(what)
+            if asks { cmds.focus(ask_id()) }
+        }
+        .ToCode(i) => e.go_to_code(i)
+        .CloseCode(i) => {
+            e.close_code(i)
             if e.shows_game() { cmds.focus(game_id()) }
         }
         .MapHand(event) => e.point_at_map(event)
@@ -366,7 +386,9 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             e.close_tab(tab)
             if e.shows_game() { cmds.focus(game_id()) }
         }
-        .Open(name) => e.open_named(name)
+        .Open(name) => e.open_whole(name)
+        .Fold(part) => flip_part(mut e.listing.folded, part)
+        .Whole(part) => flip_part(mut e.listing.whole, part)
         .Plus => {
             if e.new_sprite is .Some(_) {
                 e.new_sprite = .None
@@ -476,7 +498,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
-            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else if e.particles() is .Some(d) { particle_view(e, d, shares, mut v) } else if e.table() is .Some(d) { table_view(e, d, shares, mut v) } else {
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else if e.particles() is .Some(d) { particle_view(e, d, shares, mut v) } else if e.table() is .Some(d) { table_view(e, d, shares, mut v) } else if e.code() is .Some(d) { code_view(e, d, shares, mut v) } else {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
@@ -565,6 +587,7 @@ priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
         for i in 0..e.screening.docs.len() { tab(e, mut v, FIRST_SCREEN_TAB + i, .Select, e.screening.docs[i].name, e.screening.front == .Some(i), .ToScreen(i), .Some(.CloseScreen(i))) }
         for i in 0..e.airing.docs.len() { tab(e, mut v, FIRST_PARTICLES_TAB + i, .Spark, e.airing.docs[i].name, e.airing.front == .Some(i), .ToParticles(i), .Some(.CloseParticles(i))) }
         for i in 0..e.tabling.docs.len() { tab(e, mut v, FIRST_TABLE_TAB + i, .Grid, e.tabling.docs[i].name, e.tabling.front == .Some(i), .ToTable(i), .Some(.CloseTable(i))) }
+        for i in 0..e.reading.docs.len() { tab(e, mut v, FIRST_CODE_TAB + i, .Code, e.reading.docs[i].name, e.reading.front == .Some(i), .ToCode(i), .Some(.CloseCode(i))) }
         if e.mapping.open { tab(e, mut v, LOOK_TAB + 1, .Grid, "Map of screens", e.mapping.front, .Map(.Show), .Some(.CloseMap)) }
         if e.looking.doc is .Some(d) { tab(e, mut v, LOOK_TAB, .Fill, d.name, e.looking.front, .ToLook, .Some(.CloseLook)) }
     }
@@ -577,6 +600,7 @@ const FIRST_SCREEN_TAB: u64 = 3000
 const LOOK_TAB: u64 = 4000
 const FIRST_PARTICLES_TAB: u64 = 5000
 const FIRST_TABLE_TAB: u64 = 6000
+const FIRST_CODE_TAB: u64 = 7000
 fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
 
 priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool, move open: Msg, move close: Option<Msg>) {
@@ -595,58 +619,8 @@ priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit
     v.describe_click_label(name)
 }
 
-/// What the game is made of. So far these are its sprites, pictures and sounds.
-/// What the list on the left calls a file: without its folder, and without the ending if the part of the list says that already.
-fn listed_name(name: str) -> str {
-    let short = base_name(name)
-    if (std.slice.any([".sprite", ".scene", ".sound", ".song", ".screen", ".particles", ".table"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
-}
 
-priv fn list(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
-        if e.is_arranging() { scene_list(e, mut v) }
-        if e.screen() is .Some(d) {
-            part_list(e, d, mut v)
-            screens_part(e, mut v)
-            ui.kit.divider_h(mut v, "below screens", .Dark)
-        }
-        v.row("head", ui.Box { h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            words(mut v, "title", "Sprites", 13.0, ui.FACE_SEMIBOLD, t.text)
-            v.space()
-            small_button(e, mut v, "plus", if e.new_sprite is .Some(_) { .Close } else { .Plus }, "New sprite", .Plus)
-        }
-        if e.new_sprite is .Some(n) { new_form(n, mut v) }
-        // Most of the room is for what is on the screen.
-        v.scroll("items", ui.Box { h: if e.screen() is .Some(_) { fixed_pt(190.0) } else { .Fill }, gap: 1.0 }) { mut v =>
-            if e.items.is_empty() { v.text_box("none", "This project has no sprites yet. The plus makes one.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
-            for i in 0..e.items.len() {
-                let item = e.items[i]
-                let lit = e.doc() is .Some(d) && d.name == item.name
-                let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
-                v.row_ix(i, ui.Box { h: fixed_pt(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                    let id = if i < e.pictures.items.len() { e.pictures.items[i] } else { ui.ImageId.none() }
-                    v.image("picture", ui.Size { w: 24.0, h: 24.0 }, id)
-                    v.text_box("name", listed_name(item.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if item.problem == "" { t.text } else { tone_color(.Bad) }) }))
-                    words(mut v, "note", if item.problem == "" { item.note } else { "broken" }, 11.0, ui.FACE_REGULAR, t.subtle)
-                }
-                v.on_click(.Open(item.name.clone()))
-                v.describe_click_label("Open ${item.name}")
-            }
-            if e.screen() is .None { screens_part(e, mut v) }
-            scenes_part(e, mut v)
-            particle_list(e, mut v)
-            table_list(e, mut v)
-            shader_list(e, mut v)
-            sound_list(e, mut v)
-        }
-    }
-    ui.kit.divider_v(mut v, "edge", .Dark)
-}
-
-fn new_name_id() -> ui.Id { ui.key("root").child("body").child("list").child("new").child("name") }
-
-priv fn new_form(n: NewSprite, mut v: ui.View<Msg>) {
+fn new_form(n: NewSprite, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let card = v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) })
     v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: card }) { mut v =>

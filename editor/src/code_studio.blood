@@ -1,0 +1,73 @@
+/// What a click does while the game's code is in front. It is read here, and written by Claude or in another program.
+namespace editor
+
+struct CodeItem { name: str, lines: u64 = 0, stamp: str = "" }
+
+struct Reading {
+    docs: Vec<CodeDoc> = []
+    front: Option<u64> = .None
+    /// All that the project has, those that every game has alike at the end.
+    files: Vec<CodeItem> = []
+    /// Another number each time that a part is to be brought into sight.
+    jumps: u64 = 0
+}
+
+enum CodeDo {
+    /// A part of the outline, brought into sight.
+    Part(u64)
+    /// A click on a line.
+    Line(u64)
+    /// A request to Claude that begins with this part.
+    Ask
+}
+
+fn Editor.code(e: Editor) -> Option<view CodeDoc> {
+    let i = e.reading.front?
+    if i < e.reading.docs.len() { .Some(e.reading.docs[i]) } else { .None }
+}
+
+fn Editor.go_to_code(mut e: Editor, i: u64) {
+    if i >= e.reading.docs.len() { return }
+    e.go_to_tab(.None)
+    e.pad.set_focus(false, e.pad.window)
+    e.reading.front = .Some(i)
+}
+
+fn Editor.close_code(mut e: Editor, i: u64) {
+    if i >= e.reading.docs.len() { return }
+    let front = e.reading.front
+    let _ = try e.reading.docs.remove(i)
+    let .Some(f) = front else { return }
+    e.reading.front = .None
+    if e.reading.docs.is_empty() { e.go_to_tab(.None) } else { e.go_to_code(if f > i || f == e.reading.docs.len() { f - 1 } else { f }) }
+}
+
+fn Editor.do_in_code(mut e: Editor, what: CodeDo) {
+    let .Some(i) = e.reading.front else { return }
+    match what {
+        .Part(k) => {
+            if k < e.reading.docs[i].parts.len() {
+                e.reading.docs[i].chosen = .Some(k)
+                e.reading.jumps += 1
+            }
+        }
+        .Line(line) => { e.reading.docs[i].chosen = e.reading.docs[i].part_at(line) }
+        .Ask => {
+            let name = e.reading.docs[i].name.clone()
+            e.asking.typed = if e.reading.docs[i].part() is .Some(p) { "In ${p.name} of $name: " } else { "In $name: " }
+            e.asking.open = true
+            e.asking.has_news = false
+        }
+    }
+}
+
+/// All that code can name between quotes.
+fn Editor.asset_names(e: Editor) -> Vec<str> {
+    let all: Vec<str> = e.arranging.files.clone()
+    for f in e.screening.files { all.push(f.name.clone()) }
+    for f in e.items { all.push(f.name.clone()) }
+    for f in e.tabling.files { all.push(f.name.clone()) }
+    for f in e.airing.files { all.push(f.clone()) }
+    for f in e.sound_items { all.push(f.name.clone()) }
+    all
+}
