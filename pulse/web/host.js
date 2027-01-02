@@ -1,3 +1,5 @@
+// Pulse (https://github.com/moomerman/pulse), Copyright (c) 2026 Richard Taylor, MIT licence.
+//
 // Runs a pulse game in a page: passes on the page's input, updates the game once per animation frame, and
 // draws it with the browser's WebGPU. A game's page needs only this:
 //

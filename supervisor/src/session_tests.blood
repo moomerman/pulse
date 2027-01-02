@@ -26,7 +26,7 @@ priv struct Flower { at: pulse.Vec2, age: f32 }
 /// What is missing, or "".
 priv fn missing() -> str needs { std.sys.Fs, std.sys.Process } {
     if !(std.os.target() is .MacOs | .Linux) { return "a player runs only on macOS and Linux" }
-    for path in ["pulse/vendor", "player/package.blood", "supervisor/package.blood", "examples/garden/package.blood"] {
+    for path in ["player/package.blood", "supervisor/package.blood", "examples/garden/package.blood"] {
         if !(std.sys.Fs.exists(path) ?? false) { return "there is no $path here" }
     }
     let c = std.sys.command("blood")

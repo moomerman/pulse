@@ -1,5 +1,6 @@
 /// A small 2D game library, `pulse`, drawn with wgpu-native in a GLFW window or a browser.
-/// The static libraries in `vendor/<os>/lib` come from tools/fetch_native.sh.
+/// Blood downloads wgpu-native, GLFW and miniaudio's header when it builds something: the `archives`, which ../tools/make_native.sh
+/// makes. For a browser there are only headers in it, since Blood wants one for each system.
 Package {
     name: "pulse"
     version: "0.1.0"
@@ -31,21 +32,32 @@ Package {
             "setContentsScale:",
             "backingScaleFactor",
         ]
+        archives: [
+            Archive { target: "macos-arm64", url: "https://github.com/moomerman/pulse/releases/download/native-1/pulse-native-macos-arm64.tar.gz", sha256: "c3a9cd267c85167eb34c141f7ffcecf4d9900142df65a046f2f8aa9c6f94bb0b" }
+            Archive { target: "macos-x64", url: "https://github.com/moomerman/pulse/releases/download/native-1/pulse-native-macos-x64.tar.gz", sha256: "2adf0c8a38517843f722194121b23c0715c942521d1daa888c754da831cf6870" }
+            Archive { target: "linux-x64", url: "https://github.com/moomerman/pulse/releases/download/native-1/pulse-native-linux-x64.tar.gz", sha256: "a0b9bfb8d5dccc4ab6964e8387efaf8ba6c864ecad37bb7d7417c5313e25a5a0" }
+            Archive { target: "linux-arm64", url: "https://github.com/moomerman/pulse/releases/download/native-1/pulse-native-linux-arm64.tar.gz", sha256: "95b8ef8adbcd9d7d05cd16b6f005a205f57c3e1c0c2248883355642e220f5158" }
+            Archive { target: "windows-x64", url: "https://github.com/moomerman/pulse/releases/download/native-1/pulse-native-windows-x64.tar.gz", sha256: "317dff205343f198b48da843732dc1e795ed18dee3295bf5c5b6c8d030a838d0" }
+            Archive { target: "wasm32-unknown", url: "https://github.com/moomerman/pulse/releases/download/native-1/pulse-native-wasm32-unknown.tar.gz", sha256: "05574003a3c56ecab98c2c0cadb6b774bad62de58de14a4b95d8e63e03c2ea33" }
+        ]
         macos: Link {
-            libs: ["wgpu_native", "glfw3", "pulse_audio"]
-            lib_dirs: ["vendor/macos/lib"]
+            libs: ["wgpu_native", "glfw3"]
+            c_sources: ["native/audio.c"]
+            c_flags: ["-O2"]
             frameworks: ["Cocoa", "Metal", "QuartzCore", "Foundation", "CoreFoundation", "IOKit"]
         }
         // GLFW loads the X11 or Wayland client libraries, and wgpu-native loads Vulkan, when they start.
         linux: Link {
-            libs: ["wgpu_native", "glfw3", "pulse_audio", "m", "dl"]
-            lib_dirs: ["vendor/linux/lib"]
+            libs: ["wgpu_native", "glfw3", "m", "dl"]
+            c_sources: ["native/audio.c"]
+            c_flags: ["-O2"]
             ld_flags: ["-pthread"]
         }
         // Never run on Windows: see the README.
         windows: Link {
-            libs: ["wgpu_native", "glfw3", "pulse_audio", "user32", "gdi32", "shell32", "ntdll", "userenv"]
-            lib_dirs: ["vendor/windows/lib"]
+            libs: ["wgpu_native", "glfw3", "user32", "gdi32", "shell32", "ntdll", "userenv"]
+            c_sources: ["native/audio.c"]
+            c_flags: ["-O2"]
         }
     }
 }

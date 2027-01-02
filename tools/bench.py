@@ -4,7 +4,7 @@
 usage: python3 tools/bench.py BEFORE AFTER OUT [GAME...]       makes OUT/report.md, its pictures in OUT/pictures, and OUT/play.html
        python3 tools/bench.py play OUT.html                    makes only the page to play the games on, of this folder
 
-BEFORE and AFTER are checkouts, such as one of `git worktree add BEFORE HEAD~1`, both with what pulse/tools/fetch_native.sh fetches. A game is a folder in
+BEFORE and AFTER are checkouts, such as one of `git worktree add BEFORE HEAD~1`, one of them perhaps from before Blood fetched the native libraries. A game is a folder in
 examples/ with a src/tour.blood, which plays it: see pulse/src/pulse/tour.blood. One that only AFTER has is new. If BEFORE is for another version of Blood, the
 folder with that `blood` is in BLOOD_BEFORE.
 

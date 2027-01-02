@@ -1,0 +1,48 @@
+# Makes a version of Pulse that games can name, when a pull request with a new `version` in pulse/package.blood is merged: the tag
+# and a release, with that version's part of CHANGELOG.md. It does nothing if there is one already.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [pulse/package.blood]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the version, if it is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' pulse/package.blood)
+          [ -n "$version" ]
+          if [ -n "$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$version")" ]; then
+            echo "v$version is there already"
+            exit
+          fi
+          awk -v title="## $version" '/^## / { on = $0 == title; next } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q . "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md says nothing of $version" >&2; exit 1; }
+          # Links there are for somebody who reads it in the repository.
+          sed -i "s#](README.md#]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$version/README.md#g" "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Pulse $version" --notes-file "$RUNNER_TEMP/notes.md"

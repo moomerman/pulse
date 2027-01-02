@@ -47,12 +47,8 @@ jobs:
           sh "$RUNNER_TEMP/install.sh" --version "$version"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - &native
-        name: Fetch wgpu-native, GLFW and miniaudio
-        run: sh pulse/tools/fetch_native.sh pulse
-
       - name: Put the headers of wgpu-native where Blood's ui looks
-        run: sudo mkdir -p /usr/local/include && sudo cp -r pulse/vendor/include/webgpu /usr/local/include/
+        run: sudo mkdir -p /usr/local/include && sudo cp -r "$(sh tools/native_path.sh)/include/webgpu" /usr/local/include/
 
       - &check
         name: Check
@@ -103,13 +99,13 @@ jobs:
         run: sudo apt-get install -y -qq --no-install-recommends python3-pil >/dev/null
 
       - *blood
-      - *native
 
       - name: The same for the version before
         run: |
           git worktree add --detach "$RUNNER_TEMP/before" HEAD^1
           cd "$RUNNER_TEMP/before"
-          sh pulse/tools/fetch_native.sh pulse
+          # Before 0.1.0 a script fetched the native libraries.
+          [ ! -f pulse/tools/fetch_native.sh ] || sh pulse/tools/fetch_native.sh pulse
           version=$(grep -ohm1 'refs/tags/v[0-9.]*' package.lock | sed 's|.*/v||')
           if [ "$version" != "$(grep -ohm1 'refs/tags/v[0-9.]*' "$GITHUB_WORKSPACE/package.lock" | sed 's|.*/v||')" ]; then
             curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" \
@@ -179,7 +175,6 @@ jobs:
         with:
           persist-credentials: false
       - *blood
-      - *native
       - *check
       - name: Test
         run: blood test --skip-tag build

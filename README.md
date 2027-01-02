@@ -4,13 +4,11 @@ The start of a 2D game library in Blood, `pulse`, with examples: a [demo](#the-e
 
 ## Setup
 
-```sh
-sh pulse/tools/fetch_native.sh pulse   # puts wgpu-native v29.0.1.1, GLFW 3.5.1 and miniaudio 0.11.25 in pulse/vendor/ (not committed)
-```
+[Blood](https://github.com/anomalyco/blood), in the version that `package.lock` names, and a C compiler. Nothing has to be fetched by hand: when `blood` builds something for the first time it downloads wgpu-native v29.0.1.1, GLFW 3.5.1 and the header of miniaudio 0.11.25 for the system that it builds for, 14 MB or so, from [this repository's releases](https://github.com/moomerman/pulse/releases), and keeps them for all projects. `pulse/package.blood` has their checksums. `blood` also fetches the one package that `pulse` needs, its own `image`, which reads and writes PNG files.
 
-`blood` itself fetches the one package that `pulse` needs, Blood's own `image`, which reads and writes PNG files. `package.lock` says which version.
+To make a game, go on to [A game of its own](#in-a-package-of-its-own); what follows is for this repository.
 
-The three libraries are linked statically, so the program needs only libraries that come with the system. The script picks the builds for the machine it runs on, or for a target given as its second argument.
+The libraries are linked statically, so the program needs only libraries that come with the system.
 
 | System | Also needed | Status |
 |---|---|---|
@@ -18,19 +16,17 @@ The three libraries are linked statically, so the program needs only libraries t
 | macOS x86_64 | the same | Cross-built from arm64, not run |
 | Linux arm64, X11 and Wayland | see below | Before `pulse`: built, tested and run in a Debian 13 container, on a software GPU. Since: compiled, not linked or run |
 | Linux x86_64 | see below | Built, tested and run in an Ubuntu 24.04 cloud container, on a software GPU and under Xvfb. That GPU, llvmpipe, half fills the pixels just left of a clip and just above it, and the tests allow for that |
-| Windows x86_64 | Visual Studio build tools, Git Bash for the script | **Never linked with the real Windows SDK, never run** |
+| Windows x86_64 | Visual Studio build tools | **Never linked with the real Windows SDK, never run** |
 
-The part of `pulse` that is in C, `pulse/native/audio.c`, is compiled by the same script. Run it again when that file has changed.
-
-**Linux.** The script builds GLFW from source, with both X11 and Wayland support. Sound goes to PulseAudio, ALSA or JACK, whichever is there when the program runs. On Debian or Ubuntu:
+**Linux.** GLFW supports both X11 and Wayland. Sound goes to PulseAudio, ALSA or JACK, whichever is there when the program runs. On Debian or Ubuntu:
 
 ```sh
-apt install clang lld curl unzip cmake make pkg-config xorg-dev libwayland-dev libxkbcommon-dev   # to build
-apt install libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev     # for the editor too
-apt install mesa-vulkan-drivers                                                                  # to run, unless you have a vendor's driver
+apt install clang lld curl                                            # to build
+apt install xorg-dev libwayland-dev libxkbcommon-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev   # for the editor too
+apt install mesa-vulkan-drivers                                       # to run, unless you have a vendor's driver
 ```
 
-The editor also needs Clang 19 or newer, and the headers of wgpu-native where Blood's `ui` looks for them, after the script has fetched them: `cp -r pulse/vendor/include/webgpu /usr/local/include/`. Ubuntu 24.04 has `clang-20` and `lld-20` beside its own Clang 18.
+The editor also needs Clang 19 or newer, and the headers of wgpu-native where Blood's `ui` looks for them: `cp -r "$(sh tools/native_path.sh)/include/webgpu" /usr/local/include/`. Ubuntu 24.04 has `clang-20` and `lld-20` beside its own Clang 18.
 
 GLFW chooses Wayland or X11 when the program starts. Without a display, the demo's `--snapshot` still works; run the tests with `xvfb-run blood test`.
 
@@ -1354,11 +1350,16 @@ fn film(mut h: pulse.Headless<Bat>, n: u64, dt: f64) -> Vec<pulse.Pixels> needs 
 
 ### In a package of its own
 
-`tools/new_game.sh` makes all of this and more, for [the editor](#a-project). By hand, a game is a package, in one workspace with `pulse`:
+`tools/new_game.sh` makes all of this and more, for [the editor](#a-project). By hand, a game is a package, in one workspace with `pulse`. That comes as a Git submodule of the game's repository, at the tag of [a version](CHANGELOG.md):
+
+```sh
+git submodule add https://github.com/moomerman/pulse.git engine
+git -C engine checkout v0.1.0
+```
 
 ```
 workspace.blood
-pulse/                the folder `pulse` of this repository
+engine/               this repository, at that version
 bat/
   package.blood
   src/bat.blood       the game and its `main`
@@ -1368,24 +1369,28 @@ bat/
 
 ```blood
 // workspace.blood
-Workspace { members: ["pulse", "bat"] }
+Workspace { members: ["engine/pulse", "bat"] }   // for the editor also "engine/wire" and "engine/player"
 
 // bat/package.blood
 Package {
     name: "bat"
     entry: "bat.main"
     ffi: Ffi { symbols: ["web_*"] }   // `Ffi {}` without a browser build
-    deps: [Dep { name: "pulse", source: .Path { path: "../pulse" }, allow_ffi: true }]
+    deps: [Dep { name: "pulse", source: .Path { path: "../engine/pulse" }, allow_ffi: true }]
 }
 ```
 
-`allow_ffi` and `ffi` are there because `pulse.run` needs `std.Unsafe`, which only the `main` that is the package's `entry` may provide. Libraries to link come from the manifest of `pulse`, whose `vendor/` has to be [fetched](#setup). Then, next to `workspace.blood`:
+`allow_ffi` and `ffi` are there because `pulse.run` needs `std.Unsafe`, which only the `main` that is the package's `entry` may provide. Libraries to link come from the manifest of `pulse`. Then, next to `workspace.blood`:
 
 ```sh
 blood pkg lock                      # once: for the package that `pulse` needs
 blood check && blood test
 blood build bat.main -o bat/bat
 ```
+
+Commit `engine` and `package.lock`. Whoever clones the game adds `--recurse-submodules`, or runs `git submodule update --init` afterwards. For another version, `git -C engine fetch --tags`, check out its tag, run `blood pkg lock`, and commit both again; [CHANGELOG.md](CHANGELOG.md) says what to change in the game.
+
+**Why not as one of Blood's own packages,** with `source: .Git { ... }`? Blood can fetch one, but lets no fetched package read raw memory: "needs `std.Unsafe`, which an external dependency may never hold". `pulse` needs that for wgpu-native's structs and for the callbacks of a window. It may do so as a member of the game's workspace, which a submodule is. That was tried with Blood 0.0.30. Should a later version allow it, there is more in the way: a fetched package may only have namespaces that begin with its own name, so `wgpu` and `glfw` would have to be in `pulse`, and the game would have to list each C callback and export of `pulse` in `allow_callbacks`, some thirty.
 
 ### For a browser
 
@@ -1502,7 +1507,6 @@ If you change `Op`, `Call`, `Setup` or `FrameInfo` in `pulse/src/web/web.blood`,
 `editor/` shows a game in a window, builds it again whenever its source is saved, and goes on where the game was. It has been tried on macOS, and on Linux without a display.
 
 ```sh
-sh pulse/tools/fetch_native.sh pulse                       # once
 blood build editor.main --release -o editor/editor
 editor/editor examples/garden
 ```
@@ -1798,7 +1802,7 @@ sh tools/new_game.sh ~/games/bat
 editor/editor ~/games/bat
 ```
 
-It copies `templates/game`, a small game with state, a picture, tests, a `main`, a page for browsers, and an `AGENTS.md` for an agent that writes the game. The project is a workspace of its own, with copies of `pulse`, `wire` and `player` in `engine/`, since Blood takes no package from outside the workspace. After a change to one of them here, copy it there again, and run `blood pkg lock`.
+It copies `templates/game`, a small game with state, a picture, tests, a `main`, a page for browsers, and an `AGENTS.md` for an agent that writes the game. The project is a workspace and a Git repository of its own, with this one in `engine/`, [as a submodule](#in-a-package-of-its-own), at the commit that is checked out here. So make a game from a tag if others are to have it: the editor and the game's `pulse` should be of the same version, since they talk to each other. To try a change of `pulse` with such a game, commit it here, and then `git -C ~/games/bat/engine pull PATH/TO/THIS BRANCH`.
 
 ## Changing a game while it runs
 
@@ -1904,7 +1908,7 @@ So a test without a device can compare what is heard: `AudioDevice.render` in `p
 | `pulse/src/pulse/light.blood` | `Canvas.lights` and `glow`, and what walls hide from a light |
 | `pulse/src/pulse/scene.blood`, `map.blood` | `Scene`: `.scene` files, and `Canvas.scene`. `TileMap`: tiles, and what is solid |
 | `pulse/src/pulse/sound.blood`, `song.blood`, `effect.blood`, `speaker.blood` | `Sounds` and `.sound` files. `.song` files, and how one becomes samples. `Effect`: sounds made of a few numbers. `Speaker`: a `Headless` game aloud |
-| `pulse/native/audio.c` | The mixer, on miniaudio. `fetch_native.sh` compiles it |
+| `pulse/native/audio.c` | The mixer, on miniaudio. Blood compiles it with each build, if it has changed |
 | `pulse/src/pulse/pixels.blood` | `Pixels`, and PNG and PPM files. The only file that names the `image` package |
 | `pulse/src/pulse/assets.blood` | `Asset`, `AssetBundle`, and the `Assets` that a game is made with |
 | `pulse/tools/embed_assets.py` | A folder of files as Blood source |
@@ -1961,15 +1965,19 @@ Mark an `extern service` with `@target(os: "macos")` (or `linux`, `windows`) and
 To bind another function or struct, add its name to the lists at the top of `pulse/tools/gen_sys.py`, then:
 
 ```sh
-python3 -I pulse/tools/gen_sys.py pulse/vendor/include/webgpu pulse/src/wgpu/sys.blood
-python3 -I pulse/tools/gen_layout_tests.py pulse/tools/gen_sys.py "$PWD/pulse/vendor/include/webgpu" "$(mktemp -d)" pulse/src/wgpu/layout_tests.blood
+headers=$(sh tools/native_path.sh)/include/webgpu
+python3 -I pulse/tools/gen_sys.py "$headers" pulse/src/wgpu/sys.blood
+python3 -I pulse/tools/gen_layout_tests.py pulse/tools/gen_sys.py "$headers" "$(mktemp -d)" pulse/src/wgpu/layout_tests.blood
 ```
 
-The second needs `clang`, and also checks that every size and offset is the same on macOS, Linux and Windows. A new version of wgpu-native, GLFW or miniaudio needs its URL and checksums changed in `pulse/tools/fetch_native.sh`.
+The second needs `clang`, and also checks that every size and offset is the same on macOS, Linux and Windows. A new version of wgpu-native, GLFW or miniaudio needs its number and checksums changed in `tools/make_native.sh`, and takes two pull requests: that script says how.
+
+## Releasing a version
+
+In one pull request, change `version` in `pulse/package.blood` and say in `CHANGELOG.md` what is new and what a game has to change. Once it is merged, the workflow "Release" makes the tag and the release.
 
 ## Limitations
 
-- `pulse/vendor/<os>/lib` holds one architecture at a time: fetch again to switch.
 - One window per process, and one after another does not work reliably either: on macOS, GLFW can hang when it starts a second time.
 - Drawing while a window edge is dragged has been checked on macOS with resizes made by the program, including an animated one that blocks GLFW as a drag does. It has not been checked by hand, nor at all on Windows.
 - Fonts only from `.ttf` files, without ligatures, and without scripts whose letters join or change places. The built-in font has printable ASCII only.

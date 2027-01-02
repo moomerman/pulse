@@ -3,7 +3,7 @@
 //
 // Nothing is decided here. Which voice plays, how loud, and what it takes the place of has been settled in Blood by then.
 //
-// tools/fetch_native.sh builds this, with miniaudio (public domain or MIT-0) in it, as libpulse_audio.a. The device asks for
+// Blood compiles this, with the miniaudio.h (public domain or MIT-0) that it has downloaded. The device asks for
 // sound on a thread of its own, so that a frame that takes long does not interrupt it. `lock` is between that thread and the
 // game's, and is only ever held for moments: files are decoded, and memory is given back, without it.
 #define MINIAUDIO_IMPLEMENTATION
