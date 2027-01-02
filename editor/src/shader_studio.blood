@@ -340,6 +340,10 @@ fn Editor.wear_new(mut e: Editor, name: str, asked: NewShader) {
 fn Editor.problems(e: Editor) -> Vec<Problem> {
     let out = e.facts.problems(e.seen)
     if !(e.facts.player is .Ready) { return out }
+    if e.asking.current() is .Some(_) {
+        if e.holds_back() { out = Facts { build: .Building, ..e.facts.clone() }.problems(e.seen) }
+        return out
+    }
     for s in e.shaders {
         // The player may have found it as well.
         if s.trouble == "" || (std.slice.any(out) { p => p.text.contains(s.trouble) }) { continue }

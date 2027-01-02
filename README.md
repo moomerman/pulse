@@ -1746,13 +1746,14 @@ editor/editor examples/village --offscreen --do "until running; arrange; until p
 
 ### Asking Claude
 
-**"Ask Claude" (⌘K) opens a field below the game.** Type, or dictate with the Mac's own dictation, what should happen: "make this walk across the screen with the keys or a gamepad". The editor starts [Claude Code](https://claude.com/claude-code) in the project's folder, and tells it which scene you look at and what is chosen, so "this" and "it" are enough. What it changes is in the game as soon as it is saved.
+**"Ask Claude" (⌘K) opens a column of its own at the right, and closes it again.** Type, or dictate with the Mac's own dictation, what should happen: "make this walk across the screen with the keys or a gamepad". The editor starts [Claude Code](https://claude.com/claude-code) in the project's folder, and tells it which scene you look at and what is chosen, so "this" and "it" are enough. What it changes is in the game as soon as it is saved. While it works, the column says so, for how long, and what it has done so far; the button says it too while the column is closed, and when it is done.
 
 - Claude Code has to be installed, and signed in: run `claude` once in a terminal. The editor runs that program as it is and never sees your account. What you ask counts as any other use of Claude Code; if `ANTHROPIC_API_KEY` is set where the editor was started, it is paid for with that key instead.
 - **The scene that it works on is locked**, and can be looked at but not changed. Any other scene can be arranged meanwhile, and the sprites and sounds drawn.
+- While files are half changed the game may not build. The game goes on with the build before, and the line at the bottom says that it waits for Claude; only what is still wrong at the end is shown as a mistake.
 - One request is done at a time, since all scenes share the game's code. Others wait for their turn.
 - "Stop" ends one. "Undo" puts the files back as they were before the last one. What you changed in other files meanwhile stays, and so does a file that somebody has changed after it was done; the editor says which.
-- Each scene has a conversation of its own, which goes on after the editor was closed: "a bit faster" is understood. "Start afresh" forgets it.
+- Each scene has a conversation of its own, which goes on after the editor was closed: "a bit faster" is understood. "New conversation" forgets it.
 - It may change files in the project, and run `blood`, this editor without a window and the game's own snapshot. It is not asked about anything else, and so cannot do that. What `blood` builds and runs is your game, which can do whatever a program can.
 - It knows [`AGENTS.md`](#a-project), where a game can say what should hold for every request.
 

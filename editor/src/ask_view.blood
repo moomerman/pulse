@@ -1,57 +1,118 @@
-/// Below everything else: what is asked of Claude, and how far that is.
+/// Claude's own column at the right: what has been asked, how far it is, and the field for the next request.
 namespace editor
 
-priv const ASK_LINE: f32 = 48.0
-priv const ASK_TALKS: f32 = 104.0
+priv const ASK_WIDTH: f32 = 300.0
+/// So many of its steps are in sight while it works.
+priv const STEPS_IN_SIGHT: u64 = 5
+/// A field shows about so many letters. What is longer stands above it, whole.
+priv const ASK_LETTERS: u64 = 34
 
-/// How much room it takes.
-fn Editor.ask_height(e: Editor) -> f32 { if !e.asking.open { 0.0 } else if e.asking.talks.is_empty() { ASK_LINE } else { ASK_LINE + ASK_TALKS } }
+/// How much room it takes of a window so wide.
+fn Editor.ask_width(e: Editor, window: f32) -> f32 { if e.asking.open { std.f32.min(ASK_WIDTH, window / 2.0) } else { 0.0 } }
 
-fn ask_id() -> ui.Id { ui.key("root").child("ask").child("line").child("field") }
+fn claude_id() -> ui.Id { ui.key("root").child("body").child("claude") }
+fn ask_id() -> ui.Id { claude_id().child("ask").child("field") }
+fn talks_id() -> ui.Id { claude_id().child("talks") }
 
+/// In the toolbar. It says so if something is going on, or is over, while the column is closed.
 fn ask_button(e: Editor, mut v: ui.View<Msg>) {
     let busy = e.asking.current() is .Some(_)
-    ui.kit.button(mut v, "ask", if busy { "Claude is working  ⌘K" } else { "Ask Claude  ⌘K" }, ui.kit.ButtonStyle { size: .Sm, kind: if e.asking.open { .Primary } else { .Secondary } }, .Dark, .Claude(.Toggle))
+    if busy { ui.kit.spinner(mut v, "claude works", 14.0, tone_color(.Notice)) }
+    ui.kit.button(mut v, "ask", if busy { "Claude is working  ⌘K" } else if e.asking.has_news { "Claude is done  ⌘K" } else { "Ask Claude  ⌘K" }, ui.kit.ButtonStyle { size: .Sm, kind: if e.asking.has_news { .Primary } else { .Secondary } }, .Dark, .Claude(.Toggle))
 }
 
-fn ask_strip(e: Editor, mut v: ui.View<Msg>) {
+fn claude_column(e: Editor, width: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    v.col("ask", ui.Box { h: fixed_pt(e.ask_height()), style: v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), clip_children: true }) }) { mut v =>
-        if !e.asking.talks.is_empty() { v.scroll("talks", ui.Box { h: fixed_pt(ASK_TALKS), gap: 8.0, pad: ui.Insets.xy(PAD, 8.0) }) { mut v =>
-            // The newest is what somebody waits for.
-            for i in 0..e.asking.talks.len() { talk(e, e.asking.talks.len() - 1 - i, mut v) }
-        } }
-        v.row("line", ui.Box { h: fixed_pt(ASK_LINE), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
+    ui.kit.divider_v(mut v, "edge claude", .Dark)
+    v.col("claude", ui.Box { w: fixed_pt(width), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        v.row("head", ui.Box { h: fixed_pt(40.0), align: .Center, pad: ui.Insets { left: PAD, right: 8.0 } }) { mut v =>
+            words(mut v, "title", "Claude", 13.0, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            small_button(e, mut v, "close", .Close, "Close, ⌘K", .Claude(.Toggle))
+        }
+        v.scroll("talks", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: PAD, right: PAD, top: 4.0, bottom: 12.0 } }) { mut v =>
+            if e.asking.talks.is_empty() { ask_text(mut v, "none", "Say what should happen, such as: make this walk where the player says. \"This\" is what you have chosen.\n\nThe game goes on meanwhile, and so can you.", t.muted) }
+            for i in 0..e.asking.talks.len() { talk(e, i, mut v) }
+        }
+        ui.kit.divider_h(mut v, "line", .Dark)
+        v.col("ask", ui.Box { gap: 8.0, pad: ui.Insets.all(PAD) }) { mut v =>
             let scene = e.asked_scene()
-            if scene != "" { ask_chip(mut v, "scene", without_ending(base_name(scene))) }
-            if e.asked_about() != "" { ask_chip(mut v, "about", e.asked_about()) }
-            v.field("field", if e.asking.current() is .Some(_) { "Ask for more: it is done after this" } else { "What should happen? Such as: make this walk where the player says" }, e.asking.typed, field_spec(mut v, .Fill)) { move s => .Request(move s) }
+            let about = about_line(scene, e.asked_about())
+            if about != "" { ask_text(mut v, "about", about, t.muted) }
+            if e.asking.typed.len() > ASK_LETTERS { ask_text(mut v, "whole", e.asking.typed, t.text) }
+            v.field("field", if e.asking.current() is .Some(_) { "And after this?" } else { "What should happen?" }, e.asking.typed, field_spec(mut v, .Fill)) { move s => .Request(move s) }
             v.on_key(.Enter, ui.Mods {}, .Claude(.Send))
             v.on_key(.Escape, ui.Mods {}, .Claude(.Toggle))
-            ui.kit.button(mut v, "send", "Ask  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Claude(.Send))
-            if e.asking.session_of(scene) != "" && e.asking.current() is .None { ui.kit.button(mut v, "forget", "Start afresh", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Claude(.Forget)) }
+            v.row("buttons", ui.Box { align: .Center }) { mut v =>
+                if e.asking.session_of(scene) != "" && e.asking.current() is .None { ui.kit.button(mut v, "forget", "New conversation", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Claude(.Forget)) }
+                v.space()
+                ui.kit.button(mut v, "send", "Ask  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, .Dark, .Claude(.Send))
+            }
         }
     }
 }
 
-priv fn ask_chip(mut v: ui.View<Msg>, key: str, text: str) {
-    let t = ui.Theme.dark()
-    v.row(key, ui.Box { w: .Hug, h: fixed_pt(22.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.border), radius: 11.0 }) }) { mut v => words(mut v, "name", text, 11.5, ui.FACE_MEDIUM, t.text) }
+priv fn about_line(scene: str, about: str) -> str {
+    if scene == "" { return "" }
+    "About ${without_ending(base_name(scene))}${if about == "" { "" } else { ", $about" }}"
+}
+
+priv fn ask_text(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    v.text_box(key, text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(color) }))
 }
 
 priv fn talk(e: Editor, k: u64, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let a = e.asking.talks[k]
-    v.col_ix(k, ui.Box { gap: 3.0 }) { mut v =>
-        v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            if a.scene != "" { ask_chip(mut v, "scene", "${without_ending(base_name(a.scene))}${if a.about == "" { "" } else { ", ${a.about}" }}") }
-            v.text_box("text", clipped(a.text, 120), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_MEDIUM), color: .Some(t.text) }))
-            let tone: Tone = match a.state { .Done => .Good, .Failed => .Bad, .Working | .Stopping => .Notice, _ => .Plain }
-            words(mut v, "state", clipped(a.line(), 70), 11.5, ui.FACE_REGULAR, if tone == .Plain { t.muted } else { tone_color(tone) })
-            if a.state is .Waiting | .Working { ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Claude(.Stop(k))) }
+    v.col_ix(k, ui.Box { gap: 7.0 }) { mut v =>
+        v.col("asked", ui.Box { gap: 3.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(t.border), radius: 8.0 }) }) { mut v =>
+            ask_text(mut v, "text", a.text, t.text)
+            let about = about_line(a.scene, a.about)
+            if about != "" { v.text_box("about", about, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })) }
+        }
+        if a.is_going_on() {
+            work_card(a, k, mut v)
+            return
+        }
+        if a.state == .Waiting {
+            v.row("waits", ui.Box { align: .Center }) { mut v =>
+                ask_text(mut v, "line", "Waits for its turn", t.muted)
+                ui.kit.button(mut v, "stop", "Take it back", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Claude(.Stop(k)))
+            }
+            return
+        }
+        if a.answer != "" { ask_text(mut v, "answer", a.answer, if a.state == .Failed { tone_color(.Bad) } else { t.text }) }
+        if a.note != "" { ask_text(mut v, "note", a.note, tone_color(.Notice)) }
+        if !a.steps.is_empty() {
+            ui.kit.button(mut v, "steps", "${if a.unfolded { "▾" } else { "▸" }}  Worked for ${spoken_time(a.seconds)}", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, .Dark, .Claude(.Unfold(k)))
+            if a.unfolded { v.col("done", ui.Box { gap: 3.0, pad: ui.Insets { left: 10.0 } }) { mut v => for i in 0..a.steps.len() { step_line(mut v, i, a.steps[i]) } } }
+        }
+        v.row("end", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ask_text(mut v, "line", sentence(a.line()), t.muted)
             if e.asking.undoable() == .Some(k) { ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Claude(.Undo)) }
         }
-        let said = if a.note != "" { a.note.clone() } else { a.answer.clone() }
-        if said != "" { v.text_box("said", said, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })) }
+    }
+}
+
+priv fn step_line(mut v: ui.View<Msg>, ix: u64, text: str) {
+    v.col_ix(ix, ui.Box {}) { mut v => ask_text(mut v, "step", "✓  $text", ui.Theme.dark().muted) }
+}
+
+/// What nobody should miss: that it works, for how long, and at what.
+priv fn work_card(a: Talk, k: u64, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let warm = tone_color(.Notice)
+    v.col("work", ui.Box { gap: 6.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2a2118, 1.0)), radius: 8.0, border_w: 1.0, border: .Some(warm.with_alpha(0.45)) }) }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.spinner(mut v, "spin", 14.0, warm)
+            words(mut v, "title", if a.state == .Stopping { "Stopping" } else { "Claude is working" }, 12.5, ui.FACE_SEMIBOLD, t.text)
+            v.space()
+            words(mut v, "clock", clock_time(a.seconds), 12.0, ui.FACE_MONO, warm)
+            if a.state == .Working { ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Claude(.Stop(k))) }
+        }
+        let done = a.steps.len() - (if a.in_step { 1u64 } else { 0 })
+        v.col("steps", ui.Box { gap: 3.0 }) { mut v => for i in done - std.num.min(done, STEPS_IN_SIGHT)..done { step_line(mut v, i, a.steps[i]) } }
+        if a.state == .Working { ask_text(mut v, "now", "${sentence(a.line())}…", t.text) }
+        if a.answer != "" { ask_text(mut v, "says", clipped(a.answer, 240), t.muted) }
     }
 }

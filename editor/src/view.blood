@@ -181,7 +181,7 @@ enum Beside { Small, Large }
 /// For a window of this size.
 fn Editor.shares(e: Editor, window: ui.Size, is_wide: bool) -> Shares {
     let beside: Option<Beside> = if e.shows_game() { .None } else if is_wide { .Some(.Large) } else { .Some(.Small) }
-    share(ui.Size { w: window.w, h: window.h - e.top - e.ask_height() }, ui.Size { w: e.pad.width, h: e.pad.height }, !e.problems().is_empty(), e.shows_game(), beside)
+    share(ui.Size { w: window.w - e.ask_width(window.w), h: window.h - e.top }, ui.Size { w: e.pad.width, h: e.pad.height }, !e.problems().is_empty(), e.shows_game(), beside)
 }
 
 /// What the system's title bar covers of the editor, at the top.
@@ -189,7 +189,7 @@ fn title_bar(offscreen: bool) -> f32 { if std.os.target() is .MacOs && !offscree
 
 /// So large that the game is shown as large as it is, if that is not too large for a laptop.
 fn window_size(game: ui.Size, top: f32) -> ui.Size {
-    ui.Size { w: std.f32.clamp(game.w + LIST + SIDE + 2.0 * PAD, 900.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + TABS + GRAPH_PART + STATUS + 2.0 * PAD, 560.0, 900.0) }
+    ui.Size { w: std.f32.clamp(game.w + LIST + SIDE + 2.0 * PAD, 1280.0, 1440.0), h: std.f32.clamp(game.h + top + TOOLBAR + TABS + GRAPH_PART + STATUS + 2.0 * PAD, 560.0, 900.0) }
 }
 
 fn game_id() -> ui.Id { ui.key("root").child("body").child("view").child("stage").child("game") }
@@ -499,8 +499,8 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
                     } else { side(e, mut v) }
                 }
             }
+            if e.asking.open { claude_column(e, e.ask_width(window.w), mut v) }
         }
-        if e.asking.open { ask_strip(e, mut v) }
         if shares.problems > 0.0 { trouble(problems, shares.problems, mut v) }
         status_line(e, mut v)
     }
@@ -690,7 +690,7 @@ fn small_button(e: Editor, mut v: ui.View<Msg>, key: str, which: Icon, label: st
 priv fn status_line(e: Editor, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     v.row("status", ui.Box { h: fixed_pt(STATUS), gap: 18.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
-        let (build, build_tone) = e.facts.build_line()
+        let (build, build_tone): (str, Tone) = if e.holds_back() { ("waiting for Claude to finish", .Notice) } else { e.facts.build_line() }
         let (state, state_tone) = e.facts.state_line()
         status_part(mut v, "build", "Build", build, build_tone)
         status_part(mut v, "state", "State", state, state_tone)
@@ -723,10 +723,10 @@ priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "reload", "Reload  F5", quiet, .Dark, .Ask(.Reload))
         ui.kit.button(mut v, "restart", "Restart  ⇧F5", quiet, .Dark, .Ask(.Restart))
         ui.kit.button(mut v, "share", "Share", quiet, .Dark, .Share(.Begin))
-        ask_button(e, mut v)
         v.space()
-        let (text, tone) = e.facts.headline()
+        let (text, tone): (str, Tone) = if e.holds_back() && e.facts.status is .Waiting { ("Waiting for Claude to finish", .Notice) } else { e.facts.headline() }
         ui.kit.badge(mut v, "state", text, badge_tone(tone), .Dark)
+        ask_button(e, mut v)
     }
 }
 
