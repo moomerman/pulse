@@ -1,0 +1,332 @@
+/// The list on the left: the game itself, its scenes with what is in them and its screens, and below that what those are made of.
+namespace editor
+
+/// What of the list is out of sight.
+@derive(Eq, Show)
+struct Listing {
+    /// The parts that are closed.
+    folded: Vec<str> = []
+    /// The long ones of which everything is shown.
+    whole: Vec<str> = []
+}
+
+/// A part with more rows than this shows only so many at first. Two or three more are not worth a click.
+const SHORT_LIST: u64 = 8
+const SPARE_ROWS: u64 = 3
+
+/// Which of the `n` rows of a part are shown: of many, the first ones and the one that is lit.
+fn Listing.rows(l: Listing, part: str, n: u64, lit: Option<u64>) -> Vec<u64> {
+    if l.folded.contains(part) { return [] }
+    if n <= SHORT_LIST + SPARE_ROWS || l.whole.contains(part) { return [i for i in 0..n] }
+    let out: Vec<u64> = [i for i in 0..SHORT_LIST]
+    if lit is .Some(i) && i >= SHORT_LIST && i < n { out.push(i) }
+    out
+}
+
+/// Adds the part, or takes it out again.
+fn flip_part(mut parts: Vec<str>, part: str) {
+    let had = parts.contains(part)
+    parts.retain { p => p != part }
+    if !had { parts.push(part.clone()) }
+}
+
+/// A row of the list: of something else, of the file around what is chosen, or of what is chosen or in front itself.
+@derive(Copy, Eq, Show)
+enum Lit { No, Around, Yes }
+
+priv fn lit_if(on: bool) -> Lit { if on { .Yes } else { .No } }
+
+fn list_id() -> ui.Id { ui.key("root").child("body").child("list").child("items") }
+fn scene_list_id() -> ui.Id { list_id().child("scenes").child("things") }
+fn new_name_id() -> ui.Id { list_id().child("sprites").child("new").child("name") }
+fn new_scene_id() -> ui.Id { list_id().child("scenes").child("new").child("name") }
+fn new_screen_id() -> ui.Id { list_id().child("screens").child("new").child("name") }
+fn new_particles_id() -> ui.Id { list_id().child("particles").child("new").child("name") }
+fn new_table_id() -> ui.Id { list_id().child("tables").child("new").child("name") }
+fn new_sound_id() -> ui.Id { list_id().child("sounds").child("new").child("name") }
+
+/// What the list calls a file: without its folder, and without the ending if the part of the list says that already.
+fn listed_name(name: str) -> str {
+    let short = base_name(name)
+    if (std.slice.any([".sprite", ".scene", ".sound", ".song", ".screen", ".particles", ".table"]) { x => short.ends_with(x) }) { without_ending(short) } else { short }
+}
+
+fn list(e: Editor, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
+        v.scroll("items", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.all(8.0) }) { mut v =>
+            group_head(mut v, "game", "In the game", "")
+            scenes_part(e, mut v)
+            screens_part(e, mut v)
+            v.col("between", ui.Box { h: .Hug, pad: ui.Insets { top: 10.0, bottom: 8.0 } }) { mut v => ui.kit.divider_h(mut v, "line", .Dark) }
+            group_head(mut v, "made", "Made of", "shared by everything above")
+            sprites_part(e, mut v)
+            tables_part(e, mut v)
+            particles_part(e, mut v)
+            shaders_part(e, mut v)
+            sounds_part(e, mut v)
+        }
+    }
+    ui.kit.divider_v(mut v, "edge", .Dark)
+}
+
+priv fn group_head(mut v: ui.View<Msg>, key: str, text: str, note: str) {
+    let t = ui.Theme.dark()
+    v.col(key, ui.Box { h: .Hug, gap: 2.0, pad: ui.Insets { left: 6.0, top: 2.0, bottom: 2.0 } }) { mut v =>
+        words(mut v, "title", text, 11.0, ui.FACE_SEMIBOLD, t.muted)
+        if note != "" { words(mut v, "note", note, 11.0, ui.FACE_REGULAR, t.subtle) }
+    }
+}
+
+/// What the plus of a part asks for.
+priv struct Plus { open: bool, label: str, msg: Msg }
+
+/// The name of a part. A click closes the part and opens it again.
+priv fn part_head(e: Editor, mut v: ui.View<Msg>, part: str, title: str, n: u64, move plus: Option<Plus>) {
+    let t = ui.Theme.dark()
+    let is_folded = e.listing.folded.contains(part)
+    v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center }) { mut v =>
+        v.row("fold", ui.Box { w: .Fill, h: fixed_pt(24.0), gap: 3.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.border), radius: 5.0 }) }) { mut v =>
+            icon(e, mut v, "icon", if is_folded { .Right } else { .Down }, 0.45)
+            words(mut v, "title", title, 13.0, ui.FACE_SEMIBOLD, t.text)
+            if is_folded && n > 0 { words(mut v, "count", "$n", 11.0, ui.FACE_REGULAR, t.subtle) }
+        }
+        v.on_click(.Fold(part.clone()))
+        v.describe_click_label(if is_folded { "Show $title" } else { "Hide $title" })
+        if move plus is .Some(p) { small_button(e, mut v, "plus", if p.open { .Close } else { .Plus }, p.label, p.msg) }
+    }
+}
+
+priv struct ListRow {
+    name: str
+    note: str = ""
+    lit: Lit = .No
+    /// Of one that belongs to the row above.
+    deep: bool = false
+    icon: Icon = .Picture
+    /// Instead of the icon.
+    image: Option<ui.ImageId> = .None
+    faint: bool = false
+    broken: bool = false
+    /// A part that a small arrow closes and opens, for what belongs to this row.
+    folds: str = ""
+}
+
+priv fn list_row(e: Editor, mut v: ui.View<Msg>, ix: u64, r: ListRow, label: str, move msg: Msg) {
+    let t = ui.Theme.dark()
+    let back = match r.lit { .No => ui.Color.clear(), .Around => t.border, .Yes => t.accent.with_alpha(0.55) }
+    let style = v.style(ui.Style { bg: .Some(back), hover_bg: .Some(if r.lit == .Yes { back } else { t.border }), radius: 5.0, clip_children: true })
+    v.row_ix(ix, ui.Box { h: fixed_pt(if r.deep { 26.0 } else { 28.0 }), gap: 8.0, align: .Center, pad: ui.Insets { left: if r.deep { 20.0 } else { 6.0 }, right: 6.0 }, style }) { mut v =>
+        let side: f32 = if r.deep { 20.0 } else { 24.0 }
+        if r.image is .Some(id) { v.image("picture", ui.Size { w: side, h: side }, id) } else { v.row("picture", ui.Box { w: fixed_pt(side), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", r.icon, 0.7) } }
+        v.text_box("name", r.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, if r.lit == .Yes { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(if r.broken { tone_color(.Bad) } else if r.faint { t.muted } else { t.text }) }))
+        let note = if r.broken { "broken" } else { r.note.clone() }
+        if note != "" { words(mut v, "note", note, 11.0, ui.FACE_REGULAR, if r.lit == .Yes { t.text.with_alpha(0.75) } else { t.subtle }) }
+        if r.folds != "" {
+            let is_folded = e.listing.folded.contains(r.folds)
+            v.row("fold", ui.Box { w: fixed_pt(18.0), h: fixed_pt(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { hover_bg: .Some(t.subtle.with_alpha(0.4)), radius: 4.0 }) }) { mut v => icon(e, mut v, "icon", if is_folded { .Right } else { .Down }, 0.6) }
+            v.on_click(.Fold(r.folds.clone()))
+            v.describe_click_label(if is_folded { "Show what is in ${r.name}" } else { "Hide what is in ${r.name}" })
+        }
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+/// The end of a long part: what is not shown, or the way back to less.
+priv fn rest_row(e: Editor, mut v: ui.View<Msg>, part: str, n: u64, shown: u64, deep: bool) {
+    if e.listing.folded.contains(part) || n <= SHORT_LIST + SPARE_ROWS { return }
+    let t = ui.Theme.dark()
+    let text = if shown < n { "${n - shown} more…" } else { "Show fewer" }
+    v.row("rest", ui.Box { h: fixed_pt(24.0), align: .Center, pad: ui.Insets { left: if deep { 48.0 } else { 38.0 } }, style: v.style(ui.Style { hover_bg: .Some(t.border), radius: 5.0 }) }) { mut v => words(mut v, "text", text, 12.0, ui.FACE_REGULAR, t.muted) }
+    v.on_click(.Whole(part.clone()))
+    v.describe_click_label(text)
+}
+
+priv fn empty_line(mut v: ui.View<Msg>, text: str) {
+    v.text_box("none", text, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Theme.dark().muted), pad: ui.Insets.all(6.0) }))
+}
+
+/// Asks what a new file is called.
+priv struct Naming { name: str, hint: str, refused: str, typed: fn(move str) -> Msg, create: Msg, leave: Msg }
+
+priv fn name_form(mut v: ui.View<Msg>, move n: Naming) {
+    let t = ui.Theme.dark()
+    v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
+        let typed = n.typed
+        v.field("name", n.hint, n.name, field_spec(mut v, .Fill)) { move s => typed(move s) }
+        v.on_key(.Enter, ui.Mods {}, n.create.clone())
+        v.on_key(.Escape, ui.Mods {}, n.leave.clone())
+        ui.kit.button(mut v, "create", "Create", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, n.create.clone())
+        if n.refused != "" { v.text_box("why", n.refused, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)) })) }
+    }
+}
+
+priv fn part_box(at_top: bool) -> ui.Box { ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: if at_top { 0.0 } else { 8.0 } } } }
+
+/// The scenes, and what is in the one that the game shows or that is arranged.
+priv fn scenes_part(e: Editor, mut v: ui.View<Msg>) {
+    let files = e.arranging.files
+    v.col("scenes", part_box(true)) { mut v =>
+        part_head(e, mut v, "scenes", "Scenes", files.len(), .Some(Plus { open: e.arranging.naming is .Some(_), label: "New scene", msg: .Scene(.Plus) }))
+        if e.arranging.naming is .Some(name) { name_form(mut v, Naming { name: name.clone(), hint: "Name, such as cave", refused: e.arranging.refused.clone(), typed: { move s => .Scene(.NewName(move s)) }, create: .Scene(.Create), leave: .Scene(.Plus) }) } else if files.is_empty() && !e.listing.folded.contains("scenes") { empty_line(mut v, "A scene says what is where. This project has none yet.") }
+        let now: Option<u64> = if e.scene() is .Some(d) { std.slice.find_index(files) { f => f == d.name } } else { .None }
+        let shown = e.listing.rows("scenes", files.len(), now)
+        for i in shown {
+            let name = files[i]
+            let is_now = now == .Some(i)
+            let has_chosen = is_now && e.scene() is .Some(d) && d.chosen() is .Some(_)
+            let lit: Lit = if !is_now { .No } else if !e.is_arranging() { if e.shows_game() { .Around } else { .No } } else if has_chosen { .Around } else { .Yes }
+            let note = if e.is_in_game(name) { "shown" } else { "" }
+            let folds = if is_now && e.scene() is .Some(d) && !d.now.things.is_empty() { "things" } else { "" }
+            list_row(e, mut v, i, ListRow { name: listed_name(name), note, lit, icon: .Select, folds }, "Open $name", .Open(name.clone()))
+            if is_now && e.scene() is .Some(d) { things_part(e, d, mut v) }
+        }
+        rest_row(e, mut v, "scenes", files.len(), shown.len(), false)
+    }
+}
+
+/// The things of a scene, the highest first.
+priv fn things_part(e: Editor, d: SceneDoc, mut v: ui.View<Msg>) {
+    let n = d.now.things.len()
+    v.col("things", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
+        let chosen: Option<u64> = if d.now.chosen is .Some(i) { .Some(n - 1 - i) } else { .None }
+        let shown = e.listing.rows("things", n, chosen)
+        for k in shown {
+            let i = n - 1 - k
+            let thing = d.now.things[i]
+            let is_sound = thing.entry is .Sound { .. }
+            let is_hidden = thing.entry is .Sprite { sprite } && sprite.hidden || thing.entry is .Sound { sound } && sound.off
+            let note = if thing.entry is .Map { .. } { "map" } else if !is_hidden { "" } else if is_sound { "off" } else { "hidden" }
+            let image: Option<ui.ImageId> = if is_sound { .None } else { .Some(item_image(e, e.item_of(d, thing))) }
+            list_row(e, mut v, i, ListRow { name: thing.called(), note, lit: lit_if(e.is_arranging() && d.now.chosen == .Some(i)), deep: true, icon: .Speaker, image, faint: is_hidden || thing.name() == "" }, "Choose $i", .Scene(.Choose(.Some(i))))
+        }
+        rest_row(e, mut v, "things", n, shown.len(), true)
+    }
+}
+
+/// The screens, what is on the one in front, and how all of them look.
+priv fn screens_part(e: Editor, mut v: ui.View<Msg>) {
+    let files = e.screening.files
+    v.col("screens", part_box(false)) { mut v =>
+        part_head(e, mut v, "screens", "Screens", files.len(), .Some(Plus { open: e.screening.naming is .Some(_), label: "New screen", msg: .Screen(.Plus) }))
+        if e.screening.naming is .Some(name) { name_form(mut v, Naming { name: name.clone(), hint: if files.is_empty() { "title" } else { "Name, such as pause" }, refused: e.screening.trouble.clone(), typed: { move s => .Screen(.NewName(move s)) }, create: .Screen(.Create), leave: .Screen(.Plus) }) } else if files.is_empty() && !e.listing.folded.contains("screens") { empty_line(mut v, "A title, a menu or a pause is a screen. This project has none yet.") }
+        let now: Option<u64> = if e.screen() is .Some(d) { std.slice.find_index(files) { f => f.name == d.name } } else { .None }
+        let shown = e.listing.rows("screens", files.len(), now)
+        for i in shown {
+            let f = files[i]
+            let is_now = now == .Some(i)
+            let lit: Lit = if !is_now { .No } else if e.screen() is .Some(d) && d.now.chosen is .Some(_) { .Around } else { .Yes }
+            let folds = if is_now && e.screen() is .Some(d) && !d.now.parts.is_empty() { "parts" } else { "" }
+            list_row(e, mut v, i, ListRow { name: listed_name(f.name), lit, icon: .Select, broken: f.problem != "", folds }, "Open ${f.name}", .Open(f.name.clone()))
+            if is_now && e.screen() is .Some(d) { parts_part(e, d, mut v) }
+        }
+        rest_row(e, mut v, "screens", files.len(), shown.len(), false)
+        if files.is_empty() || e.listing.folded.contains("screens") { return }
+        if files.len() > 1 { v.col("map", ui.Box { h: .Hug }) { mut v => list_row(e, mut v, 0, ListRow { name: "Map of screens", lit: lit_if(e.mapping.front), icon: .Grid }, "Map of screens", .Map(.Show)) } }
+        theme_part(e, mut v)
+    }
+}
+
+/// The things on a screen, the highest first.
+priv fn parts_part(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
+    let n = d.now.parts.len()
+    v.col("parts", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
+        let chosen: Option<u64> = if d.now.chosen is .Some(i) { .Some(n - 1 - i) } else { .None }
+        let shown = e.listing.rows("parts", n, chosen)
+        for k in shown {
+            let i = n - 1 - k
+            let p = d.now.parts[i]
+            let is_there = if e.screening.layout is .Some(l) { i < l.spots.len() && l.spots[i].shown } else { true }
+            let note = if p.thing.only != "" { p.thing.only.clone() } else if p.thing.hidden { "hidden" } else { std.text.ascii_lower_str(kind_word(p.thing.kind)) }
+            list_row(e, mut v, i, ListRow { name: p.called(), note, lit: lit_if(d.now.chosen == .Some(i)), deep: true, icon: if p.thing.kind == .Picture { .Picture } else { .Select }, faint: !is_there }, "Choose $i", .Screen(.Choose(.Some(i))))
+        }
+        rest_row(e, mut v, "parts", n, shown.len(), true)
+    }
+}
+
+/// How all screens look. One that no screen has yet can be opened, too.
+priv fn theme_part(e: Editor, mut v: ui.View<Msg>) {
+    let used = e.look_in_use()
+    let files = e.looking.files
+    v.col("theme", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
+        if !is_look(used) { v.col("own", ui.Box { h: .Hug }) { mut v => list_row(e, mut v, 0, ListRow { name: "Theme", note: used.clone(), icon: .Fill }, "Change the theme", .Look(.Create)) } }
+        for i in 0..files.len() {
+            let is_used = base_name(files[i]) == used
+            list_row(e, mut v, i, ListRow { name: if is_used { "Theme" } else { base_name(files[i]) }, note: if is_used { base_name(files[i]) } else { "not used" }, lit: lit_if(e.look_doc() is .Some(d) && d.name == files[i]), icon: .Fill }, "Open ${files[i]}", .Open(files[i].clone()))
+        }
+    }
+}
+
+priv fn sprites_part(e: Editor, mut v: ui.View<Msg>) {
+    v.col("sprites", part_box(true)) { mut v =>
+        part_head(e, mut v, "sprites", "Sprites", e.items.len(), .Some(Plus { open: e.new_sprite is .Some(_), label: "New sprite", msg: .Plus }))
+        if e.new_sprite is .Some(n) { new_form(n, mut v) } else if e.items.is_empty() && !e.listing.folded.contains("sprites") { empty_line(mut v, "This project has no sprites yet. The plus makes one.") }
+        let now: Option<u64> = if e.doc() is .Some(d) { std.slice.find_index(e.items) { x => x.name == d.name } } else { .None }
+        let shown = e.listing.rows("sprites", e.items.len(), now)
+        for i in shown {
+            let item = e.items[i]
+            list_row(e, mut v, i, ListRow { name: listed_name(item.name), note: item.note.clone(), lit: lit_if(now == .Some(i)), image: .Some(item_image(e, .Some(i))), broken: item.problem != "" }, "Open ${item.name}", .Open(item.name.clone()))
+        }
+        rest_row(e, mut v, "sprites", e.items.len(), shown.len(), false)
+    }
+}
+
+priv fn tables_part(e: Editor, mut v: ui.View<Msg>) {
+    let files = e.tabling.files
+    v.col("tables", part_box(false)) { mut v =>
+        part_head(e, mut v, "tables", "Tables", files.len(), .Some(Plus { open: e.tabling.naming is .Some(_), label: "New table", msg: .Table(.Plus) }))
+        if e.tabling.naming is .Some(name) { name_form(mut v, Naming { name: name.clone(), hint: "Name, such as enemies", refused: e.tabling.refused.clone(), typed: { move s => .Table(.Name(move s)) }, create: .Table(.Create), leave: .Table(.Plus) }) } else if files.is_empty() && !e.listing.folded.contains("tables") { empty_line(mut v, "Items, enemies, levels: what a game has many of.") }
+        let now: Option<u64> = if e.table() is .Some(d) { std.slice.find_index(files) { f => f.name == d.name } } else { .None }
+        let shown = e.listing.rows("tables", files.len(), now)
+        for i in shown {
+            let n = files[i].names.len()
+            list_row(e, mut v, i, ListRow { name: listed_name(files[i].name), note: if n == 1 { "1 row" } else { "$n rows" }, lit: lit_if(now == .Some(i)), icon: .Grid }, "Open ${files[i].name}", .Open(files[i].name.clone()))
+        }
+        rest_row(e, mut v, "tables", files.len(), shown.len(), false)
+    }
+}
+
+priv fn particles_part(e: Editor, mut v: ui.View<Msg>) {
+    let files = e.airing.files
+    v.col("particles", part_box(false)) { mut v =>
+        part_head(e, mut v, "particles", "Particles", files.len(), .Some(Plus { open: e.airing.naming is .Some(_), label: "New particles", msg: .Particles(.Plus) }))
+        if e.airing.naming is .Some(name) { name_form(mut v, Naming { name: name.clone(), hint: "Name, such as splash", refused: e.airing.refused.clone(), typed: { move s => .Particles(.Name(move s)) }, create: .Particles(.Create), leave: .Particles(.Plus) }) } else if files.is_empty() && !e.listing.folded.contains("particles") { empty_line(mut v, "Sparks, smoke, petals: the plus makes some.") }
+        let now: Option<u64> = if e.particles() is .Some(d) { std.slice.find_index(files) { f => f == d.name } } else { .None }
+        let shown = e.listing.rows("particles", files.len(), now)
+        for i in shown { list_row(e, mut v, i, ListRow { name: listed_name(files[i]), lit: lit_if(now == .Some(i)), icon: .Spark }, "Open ${files[i]}", .Open(files[i].clone())) }
+        rest_row(e, mut v, "particles", files.len(), shown.len(), false)
+    }
+}
+
+/// The project's own. Those of Pulse are below the game.
+priv fn shaders_part(e: Editor, mut v: ui.View<Msg>) {
+    let own: Vec<u64> = [i for i in 0..e.shaders.len() if e.shaders[i].is_own()]
+    if own.is_empty() { return }
+    v.col("shaders", part_box(false)) { mut v =>
+        part_head(e, mut v, "shaders", "Shaders", own.len(), .None)
+        let now: Option<u64> = if e.is_arranging() && e.worn() is .Some(w) { std.slice.find_index(own) { i => e.shaders[i].name == w.name } } else { .None }
+        let shown = e.listing.rows("shaders", own.len(), now)
+        for k in shown {
+            let s = e.shaders[own[k]]
+            let n = e.wearers(s.name).len()
+            list_row(e, mut v, own[k], ListRow { name: without_ending(base_name(s.name)), note: if n == 0 { "" } else if n == 1 { "1 thing" } else { "$n things" }, lit: if now == .Some(k) { .Around } else { .No }, icon: .Spark, broken: s.trouble != "" }, "Find ${s.name}", .Scene(.Wearer(s.name.clone())))
+        }
+        rest_row(e, mut v, "shaders", own.len(), shown.len(), false)
+    }
+}
+
+priv fn sounds_part(e: Editor, mut v: ui.View<Msg>) {
+    let files = e.sound_items
+    v.col("sounds", part_box(false)) { mut v =>
+        part_head(e, mut v, "sounds", "Sounds", files.len(), .Some(Plus { open: e.new_sound is .Some(_), label: "New sound or song", msg: .PlusSound }))
+        if e.new_sound is .Some(n) { new_sound_form(n, mut v) } else if files.is_empty() && !e.listing.folded.contains("sounds") { empty_line(mut v, "This project has no sounds yet. The plus makes one.") }
+        let now: Option<u64> = std.slice.find_index(files) { x => e.sound() is .Some(d) && d.name == x.name || e.song() is .Some(s) && s.name == x.name }
+        let shown = e.listing.rows("sounds", files.len(), now)
+        for i in shown {
+            let item = files[i]
+            list_row(e, mut v, i, ListRow { name: listed_name(item.name), note: item.note.clone(), lit: lit_if(now == .Some(i)), icon: if is_song(item.name) { .Notes } else if item.made { .Wave } else { .Speaker }, broken: item.problem != "" }, "Open ${item.name}", .Open(item.name.clone()))
+        }
+        rest_row(e, mut v, "sounds", files.len(), shown.len(), false)
+    }
+}

@@ -233,7 +233,7 @@ test "the window has the tiles of a map to paint with" {
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
     let new_map = settings_id().child("newmap").index(0)
     assert scene.rect_of(new_map) is .Some(_)
-    scene.input_with(mut e, .Activate { id: scene_list_id().child("things").index(0) }, draw, on)
+    scene.input_with(mut e, .Activate { id: scene_list_id().index(0) }, draw, on)
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
     let paint = ui.key("root").child("body").child("view").child("placing").child("paint")
     assert scene.rect_of(new_map) is .None
@@ -254,7 +254,7 @@ test "the window has the scene, its settings and the sprites to place" {
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
     let .Some(game) = scene.rect_of(game_id()) else { assert false }
     assert std.f32.abs(game.w / game.h - 4.0 / 3.0) < 0.001
-    let row = scene_list_id().child("things").index(1)
+    let row = scene_list_id().index(1)
     assert scene.rect_of(row) is .Some(_) && scene.rect_of(settings_id().child("at")) is .None
     scene.input_with(mut e, .Activate { id: row }, draw, on)
     assert chosen_name(e) == "hen"

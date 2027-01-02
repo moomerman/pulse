@@ -216,7 +216,7 @@ test "the plus also leads to a picture" {
     let scene = ui.Scene.open<Msg>(1024, 1344.0, 754.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
-    let form = ui.key("root").child("body").child("list").child("new")
+    let form = list_id().child("sprites").child("new")
     scene.input_with(mut e, .Activate { id: form.child("choose") }, draw, on)
     assert e.choosing
     let _ = on(mut e, .TakePath, ui.Cmds.new<Msg>())

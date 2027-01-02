@@ -70,6 +70,13 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
 }
 
 /// Brings its tab to the front, or asks for it to be read.
+/// A row of the list: the file, and nothing in it is chosen.
+fn Editor.open_whole(mut e: Editor, name: str) {
+    e.open_named(name)
+    if name.ends_with(".scene") && e.scene() is .Some(d) && d.name == name { e.do_in_scene(.Choose(.None)) }
+    if is_screen(name) && e.screen() is .Some(d) && d.name == name { e.do_on_screen(.Choose(.None)) }
+}
+
 fn Editor.open_named(mut e: Editor, name: str) {
     e.refused = ""
     if name.ends_with(".scene") {

@@ -133,7 +133,7 @@ test "the plus asks for a name, and Enter makes the sprite" {
     e.go_to_tab(.None)
     let scene = drawn_at(e, 1344.0, 754.0)
     let shell = ui.FakeShell {}
-    let plus = ui.key("root").child("body").child("list").child("head").child("plus")
+    let plus = list_id().child("sprites").child("head").child("plus")
     scene.input_with(mut e, .Activate { id: plus }, draw, on)
     let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
     assert scene.focused() == new_name_id()

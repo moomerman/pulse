@@ -1,0 +1,93 @@
+namespace editor
+
+priv const SMALL_POND: str = r#"{ "things": [{ "kind": "sprite", "sprite": "pond.sprite", "at": { "x": 0, "y": 0 } }, { "kind": "sprite", "name": "frog", "sprite": "frog.sprite", "at": { "x": 5, "y": 5 } }] }"#
+
+/// A game that runs and shows a scene, and has another one.
+priv fn playing() -> Editor fails { pulse.Error } {
+    let e = Editor { name: "pond", pad: Pad { width: 400.0, height: 300.0 }, facts: running() }
+    e.items = [sprite_item("pond", 16.0), sprite_item("frog", 8.0)]
+    e.arranging.files = ["night.scene", "pond.scene"]
+    e.arranging.scenes = [SceneDoc.open("pond.scene", SMALL_POND)?]
+    e.arranging.front = .Some(0)
+    e.arranging.views = [pulse.SceneView { file: "pond.scene", transform: pulse.Transform.IDENTITY }]
+    e.screening.files = [ScreenItem { name: "title.screen" }]
+    e
+}
+
+test "a long part of the list begins with a few, and has what is lit in any case" {
+    let l = Listing {}
+    assert l.rows("sprites", 3, .None) == [0u64, 1, 2] && l.rows("sprites", 11, .None).len() == 11
+    assert l.rows("sprites", 30, .None) == [0u64, 1, 2, 3, 4, 5, 6, 7]
+    assert l.rows("sprites", 30, .Some(2)).len() == 8 && l.rows("sprites", 30, .Some(20)) == [0u64, 1, 2, 3, 4, 5, 6, 7, 20]
+    flip_part(mut l.whole, "sprites")
+    assert l.rows("sprites", 30, .None).len() == 30 && l.rows("sounds", 30, .None).len() == 8
+    flip_part(mut l.folded, "sprites")
+    assert l.rows("sprites", 30, .Some(2)).is_empty()
+    flip_part(mut l.folded, "sprites")
+    flip_part(mut l.whole, "sprites")
+    assert l == Listing {}
+}
+
+test "what is in a scene is listed while the game runs, and a click there arranges it" {
+    let e = playing()?
+    let scene = ui.Scene.open<Msg>(1024, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert !e.is_arranging() && scene.rect_of(scene_list_id().index(1)) is .Some(_)
+    scene.input_with(mut e, .Activate { id: scene_list_id().index(1) }, draw, on)
+    assert e.is_arranging() && e.scene() is .Some(d) && d.now.chosen == .Some(1)
+    // The row of the scene is for the scene itself.
+    scene.input_with(mut e, .Activate { id: list_id().child("scenes").index(1) }, draw, on)
+    assert e.is_arranging() && e.scene() is .Some(d) && d.chosen() is .None
+    // One that is not open yet is for the loop.
+    scene.input_with(mut e, .Activate { id: list_id().child("scenes").index(0) }, draw, on)
+    assert e.wanted == ["night.scene"]
+}
+
+test "the list stays where it is when a screen is in front" {
+    let e = playing()?
+    let scene = ui.Scene.open<Msg>(1024, 1344.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    let before = scene.rect_of(list_id().child("scenes").child("head"))
+    assert before is .Some(_)
+    e.screening.docs.push(ScreenDoc.open("title.screen", r#"{ "things": [{ "kind": "text", "text": "Pond", "at": { "x": 0, "y": 0 } }] }"#)?)
+    e.go_to_screen(0)
+    scene.invalidate()
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(list_id().child("scenes").child("head")) == before
+    scene.input_with(mut e, .Activate { id: list_id().child("screens").child("parts").index(0) }, draw, on)
+    assert e.screen() is .Some(d) && d.now.chosen == .Some(0)
+    // Closed, it has no rows.
+    scene.input_with(mut e, .Activate { id: list_id().child("screens").index(0).child("fold") }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(list_id().child("screens").child("parts").index(0)) is .None && e.listing.folded == ["parts"]
+}
+
+test "the plus makes a scene, and it is arranged" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-list")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/assets")?
+        std.sys.Fs.write("$root/assets/pond.scene", std.bytes.of_str(SMALL_POND))?
+        let e = playing()?
+        e.arranging.scenes.clear()
+        e.arranging.front = .None
+        let w = Workshop { library: Library { folder: "$root/assets", staging: "$root/out" } }
+        let _ = w.library.look(true)
+        // The one that the game shows is read while it runs.
+        assert w.turn_scenes(mut e, true) && !e.is_arranging() && e.scene() is .Some(d) && d.name == "pond.scene"
+        e.do_in_scene(.Plus)
+        e.do_in_scene(.NewName("pond"))
+        e.do_in_scene(.Create)
+        let _ = w.turn_scenes(mut e, false)
+        assert e.arranging.refused == "There is a pond.scene already." && e.arranging.naming is .Some(_)
+        e.do_in_scene(.NewName("cave"))
+        e.do_in_scene(.Create)
+        let _ = w.turn_scenes(mut e, false)
+        assert e.arranging.naming is .None && e.is_arranging() && e.scene() is .Some(d) && d.name == "cave.scene"
+        assert e.arranging.files == ["cave.scene", "pond.scene"] && (std.sys.Fs.exists("$root/assets/cave.scene") ?? false)
+        w.close()
+    }
+}

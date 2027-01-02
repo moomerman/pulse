@@ -54,18 +54,28 @@ fn Workshop.turn_scenes(mut w: Workshop, mut e: Editor, looked: bool) -> bool ne
         e.arranging.files = w.library.scenes.clone()
         new = true
     }
-    if std.mem.replace(mut e.arranging.making, false) {
+    if e.arranging.making.take() is .Some(typed) {
         new = true
-        if e.arranging.files.is_empty() && !(std.sys.Fs.exists(w.library.path(NEW_SCENE)) ?? false) {
-            let empty = SceneDoc { name: NEW_SCENE.clone(), now: Placement { things: [] } }
-            if w.library.write(NEW_SCENE, std.bytes.of_str(empty.text())) { e.arranging.files = [NEW_SCENE.clone()] } else { e.arranging.trouble = "cannot write $NEW_SCENE" }
-        }
+        try {
+            let name = create_scene(w.library, typed)?
+            e.arranging.naming = .None
+            if w.library.look(true) { e.arranging.files = w.library.scenes.clone() }
+            if w.add_scene(mut e, name, true) { e.open_scene(name) }
+        } catch { NoDoc { why } => { if e.arranging.naming is .Some(_) { e.arranging.refused = why } else { e.arranging.trouble = why } } }
     }
-    if e.arranging.on {
-        // Those that the game shows, and one in any case.
-        let wanted: Vec<str> = [v.file.clone() for v in e.arranging.views]
+    // Those that the game shows, since the list has what is in them, and one in any case to arrange.
+    let wanted: Vec<str> = [v.file.clone() for v in e.arranging.views]
+    if !wanted.is_empty() || e.arranging.on {
         if wanted.is_empty() && e.arranging.scenes.is_empty() && !e.arranging.files.is_empty() { wanted.push(e.arranging.files[0].clone()) }
         for name in wanted { if !(std.slice.any(e.arranging.scenes) { d => d.name == name }) { if w.add_scene(mut e, name, false) { new = true } } }
+        // Another level, for example.
+        if !e.arranging.on && !(e.scene() is .Some(d) && e.is_in_game(d.name)) {
+            for i in 0..e.arranging.scenes.len() { if e.is_in_game(e.arranging.scenes[i].name) && e.arranging.front != .Some(i) {
+                e.arranging.front = .Some(i)
+                new = true
+                break
+            } }
+        }
     }
     for i in 0..e.arranging.scenes.len() {
         let before = e.arranging.scenes[i].trouble.clone()
@@ -75,6 +85,16 @@ fn Workshop.turn_scenes(mut w: Workshop, mut e: Editor, looked: bool) -> bool ne
     }
     if new { e.show_settings() }
     new
+}
+
+/// A scene with nothing in it.
+fn create_scene(l: Library, typed: str) -> str needs { std.sys.Fs } fails { NoDoc } {
+    let plain = typed.trim().clone()
+    let name = "${plain_path(if plain.ends_with(".scene") { without_ending(plain) } else { move plain })?}.scene"
+    if std.sys.Fs.exists(l.path(name)) ?? false { fail NoDoc { why: "There is a $name already." } }
+    let empty = SceneDoc { name: name.clone(), now: Placement { things: [] } }
+    if !l.write(name, std.bytes.of_str(empty.text())) { fail NoDoc { why: "cannot write $name" } }
+    name
 }
 
 /// Opens it. To the front if there is no other there, or `first`. False if it cannot be read.

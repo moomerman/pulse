@@ -44,8 +44,11 @@ struct Arranging {
     typed: Vec<str> = []
     shown: Vec<str> = []
     trouble: str = ""
-    /// For the loop: to make the project's first scene.
-    making: bool = false
+    /// The name of a new scene, while it is typed, and why there is none of that name.
+    naming: Option<str> = .None
+    refused: str = ""
+    /// For the loop: to make one that is called so.
+    making: Option<str> = .None
 }
 
 /// The tabs below the game: what can be placed, the tiles of a map to paint with, and shaders for what is chosen.
@@ -97,7 +100,8 @@ enum SceneDo {
     Alone
     /// The sprite or sound of the chosen thing, in a tab.
     Draw
-    Make
+    /// The first scene of a project, and one with a name that is typed.
+    Make, Plus, NewName(str), Create
     /// Whether shaders are below the game, one for the chosen sprite or none with "", and the next thing that has it.
     Dress(bool), Wear(str), Wearer(str)
     /// Takes off one that is worn, and another tab below the game.
@@ -529,7 +533,16 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         }
         .NewMap(name) => e.new_map(name)
         .Grow(edge) => { if e.map_tile() is .Some(s) { e.do_in_scene(.Change(.Grow(edge, pulse.Vec2 { x: s.width, y: s.height }))) } }
-        .Make => { e.arranging.making = true }
+        .Make => { e.arranging.making = .Some(NEW_SCENE.clone()) }
+        .Plus => {
+            e.arranging.naming = if e.arranging.naming is .Some(_) { .None } else { .Some("") }
+            e.arranging.refused = ""
+        }
+        .NewName(text) => {
+            e.arranging.naming = .Some(move text)
+            e.arranging.refused = ""
+        }
+        .Create => { e.arranging.making = e.arranging.naming.clone() }
         .Dress(on) => e.show_shaders(on)
         .TakeOff(name) => e.take_off(name)
         .Rack(which) => e.show_rack(which)
@@ -540,7 +553,10 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         }
         .MoveVeil(later) => e.move_veil(later)
         .Unveil => e.unveil()
-        .Wearer(name) => e.find_wearer(name)
+        .Wearer(name) => {
+            if !e.is_arranging() { e.start_arranging() }
+            e.find_wearer(name)
+        }
         .ShaderFile(copy) => e.ask_shader_file(copy)
         .Behave(name) => e.behave(name)
         .Unbehave(name) => e.unbehave(name)
@@ -561,6 +577,8 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .Redo => e.step(false)
         .Choose(which) => {
             e.apply_typed(true)
+            // The list has what is in the scene while the game runs, too.
+            if !e.is_arranging() { e.start_arranging() }
             e.arranging.tool = .None
             if e.arranging.front is .Some(i) {
                 e.arranging.scenes[i].release()

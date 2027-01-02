@@ -6,7 +6,6 @@ priv const PLACE_SIDE: f32 = 56.0
 /// A side of a tile to paint with.
 const TILE_SIDE: f32 = 36.0
 
-fn scene_list_id() -> ui.Id { ui.key("root").child("body").child("list").child("scene") }
 fn settings_id() -> ui.Id { ui.key("root").child("body").child("settings") }
 fn palette_id() -> ui.Id { ui.key("root").child("body").child("view").child("placing").child("palette") }
 
@@ -263,59 +262,7 @@ fn Editor.placing_line(e: Editor) -> (str, Tone) {
     ("$name   x ${short(t.at().x)}   y ${short(t.at().y)}.   $how", .Plain)
 }
 
-/// The things of the scene, the highest first, above the list of sprites.
-fn scene_list(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let .Some(d) = e.scene() else { return }
-    v.col("scene", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            words(mut v, "title", "Scene", 13.0, ui.FACE_SEMIBOLD, t.text)
-            v.text_box("file", d.name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.muted) }))
-        }
-        v.scroll("things", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
-            if d.now.things.is_empty() { v.text_box("none", "There is nothing in it yet. Place a sprite or a sound from below the game.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
-            for k in 0..d.now.things.len() {
-                let i = d.now.things.len() - 1 - k
-                let thing = d.now.things[i]
-                let lit = d.now.chosen == .Some(i)
-                let is_sound = thing.entry is .Sound { .. }
-                let is_hidden = thing.entry is .Sprite { sprite } && sprite.hidden || thing.entry is .Sound { sound } && sound.off
-                let back = v.style(ui.Style { bg: .Some(if lit { t.accent.with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(if lit { t.accent.with_alpha(0.55) } else { t.border }), radius: 5.0, clip_children: true })
-                v.row_ix(i, ui.Box { h: fixed_pt(26.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                    if is_sound { v.row("picture", ui.Box { w: fixed_pt(20.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Speaker, 0.8) } } else { v.image("picture", ui.Size { w: 20.0, h: 20.0 }, item_image(e, e.item_of(d, thing))) }
-                    let name = thing.called()
-                    v.text_box("name", name, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if is_hidden || thing.name() == "" { t.muted } else { t.text }) }))
-                    if thing.entry is .Map { .. } { words(mut v, "note", "map", 11.0, ui.FACE_REGULAR, t.subtle) } else if is_hidden { words(mut v, "note", if is_sound { "off" } else { "hidden" }, 11.0, ui.FACE_REGULAR, t.subtle) }
-                }
-                v.on_click(.Scene(.Choose(.Some(i))))
-                v.describe_click_label("Choose $i")
-            }
-        }
-    }
-    ui.kit.divider_h(mut v, "below scene", .Dark)
-}
-
-priv fn item_image(e: Editor, i: Option<u64>) -> ui.ImageId { if i is .Some(k) && k < e.pictures.items.len() { e.pictures.items[k] } else { ui.ImageId.none() } }
-
-/// The scenes of a project, in the list of what it is made of.
-fn scenes_part(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    if e.arranging.files.is_empty() { return }
-    v.col("scenes", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => words(mut v, "title", "Scenes", 13.0, ui.FACE_SEMIBOLD, t.text) }
-        for i in 0..e.arranging.files.len() {
-            let name = e.arranging.files[i]
-            let lit = e.is_arranging() && e.scene() is .Some(d) && d.name == name
-            let back = v.style(ui.Style { bg: .Some(if lit { t.border } else { ui.Color.clear() }), hover_bg: .Some(t.border), radius: 5.0, clip_children: true })
-            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: back }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Select, 0.7) }
-                v.text_box("name", listed_name(name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
-            }
-            v.on_click(.Open(name.clone()))
-            v.describe_click_label("Open $name")
-        }
-    }
-}
+fn item_image(e: Editor, i: Option<u64>) -> ui.ImageId { if i is .Some(k) && k < e.pictures.items.len() { e.pictures.items[k] } else { ui.ImageId.none() } }
 
 priv fn setting(mut v: ui.View<Msg>, e: Editor, key: str, name: str, field: SceneField) {
     v.field(key, name, e.typed_setting(field), field_spec(mut v, .Fill)) { move s => .Setting(field, move s) }

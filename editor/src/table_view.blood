@@ -8,7 +8,6 @@ priv const CELL: f32 = 8.0
 priv const WIDEST: f32 = 200.0
 
 fn table_id() -> ui.Id { ui.key("root").child("body").child("table").child("sheet").child("rows") }
-fn new_table_id() -> ui.Id { ui.key("root").child("body").child("list").child("items").child("tables").child("new").child("name") }
 
 fn table_keys(e: Editor, mut v: ui.View<Msg>) {
     let mods = ui.Mods { cmd: true }
@@ -296,35 +295,3 @@ priv fn new_field(e: Editor, d: TableDoc, f: NewField, mut v: ui.View<Msg>) {
     }
 }
 
-/// In the list on the left.
-fn table_list(e: Editor, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    v.col("tables", ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: 12.0 } }) { mut v =>
-        v.row("head", ui.Box { h: fixed_pt(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            words(mut v, "title", "Tables", 13.0, ui.FACE_SEMIBOLD, t.text)
-            v.space()
-            small_button(e, mut v, "plus", if e.tabling.naming is .Some(_) { .Close } else { .Plus }, "New table", .Table(.Plus))
-        }
-        if e.tabling.naming is .Some(name) {
-            v.col("new", ui.Box { gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
-                v.field("name", "Name, such as enemies", name, field_spec(mut v, .Fill)) { move s => .Table(.Name(move s)) }
-                v.on_key(.Enter, ui.Mods {}, .Table(.Create))
-                v.on_key(.Escape, ui.Mods {}, .Table(.Plus))
-                ui.kit.button(mut v, "create", "Create", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Table(.Create))
-                if e.tabling.refused != "" { table_note(mut v, "why", e.tabling.refused, true) }
-            }
-        }
-        if e.tabling.files.is_empty() { v.text_box("none", "Items, enemies, levels: what a game has many of.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted), pad: ui.Insets.all(6.0) })) }
-        for i in 0..e.tabling.files.len() {
-            let file = e.tabling.files[i]
-            let lit = e.table() is .Some(d) && d.name == file.name
-            v.row_ix(i, ui.Box { h: fixed_pt(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(lit, mut v) }) { mut v =>
-                v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => icon(e, mut v, "icon", .Grid, 0.7) }
-                v.text_box("name", listed_name(file.name), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.text) }))
-                words(mut v, "note", "${file.names.len()}", 11.0, ui.FACE_REGULAR, t.subtle)
-            }
-            v.on_click(.Open(file.name.clone()))
-            v.describe_click_label("Open ${file.name}")
-        }
-    }
-}
