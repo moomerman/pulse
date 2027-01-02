@@ -1,0 +1,102 @@
+/// A list that opens from a button, over the rest of the window. One at a time.
+namespace editor
+
+struct Menu {
+    /// The button it belongs to, and where that is. `.None` until the loop has looked.
+    button: ui.Id
+    at: Option<ui.Rect> = .None
+    rows: Vec<MenuRow> = []
+    chosen: Option<u64> = .None
+    /// Whether the loop has brought the chosen one into sight.
+    shown: bool = false
+}
+
+struct MenuRow { word: str, picture: ui.ImageId, does: Msg }
+
+priv const MENU_ROW: f32 = 30.0
+priv const MENU_PAD: f32 = 4.0
+/// More than this has to be scrolled to.
+priv const MENU_HIGH: f32 = 9.5 * MENU_ROW + 2.0 * MENU_PAD
+
+fn menu_id() -> ui.Id { ui.key("root").child("menu").child("over").child("frame").child("middle").child("list") }
+
+/// Where the list is: below its button, or above it if there is more room, and always in the window.
+fn menu_place(button: ui.Rect, rows: u64, window: ui.Size) -> ui.Rect {
+    let (above, below) = (button.y - 8.0, window.h - button.y - button.h - 8.0)
+    let want = std.f32.min(rows.to_f32() * MENU_ROW + 2.0 * MENU_PAD, MENU_HIGH)
+    let up = below < want && above > below
+    let h = std.f32.max(std.f32.min(want, if up { above } else { below }), 0.0)
+    ui.Rect { x: button.x, y: if up { button.y - 4.0 - h } else { button.y + button.h + 4.0 }, w: button.w, h }
+}
+
+/// How far the list has to be scrolled for the chosen one to be in its middle.
+fn menu_scroll(chosen: u64, high: f32, most: f32) -> f32 { std.f32.clamp(chosen.to_f32() * MENU_ROW - (high - MENU_ROW) / 2.0, 0.0, most) }
+
+/// A word and a button that shows the chosen row, and opens the list.
+fn menu_button(e: Editor, mut v: ui.View<Msg>, key: str, word: str, move rows: Vec<MenuRow>, chosen: Option<u64>) {
+    let t = ui.Theme.dark()
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, word)
+        let id = v.scope_id().child("button")
+        let open = e.menu is .Some(m) && m.button == id
+        let back = v.style(ui.Style { bg: .Some(t.bg), hover_bg: .Some(t.border), radius: 5.0, border_w: 1.0, border: .Some(if open { t.accent } else { t.subtle.with_alpha(0.35) }) })
+        let name = if chosen is .Some(k) && k < rows.len() { rows[k].word.clone() } else { "" }
+        v.row("button", ui.Box { h: fixed_pt(MENU_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: back }) { mut v =>
+            if chosen is .Some(k) && k < rows.len() && rows[k].picture != ui.ImageId.none() { v.image("picture", ui.Size { w: 20.0, h: 20.0 }, rows[k].picture) }
+            words(mut v, "name", name, 12.0, ui.FACE_MEDIUM, t.text)
+            v.space()
+            icon(e, mut v, "open", .Down, 0.6)
+        }
+        v.on_click(.OpenMenu(Menu { button: id, rows: rows.clone(), chosen }))
+        v.describe_click_label("$word $name")
+    }
+}
+
+/// One of these `sprites`, as the file `owner` calls them. `none` is the word for having none.
+fn sprite_menu(e: Editor, mut v: ui.View<Msg>, word: str, none: str, now: str, owner: str, sprites: [u64], pick: |str| -> Msg) {
+    let rows: Vec<MenuRow> = [MenuRow { word: none.clone(), picture: ui.ImageId.none(), does: pick("") }]
+    let chosen: Option<u64> = if now == "" { .Some(0) } else { .None }
+    for i in sprites {
+        let name = seen_from(owner, e.items[i].name)
+        if name == now { chosen = .Some(rows.len()) }
+        rows.push(MenuRow { word: without_ending(name), picture: if i < e.pictures.items.len() { e.pictures.items[i] } else { ui.ImageId.none() }, does: pick(name) })
+    }
+    // A file that is no longer there.
+    if chosen is .None {
+        chosen = .Some(rows.len())
+        rows.push(MenuRow { word: "$now is missing", picture: ui.ImageId.none(), does: pick(now) })
+    }
+    menu_button(e, mut v, "sprite", word, move rows, chosen)
+}
+
+/// The open list. It is the first in the window, without any height of its own, so that it covers all of it.
+fn menu_view(e: Editor, mut v: ui.View<Msg>) {
+    let .Some(m) = e.menu else { return }
+    let .Some(button) = m.at else { return }
+    let t = ui.Theme.dark()
+    let window = v.vp()
+    let r = menu_place(button, m.rows.len(), ui.Size { w: window.w, h: window.h })
+    v.col("menu", ui.Box { h: fixed_pt(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: fixed_pt(window.w), h: fixed_pt(window.h), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .CloseMenu)
+            v.rect("away", ui.Box { h: .Fill })
+            v.on_click(.CloseMenu)
+            v.describe_click_label("Close the list")
+            v.col("frame", ui.Box { h: .Fill }) { mut v =>
+                v.spacer("above", fixed_pt(0.0), fixed_pt(r.y))
+                v.row("middle", ui.Box { h: fixed_pt(r.h) }) { mut v =>
+                    v.spacer("left", fixed_pt(r.x), fixed_pt(0.0))
+                    let paper = v.style(ui.Style { overlay: true, bg: .Some(t.surface), radius: 6.0, border_w: 1.0, border: .Some(t.subtle.with_alpha(0.5)), pad: ui.Insets.all(MENU_PAD), shadow_blur: 14.0, shadow_dy: 6.0, shadow_alpha: 0.3, clip_children: true })
+                    v.scroll("list", ui.Box { w: fixed_pt(r.w), h: fixed_pt(r.h), style: paper }) { mut v => for i in 0..m.rows.len() {
+                        v.row_ix(i, ui.Box { h: fixed_pt(MENU_ROW), gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: row_back(m.chosen == .Some(i), mut v) }) { mut v =>
+                            v.row("picture", ui.Box { w: fixed_pt(24.0), h: .Hug, justify: .Center }) { mut v => if m.rows[i].picture != ui.ImageId.none() { v.image("image", ui.Size { w: 24.0, h: 24.0 }, m.rows[i].picture) } }
+                            words(mut v, "name", m.rows[i].word, 12.0, ui.FACE_REGULAR, t.text)
+                        }
+                        v.on_click(.PickMenu(i))
+                        v.describe_click_label(m.rows[i].word)
+                    } }
+                }
+            }
+        }
+    }
+}

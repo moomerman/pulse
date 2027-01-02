@@ -182,12 +182,14 @@ priv fn table_side(e: Editor, d: TableDoc, mut v: ui.View<Msg>) {
         small_button(e, mut v, "plus", if e.tabling.field is .Some(_) { .Close } else { .Plus }, "New field", .Table(.PlusField))
     }
     if e.tabling.field is .Some(f) { new_field(e, d, f, mut v) } else {
-        for i in 0..d.fields.len() { v.row_ix(i, ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            words(mut v, "name", d.fields[i].name, 12.0, ui.FACE_MEDIUM, ui.Theme.dark().text)
-            v.space()
-            words(mut v, "kind", field_word(d.fields[i]), 11.5, ui.FACE_REGULAR, ui.Theme.dark().muted)
-            small_button(e, mut v, "drop", .Close, "Take ${d.fields[i].name} out of all rows", .Table(.Change(.Drop(d.fields[i].name.clone()))))
-        } }
+        v.col("all fields", ui.Box { h: .Hug, gap: 9.0 }) { mut v =>
+            for i in 0..d.fields.len() { v.row_ix(i, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                words(mut v, "name", d.fields[i].name, 12.0, ui.FACE_MEDIUM, ui.Theme.dark().text)
+                v.space()
+                words(mut v, "kind", field_word(d.fields[i]), 11.5, ui.FACE_REGULAR, ui.Theme.dark().muted)
+                small_button(e, mut v, "drop", .Close, "Take ${d.fields[i].name} out of all rows", .Table(.Change(.Drop(d.fields[i].name.clone()))))
+            } }
+        }
     }
     ui.kit.divider_h(mut v, "h2", .Dark)
     head(mut v, "game", "In the game")
@@ -228,12 +230,17 @@ priv fn table_value(e: Editor, d: TableDoc, r: TableRow, i: u64, mut v: ui.View<
             v.rect("ink", ui.Box { w: fixed_pt(28.0), h: fixed_pt(26.0), style: v.style(ui.Style { bg: .Some(if ink is .Some(x) { color_of(x) } else { ui.Color.clear() }), radius: 4.0, border_w: 1.0, border: .Some(t.subtle) }) })
             table_field(e, mut v, "#ff8000", i + 1, .Fill)
         }
-        .Sprite | .Sound => {
-            let values: Vec<str> = [""]
+        .Sprite => {
             let folder = folder_of(d.name)
-            if f.kind == .Sprite { for x in e.items { if x.shape is .Some(_) && x.name.starts_with(folder) { values.push(seen_from(d.name, x.name)) } } } else { for x in e.sound_items { if x.name.ends_with(".sound") && x.name.starts_with(folder) { values.push(seen_from(d.name, x.name)) } } }
+            let sprites = [k for k in 0..e.items.len() if e.items[k].shape is .Some(_) && e.items[k].name.starts_with(folder)]
+            sprite_menu(e, mut v, f.name, "none", r.text(f.name), d.name, sprites) { x => set_text(f.name, x) }
+            if r.text(f.name) != "" { ui.kit.button(mut v, "edit", "Edit pixels", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Table(.Edit(r.text(f.name)))) }
+        }
+        .Sound => {
+            let values: Vec<str> = [""]
+            for x in e.sound_items { if x.name.ends_with(".sound") && x.name.starts_with(folder_of(d.name)) { values.push(seen_from(d.name, x.name)) } }
             pick_row(e, mut v, f.name, values, r.text(f.name)) { x => set_text(f.name, x) }
-            if r.text(f.name) != "" { ui.kit.button(mut v, "edit", if f.kind == .Sprite { "Edit pixels" } else { "Edit sound" }, ui.kit.ButtonStyle { size: .Sm }, .Dark, .Table(.Edit(r.text(f.name)))) }
+            if r.text(f.name) != "" { ui.kit.button(mut v, "edit", "Edit sound", ui.kit.ButtonStyle { size: .Sm }, .Dark, .Table(.Edit(r.text(f.name)))) }
         }
         .Choice => word_row(mut v, "choice", f.name, f.choices, f.choices, r.text(f.name)) { x => set_text(f.name, x) }
         .OneOf => {

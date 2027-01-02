@@ -24,6 +24,8 @@ enum Msg {
     Canvas(ui.InputEvent), Do(Do), Type(Field, str), CopyCode
     /// A screen: what a button asks for, the pointer on its picture, and a setting as it is typed.
     Screen(ScreenDo), ScreenHand(ui.InputEvent), ScreenType(ScreenField, str), ToScreen(u64), CloseScreen(u64)
+    /// A list that opens from a button, such as the sprites.
+    OpenMenu(Menu), CloseMenu, PickMenu(u64)
     Look(LookDo), LookHand(ui.InputEvent), LookType(u64, str), ToLook, CloseLook
     Table(TableDo), ToTable(u64), CloseTable(u64)
     Particles(ParticleDo), ParticlesHand(ui.InputEvent), ToParticles(u64), CloseParticles(u64)
@@ -47,6 +49,7 @@ struct Editor {
     /// Room above the toolbar, from `title_bar`.
     top: f32 = 0.0
     asked: Vec<Ask> = []
+    menu: Option<Menu> = .None
     /// The last lines that the game has printed, and a number that is another one whenever they are.
     log: Vec<str> = []
     log_rev: u64 = 0
@@ -190,7 +193,11 @@ fn Editor.look(mut e: Editor, facts: Facts, log: [str]) -> bool {
 fn Editor.report(e: Editor) -> str { std.text.join(["${p.title}\n\n${p.text}" for p in e.problems()], "\n\n") }
 
 fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let menu = e.menu.take()
     match move msg {
+        .OpenMenu(m) => { e.menu = .Some(move m) }
+        .CloseMenu => {}
+        .PickMenu(i) => { if menu is .Some(m) { if i < m.rows.len() { return on(mut e, m.rows[i].does.clone(), move cmds) } } }
         .Panel(panel) => {
             e.show_panel(panel)
             if e.shows_game() { cmds.focus(game_id()) }
@@ -420,6 +427,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
     let window = v.vp()
     let shares = share(ui.Size { w: window.w, h: window.h - e.top - e.ask_height() }, ui.Size { w: e.pad.width, h: e.pad.height }, !problems.is_empty(), e.shows_game())
     v.col("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), clip_children: true }) }) { mut v =>
+        menu_view(e, mut v)
         v.key(.F { n: 5 }, ui.Mods {}, .Ask(.Reload))
         v.key(.F { n: 5 }, ui.Mods { shift: true }, .Ask(.Restart))
         v.key(.F { n: 6 }, ui.Mods {}, .Ask(.PlayPause))

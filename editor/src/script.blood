@@ -68,6 +68,8 @@ enum Action {
     Look(LookDo)
     Particles(ParticleDo)
     Table(TableDo)
+    /// In points of the window.
+    ClickWindow(f32, f32)
     Map(MapDo)
     Quit
 }
@@ -99,6 +101,7 @@ const SCRIPT_HELP: str = r#"--do runs these one after another, separated by ";":
   write TEXT                     in the field that has the keyboard
   move X Y, click X Y            in the game's points, or in pixels of the sprite in front, from 0; on a sound X is seconds,
                                  and Y goes from 0 to 1
+  click-window X Y               whatever is there, in points from the top left of the window
   press [right], release [right] the left button, or the right one
   open NAME, game                the tab of a sprite, a picture or a sound, such as bee.sprite, and of the game
   new NAME [N]                   a new sprite of N by N pixels, 16 without N
@@ -309,6 +312,7 @@ fn parse_script(text: str) -> Vec<Action> fails { BadScript } {
                 out.push(.Button { down: true })
                 out.push(.Button { down: false })
             }
+            "click-window" if n == 3 => out.push(.ClickWindow(number(words[1])?, number(words[2])?))
             "press" if n == 1 || words[n - 1] == "right" => out.push(.Button { down: true, right: n == 2 })
             "release" if n == 1 || words[n - 1] == "right" => out.push(.Button { down: false, right: n == 2 })
             "arrange" if n == 1 => out.push(.Scene(.Toggle))
