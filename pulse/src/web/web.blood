@@ -64,6 +64,8 @@ priv struct FrameInfo {
     kept_bytes: u32 = 0
     /// Whether to fill the whole screen, 1, to stop that, 2, or neither, 0.
     full_screen: u32 = 0
+    /// 1 while the mouse's pointer is hidden over the game.
+    pointer_hidden: u32 = 0
 }
 
 /// What `web_game` is to do.
@@ -209,6 +211,7 @@ priv fn draw_game<G: pulse.Game + std.Storable>(mut call: Call) -> bool {
             setting_floats: p.canvas.settings.len().to_u32()
             kept_bytes: if p.kept is .Some(text) { std.bytes.of_str(text).len().to_u32() } else { 0 }
             full_screen: p.full_screen
+            pointer_hidden: if p.window.is_pointer_shown() { 0 } else { 1 }
         }
         p.full_screen = 0
     }

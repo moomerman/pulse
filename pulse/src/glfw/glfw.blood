@@ -59,6 +59,8 @@ pub extern service Glfw {
     /// Not for longer than until the monitor changes.
     fn get_video_mode(m: MonitorPtr) -> Option<std.ffi.Ptr<VideoMode>> = "glfwGetVideoMode"
     fn set_window_monitor(w: WindowPtr, monitor: Option<MonitorPtr>, x: i32, y: i32, width: i32, height: i32, refresh_rate: i32) = "glfwSetWindowMonitor"
+    fn set_input_mode(w: WindowPtr, mode: i32, value: i32) = "glfwSetInputMode"
+    fn get_input_mode(w: WindowPtr, mode: i32) -> i32 = "glfwGetInputMode"
     fn wait_events_timeout(seconds: f64) = "glfwWaitEventsTimeout"
     fn get_time() -> f64 = "glfwGetTime"
     fn get_error(description: Option<std.ffi.MutPtr<u64>>) -> i32 = "glfwGetError"
@@ -189,6 +191,14 @@ pub fn WindowPtr.fill_screen(w: WindowPtr) -> Option<Placement> needs { Glfw, st
 
 /// The opposite.
 pub fn WindowPtr.leave_screen(w: WindowPtr, to: Placement) needs { Glfw } { Glfw.set_window_monitor(w, .None, to.x, to.y, to.width, to.height, 0) }
+
+const CURSOR: i32 = 0x33001
+const CURSOR_NORMAL: i32 = 0x34001
+const CURSOR_HIDDEN: i32 = 0x34002
+
+/// Shows the mouse's pointer over the window, or hides it there. It goes on moving.
+pub fn WindowPtr.show_pointer(w: WindowPtr, on: bool) needs { Glfw } { Glfw.set_input_mode(w, CURSOR, if on { CURSOR_NORMAL } else { CURSOR_HIDDEN }) }
+pub fn WindowPtr.is_pointer_shown(w: WindowPtr) -> bool needs { Glfw } { Glfw.get_input_mode(w, CURSOR) == CURSOR_NORMAL }
 
 pub fn Window.close(move w: Window) needs { Glfw } {
     let Window { ptr } = move w

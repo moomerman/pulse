@@ -932,6 +932,8 @@ fn finish(mut w: pulse.Window, apples: f64) {
 
 `w.set_full_screen(true)` fills the whole screen, and `is_full_screen` says whether that is so. A browser allows it only just after a press, and an iPhone not at all.
 
+`w.show_pointer(false)` hides the mouse's pointer while it is over the game, for one that draws its own at `w.mouse.position()`. In the editor it stays.
+
 ### Blending and clipping
 
 ```blood
