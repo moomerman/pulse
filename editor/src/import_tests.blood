@@ -178,7 +178,7 @@ test "the program that chooses a file is told what for" {
     assert chooser_words(false, "Choose", "public.image", ["png", "jpg"])[1].contains("*.png *.PNG *.jpg *.JPG")
 }
 
-priv fn panel() -> ui.Id { ui.key("root").child("body").child("importing") }
+priv fn panel() -> ui.Id { beside_id().child("importing") }
 
 test "the screen has the picture and the sprite in every window, and its buttons work" {
     let e = Editor { name: "bat", facts: running(), pad: Pad { width: 960.0, height: 540.0 }, importing: .Some(importing(photo())) }
@@ -198,7 +198,7 @@ test "the screen has the picture and the sprite in every window, and its buttons
         assert e.adding
         e.adding = false
         // Further down it has to be scrolled to.
-        if h < 700.0 { continue }
+        if h < 800.0 { continue }
         let was = if e.importing is .Some(i) { i.outlines } else { false }
         scene.input_with(mut e, .Activate { id: panel().child("panel").child("outlines").child("action") }, draw, on)
         assert e.importing is .Some(i) && i.outlines != was

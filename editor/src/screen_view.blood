@@ -50,10 +50,7 @@ fn screen_view(e: Editor, d: ScreenDoc, shares: Shares, mut v: ui.View<Msg>) {
         }
         screen_strip(e, d, shares.middle.w, mut v)
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge6", .Dark)
-        screen_side(e, d, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => screen_side(e, d, mut v) }
 }
 
 priv fn screen_picture(e: Editor, d: ScreenDoc, size: ui.Size, mut v: ui.View<Msg>) {
@@ -284,7 +281,7 @@ priv fn color_row(mut v: ui.View<Msg>, e: Editor, key: str, word: str, hint: str
 /// What is chosen, or the screen itself, and all that can be set of it.
 priv fn screen_side(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
-    v.scroll("settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
+    v.scroll("settings", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v =>
         if d.chosen() is .Some(thing) { part_settings(e, d, thing, mut v) } else { whole_screen(e, d, mut v) }
         let code = e.screen_code()
         if !code.is_empty() {

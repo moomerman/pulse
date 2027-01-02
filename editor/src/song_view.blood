@@ -86,10 +86,7 @@ fn song_view(e: Editor, d: SongDoc, shares: Shares, mut v: ui.View<Msg>) {
         let says = if d.trouble != "" { d.trouble } else if is_slim(middle) { "Z to M and Q to P are the keys, - ends a note." } else { "Z to M and Q to P are the keys of a piano. Enter plays an instrument as it is, - ends a note, Alt with ↑ ↓ changes how loud it is." }
         v.text_box("hint", says, .Fill, fixed_pt(HINT), v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if d.trouble != "" { tone_color(.Bad) } else { t.muted }) }))
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge5", .Dark)
-        song_side(e, d, mut v)
-    }
+    beside_file(e, shares, mut v) { mut v => song_side(e, d, mut v) }
 }
 
 /// A square button with a picture.
@@ -259,12 +256,12 @@ priv fn step_cell(d: SongDoc, c: pulse.Cell, track: u64, wide: f32, mut v: ui.Vi
 
 // Beside it.
 
-fn song_side_id(d: SongDoc) -> ui.Id { ui.key("root").child("body").child("band ${d.name}").child("panel") }
+fn song_side_id(d: SongDoc) -> ui.Id { beside_id().child("band ${d.name}").child("panel") }
 
 priv fn song_side(e: Editor, d: SongDoc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let inside = SIDE - 24.0
-    v.col("band ${d.name}", ui.Box { w: fixed_pt(SIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
+    v.col("band ${d.name}", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface) }) }) { mut v =>
         v.scroll("panel", ui.Box { h: .Fill, gap: 8.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
             v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                 head(mut v, "title", "Instruments")

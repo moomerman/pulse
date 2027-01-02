@@ -87,9 +87,8 @@ fn table_view(e: Editor, d: TableDoc, shares: Shares, mut v: ui.View<Msg>) {
         v.key(.Left, ui.Mods {}, .Table(.Columns(-1.0, most)))
         v.key(.Right, ui.Mods {}, .Table(.Columns(1.0, most)))
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge9", .Dark)
-        v.scroll("table settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v => table_side(e, d, mut v) }
+    beside_file(e, shares, mut v) { mut v =>
+        v.scroll("table settings", ui.Box { h: .Fill, gap: 9.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v => table_side(e, d, mut v) }
     }
 }
 

@@ -38,9 +38,8 @@ fn particle_view(e: Editor, d: ParticleDoc, shares: Shares, mut v: ui.View<Msg>)
             v.on_input { move ev => match ev.kind { .Down { .. } => .Send(.ParticlesHand(ev)), _ => .Pass } }
         }
     }
-    if shares.side > 0.0 {
-        ui.kit.divider_v(mut v, "edge8", .Dark)
-        v.scroll("particle settings", ui.Box { w: fixed_pt(SIDE), h: .Fill, gap: 8.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v => particle_side(e, d, mut v) }
+    beside_file(e, shares, mut v) { mut v =>
+        v.scroll("particle settings", ui.Box { h: .Fill, gap: 8.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(12.0) }) }) { mut v => particle_side(e, d, mut v) }
     }
 }
 

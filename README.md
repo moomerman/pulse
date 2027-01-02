@@ -1526,7 +1526,9 @@ The editor builds the player and the game itself, into `.editor/` in the project
 
 A gamepad plays the game too while its picture has the keyboard. If that ever stops the game from running, start the editor with `PULSE_NO_GAMEPADS=1`. All other keys go to the game while its picture has the keyboard, which it has at the start and after a click on it; those with Cmd do not. The game hears that every key and button is up when something else gets the keyboard, also another program's window. Keys are told apart by what they print on a US keyboard. On a Mac laptop the F keys may need fn.
 
-The line at the bottom has the last build and what became of the state, and how fast the game is. The panel on the right has the [speed](#speed) and, in its other tab, what the game prints. On the left are the project's [sprites](#drawing-sprites) and [sounds](#sounds-in-the-editor), and each that is open has a tab beside the game's. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
+The line at the bottom has the last build and what became of the state, and how fast the game is. The panel on the right has the [speed](#speed) and, in its other tab, what the game prints. On the left are the project's [sprites](#drawing-sprites) and [sounds](#sounds-in-the-editor), and each that is open has a tab beside the game's.
+
+**The game stays in sight.** What you open has the middle, and the game goes on at the top right, above the settings, where it shows each change. A click on it plays it there. "Larger" gives it more room, and "Back to the middle", like its tab, all of it. A narrow window has no room for the list, and a very narrow one none for the panel. If a build fails, the compiler's whole message is below the game, which goes on with the build before. If the game traps or hangs, the message with its file and line is there, and the game goes on from its last snapshot.
 
 **Without anybody watching**, a window needs `--frames N`: the editor refuses to open one without it when it was not started from a terminal. `--offscreen` opens no window at all, `--screenshot PATH` saves what it shows at the end (on Linux only with `--offscreen`), and `--do` carries out actions (`--do help` lists them):
 
@@ -1589,7 +1591,7 @@ A program of your own gets the same from a `pulse.Painter`, `cost` and `parts`, 
 
 ### Drawing sprites
 
-A click in the list opens a sprite, and the plus makes a new one, `NAME.sprite` with a clear `NAME.png`. The game goes on meanwhile, small on the right. **Every stroke is saved at once**, and is in the game about a tenth of a second later. Undo goes back 200 steps, fewer in a very large picture, and is gone when the tab is closed. If another program changes the files, the editor takes that in, as one more step to undo.
+A click in the list opens a sprite, and the plus makes a new one, `NAME.sprite` with a clear `NAME.png`. The game goes on meanwhile, at the top right. **Every stroke is saved at once**, and is in the game about a tenth of a second later. Undo goes back 200 steps, fewer in a very large picture, and is gone when the tab is closed. If another program changes the files, the editor takes that in, as one more step to undo.
 
 | Tool | Key | |
 |---|---|---|
