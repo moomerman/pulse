@@ -170,6 +170,8 @@ test "a game hides the mouse's pointer, and shows it again" {
         let (game, textures, sounds, kept) = make(pulse.AssetBundle.new(), pulse.Kept.new()) { _ => Probe {} }
         let s = open_session(pulse.Config { width: 320.0, height: 240.0 }, move game, move textures, move sounds, move kept)?
         for shown in [true, false, false, true] {
+            // As in `turn_seen`: another window can be in front.
+            s.hidden = false
             assert turn<Probe>(mut s, hide_and_show)
             assert s.link.window.is_pointer_shown() == shown
         }
