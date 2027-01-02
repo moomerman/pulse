@@ -1,7 +1,7 @@
 /// A new project from tools/new_game.sh, outside this repository, in the editor without a window.
 ///
-/// This builds the editor, a player and a game, so `blood test --skip-tag build` leaves it out. Without the compiler, the
-/// native libraries or, on Linux, the headers that `ui` draws with, it is skipped.
+/// This builds the editor, a player and a game, so `blood test --skip-tag build` leaves it out. Without the compiler or, on Linux,
+/// the headers that `ui` draws with, it is skipped. The project has the last commit of this repository in it, not what is changed since.
 namespace editor
 
 /// What is missing, or "".
@@ -14,7 +14,7 @@ priv fn missing() -> str needs { std.sys.Fs, std.sys.Process } {
         }
         _ => return "the editor has been tried only on macOS and Linux"
     }
-    for path in ["pulse/vendor", "tools/new_game.sh", "templates/game/package.blood", "editor/package.blood"] {
+    for path in ["tools/new_game.sh", "templates/game/package.blood", "editor/package.blood"] {
         if !(std.sys.Fs.exists(path) ?? false) { return "there is no $path here" }
     }
     let c = std.sys.command("blood")

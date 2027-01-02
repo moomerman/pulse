@@ -40,7 +40,7 @@ import webbrowser
 import zipfile
 from pathlib import Path
 
-# The oldest macOS that the app opens on: that of the first Macs with Apple silicon, as in fetch_native.sh.
+# The oldest macOS that the app opens on: that of the first Macs with Apple silicon.
 OLDEST_MACOS = '11.0'
 
 
@@ -181,6 +181,9 @@ def make_mac(game, title, share, temp, identifier, identity, profile):
     # Where `AssetBundle.open` looks in an app.
     if game.assets.is_dir():
         copy_files(game.assets, resources / 'assets')
+    # They ask to be passed on with whatever has the libraries in it.
+    licences = [path.read_text(encoding='utf-8') for path in (game.pulse.parent / 'LICENSE', game.pulse / 'native/LICENCES.txt') if path.is_file()]
+    (resources / 'LICENCES.txt').write_text('This game is made with Pulse.\n\n' + '\n'.join(licences), encoding='utf-8')
     info = {
         'CFBundleInfoDictionaryVersion': '6.0',
         'CFBundlePackageType': 'APPL',
@@ -279,8 +282,6 @@ def main():
         fail(f'{game.name} is not made for browsers yet: it needs src/web.blood and web/index.html, as templates/game has')
     if 'mac' in kinds and not on_mac:
         fail('a Mac app can only be made on a Mac')
-    if 'mac' in kinds and not (game.pulse / 'vendor/macos/lib').is_dir():
-        fail(f'fetch the native libraries first: sh {game.pulse}/tools/fetch_native.sh {game.pulse}')
     if args.notarize and not args.sign:
         fail('--notarize needs --sign: Apple checks only what is signed with a Developer ID')
     identifier = args.id or f'pulse.{game.name.replace("_", "-")}'

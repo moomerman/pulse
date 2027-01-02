@@ -114,7 +114,7 @@ fn Workshop.turn_share(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.F
                     if job is .None { e.sharing.shared = .Failed { text: "It needs python3, which is not installed." } }
                     if move std.mem.replace(mut w.sharing, move job) is .Some(old) { old.close() }
                 } else {
-                    e.sharing.shared = .Failed { text: "This project's copy of pulse is from before games could be shared. Copy the folder pulse of the repository to engine/pulse again." }
+                    e.sharing.shared = .Failed { text: "There is no pulse/tools/share_game.py in this project's workspace. If the folder engine is empty: git submodule update --init" }
                 }
             }
             .Try => {

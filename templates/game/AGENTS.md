@@ -37,10 +37,10 @@ Test rules of the game with `pulse.Headless`, as `src/game_tests.blood` does: se
 
 ## What not to do
 
-Do not change `engine/`: it is a copy, and the next one overwrites it. If `pulse` lacks something, say so.
+Do not change anything in `engine/`: it is the repository of Pulse at one version, as a Git submodule. If `pulse` lacks something, say so. If the folder is empty, `git submodule update --init` fills it.
+For another version: `git -C engine fetch --tags && git -C engine checkout v0.2.0`, then `blood pkg lock`, and commit `engine` with `package.lock`. `engine/CHANGELOG.md` says what to change in the game. Only do that when the user asks for it.
 Do not add an `entry` to `package.blood`, nor a second `@export`.
 Do not use `std.sys` in `update`: files, clocks and the network are not there in a browser. The time is `w.time()`.
-Do not commit `engine/pulse/vendor`; `sh engine/pulse/tools/fetch_native.sh engine/pulse` fetches it again.
 
 ## In a browser
 

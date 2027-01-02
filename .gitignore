@@ -12,7 +12,7 @@
 /examples/sprites/sprites
 /examples/sprites/sprites-embedded
 /examples/*/web/*.wasm
-# wgpu-native and GLFW; fetch with pulse/tools/fetch_native.sh
+# the native libraries, where a script put them before Blood downloaded them
 /pulse/vendor/
 # rendered snapshots
 *.ppm
