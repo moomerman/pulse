@@ -1,0 +1,74 @@
+namespace editor
+
+test "what names a file names it by its new name" {
+    let (scene, n) = renamed_in(r#"{ "things": [{ "sprite": "frog.sprite", "name": "frog" }, { "sprite": "toad.sprite" }] }"#, "land/", "land/frog.sprite", "land/hero.sprite", false)
+    assert n == 1 && scene.contains("\"hero.sprite\", \"name\": \"frog\"")
+    // Seen from another folder it is not that file.
+    assert renamed_in("\"frog.sprite\"", "sea/", "land/frog.sprite", "land/hero.sprite", false).1 == 0
+    let (code, k) = renamed_in("// In assets/frog.sprite\nload(\"frog.sprite\", \"big_frog.sprite\")", "", "frog.sprite", "hero.sprite", true)
+    assert k == 2 && code == "// In assets/hero.sprite\nload(\"hero.sprite\", \"big_frog.sprite\")"
+    assert renamed_in("s.go(\"end\"); say(\"end\"); .{ name: \"end.screen\" }", "", "end.screen", "dawn.screen", true).0 == "s.go(\"dawn\"); say(\"end\"); .{ name: \"dawn.screen\" }"
+    assert renamed_in(r#"{ "open": "end", "text": "end" }"#, "", "end.screen", "dawn.screen", false).0 == r#"{ "open": "dawn", "text": "end" }"#
+}
+
+test "a sprite gets another name in the window, with its picture and all that names it" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-rename")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/src")?
+        std.sys.Fs.make_dir_all("$root/assets")?
+        std.sys.Fs.write("$root/assets/pond.scene", std.bytes.of_str(r#"{ "things": [{ "kind": "sprite", "name": "a", "sprite": "frog.sprite", "at": { "x": 0, "y": 0 } }] }"#))?
+        std.sys.Fs.write("$root/src/game.blood", std.bytes.of_str("const ALL: [str; 1] = [\"frog.sprite\"]\n"))?
+        let l = Library { folder: "$root/assets", staging: "$root/out" }
+        let frog = l.create("frog", 8)?
+        let _ = l.create("toad", 8)?
+        let w = Workshop { library: move l, folder: root.clone() }
+        let e = Editor { name: "pond", facts: running(), pad: Pad { width: 400.0, height: 300.0 } }
+        let _ = w.library.look(true)
+        e.docs.push(frog)
+        e.go_to_tab(.Some(0))
+        let scene = ui.Scene.open<Msg>(1024, 1344.0, 900.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+        assert e.typed_file_name() == "frog" && scene.rect_of(file_name_id(beside_id().child("called"))) is .Some(_)
+        e.do_rename(.Type("toad"))
+        e.do_rename(.Take)
+        assert w.turn_rename(mut e) && e.renaming.failed && e.renaming.note == "There is a toad.sprite already."
+        e.do_rename(.Type("hero"))
+        assert e.is_renaming()
+        e.do_rename(.Take)
+        assert w.turn_rename(mut e) && !e.renaming.failed && !e.is_renaming()
+        assert e.docs[0].name == "hero.sprite" && e.docs[0].image == "hero.png" && e.typed_file_name() == "hero"
+        assert !(std.sys.Fs.exists("$root/assets/frog.sprite") ?? true) && !(std.sys.Fs.exists("$root/assets/frog.png") ?? true)
+        assert (std.sys.Fs.read_text("$root/assets/hero.sprite") ?? "").contains("\"hero.png\"")
+        assert (std.sys.Fs.read_text("$root/assets/pond.scene") ?? "").contains("\"hero.sprite\"") && (std.sys.Fs.read_text("$root/src/game.blood") ?? "").contains("[\"hero.sprite\"]")
+        w.close()
+    }
+}
+
+priv fn look_into(mut e: Editor, name: str) {
+    e.open_whole(name)
+    for n in std.mem.take(mut e.wanted) {
+        e.airing.docs.push(ParticleDoc { name: n.clone(), now: pulse.ParticlesFile {} })
+        e.go_to_particles(e.airing.docs.len() - 1)
+    }
+    let _ = e.pass_tabs()
+}
+
+test "a file that is only looked at gives its tab to the next" {
+    let e = Editor { name: "pond", pad: Pad { width: 400.0, height: 300.0 } }
+    for name in ["a", "b", "c"] { e.airing.files.push("$name.particles") }
+    look_into(mut e, "a.particles")
+    look_into(mut e, "b.particles")
+    assert [d.name.clone() for d in e.airing.docs] == ["b.particles"] && e.loose == "b.particles" && e.particles() is .Some(d) && d.name == "b.particles"
+    // A second click keeps it.
+    look_into(mut e, "b.particles")
+    assert e.loose == ""
+    look_into(mut e, "c.particles")
+    e.airing.docs[1].saves = 1
+    look_into(mut e, "a.particles")
+    assert [d.name.clone() for d in e.airing.docs] == ["b.particles", "c.particles", "a.particles"] && e.loose == "a.particles"
+    e.close_named("a.particles")
+    assert e.airing.docs.len() == 2
+}

@@ -15,6 +15,7 @@ struct MenuRow { word: str, picture: ui.ImageId, does: Msg }
 
 priv const MENU_ROW: f32 = 30.0
 priv const MENU_PAD: f32 = 4.0
+priv const MENU_WIDE: f32 = 150.0
 /// More than this has to be scrolled to.
 priv const MENU_HIGH: f32 = 9.5 * MENU_ROW + 2.0 * MENU_PAD
 
@@ -22,11 +23,14 @@ fn menu_id() -> ui.Id { ui.key("root").child("menu").child("over").child("frame"
 
 /// Where the list is: below its button, or above it if there is more room, and always in the window.
 fn menu_place(button: ui.Rect, rows: u64, window: ui.Size) -> ui.Rect {
+    // Words need some room, however narrow the button is.
+    let w = std.f32.min(std.f32.max(button.w, MENU_WIDE), window.w)
+    let x = std.f32.max(std.f32.min(button.x, window.w - w), 0.0)
     let (above, below) = (button.y - 8.0, window.h - button.y - button.h - 8.0)
     let want = std.f32.min(rows.to_f32() * MENU_ROW + 2.0 * MENU_PAD, MENU_HIGH)
     let up = below < want && above > below
     let h = std.f32.max(std.f32.min(want, if up { above } else { below }), 0.0)
-    ui.Rect { x: button.x, y: if up { button.y - 4.0 - h } else { button.y + button.h + 4.0 }, w: button.w, h }
+    ui.Rect { x, y: if up { button.y - 4.0 - h } else { button.y + button.h + 4.0 }, w, h }
 }
 
 /// How far the list has to be scrolled for the chosen one to be in its middle.
@@ -52,8 +56,19 @@ fn menu_button(e: Editor, mut v: ui.View<Msg>, key: str, word: str, move rows: V
     }
 }
 
+/// A choice among words, by their places.
+fn word_menu(e: Editor, mut v: ui.View<Msg>, key: str, word: str, words: [str], chosen: u64, pick: |u64| -> Msg) {
+    menu_button(e, mut v, key, word, [MenuRow { word: words[i].clone(), picture: ui.ImageId.none(), does: pick(i) } for i in 0..words.len()], .Some(chosen))
+}
+
 /// One of these `sprites`, as the file `owner` calls them. `none` is the word for having none.
 fn sprite_menu(e: Editor, mut v: ui.View<Msg>, word: str, none: str, now: str, owner: str, sprites: [u64], pick: |str| -> Msg) {
+    let (rows, chosen) = sprite_rows(e, none, now, owner, sprites, pick)
+    menu_button(e, mut v, "sprite", word, move rows, chosen)
+}
+
+/// What is in that list, and which is the one that it is `now`.
+fn sprite_rows(e: Editor, none: str, now: str, owner: str, sprites: [u64], pick: |str| -> Msg) -> (Vec<MenuRow>, Option<u64>) {
     let rows: Vec<MenuRow> = [MenuRow { word: none.clone(), picture: ui.ImageId.none(), does: pick("") }]
     let chosen: Option<u64> = if now == "" { .Some(0) } else { .None }
     for i in sprites {
@@ -66,7 +81,7 @@ fn sprite_menu(e: Editor, mut v: ui.View<Msg>, word: str, none: str, now: str, o
         chosen = .Some(rows.len())
         rows.push(MenuRow { word: "$now is missing", picture: ui.ImageId.none(), does: pick(now) })
     }
-    menu_button(e, mut v, "sprite", word, move rows, chosen)
+    (rows, chosen)
 }
 
 /// The open list. It is the first in the window, without any height of its own, so that it covers all of it.

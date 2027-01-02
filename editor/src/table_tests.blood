@@ -133,3 +133,29 @@ test "the arrow keys go through the columns of a wide table, and stop at the las
     scene.input_with(mut e, .Activate { id: table_id().index(1) }, draw, on)
     assert e.table() is .Some(d) && d.row == 1
 }
+
+test "a cell is changed where it stands" {
+    let e = Editor { name: "cave", pad: Pad { width: 640.0, height: 480.0 } }
+    e.tabling.docs.push(TableDoc.open("foes.table", r#"{ "fields": [{ "name": "speed", "kind": "number", "low": 0, "high": 90 }, { "name": "shy", "kind": "switch" }, { "name": "way", "kind": "choice", "choices": ["walks", "flies"] }], "rows": [{ "name": "bat", "speed": 5 }, { "name": "owl", "speed": 7, "shy": true }] }"#)?)
+    e.go_to_table(0)
+    let scene = ui.Scene.open<Msg>(512, 1344.0, 754.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    // A number of another row: that is the chosen one then, and one writes at once.
+    scene.input_with(mut e, .Activate { id: cell_id(1, 1) }, draw, on)
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    assert e.table() is .Some(d) && d.row == 1 && scene.focused() == cell_id(1, 1).child("typed")
+    scene.input_with(mut e, .Commit { text: "1" }, draw, on)
+    scene.input_with(mut e, .Key { key: .Enter }, draw, on)
+    assert e.table() is .Some(d) && d.now.rows[1].get("speed") == .Some("71")
+    // A switch is turned by the click, in any row.
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut e, .Activate { id: cell_id(0, 2) }, draw, on)
+    assert e.table() is .Some(d) && d.row == 0 && d.now.rows[0].get("shy") == .Some("true")
+    // What is one of many has a list.
+    let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut e, .Activate { id: cell_id(0, 3) }, draw, on)
+    assert e.menu is .Some(m) && [r.word.clone() for r in m.rows] == ["walks", "flies"] && m.button == cell_id(0, 3)
+    let _ = on(mut e, .PickMenu(1), ui.Cmds.new<Msg>())
+    assert e.menu is .None && e.table() is .Some(d) && d.now.rows[0].text("way") == "flies"
+}

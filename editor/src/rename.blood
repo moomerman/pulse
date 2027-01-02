@@ -1,0 +1,207 @@
+/// Another name for a file. Whatever names it is changed with it: the other files of the game, and its code.
+namespace editor
+
+struct Renaming {
+    /// The file whose name is typed in, as it is now, and what is typed.
+    of: str = ""
+    typed: str = ""
+    /// Why it cannot be called so, or what else has been changed.
+    note: str = ""
+    failed: bool = false
+    /// For the loop: to do it as soon as all is saved.
+    asked: bool = false
+}
+
+enum NameDo { Type(str), Take, Drop }
+
+/// The file that is in front, among the assets, or the scene that is arranged. `""` for what has no name of its own.
+fn Editor.front_file(e: Editor) -> str {
+    if e.is_arranging() { return if e.scene() is .Some(d) { d.name.clone() } else { "" } }
+    if e.doc() is .Some(d) { return d.name.clone() }
+    if e.sound() is .Some(d) { return d.name.clone() }
+    if e.song() is .Some(d) { return d.name.clone() }
+    if e.screen() is .Some(d) { return d.name.clone() }
+    if e.look_doc() is .Some(d) { return d.name.clone() }
+    if e.particles() is .Some(d) { return d.name.clone() }
+    if e.table() is .Some(d) { return d.name.clone() }
+    ""
+}
+
+/// What the field has: what is typed there, or the name without its folder and its ending.
+fn Editor.typed_file_name(e: Editor) -> str {
+    let now = e.front_file()
+    if e.renaming.of == now && now != "" { e.renaming.typed.clone() } else { without_ending(base_name(now)) }
+}
+
+fn Editor.is_renaming(e: Editor) -> bool { e.renaming.of != "" && e.renaming.of == e.front_file() && e.renaming.typed != without_ending(base_name(e.renaming.of)) && !e.renaming.asked }
+
+fn Editor.do_rename(mut e: Editor, move what: NameDo) {
+    match move what {
+        .Type(text) => { e.renaming = Renaming { of: e.front_file(), typed: move text } }
+        .Drop => { e.renaming = Renaming {} }
+        .Take => {
+            if !e.is_renaming() { return }
+            if e.asking.current() is .Some(_) {
+                e.renaming.note = "Claude is working on the game. Try again when it is done."
+                e.renaming.failed = true
+                return
+            }
+            e.renaming.asked = true
+        }
+    }
+}
+
+/// The ending of a file with its point.
+fn ending(name: str) -> str { name[without_ending(name).len()..name.len()].clone() }
+
+/// The text of a file in `folder` after `old` is called `new`, both among the assets, and how often it was named. A file names others as they are seen from
+/// its own folder, and code names them as they are among the assets.
+fn renamed_in(text: str, folder: str, old: str, new: str, is_code: bool) -> (str, u64) {
+    if !old.starts_with(folder) || !new.starts_with(folder) { return (text.clone(), 0) }
+    let (from, to) = (old[folder.len()..old.len()].clone(), new[folder.len()..new.len()].clone())
+    let pairs: Vec<(str, str)> = [("\"$from\"", "\"$to\"")]
+    if is_code {
+        pairs.push(("assets/$from", "assets/$to"))
+        pairs.push(("`$from`", "`$to`"))
+    }
+    // Screens lead to each other by their names alone.
+    if is_screen(old) {
+        let (a, b) = (screen_name(old), screen_name(new))
+        if is_code { for before in ["go(", "is_open(", "open(", "top() == ", "top() != "] { pairs.push(("$before\"$a\"", "$before\"$b\"")) } } else { for before in ["\"open\": ", "\"open\":"] { pairs.push(("$before\"$a\"", "$before\"$b\"")) } }
+    }
+    let (out, n) = (text.clone(), 0u64)
+    for (a, b) in pairs {
+        let parts = 0u64
+        for _ in out.split(a) { parts += 1 }
+        if parts < 2 { continue }
+        n += parts - 1
+        out = out.replace(a, b)
+    }
+    (out, n)
+}
+
+/// Does it: the file, its picture if that has the same name, and all that name them. Gives the new name and how many places were changed.
+fn rename_file(l: Library, project: str, old: str, typed: str) -> (str, str, u64) needs { std.sys.Fs } fails { NoDoc } {
+    let plain = typed.trim().clone()
+    if plain.contains("/") { fail NoDoc { why: "Letters, digits, - and _ only." } }
+    let new = "${folder_of(old)}${plain_path(plain)?}${ending(old)}"
+    let pairs: Vec<(str, str)> = [(old.clone(), new.clone())]
+    // A sprite and its picture belong together, and so do a sound and its recording.
+    let other = if old.ends_with(".sprite") { if l.find(old) is .Some(i) { i.image.clone() } else { "" } } else if old.ends_with(".sound") { recording_of(l, old) } else { "" }
+    if other != "" && without_ending(other) == without_ending(old) { pairs.push((other.clone(), "${without_ending(new)}${ending(other)}")) }
+    for (_, b) in pairs { if std.sys.Fs.exists(l.path(b)) ?? false { fail NoDoc { why: "There is a ${base_name(b)} already." } } }
+    for (a, b) in pairs {
+        if !l.write(b, l.read(a)?) { fail NoDoc { why: "cannot write $b" } }
+        let _ = try std.sys.Fs.remove(l.path(a))
+    }
+    let places = 0u64
+    let names: Vec<str> = []
+    add_all_names(mut names, l.folder, "", 0)
+    for name in names {
+        if !(std.slice.any([".scene", ".screen", ".look", ".table", ".particles", ".sprite", ".sound", ".song"]) { x => name.ends_with(x) }) { continue }
+        let text = std.text.from_utf8_lossy(l.read(name) catch { _ => continue })
+        let (now, n) = renamed_by(pairs, text, folder_of(name), false)
+        if n == 0 { continue }
+        if !l.write(name, std.bytes.of_str(now)) { fail NoDoc { why: "cannot write $name, which names it" } }
+        places += n
+    }
+    if project != "" { for f in look_at_code(project, []) {
+        let path = std.path.join(project, f.name)
+        let text = std.sys.Fs.read_text(path) catch { _ => continue }
+        let (now, n) = renamed_by(pairs, text, "", true)
+        if n == 0 { continue }
+        if (try std.sys.Fs.write(path, std.bytes.of_str(now))) is .Err(_) { fail NoDoc { why: "cannot write ${f.name}, which names it" } }
+        places += n
+    } }
+    (new, if pairs.len() > 1 { pairs[1].1.clone() } else { "" }, places)
+}
+
+priv fn renamed_by(pairs: [(str, str)], text: str, folder: str, is_code: bool) -> (str, u64) {
+    let (out, n) = (text.clone(), 0u64)
+    for (a, b) in pairs {
+        let (next, k) = renamed_in(out, folder, a, b, is_code)
+        out = next
+        n += k
+    }
+    (out, n)
+}
+
+priv fn add_all_names(mut names: Vec<str>, folder: str, prefix: str, depth: u64) needs { std.sys.Fs } {
+    if depth > 8 { return }
+    let entries = std.sys.Fs.list(folder) catch { _ => return }
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        if e.kind is .Dir { add_all_names(mut names, std.path.join(folder, e.name), "$prefix${e.name}/", depth + 1) } else { names.push("$prefix${e.name}") }
+    }
+}
+
+/// Whether something that is open is not in its file yet.
+priv fn Editor.is_saving(e: Editor) -> bool {
+    std.slice.any(e.docs) { d => d.unsaved_image || d.unsaved_file } || std.slice.any(e.sounds) { d => d.unsaved } || std.slice.any(e.songs) { d => d.unsaved } || std.slice.any(e.screening.docs) { d => d.unsaved } || std.slice.any(e.airing.docs) { d => d.unsaved } || std.slice.any(e.tabling.docs) { d => d.unsaved } || std.slice.any(e.arranging.scenes) { d => d.unsaved } || (e.looking.doc is .Some(d) && d.unsaved)
+}
+
+/// The last of a turn, when everything else has been saved. True if the window has to be drawn again.
+fn Workshop.turn_rename(mut w: Workshop, mut e: Editor) -> bool needs { std.sys.Fs } {
+    if !e.renaming.asked || e.is_saving() { return false }
+    let old = e.renaming.of.clone()
+    e.renaming.asked = false
+    try {
+        let (new, other, places) = rename_file(w.library, w.folder, old, e.renaming.typed)?
+        e.call_it(old, new, other)
+        e.renaming = Renaming { of: new.clone(), typed: without_ending(base_name(new)), note: if places == 0 { "It has its new name. Nothing else named it." } else if places == 1 { "It has its new name, also in the one place that named it." } else { "It has its new name, also in the $places places that named it." } }
+        // So that the lists have it at once.
+        w.library.looked = 0
+    } catch { NoDoc { why } => {
+        e.renaming.note = why
+        e.renaming.failed = true
+    } }
+    true
+}
+
+/// What is open under the old name has the new one.
+fn Editor.call_it(mut e: Editor, old: str, new: str, other: str) {
+    for d in mut e.docs { if d.name == old {
+        d.name = new.clone()
+        if other != "" { d.image = other.clone() } else if old.ends_with(".png") { d.image = new.clone() }
+    } }
+    for d in mut e.sounds { if d.name == old {
+        d.name = new.clone()
+        if other != "" { d.recording = other.clone() } else if d.recording == old { d.recording = new.clone() }
+    } }
+    for d in mut e.songs { if d.name == old { d.name = new.clone() } }
+    for d in mut e.screening.docs { if d.name == old { d.name = new.clone() } }
+    for d in mut e.airing.docs { if d.name == old { d.name = new.clone() } }
+    for d in mut e.tabling.docs { if d.name == old { d.name = new.clone() } }
+    for d in mut e.arranging.scenes { if d.name == old { d.name = new.clone() } }
+    if e.looking.doc.take() is .Some(d) {
+        if d.name == old { d.name = new.clone() }
+        e.looking.doc = .Some(move d)
+    }
+    if e.loose == old { e.loose = new.clone() }
+}
+
+fn file_name_id(at: ui.Id) -> ui.Id { at.child("file name").child("row").child("field") }
+
+/// The name of the file in front, to change it, and what sort of thing it is.
+fn file_name(e: Editor, mut v: ui.View<Msg>, badge: str) {
+    let file = e.front_file()
+    if file == "" { return }
+    let t = ui.Theme.dark()
+    v.col("file name", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        v.row("row", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.field("field", "Name", e.typed_file_name(), ui.FieldSpec { w: .Fill, h: fixed_pt(28.0), font: .Some(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)), style: v.style(ui.Style { bg: .Some(t.bg), radius: 5.0, border_w: 1.0, border: .Some(t.subtle.with_alpha(0.35)), pad: ui.Insets.xy(8.0, 0.0) }) }) { move s => .Rename(.Type(move s)) }
+            v.on_key(.Enter, ui.Mods {}, .Rename(.Take))
+            v.on_key(.Escape, ui.Mods {}, .Rename(.Drop))
+            kind_badge(mut v, badge)
+        }
+        if e.is_renaming() { ui.kit.button(mut v, "take", "Rename  ⏎", ui.kit.ButtonStyle { size: .Sm, kind: .Primary, fill: true }, .Dark, .Rename(.Take)) }
+        if e.renaming.of == file && e.renaming.note != "" { v.text_box("note", e.renaming.note, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(if e.renaming.failed { tone_color(.Bad) } else { t.muted }) })) }
+    }
+}
+
+/// "In this scene" is for what is there once, and "Asset" for what every scene and screen shares.
+fn kind_badge(mut v: ui.View<Msg>, text: str) {
+    let is_asset = text == "Asset" || text == "Theme"
+    let back = ui.Color.from_rgb(if is_asset { 0x223a52 } else { 0x4a2326 }, 1.0)
+    v.row("badge", ui.Box { w: .Hug, h: fixed_pt(20.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(back), radius: 4.0 }) }) { mut v => words(mut v, "text", text, 11.0, ui.FACE_MEDIUM, ui.Color.from_rgb(if is_asset { 0xa9d2f5 } else { 0xf7b9b9 }, 1.0)) }
+}

@@ -285,7 +285,7 @@ fn scene_side(e: Editor, mut v: ui.View<Msg>) {
             return
         }
         if d.chosen() is .Some(thing) { chosen_part(e, d, thing, mut v) } else {
-            head(mut v, "title", base_name(d.name))
+            file_name(e, mut v, "Scene")
             v.text_box("what", if d.now.things.is_empty() { "There is nothing in this scene yet." } else { "${if d.now.things.len() == 1 { "One thing" } else { "${d.now.things.len()} things" }}. Choose one in the game or in the list to see its settings." }, .Fill, .Hug, quiet)
         }
         if d.chosen() is .None {
@@ -339,6 +339,7 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
             setting(mut v, e, "name", "Name", .Name)
             let size = if at is .Some(i) && e.items[i].shape is .Some(s) { ", ${short(s.width)} × ${short(s.height)}" } else { "" }
             words(mut v, "file", "${thing.file()}$size", 11.0, ui.FACE_MONO, t.muted)
+            v.row("kind", ui.Box {}) { mut v => kind_badge(mut v, "In this scene") }
         }
     }
     v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
@@ -348,13 +349,18 @@ priv fn chosen_part(e: Editor, d: SceneDoc, thing: Thing, mut v: ui.View<Msg>) {
     }
     ui.kit.divider_h(mut v, "h1", .Dark)
     v.row("at", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-        label(mut v, "Place")
+        label(mut v, if is_map { "Place" } else { "Starts at" })
         setting(mut v, e, "x", "X", .X)
         setting(mut v, e, "y", "Y", .Y)
     }
     if e.view_of(d.name) is .Some(view) {
         let by = moved_by(view.moved, d.now.chosen ?? 0)
-        if by != pulse.Vec2.ZERO && d.held is .None { v.text_box("moved", "The game has moved it by ${short(by.x)}, ${short(by.y)} since.", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })) }
+        if by != pulse.Vec2.ZERO && d.held is .None { v.row("moved", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            label(mut v, "Now at")
+            words(mut v, "place", "${short(thing.at().x + by.x)}, ${short(thing.at().y + by.y)}", 12.0, ui.FACE_MONO, t.text)
+            v.space()
+            scene_button(mut v, "here", "Start it here", .Change(.Nudge(by.x, by.y)))
+        } }
     }
     if thing.entry is .Sound { sound: s } { sound_part(e, s, mut v) }
     if !is_sound { v.row("scale", ui.Box { gap: 6.0, align: .Center }) { mut v =>

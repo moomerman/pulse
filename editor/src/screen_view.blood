@@ -97,7 +97,7 @@ priv fn screen_strip(e: Editor, d: ScreenDoc, width: f32, mut v: ui.View<Msg>) {
         let (what, tone) = e.screen_words(d)
         v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(if tone == .Plain { t.muted } else { tone_color(tone) }) }))
         v.row("kinds", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            words(mut v, "add", "Add", 12.0, ui.FACE_REGULAR, t.subtle)
+            words(mut v, "add", "Add to the screen", 12.0, ui.FACE_REGULAR, t.subtle)
             for i in 0..SCREEN_KINDS.len() {
                 v.row_ix(i, ui.Box { w: .Hug }) { mut v => screen_button(mut v, "button", kind_word(SCREEN_KINDS[i]), .Change(.Add(SCREEN_KINDS[i]))) }
             }
@@ -228,7 +228,6 @@ priv fn apply_button(mut v: ui.View<Msg>, e: Editor) {
 priv fn whole_screen(e: Editor, d: ScreenDoc, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    head(mut v, "title", base_name(d.name))
     v.col("how", ui.Box { gap: 7.0 }) { mut v =>
         screen_check(mut v, d, "top", "Opens on top of what is there", .OnTop)
         if d.flag(.OnTop) { screen_check(mut v, d, "goes on", "The game below goes on", .GoesOn) }

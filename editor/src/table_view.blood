@@ -7,7 +7,38 @@ priv const CELL: f32 = 8.0
 /// A text is cut off after this, if there is no more room.
 priv const WIDEST: f32 = 200.0
 
+/// What a column can have, in the order of `TABLE_KINDS`.
+priv const KIND_WORDS: [str; 9] = ["A number", "On or off", "Text", "A sprite", "A sound", "A colour", "One of some words", "A row of another table", "How many of each row of another"]
+
 fn table_id() -> ui.Id { ui.key("root").child("body").child("table").child("sheet").child("rows") }
+
+/// A cell, 0 for the name and the place of its field after that.
+fn cell_id(row: u64, k: u64) -> ui.Id { let r = table_id().index(row); if k == 0 { r.child("name") } else { r.child("cells").child("${k - 1}") } }
+
+/// Whether it is a line of text, which is written where it stands.
+fn Editor.is_typed_cell(e: Editor, k: u64) -> bool {
+    if k == 0 { return e.table() is .Some(_) }
+    e.table() is .Some(d) && k <= d.fields.len() && d.fields[k - 1].kind is .Number | .Text | .Color
+}
+
+/// The list that opens from a cell of the chosen row, if it is one of many.
+fn Editor.cell_menu(e: Editor, k: u64) -> Option<Menu> {
+    let d = e.table()?
+    let r = d.chosen()?
+    if k == 0 || k > d.fields.len() { return .None }
+    let f = d.fields[k - 1]
+    let now = r.text(f.name)
+    let folder = folder_of(d.name)
+    if f.kind == .Sprite {
+        let (rows, chosen) = sprite_rows(e, "none", now, d.name, [i for i in 0..e.items.len() if e.items[i].shape is .Some(_) && e.items[i].name.starts_with(folder)]) { x => set_text(f.name, x) }
+        return .Some(Menu { button: ui.Id.none(), rows, chosen })
+    }
+    let values: Vec<str> = match f.kind { .Choice => f.choices.clone(), .Sound | .OneOf => [""], _ => return .None }
+    if f.kind == .Sound { for x in e.sound_items { if x.name.ends_with(".sound") && x.name.starts_with(folder) { values.push(seen_from(d.name, x.name)) } } }
+    if f.kind == .OneOf { for n in e.rows_of(d, f.of) { values.push(n.clone()) } }
+    let chosen = std.slice.find_index(values) { x => x == now }
+    .Some(Menu { button: ui.Id.none(), rows: [MenuRow { word: if x == "" { "none" } else if f.kind == .Sound { without_ending(x) } else { x.clone() }, picture: ui.ImageId.none(), does: set_text(f.name, x) } for x in values], chosen })
+}
 
 fn table_keys(e: Editor, mut v: ui.View<Msg>) {
     let mods = ui.Mods { cmd: true }
@@ -43,7 +74,7 @@ fn table_view(e: Editor, d: TableDoc, shares: Shares, mut v: ui.View<Msg>) {
     v.col("table", ui.Box { h: .Fill }) { mut v =>
         v.row("bar", ui.Box { h: fixed_pt(SCREEN_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(PAD, 0.0) }) { mut v =>
             let wrong = if e.tabling.trouble != "" { e.tabling.trouble.clone() } else if d.trouble != "" { d.trouble.clone() } else { wrong_with(d.name, d.now, e.tabling.files) }
-            table_note(mut v, "what", if wrong != "" { wrong } else { "Click a row to change it." }, wrong != "")
+            table_note(mut v, "what", if wrong != "" { wrong } else { "Click a cell to change it. Everything that a row has is on the right." }, wrong != "")
             if most > 0 {
                 let last = first + std.num.max(whole_columns(widths, first, room), 1)
                 words(mut v, "columns", "Columns ${first + 1} to $last of ${widths.len()}", 11.5, ui.FACE_REGULAR, t.muted)
@@ -65,8 +96,17 @@ fn table_view(e: Editor, d: TableDoc, shares: Shares, mut v: ui.View<Msg>) {
             v.scroll("rows", ui.Box { h: .Fill }) { mut v => for i in 0..d.now.rows.len() {
                 let r = d.now.rows[i]
                 v.row_ix(i, ui.Box { h: fixed_pt(ROW), align: .Center, style: row_back(i == d.row, mut v) }) { mut v =>
-                    cell(mut v, "name", r.text("name"), cell_font(ui.FACE_MEDIUM), names, t.text, false)
-                    v.row("cells", ui.Box { align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => for k in first..widths.len() { field_cell(e, d, r, k, widths[k], mut v) } }
+                    if i == d.row { typed_cell(e, mut v, "name", 0, names) } else {
+                        cell(mut v, "name", r.text("name"), cell_font(ui.FACE_MEDIUM), names, t.text, false)
+                        v.on_click(.Table(.Cell(i, 0)))
+                    }
+                    v.row("cells", ui.Box { align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => for k in first..widths.len() { 
+                        if i == d.row && e.is_typed_cell(k + 1) { typed_cell(e, mut v, "$k", k + 1, widths[k]) } else {
+                            field_cell(e, d, r, k, widths[k], mut v)
+                            v.on_click(.Table(.Cell(i, k + 1)))
+                            v.describe_click_label("${d.fields[k].name} of ${r.text("name")}")
+                        }
+                    } }
                 }
                 v.on_click(.Table(.Choose(i)))
                 v.describe_click_label("Row ${r.text("name")}")
@@ -127,6 +167,18 @@ priv fn cell(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, w: f32, co
     v.row(key, ui.Box { w: fixed_pt(w), align: .Center, justify: if right { .End } else { .Start }, pad: ui.Insets.xy(CELL, 0.0) }) { mut v => v.text("text", shown, v.style(ui.Style { font, color: .Some(color) })) }
 }
 
+/// A cell of the chosen row that is written in.
+priv fn typed_cell(e: Editor, mut v: ui.View<Msg>, key: str, k: u64, w: f32) {
+    let t = ui.Theme.dark()
+    v.row(key, ui.Box { w: fixed_pt(w), align: .Center, gap: 3.0, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+        let typed = if k < e.tabling.typed.len() { e.tabling.typed[k].clone() } else { "" }
+        if k > 0 && e.table() is .Some(d) && d.fields[k - 1].kind == .Color && Ink.from_hex(typed) is .Some(ink) { v.rect("ink", ui.Box { w: fixed_pt(14.0), h: fixed_pt(14.0), style: v.style(ui.Style { bg: .Some(color_of(ink)), radius: 3.0, border_w: 1.0, border: .Some(t.subtle) }) }) }
+        let style = v.style(ui.Style { bg: .Some(t.bg), radius: 4.0, border_w: 1.0, border: .Some(t.subtle.with_alpha(0.35)), pad: ui.Insets.xy(CELL - 3.0, 0.0) })
+        v.field("typed", if k == 0 { "name" } else { "–" }, typed, ui.FieldSpec { w: .Fill, h: fixed_pt(26.0), font: .Some(cell_font(if k == 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })), style }) { move s => .Table(.Type(k, move s)) }
+        v.on_key(.Enter, ui.Mods {}, .Table(.Apply))
+    }
+}
+
 /// What a row has under one heading. Numbers are at the right, below each other.
 priv fn field_cell(e: Editor, d: TableDoc, r: TableRow, k: u64, w: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
@@ -137,6 +189,13 @@ priv fn field_cell(e: Editor, d: TableDoc, r: TableRow, k: u64, w: f32, mut v: u
             v.row("$k", ui.Box { w: fixed_pt(w), align: .Center, pad: ui.Insets.xy(CELL, 0.0) }) { mut v => v.image("picture", ui.Size { w: 24.0, h: 24.0 }, picture) }
             return
         }
+    }
+    if f.kind == .Switch {
+        let on = r.get(f.name) == .Some("true")
+        v.row("$k", ui.Box { w: fixed_pt(w), align: .Center, pad: ui.Insets.xy(CELL, 0.0) }) { mut v =>
+            v.row("box", ui.Box { w: fixed_pt(16.0), h: fixed_pt(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { t.accent } else { t.bg }), radius: 4.0, border_w: 1.0, border: .Some(t.subtle) }) }) { mut v => if on { words(mut v, "tick", "✓", 11.0, ui.FACE_SEMIBOLD, t.text) } }
+        }
+        return
     }
     if f.kind == .Color { if Ink.from_hex(r.text(f.name)) is .Some(ink) {
         v.row("$k", ui.Box { w: fixed_pt(w), gap: 6.0, align: .Center, pad: ui.Insets.xy(CELL, 0.0) }) { mut v =>
@@ -175,9 +234,9 @@ priv fn table_side(e: Editor, d: TableDoc, mut v: ui.View<Msg>) {
     } else { table_note(mut v, "none", "There is no row yet. The plus makes one.", false) }
     ui.kit.divider_h(mut v, "h1", .Dark)
     v.row("fields", ui.Box { align: .Center }) { mut v =>
-        head(mut v, "title", "What rows have")
+        head(mut v, "title", "Columns")
         v.space()
-        small_button(e, mut v, "plus", if e.tabling.field is .Some(_) { .Close } else { .Plus }, "New field", .Table(.PlusField))
+        small_button(e, mut v, "plus", if e.tabling.field is .Some(_) { .Close } else { .Plus }, "New column", .Table(.PlusField))
     }
     if e.tabling.field is .Some(f) { new_field(e, d, f, mut v) } else {
         v.col("all fields", ui.Box { h: .Hug, gap: 9.0 }) { mut v =>
@@ -277,8 +336,7 @@ priv fn new_field(e: Editor, d: TableDoc, f: NewField, mut v: ui.View<Msg>) {
     v.col("new field", ui.Box { h: .Hug, gap: 8.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.bg), radius: 6.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
         v.field("name", "Name, such as damage", f.name, field_spec(mut v, .Fill)) { move s => .Table(.FieldName(move s)) }
         v.on_key(.Enter, ui.Mods {}, .Table(.AddField))
-        let places = ["$k" for k in 0..TABLE_KINDS.len()]
-        word_row(mut v, "kind", "Kind", places, ["number", "on or off", "text", "sprite", "sound", "colour", "choice", "one of", "amounts"], "${f.kind}") { x => .Table(.FieldKind((number_in(x) ?? 0.0).to_u64())) }
+        word_menu(e, mut v, "kind", "Type", KIND_WORDS, f.kind) { k => .Table(.FieldKind(k)) }
         match TABLE_KINDS[f.kind] {
             .Number | .Choice => {
                 v.field("more", if TABLE_KINDS[f.kind] == .Number { "the most, such as 20" } else { "words, with commas" }, f.more, field_spec(mut v, .Fill)) { move s => .Table(.FieldMore(move s)) }

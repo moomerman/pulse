@@ -112,6 +112,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
         try { if is_look(name) { w.show_look_doc(mut e, open_look(w.library, name)?) } else if is_particles(name) { w.show_particle_doc(mut e, open_particles(w.library, name)?) } else if is_table(name) { w.show_table_doc(mut e, open_table(w.library, name)?) } else if is_screen(name) { w.add_screen(mut e, open_screen(w.library, name)?) } else if is_song(name) { w.add_song(mut e, open_song(w.library, name)?) } else if is_sound(name) { w.add_sound(mut e, open_sound(w.library, name)?) } else { w.add_tab(mut e, w.library.open(name)?) } } catch { NoDoc { why } => { e.refused = "$name: $why" } }
     }
     e.wanted.clear()
+    if e.pass_tabs() { new = true }
     for y in std.mem.take(mut e.dyes) {
         new = true
         w.library.dye(y) catch { NoDoc { why } => { e.arranging.trouble = why } }
@@ -146,6 +147,7 @@ fn Workshop.turn(mut w: Workshop, mut e: Editor, window: ui.Window) -> bool need
     if w.turn_share(mut e) { new = true }
     if w.turn_scenes(mut e, looked != w.library.looked) { new = true }
     if w.turn_ask(mut e) { new = true }
+    if w.turn_rename(mut e) { new = true }
     if w.turn_shaders(mut e, looked != w.library.looked) { new = true }
     e.seconds = (std.perf.now_ns() - w.began).to_f64() / 1.0e9
     let k = if e.doc() is .Some(d) { d.preview(e.seconds) } else if e.import_front && e.importing is .Some(i) { i.shown(e.seconds).to_u64() } else { 0 }

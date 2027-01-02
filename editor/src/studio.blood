@@ -71,8 +71,47 @@ fn Editor.go_to_tab(mut e: Editor, tab: Option<u64>) {
 }
 
 /// Brings its tab to the front, or asks for it to be read.
+fn Editor.has_tab(e: Editor, name: str) -> bool {
+    std.slice.any(e.docs) { d => d.name == name } || std.slice.any(e.sounds) { d => d.name == name } || std.slice.any(e.songs) { d => d.name == name } || std.slice.any(e.screening.docs) { d => d.name == name } || std.slice.any(e.airing.docs) { d => d.name == name } || std.slice.any(e.tabling.docs) { d => d.name == name } || std.slice.any(e.reading.docs) { d => d.name == name } || (e.looking.doc is .Some(d) && d.name == name)
+}
+
+/// Whether something has been changed in it since it was opened.
+fn Editor.is_touched(e: Editor, name: str) -> bool {
+    std.slice.any(e.docs) { d => d.name == name && (d.saves > 0 || !d.undo.is_empty()) } || std.slice.any(e.sounds) { d => d.name == name && (d.saves > 0 || !d.undo.is_empty()) } || std.slice.any(e.songs) { d => d.name == name && (d.saves > 0 || !d.undo.is_empty()) } || std.slice.any(e.screening.docs) { d => d.name == name && (d.saves > 0 || !d.undo.is_empty()) } || std.slice.any(e.airing.docs) { d => d.name == name && (d.saves > 0 || !d.undo.is_empty()) } || std.slice.any(e.tabling.docs) { d => d.name == name && (d.saves > 0 || !d.undo.is_empty()) } || (e.looking.doc is .Some(d) && d.name == name && (d.saves > 0 || !d.undo.is_empty()))
+}
+
+fn Editor.close_named(mut e: Editor, name: str) {
+    if std.slice.find_index(e.docs, { d => d.name == name }) is .Some(i) { e.close_tab(i) }
+    if std.slice.find_index(e.sounds, { d => d.name == name }) is .Some(i) { e.close_sound(i) }
+    if std.slice.find_index(e.songs, { d => d.name == name }) is .Some(i) { e.close_song(i) }
+    if std.slice.find_index(e.screening.docs, { d => d.name == name }) is .Some(i) { e.close_screen(i) }
+    if std.slice.find_index(e.airing.docs, { d => d.name == name }) is .Some(i) { e.close_particles(i) }
+    if std.slice.find_index(e.tabling.docs, { d => d.name == name }) is .Some(i) { e.close_table(i) }
+    if std.slice.find_index(e.reading.docs, { d => d.name == name }) is .Some(i) { e.close_code(i) }
+    if !e.looking.front && e.looking.doc is .Some(d) && d.name == name { e.close_look() }
+}
+
+/// A file that was only looked at gives its tab to the next one, and one that has been changed keeps it.
+fn Editor.pass_tabs(mut e: Editor) -> bool {
+    if e.loose != "" && e.is_touched(e.loose) { e.loose = "" }
+    if e.passed.is_empty() { return false }
+    let before = e.loose.clone()
+    for name in std.mem.take(mut e.passed) {
+        // The next one could not be opened.
+        if before != "" && !e.has_tab(before) { e.loose = name.clone() } else if !e.is_touched(name) { e.close_named(name) }
+    }
+    true
+}
+
 /// A row of the list: the file, and nothing in it is chosen.
 fn Editor.open_whole(mut e: Editor, name: str) {
+    if !name.ends_with(".scene") {
+        let (had, now) = (e.has_tab(name), e.front_file())
+        if !had {
+            if e.loose != "" { e.passed.push(e.loose.clone()) }
+            e.loose = name.clone()
+        } else if e.loose == name && (now == name || (e.code() is .Some(d) && d.name == name)) { e.loose = "" }
+    }
     e.open_named(name)
     if name.ends_with(".scene") && e.scene() is .Some(d) && d.name == name { e.do_in_scene(.Choose(.None)) }
     if is_screen(name) && e.screen() is .Some(d) && d.name == name { e.do_on_screen(.Choose(.None)) }
