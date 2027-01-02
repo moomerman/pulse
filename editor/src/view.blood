@@ -719,7 +719,7 @@ priv fn toolbar(e: Editor, mut v: ui.View<Msg>) {
         ui.kit.button(mut v, "play", if paused { "Play  F6" } else { "Pause  F6" }, ui.kit.ButtonStyle { size: .Sm, kind: if paused && !e.is_arranging() { .Primary } else { .Secondary } }, .Dark, .Ask(.PlayPause))
         ui.kit.button(mut v, "step", "Step  F7", quiet, .Dark, .Ask(.Step))
         let arranging = e.is_arranging()
-        ui.kit.button(mut v, "arrange", "Arrange  F8", ui.kit.ButtonStyle { size: .Sm, kind: if arranging { .Primary } else { .Secondary } }, .Dark, .Scene(.Toggle))
+        ui.kit.button(mut v, "arrange", if arranging { "‹ Back to the game  F8" } else { "Arrange  F8" }, ui.kit.ButtonStyle { size: .Sm, kind: if arranging { .Primary } else { .Secondary } }, .Dark, .Scene(.Toggle))
         ui.kit.button(mut v, "reload", "Reload  F5", quiet, .Dark, .Ask(.Reload))
         ui.kit.button(mut v, "restart", "Restart  ⇧F5", quiet, .Dark, .Ask(.Restart))
         ui.kit.button(mut v, "share", "Share", quiet, .Dark, .Share(.Begin))

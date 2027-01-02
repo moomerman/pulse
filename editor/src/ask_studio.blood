@@ -312,7 +312,7 @@ fn Editor.is_locked(e: Editor) -> bool { e.scene() is .Some(d) && d.locked }
 
 /// Those that change the scene, or what is drawn in it.
 fn SceneDo.changes(what: SceneDo) -> bool {
-    what is .Change(_) | .Undo | .Redo | .Place(_) | .NewMap(_) | .Grow(_) | .Wear(_) | .MoveVeil(_) | .Unveil | .ShaderFile(_) | .Behave(_) | .Unbehave(_) | .Turn(_)
+    what is .Change(_) | .Undo | .Redo | .Place(_) | .NewMap(_) | .Grow(_) | .Wear(_) | .TakeOff(_) | .MoveVeil(_) | .Unveil | .ShaderFile(_) | .Behave(_) | .Unbehave(_) | .Turn(_)
 }
 
 /// Files are half changed while Claude works, so a build that fails then says nothing yet.

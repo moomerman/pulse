@@ -2,22 +2,6 @@
 /// and on the left the project's.
 namespace editor
 
-/// What is below the game: the shaders for the chosen sprite or tile, or else what can be placed, or painted with.
-fn strip_title(e: Editor, mut v: ui.View<Msg>, placing: str) {
-    let t = ui.Theme.dark()
-    let on = e.shows_shaders()
-    let is_tile = e.dyed_tile() is .Some(_)
-    v.row("title", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-        for (key, name, value) in [("shaders", "Shaders", true), ("place", if is_tile { "Tiles" } else { "Place" }, false)] {
-            v.text(key, name, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(if value == on { t.text } else { t.subtle }) }))
-            v.on_click(.Scene(.Dress(value)))
-            v.describe_click_label(name)
-        }
-        let what = if !on { placing.clone() } else if e.worn() is .Some(w) && e.shader_named(w.name) is .Some(s) && s.file.about != "" { s.file.about.clone() } else { if e.is_veiling() { "How the whole picture looks with one more. A click adds it" } else { "How it looks with this project's, and with those that come with Pulse" } }
-        v.text_box("what", what, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.subtle) }))
-    }
-}
-
 fn shader_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let shown = e.shaders_to_wear()
@@ -40,10 +24,13 @@ fn shader_strip(e: Editor, width: f32, mut v: ui.View<Msg>) {
                     let back = v.style(ui.Style { bg: .Some(ground), hover_bg: .Some(t.border), radius: 5.0, clip_children: true, border_w: 2.0, border: .Some(if lit { t.accent } else { ground }) })
                     v.col_ix(i, ui.Box { w: fixed_pt(side), h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: back }) { mut v =>
                         if is_new { v.row("picture", ui.Box { h: fixed_pt(LOOK_H), align: .Center, justify: .Center }) { mut v => icon(e, mut v, "icon", .Plus, 0.8) } } else { v.image("picture", ui.Size { w: LOOK_W, h: LOOK_H }, if i < e.pictures.shaders.len() { e.pictures.shaders[i] } else { ui.ImageId.none() }) }
-                        words(mut v, "name", if is_new { "new" } else if i == 0 { "none" } else { without_ending(base_name(name)) }, 10.0, ui.FACE_REGULAR, if is_wrong { tone_color(.Bad) } else if lit { t.text } else { t.muted })
+                        v.row("below", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                            words(mut v, "name", if is_new { "new" } else if i == 0 { "none" } else { without_ending(base_name(name)) }, 10.0, ui.FACE_REGULAR, if is_wrong { tone_color(.Bad) } else if lit { t.text } else { t.muted })
+                            if lit && i > 0 { words(mut v, "off", "×", 11.0, ui.FACE_SEMIBOLD, t.accent) }
+                        }
                     }
-                    v.on_click(.Scene(if is_new { .ShaderFile(false) } else if is_all && i == 0 { .Unveil } else { .Wear(name.clone()) }))
-                    v.describe_click_label(if is_new { "New shader" } else if name == "" { "No shader" } else { "Shader $name" })
+                    v.on_click(.Scene(if is_new { .ShaderFile(false) } else if is_all && i == 0 { .Unveil } else if lit && i > 0 { .TakeOff(name.clone()) } else { .Wear(name.clone()) }))
+                    v.describe_click_label(if is_new { "New shader" } else if name == "" { "No shader" } else if lit { "Without $name" } else { "Shader $name" })
                 }
             }
         }

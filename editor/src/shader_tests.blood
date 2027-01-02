@@ -44,6 +44,7 @@ priv fn steps(e: Editor) -> u64 { if e.scene() is .Some(d) { d.undo.len() } else
 
 test "a sprite is given a shader, another one, and none" {
     let e = glade()?
+    e.do_in_scene(.Rack(.Shaders))
     assert e.shows_shaders() && e.worn() is .Some(w) && w.name == "land/frost.wgsl"
     // Neither what is for the whole picture, nor what the scene cannot name.
     let names = [e.shaders[i].name.clone() for i in e.shaders_to_wear()]
@@ -62,8 +63,11 @@ test "a sprite is given a shader, another one, and none" {
     assert e.arranging.trouble == "land/glade.scene can have what is in the folder land/ only."
     e.do_in_scene(.Wear("fog"))
     assert e.arranging.trouble != "" && has_shader(e, 1).contains("0.25")
-    e.do_in_scene(.Choose(.Some(0)))
-    assert !e.shows_shaders()
+    // Another click on it takes it off.
+    e.do_in_scene(.TakeOff("ghost"))
+    assert has_shader(e, 1).contains("0.25")
+    e.do_in_scene(.TakeOff("land/frost.wgsl"))
+    assert has_shader(e, 1) == ""
 }
 
 test "a slider is one step to undo, and what is typed another" {
@@ -238,7 +242,7 @@ test "with nothing chosen the shaders are the whole picture's, one after another
     let again = SceneDoc.open("land/glade.scene", text)?
     assert std.text.join(again.now.veils.clone(), " ") == veils_of(e) && again.text() == text && again.others.is_empty()
 
-    e.do_in_scene(.Wear(""))
+    e.do_in_scene(.TakeOff("dusk"))
     assert e.veils() == ["vignette"]
     e.do_in_scene(.Unveil)
     assert e.veils().is_empty() && !(e.scene() is .Some(d) && d.text().contains("shaders"))

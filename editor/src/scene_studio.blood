@@ -32,12 +32,10 @@ struct Arranging {
     /// The chosen sound is played as it is heard where the pointer is, in the game's points. Without that, right beside it.
     listening: bool = false
     ear: Option<pulse.Vec2> = .None
-    /// Below the game are shaders for the chosen sprite, and not what can be placed.
-    dressing: bool = true
-    /// The same for the tile on the brush, if a map is chosen.
-    dyeing: bool = false
-    /// The same for the whole picture, if nothing is chosen, and which of its shaders the settings are of.
-    veiling: bool = false
+    /// What is below the game, and whether a map was chosen when that was last looked at.
+    rack: Rack = .Place
+    had_map: bool = false
+    /// Which of the whole picture's shaders the settings are of.
     veil: u64 = 0
     /// The game's picture, small, and its number.
     glance: Option<pulse.Pixels> = .None
@@ -49,6 +47,10 @@ struct Arranging {
     /// For the loop: to make the project's first scene.
     making: bool = false
 }
+
+/// The tabs below the game: what can be placed, the tiles of a map to paint with, and shaders for what is chosen.
+@derive(Copy, Eq, Show)
+enum Rack { Place, Paint, Shaders }
 
 /// A setting that is typed in.
 @derive(Copy, Eq, Show)
@@ -98,6 +100,8 @@ enum SceneDo {
     Make
     /// Whether shaders are below the game, one for the chosen sprite or none with "", and the next thing that has it.
     Dress(bool), Wear(str), Wearer(str)
+    /// Takes off one that is worn, and another tab below the game.
+    TakeOff(str), Rack(Rack)
     /// Of the whole picture: the one to set, that one a place earlier or later, and none at all.
     Veil(u64), MoveVeil(bool), Unveil
     /// A new file, or a copy of the one from Pulse that the sprite has.
@@ -478,6 +482,20 @@ priv fn Editor.new_map(mut e: Editor, name: str) {
     if e.arranging.trouble == "" { e.arranging.tool = .Some(.Brush) }
 }
 
+/// Another tab below the game. To paint there has to be a map, and if none is chosen it is the highest.
+fn Editor.show_rack(mut e: Editor, which: Rack) {
+    e.apply_typed(true)
+    e.let_scene_go()
+    e.arranging.rack = which
+    if which == .Place { e.arranging.tool = .None }
+    if which != .Paint { return }
+    let .Some(i) = e.arranging.front else { return }
+    if e.tiles_item() is .None {
+        for k in 0..e.arranging.scenes[i].now.things.len() { if e.arranging.scenes[i].now.things[k].entry is .Map { .. } { e.arranging.scenes[i].choose(.Some(k)) } }
+    }
+    if e.tiles_item() is .Some(_) { e.arranging.tool = .Some(.Brush) }
+}
+
 fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
     e.arranging.trouble = ""
     if e.is_locked() && what.changes() {
@@ -513,6 +531,8 @@ fn Editor.do_in_scene(mut e: Editor, move what: SceneDo) {
         .Grow(edge) => { if e.map_tile() is .Some(s) { e.do_in_scene(.Change(.Grow(edge, pulse.Vec2 { x: s.width, y: s.height }))) } }
         .Make => { e.arranging.making = true }
         .Dress(on) => e.show_shaders(on)
+        .TakeOff(name) => e.take_off(name)
+        .Rack(which) => e.show_rack(which)
         .Wear(name) => e.wear(name)
         .Veil(k) => {
             e.apply_typed(true)
@@ -571,7 +591,7 @@ priv fn Editor.place(mut e: Editor, name: str) {
     let .Some(i) = e.arranging.front else { return }
     e.apply_typed(true)
     // The next one may follow.
-    e.arranging.dressing = false
+    e.arranging.rack = .Place
     let folder = folder_of(e.arranging.scenes[i].name)
     if !name.starts_with(folder) {
         e.arranging.trouble = "${e.arranging.scenes[i].name} can have what is in the folder $folder only."
@@ -623,6 +643,12 @@ fn Editor.has_typed(e: Editor) -> bool { e.arranging.typed != e.arranging.shown 
 
 /// Fills the fields, if the chosen thing is another one now or is different.
 fn Editor.show_settings(mut e: Editor) {
+    // Whoever chooses a map wants to paint, and after that to place something again.
+    let has_map = e.tiles_item() is .Some(_)
+    if has_map != e.arranging.had_map {
+        e.arranging.had_map = has_map
+        if has_map && e.arranging.rack == .Place { e.arranging.rack = .Paint } else if !has_map && e.arranging.rack == .Paint { e.arranging.rack = .Place }
+    }
     let now: Vec<str> = []
     if e.scene() is .Some(d) { if d.chosen() is .Some(t) {
         let at = t.at()
