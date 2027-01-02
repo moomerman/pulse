@@ -26,7 +26,7 @@ apt install xorg-dev libwayland-dev libxkbcommon-dev libxcb-randr0-dev libfreety
 apt install mesa-vulkan-drivers                                       # to run, unless you have a vendor's driver
 ```
 
-The editor also needs Clang 19 or newer, and the headers of wgpu-native where Blood's `ui` looks for them: `cp -r "$(sh tools/native_path.sh)/include/webgpu" /usr/local/include/`. Ubuntu 24.04 has `clang-20` and `lld-20` beside its own Clang 18.
+The editor also needs Clang 19 or newer, and the headers of wgpu-native where Blood's `ui` looks for them: `mkdir -p /usr/local/include/webgpu && install -m 644 "$(sh tools/native_path.sh)"/include/webgpu/*.h /usr/local/include/webgpu/`. Ubuntu 24.04 has `clang-20` and `lld-20` beside its own Clang 18.
 
 GLFW chooses Wayland or X11 when the program starts. Without a display, the demo's `--snapshot` still works; run the tests with `xvfb-run blood test`.
 

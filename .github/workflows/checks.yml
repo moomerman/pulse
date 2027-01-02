@@ -48,7 +48,11 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Put the headers of wgpu-native where Blood's ui looks
-        run: sudo mkdir -p /usr/local/include && sudo cp -r "$(sh tools/native_path.sh)/include/webgpu" /usr/local/include/
+        run: |
+          path=$(sh tools/native_path.sh)
+          # Only whoever downloaded them may read Blood's own copies.
+          sudo mkdir -p /usr/local/include/webgpu
+          sudo install -m 644 "$path"/include/webgpu/*.h /usr/local/include/webgpu/
 
       - &check
         name: Check
