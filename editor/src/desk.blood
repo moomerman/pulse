@@ -30,6 +30,8 @@ struct Desk {
     talks_end: f32 = 0.0
     /// The draw call that the list was last made to show.
     shown_call: Option<u32> = .None
+    /// `Reading.jumps`, when that was last followed.
+    shown_part: u64 = 0
     /// When the last turn without a window was due; with one, when it began.
     due_ns: u64 = 0
     /// How often the display has asked for a picture. Never, while nobody can see the window.
@@ -315,7 +317,7 @@ fn Desk.show(mut d: Desk, e: Editor, new: bool, busy: bool) needs { ui.WindowHos
     d.log_end = logged.1
     let talked = d.follow_end(talks_id(), d.talks_end)
     d.talks_end = talked.1
-    if logged.0 || talked.0 || d.follow_call(e) { d.draw(e, busy) }
+    if logged.0 || talked.0 || d.follow_call(e) || d.follow_part(e) { d.draw(e, busy) }
     if move std.mem.replace(mut d.shot, .None) is .Some(path) {
         if !d.window.screenshot(path) { d.trouble = "cannot write $path" }
     }
@@ -346,6 +348,22 @@ priv fn Desk.follow_call(mut d: Desk, e: Editor) -> bool {
     if top >= at && top + CALL_ROW <= at + r.h { return false }
     let to = std.f32.clamp(top - (r.h - CALL_ROW) / 2.0, 0.0, range.most)
     if to == at || !d.scene.eph.scroll_by(order_id(), to - at, range.most, d.scene.now_ns) { return false }
+    d.scene.invalidate()
+    true
+}
+
+/// Brings the chosen part of the code to the top, once. True if the code has moved.
+priv fn Desk.follow_part(mut d: Desk, e: Editor) -> bool {
+    if e.reading.jumps == d.shown_part { return false }
+    let .Some(doc) = e.code() else { return false }
+    let .Some(p) = doc.part() else { return false }
+    let .Some(range) = d.scene.scroll_range_of(code_id()) else { return false }
+    let .Some(all) = d.scene.rect_of(code_id()) else { return false }
+    let .Some(r) = d.scene.rect_of(code_id().index(p.first)) else { return false }
+    d.shown_part = e.reading.jumps
+    let at = d.scene.scroll_of(code_id())
+    let to = std.f32.clamp(at + r.y - all.y - 40.0, 0.0, range.most)
+    if std.f32.abs(to - at) < 1.0 || !d.scene.eph.scroll_by(code_id(), to - at, range.most, d.scene.now_ns) { return false }
     d.scene.invalidate()
     true
 }

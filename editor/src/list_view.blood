@@ -56,6 +56,7 @@ fn list(e: Editor, mut v: ui.View<Msg>) {
     v.col("list", ui.Box { w: fixed_pt(LIST), h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface), clip_children: true }) }) { mut v =>
         v.scroll("items", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.all(8.0) }) { mut v =>
             group_head(mut v, "game", "In the game", "")
+            code_part(e, mut v)
             scenes_part(e, mut v)
             screens_part(e, mut v)
             v.col("between", ui.Box { h: .Hug, pad: ui.Insets { top: 10.0, bottom: 8.0 } }) { mut v => ui.kit.divider_h(mut v, "line", .Dark) }
@@ -136,8 +137,11 @@ priv fn list_row(e: Editor, mut v: ui.View<Msg>, ix: u64, r: ListRow, label: str
 /// The end of a long part: what is not shown, or the way back to less.
 priv fn rest_row(e: Editor, mut v: ui.View<Msg>, part: str, n: u64, shown: u64, deep: bool) {
     if e.listing.folded.contains(part) || n <= SHORT_LIST + SPARE_ROWS { return }
+    rest_line(mut v, part, if shown < n { "${n - shown} more…" } else { "Show fewer" }, deep)
+}
+
+priv fn rest_line(mut v: ui.View<Msg>, part: str, text: str, deep: bool) {
     let t = ui.Theme.dark()
-    let text = if shown < n { "${n - shown} more…" } else { "Show fewer" }
     v.row("rest", ui.Box { h: fixed_pt(24.0), align: .Center, pad: ui.Insets { left: if deep { 48.0 } else { 38.0 } }, style: v.style(ui.Style { hover_bg: .Some(t.border), radius: 5.0 }) }) { mut v => words(mut v, "text", text, 12.0, ui.FACE_REGULAR, t.muted) }
     v.on_click(.Whole(part.clone()))
     v.describe_click_label(text)
@@ -164,10 +168,29 @@ priv fn name_form(mut v: ui.View<Msg>, move n: Naming) {
 
 priv fn part_box(at_top: bool) -> ui.Box { ui.Box { h: .Hug, gap: 1.0, pad: ui.Insets { top: if at_top { 0.0 } else { 8.0 } } } }
 
+/// The files of code. Those that every game has alike are out of the way.
+priv fn code_part(e: Editor, mut v: ui.View<Msg>) {
+    let files = e.reading.files
+    if files.is_empty() { return }
+    v.col("code", part_box(true)) { mut v =>
+        part_head(e, mut v, "code", "Code", files.len(), .None)
+        if e.listing.folded.contains("code") { return }
+        let first_side = std.slice.find_index(files) { f => is_side_code(f.name) }
+        let own = std.num.min(first_side ?? files.len(), SHORT_LIST)
+        let is_whole = own == 0 || e.listing.whole.contains("code")
+        let now: Option<u64> = if e.code() is .Some(d) { std.slice.find_index(files) { f => f.name == d.name } } else { .None }
+        for i in 0..files.len() {
+            if !is_whole && i >= own && now != .Some(i) { continue }
+            list_row(e, mut v, i, ListRow { name: without_ending(base_name(files[i].name)), note: "${files[i].lines} lines", lit: lit_if(now == .Some(i)), icon: .Code }, "Open ${files[i].name}", .Open(files[i].name.clone()))
+        }
+        if own > 0 && own < files.len() { rest_line(mut v, "code", if is_whole { "Show fewer" } else { "${files.len() - own} more…" }, false) }
+    }
+}
+
 /// The scenes, and what is in the one that the game shows or that is arranged.
 priv fn scenes_part(e: Editor, mut v: ui.View<Msg>) {
     let files = e.arranging.files
-    v.col("scenes", part_box(true)) { mut v =>
+    v.col("scenes", part_box(e.reading.files.is_empty())) { mut v =>
         part_head(e, mut v, "scenes", "Scenes", files.len(), .Some(Plus { open: e.arranging.naming is .Some(_), label: "New scene", msg: .Scene(.Plus) }))
         if e.arranging.naming is .Some(name) { name_form(mut v, Naming { name: name.clone(), hint: "Name, such as cave", refused: e.arranging.refused.clone(), typed: { move s => .Scene(.NewName(move s)) }, create: .Scene(.Create), leave: .Scene(.Plus) }) } else if files.is_empty() && !e.listing.folded.contains("scenes") { empty_line(mut v, "A scene says what is where. This project has none yet.") }
         let now: Option<u64> = if e.scene() is .Some(d) { std.slice.find_index(files) { f => f == d.name } } else { .None }

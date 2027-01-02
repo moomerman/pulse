@@ -33,6 +33,7 @@ enum Msg {
     Look(LookDo), LookHand(ui.InputEvent), LookType(u64, str), ToLook, CloseLook
     Table(TableDo), ToTable(u64), CloseTable(u64)
     Particles(ParticleDo), ParticlesHand(ui.InputEvent), ToParticles(u64), CloseParticles(u64)
+    Code(CodeDo), ToCode(u64), CloseCode(u64)
     Map(MapDo), MapHand(ui.InputEvent), CloseMap
     /// A sprite from a picture: which one, how, and the end of it.
     /// A sound: what a button asks for, the pointer on its picture and on one like it, a slider, and a time as it is typed.
@@ -101,6 +102,7 @@ struct Editor {
     looking: Looking = Looking {}
     tabling: Tabling = Tabling {}
     airing: Airing = Airing {}
+    reading: Reading = Reading {}
     listing: Listing = Listing {}
     mapping: Mapping = Mapping {}
     sharing: Sharing = Sharing {}
@@ -284,6 +286,16 @@ fn on(mut e: Editor, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Map(what) => {
             e.do_on_map(move what)
+            if e.shows_game() { cmds.focus(game_id()) }
+        }
+        .Code(what) => {
+            let asks = what is .Ask
+            e.do_in_code(what)
+            if asks { cmds.focus(ask_id()) }
+        }
+        .ToCode(i) => e.go_to_code(i)
+        .CloseCode(i) => {
+            e.close_code(i)
             if e.shows_game() { cmds.focus(game_id()) }
         }
         .MapHand(event) => e.point_at_map(event)
@@ -486,7 +498,7 @@ fn draw(e: Editor, mut v: ui.View<Msg>) {
         tabs(e, mut v)
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if shares.list > 0.0 { list(e, mut v) }
-            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else if e.particles() is .Some(d) { particle_view(e, d, shares, mut v) } else if e.table() is .Some(d) { table_view(e, d, shares, mut v) } else {
+            if e.doc() is .Some(d) { sprite_view(e, d, shares, mut v) } else if e.import_front && e.importing is .Some(i) { import_view(e, i, shares, mut v) } else if e.sound() is .Some(d) { sound_view(e, d, shares, mut v) } else if e.song() is .Some(d) { song_view(e, d, shares, mut v) } else if e.screen() is .Some(d) { screen_view(e, d, shares, mut v) } else if e.mapping.front { map_view(e, shares, mut v) } else if e.look_doc() is .Some(d) { look_view(e, d, shares, mut v) } else if e.particles() is .Some(d) { particle_view(e, d, shares, mut v) } else if e.table() is .Some(d) { table_view(e, d, shares, mut v) } else if e.code() is .Some(d) { code_view(e, d, shares, mut v) } else {
                 v.col("view", ui.Box { h: .Fill }) { mut v =>
                     v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         if e.facts.picture is .None { v.text("nothing", "There is no picture yet.", v.style(ui.Style { color: .Some(t.muted) })) }
@@ -575,6 +587,7 @@ priv fn tabs(e: Editor, mut v: ui.View<Msg>) {
         for i in 0..e.screening.docs.len() { tab(e, mut v, FIRST_SCREEN_TAB + i, .Select, e.screening.docs[i].name, e.screening.front == .Some(i), .ToScreen(i), .Some(.CloseScreen(i))) }
         for i in 0..e.airing.docs.len() { tab(e, mut v, FIRST_PARTICLES_TAB + i, .Spark, e.airing.docs[i].name, e.airing.front == .Some(i), .ToParticles(i), .Some(.CloseParticles(i))) }
         for i in 0..e.tabling.docs.len() { tab(e, mut v, FIRST_TABLE_TAB + i, .Grid, e.tabling.docs[i].name, e.tabling.front == .Some(i), .ToTable(i), .Some(.CloseTable(i))) }
+        for i in 0..e.reading.docs.len() { tab(e, mut v, FIRST_CODE_TAB + i, .Code, e.reading.docs[i].name, e.reading.front == .Some(i), .ToCode(i), .Some(.CloseCode(i))) }
         if e.mapping.open { tab(e, mut v, LOOK_TAB + 1, .Grid, "Map of screens", e.mapping.front, .Map(.Show), .Some(.CloseMap)) }
         if e.looking.doc is .Some(d) { tab(e, mut v, LOOK_TAB, .Fill, d.name, e.looking.front, .ToLook, .Some(.CloseLook)) }
     }
@@ -587,6 +600,7 @@ const FIRST_SCREEN_TAB: u64 = 3000
 const LOOK_TAB: u64 = 4000
 const FIRST_PARTICLES_TAB: u64 = 5000
 const FIRST_TABLE_TAB: u64 = 6000
+const FIRST_CODE_TAB: u64 = 7000
 fn tab_id(ix: u64) -> ui.Id { ui.key("root").child("tabs").index(ix) }
 
 priv fn tab(e: Editor, mut v: ui.View<Msg>, ix: u64, which: Icon, name: str, lit: bool, move open: Msg, move close: Option<Msg>) {

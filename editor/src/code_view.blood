@@ -1,0 +1,98 @@
+/// The window while the game's code is in front: its lines in the middle, and beside them what each part does, in words.
+namespace editor
+
+priv const CODE_LINE: f32 = 18.0
+priv const CODE_SIZE: f32 = 12.0
+/// For the numbers of the lines.
+priv const CODE_GUTTER: f32 = 46.0
+
+fn code_id() -> ui.Id { ui.key("root").child("body").child("code") }
+fn outline_id() -> ui.Id { beside_id().child("outline") }
+
+fn code_view(e: Editor, d: CodeDoc, shares: Shares, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let letter = v.measure_text("mmmmmmmmmm", ui.Font.sized(CODE_SIZE, ui.FACE_MONO)) / 10.0
+    let room = std.f32.max((shares.middle.w - CODE_GUTTER - 24.0) / std.f32.max(letter, 1.0), 20.0).to_u64()
+    v.scroll("code", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+        if d.trouble != "" { v.text_box("trouble", d.trouble, .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(tone_color(.Bad)), pad: ui.Insets.all(8.0) })) }
+        let (first, last) = if d.part() is .Some(p) { (p.first, p.last) } else { (1u64, 0u64) }
+        for i in 0..d.lines.len() {
+            let line = d.lines[i]
+            let rows = code_rows(line, room)
+            let lit = first <= i && i <= last
+            v.col_ix(i, ui.Box { h: fixed_pt(CODE_LINE * rows.len().to_f32()), style: v.style(ui.Style { bg: .Some(if lit { t.surface } else { ui.Color.clear() }) }) }) { mut v =>
+                let number = ui.Font { align: .Right, ..ui.Font.sized(10.5, ui.FACE_MONO) }
+                let _ = v.paint_text("${i + 1}", ui.PaintText { at: ui.Rect.new(0.0, 0.0, CODE_GUTTER - 14.0, CODE_LINE), color: if lit { t.muted } else { t.subtle }, font: number })
+                for k in 0..rows.len() {
+                    let (from, to) = rows[k]
+                    // What goes on below begins a little farther in.
+                    let x0 = CODE_GUTTER + if k > 0 { 2.0 * letter } else { 0.0 }
+                    for (a, b, ink) in d.inks[i] {
+                        let (a, b) = (std.num.max(a, from), std.num.min(b, to))
+                        if a >= b { continue }
+                        let text = line[a..b]
+                        if text.trim() == "" { continue }
+                        let x = x0 + letter * line[from..a].char_count().to_f32()
+                        let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, CODE_LINE * k.to_f32(), letter * (text.len() + 1).to_f32(), CODE_LINE), color: code_color(ink), font: ui.Font.sized(CODE_SIZE, ui.FACE_MONO) })
+                    }
+                }
+            }
+            v.on_click(.Code(.Line(i)))
+        }
+    }
+    beside_file(e, shares, mut v) { mut v => code_side(e, d, mut v) }
+}
+
+priv fn code_color(ink: CodeInk) -> ui.Color {
+    match ink {
+        .Plain => ui.Color.from_rgb(0xd6dbe4, 1.0)
+        .Word => ui.Color.from_rgb(0xf0a3c0, 1.0)
+        .Text => ui.Color.from_rgb(0xa5e6b2, 1.0)
+        .Number => ui.Color.from_rgb(0xf3c877, 1.0)
+        .Name => ui.Color.from_rgb(0x9fd0f5, 1.0)
+        .Said => ui.Color.from_rgb(0x9a9aa6, 1.0)
+    }
+}
+
+priv fn code_side(e: Editor, d: CodeDoc, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let quiet = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.col("about", ui.Box { h: .Hug, gap: 9.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        if d.part() is .Some(p) {
+            head(mut v, "title", p.sentence())
+            words(mut v, "name", p.name, 11.0, ui.FACE_MONO, t.subtle)
+            if p.about != "" && p.about.len() > p.sentence().len() + 1 { v.text_box("said", p.about, .Fill, .Hug, quiet) }
+            let uses = d.uses(p, e.asset_names())
+            if !uses.is_empty() {
+                label(mut v, "Uses")
+                v.col("uses", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
+                    for i in 0..uses.len() {
+                        v.row_ix(i, ui.Box { h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.bg), hover_bg: .Some(t.border), radius: 5.0 }) }) { mut v => words(mut v, "name", uses[i], 12.0, ui.FACE_REGULAR, t.text) }
+                        v.on_click(.Open(uses[i].clone()))
+                        v.describe_click_label("Open ${uses[i]}")
+                    }
+                }
+            }
+        } else {
+            head(mut v, "title", base_name(d.name))
+            if d.about != "" { v.text_box("said", d.about, .Fill, .Hug, quiet) }
+        }
+        ui.kit.button(mut v, "ask", if d.chosen is .Some(_) { "Ask Claude about this part" } else { "Ask Claude about this file" }, ui.kit.ButtonStyle { size: .Sm, fill: true }, .Dark, .Code(.Ask))
+    }
+    ui.kit.divider_h(mut v, "line", .Dark)
+    v.scroll("outline", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        let parts = d.outline()
+        if !parts.is_empty() && d.parts[parts[0]].is_fn { v.row("head", ui.Box { h: fixed_pt(26.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => head(mut v, "title", "What it does") } }
+        if parts.is_empty() { v.text_box("none", "There is nothing in this file yet.", .Fill, .Hug, quiet) }
+        for k in 0..parts.len() {
+            let i = parts[k]
+            let p = d.parts[i]
+            if !p.is_fn && (k == 0 || d.parts[parts[k - 1]].is_fn) { v.row("knows", ui.Box { h: fixed_pt(30.0), align: .End, pad: ui.Insets.xy(6.0, 3.0) }) { mut v => head(mut v, "title", "What it is made of") } }
+            let lit = d.chosen == .Some(i)
+            let back = if lit { t.accent.with_alpha(0.55) } else { ui.Color.clear() }
+            v.row_ix(i, ui.Box { h: .Hug, pad: ui.Insets.xy(6.0, 5.0), style: v.style(ui.Style { bg: .Some(back), hover_bg: .Some(if lit { back } else { t.border }), radius: 5.0 }) }) { mut v => v.text_box("what", p.sentence(), .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(if p.is_fn || lit { t.text } else { t.muted }) })) }
+            v.on_click(.Code(.Part(i)))
+            v.describe_click_label(p.sentence())
+        }
+    }
+}

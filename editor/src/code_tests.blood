@@ -1,0 +1,83 @@
+namespace editor
+
+priv const FROG_CODE: str = """
+/// A frog eats fireflies.
+/// It glows.
+namespace frog
+
+const NIGHT: pulse.Color = pulse.Color.hex(0x1a2750)
+/// Seconds until the sun comes up: then it is over.
+const LENGTH: f32 = 90.0
+
+/// Eats what is near. Each one makes it glow more.
+///
+/// Never more than one at a time.
+@budget(max_heap_allocs: 0)
+pub fn World.eat(mut w: World) {
+    // Not "pond.scene" itself.
+    w.play("gulp.sound", 1.5)
+}
+
+priv fn grow_old(w: World) -> f32 { 2.0 }
+"""
+
+test "code is read as parts that say what they are for" {
+    let d = CodeDoc.open("src/frog.blood", FROG_CODE.trim_start())
+    assert d.about == "A frog eats fireflies. It glows."
+    assert [p.name.clone() for p in d.parts] == ["NIGHT", "LENGTH", "World.eat", "grow_old"]
+    assert [p.sentence() for p in d.parts] == ["Night", "Seconds until the sun comes up", "Eats what is near", "Grow old"]
+    // What only has a name and does nothing is not worth a line.
+    assert d.outline() == [2u64, 3, 1]
+    let eat = d.parts[2]
+    assert d.lines[eat.first].starts_with("/// Eats") && d.lines[eat.last] == "}" && d.part_at(eat.first + 5) == .Some(2) && d.part_at(eat.last + 1) is .None
+    assert d.uses(eat, ["pond.scene", "gulp.sound", "frog.sprite"]) == ["gulp.sound"]
+    // It stays the chosen one when there is more above it.
+    d.chosen = .Some(2)
+    d.reload("/// What is new.\nfn new() {}\n${FROG_CODE.trim_start()}")
+    assert d.chosen == .Some(3) && d.part() is .Some(p) && p.name == "World.eat"
+    assert is_side_code("src/hot.blood") && is_side_code("src/frog_tests.blood") && !is_side_code("src/frog.blood")
+}
+
+test "a line of code has its colours, and is broken where there is room" {
+    assert code_inks("let x = \"a // b\" // c") == [(0u64, 3u64, CodeInk.Word), (3, 8, .Plain), (8, 16, .Text), (16, 17, .Plain), (17, 21, .Said)]
+    assert code_inks("World 12") == [(0u64, 5u64, CodeInk.Name), (5, 6, .Plain), (6, 8, .Number)]
+    assert code_inks("").is_empty() && code_rows("", 40) == [(0u64, 0u64)]
+    assert code_rows("aaaa bbbb cccc dddd eeee ffff", 20) == [(0u64, 20u64), (20, 29)]
+    let long = "x".repeat(50)
+    assert code_rows(long, 20) == [(0u64, 20u64), (20, 40), (40, 50)]
+}
+
+test "the code opens in the middle, and Claude is asked about a part of it" {
+    provide { std.sys.Host, std.Unsafe, pulse.Offscreen } {
+        let dir = std.r#test.TempDir.with_prefix("pulse-code")?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/src")?
+        std.sys.Fs.write("$root/src/frog.blood", std.bytes.of_str(FROG_CODE.trim_start()))?
+        std.sys.Fs.write("$root/src/hot.blood", std.bytes.of_str("namespace frog.hot\n"))?
+        std.sys.Fs.write("$root/src/a_tests.blood", std.bytes.of_str("namespace frog\n"))?
+        let doc = open_code(root, "src/frog.blood")?
+        let w = Workshop { library: Library { folder: "$root/assets", staging: "$root/out" }, folder: root.clone() }
+        let e = Editor { name: "frog", facts: running(), pad: Pad { width: 400.0, height: 300.0 } }
+        assert w.turn_code(mut e, true) && !w.turn_code(mut e, true)
+        assert [f.name.clone() for f in e.reading.files] == ["src/frog.blood", "src/a_tests.blood", "src/hot.blood"]
+        e.reading.docs.push(doc)
+        e.go_to_code(0)
+        assert !e.shows_game()
+        let scene = ui.Scene.open<Msg>(1024, 1344.0, 900.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(code_id().index(8)) is .Some(_)
+        scene.input_with(mut e, .Activate { id: outline_id().index(2) }, draw, on)
+        assert e.code() is .Some(d) && d.chosen == .Some(2) && e.reading.jumps == 1
+        let _ = scene.step_with(e, mut shell, ui.OutlineText {}, draw)
+        scene.input_with(mut e, .Activate { id: beside_id().child("about").child("ask") }, draw, on)
+        assert e.asking.open && e.asking.typed == "In World.eat of src/frog.blood: "
+        // Somebody writes in it.
+        let _ = try std.sys.Fs.write("$root/src/frog.blood", std.bytes.of_str("fn all() {}\n"))
+        assert w.turn_code(mut e, true) && e.code() is .Some(d) && d.parts.len() == 1 && d.chosen is .None
+        e.close_code(0)
+        assert e.shows_game() && e.reading.docs.is_empty()
+        w.close()
+    }
+}

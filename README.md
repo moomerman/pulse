@@ -1542,12 +1542,20 @@ The last one changes `bee.png`.
 
 ### The list on the left
 
-Everything that a game has is in one list, which stays the same whatever is open. **"In the game"** is what a player meets: the scenes and the screens. **"Made of"** is what those share: sprites, tables, particles, shaders and sounds.
+Everything that a game has is in one list, which stays the same whatever is open. **"In the game"** is what a player meets: its code, the scenes and the screens. **"Made of"** is what those share: sprites, tables, particles, shaders and sounds.
 
 - Below the scene that the game shows is all that is in it, the highest at the top, also while the game runs. A click on a thing stops the game to [arrange](#arranging-a-scene) it, and a click on the scene itself has the settings of the whole. In the same way the screen in front has its texts and buttons below it.
 - The row that is red is what the panel on the right is about.
 - The plus makes another one. A new scene is empty, and its panel has the lines with which the game shows it.
 - A click on a heading closes that part. Of a long one only the first eight are there at first, and the last row has the others.
+
+### Reading the code
+
+The files of `src` are under "Code" in the list, and a click opens one. Beside it is **what each part does, in words**: the first sentence of what is written above it with `///`, or its name. A click there brings the part into sight, and a click in the code says which part that is. Those that every game has alike, such as `hot.blood`, and the tests are behind the last row.
+
+- "Uses" has the files that the part names, such as a sound or a screen. A click opens them.
+- **"Ask Claude about this part"** begins a [request](#asking-claude) with its name.
+- The editor shows the code and does not change it. Whatever Claude or another program writes is there at once.
 
 ### Sharing from the editor
 
